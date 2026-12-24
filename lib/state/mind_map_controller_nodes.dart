@@ -2021,6 +2021,38 @@ extension MindMapControllerNodes on MindMapController {
     _scheduleAppearanceSave();
     _safeNotify();
   }
+
+  /// 定位任意节点前自动展开沿途已折叠的祖先分支，并单选该节点（返回是否展开了祖先）。
+  bool revealNode(String nodeId) {
+    final project = _activeProject;
+    if (project == null || !project.nodes.containsKey(nodeId)) return false;
+
+    final toExpand = <String>[];
+    var cursor = project.nodes[nodeId]?.parentId;
+    final guard = <String>{nodeId};
+    while (cursor != null && guard.add(cursor)) {
+      final parent = project.nodes[cursor];
+      if (parent == null) break;
+      if (parent.isCollapsed) {
+        toExpand.add(cursor);
+      }
+      cursor = parent.parentId;
+    }
+
+    if (toExpand.isNotEmpty) {
+      final now = DateTime.now().toUtc();
+      final nodes = Map<String, MindNode>.from(project.nodes);
+      for (final id in toExpand) {
+        nodes[id] = nodes[id]!.copyWith(isCollapsed: false, updatedAt: now);
+      }
+      _activeProject = project.copyWith(nodes: nodes, updatedAt: now);
+      _scheduleSave();
+    }
+
+    _setSingleSelectionInternal(nodeId);
+    _safeNotify();
+    return toExpand.isNotEmpty;
+  }
 }
 
 class _CopiedNodeTree {

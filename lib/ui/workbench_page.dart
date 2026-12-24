@@ -21,7 +21,9 @@ import 'harness_widgets.dart';
 import 'left_global_sidebar.dart';
 import 'node_inspector.dart';
 import 'node_template_dialogs.dart';
+import 'project_todo_floating_sidebar.dart';
 import 'settings_page.dart';
+import 'shortcuts_cheatsheet_sheet.dart';
 import 'workbench_center_overlay.dart';
 import 'workbench_chrome.dart';
 
@@ -29,6 +31,7 @@ enum _CenterOverlayKind {
   settings,
   deliverables,
   mediaLightbox,
+  shortcuts,
 }
 
 /// XMind 风格全画布沉浸工作台：单层悬浮标题/工具胶囊 + 右侧图形检视器 + 底部轻量胶囊。
@@ -100,6 +103,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   int _leftTabIndex = 0;
   double _leftSidebarWidth = _defaultLeftSidebarWidth;
   bool _hoverLeftResizeHandle = false;
+  bool _showFloatingTodoSidebar = false;
   bool _reduceMotion = false;
 
   _CenterOverlayKind? _activeCenterOverlay;
@@ -351,14 +355,23 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         _viewportController.zoomOut();
         return true;
       }
-      if ((key == LogicalKeyboardKey.slash ||
-              key == LogicalKeyboardKey.numpadDivide) &&
-          ctrl.selectedNodeId != null) {
-        ctrl.toggleCollapse(ctrl.selectedNodeId!);
-        return true;
+      if (key == LogicalKeyboardKey.slash ||
+          key == LogicalKeyboardKey.numpadDivide) {
+        if (isShift) {
+          _openShortcutsCheatsheet();
+          return true;
+        }
+        if (ctrl.selectedNodeId != null) {
+          ctrl.toggleCollapse(ctrl.selectedNodeId!);
+          return true;
+        }
       }
       if (key == LogicalKeyboardKey.backslash) {
         _setLeftSidebarVisible(!_showLeftSidebar);
+        return true;
+      }
+      if (isShift && key == LogicalKeyboardKey.keyT) {
+        setState(() => _showFloatingTodoSidebar = !_showFloatingTodoSidebar);
         return true;
       }
       if (isShift && key == LogicalKeyboardKey.keyN) {
@@ -725,6 +738,35 @@ class _WorkbenchPageState extends State<WorkbenchPage>
       _centerOverlayAnim.forward();
     }
     _scheduleHitRegionsReport();
+  }
+
+  void _openShortcutsCheatsheet() {
+    if (_hasModalAbove) return;
+    if (widget.controller.isEditing) {
+      FocusManager.instance.primaryFocus?.unfocus();
+    }
+    setState(() {
+      _returnToDeliverablesAfterSettings = false;
+      _activeCenterOverlay = _CenterOverlayKind.shortcuts;
+      _renderedCenterOverlay = _CenterOverlayKind.shortcuts;
+    });
+    if (_reduceMotion) {
+      _centerOverlayAnim.value = 1.0;
+    } else {
+      _centerOverlayAnim.forward();
+    }
+    _scheduleHitRegionsReport();
+  }
+
+  void _focusAndRevealNode(String nodeId) {
+    final expandedAncestors = widget.controller.revealNode(nodeId);
+    if (expandedAncestors) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _viewportController.centerOnNode(nodeId);
+      });
+    } else {
+      _viewportController.centerOnNode(nodeId);
+    }
   }
 
   Future<void> _handleInsertImageNode({
@@ -1322,6 +1364,25 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         onPressed: () => _setLeftSidebarVisible(!_showLeftSidebar),
       ),
       AetherCommandItem(
+        _showFloatingTodoSidebar ? '收起左侧项目待办悬浮侧栏' : '展开左侧项目待办悬浮侧栏',
+        group: '快捷操作',
+        subtitle: '集中查看并勾选当前项目全部任务与微型清单项',
+        keywords: 'todo task list floating 待办 任务 清单 悬浮 侧栏',
+        icon: AetherIcons.taskAlt,
+        shortcut: 'Ctrl+Shift+T',
+        onPressed: () => setState(
+          () => _showFloatingTodoSidebar = !_showFloatingTodoSidebar,
+        ),
+      ),
+      AetherCommandItem(
+        '快捷键速查表',
+        group: '快捷操作',
+        keywords: 'shortcut hotkey keymap help 快捷键 速查 帮助',
+        icon: AetherIcons.keyboard,
+        shortcut: 'Ctrl+Shift+/',
+        onPressed: _openShortcutsCheatsheet,
+      ),
+      AetherCommandItem(
         '打开左侧「AI 监视」面板',
         group: 'AI 助手',
         subtitle: '集中查看当前项目全部外部 AI Harness 会话状态与 TodoList',
@@ -1748,14 +1809,13 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                             onTabChanged: (index) =>
                                 setState(() => _leftTabIndex = index),
                             onClose: () => _setLeftSidebarVisible(false),
-                            onFocusNode: (nodeId) =>
-                                _viewportController.centerOnNode(nodeId),
+                            onFocusNode: _focusAndRevealNode,
                             onStartEditNode: (nodeId) {
-                              _viewportController.centerOnNode(nodeId);
+                              _focusAndRevealNode(nodeId);
                               ctrl.startEditing(nodeId);
                             },
                             onOpenNodeDetails: (nodeId) {
-                              _viewportController.centerOnNode(nodeId);
+                              _focusAndRevealNode(nodeId);
                               _openInspectorFor(nodeId, tabIndex: 2);
                             },
                             onJumpBackHarness: (nodeId) =>
@@ -1983,7 +2043,10 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                       Flexible(
                                         child: Align(
                                           alignment: Alignment.centerLeft,
-                                          child: leftPill,
+                                          child: SingleChildScrollView(
+                                            scrollDirection: Axis.horizontal,
+                                            child: leftPill,
+                                          ),
                                         ),
                                       ),
                                       const SizedBox(width: 8),
@@ -1992,7 +2055,10 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                       Flexible(
                                         child: Align(
                                           alignment: Alignment.centerRight,
-                                          child: rightPill,
+                                          child: SingleChildScrollView(
+                                            scrollDirection: Axis.horizontal,
+                                            child: rightPill,
+                                          ),
                                         ),
                                       ),
                                     ],
@@ -2003,6 +2069,21 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                   left: leftOffset + 16,
                                   bottom: 16,
                                   child: bottomLeftPill,
+                                ),
+                                // 4.5 左侧独立项目级 Todo 悬浮侧栏（自动贴靠左侧全局栏外侧避让，不遮挡顶栏与底栏）
+                                Positioned(
+                                  left: leftOffset + 16,
+                                  top: 56,
+                                  bottom: _showFloatingTodoSidebar ? 64 : null,
+                                  child: ProjectTodoFloatingSidebar(
+                                    controller: ctrl,
+                                    expanded: _showFloatingTodoSidebar,
+                                    onToggleExpanded: () => setState(
+                                      () => _showFloatingTodoSidebar =
+                                          !_showFloatingTodoSidebar,
+                                    ),
+                                    onFocusNode: _focusAndRevealNode,
+                                  ),
                                 ),
                                 // 5. 画布右下角主题计数 + 缩放胶囊（随右侧栏同步左移）
                                 Positioned(
@@ -2123,6 +2204,13 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                                 ),
                                               );
                                             }(),
+                                          _CenterOverlayKind.shortcuts =>
+                                            ShortcutsCheatsheetSheet(
+                                              key: const ValueKey(
+                                                'center_overlay_shortcuts',
+                                              ),
+                                              onClose: _closeCenterOverlay,
+                                            ),
                                           _CenterOverlayKind.settings =>
                                             SettingsPage(
                                               key: ValueKey(

@@ -1,0 +1,193 @@
+import 'package:aether_ui/aether_ui.dart';
+import 'package:material_ui/material_ui.dart';
+
+/// 居中快捷键速查浮层（保留画布上下文，按使用场景分组展示全站零冲突快捷键）。
+class ShortcutsCheatsheetSheet extends StatelessWidget {
+  const ShortcutsCheatsheetSheet({
+    super.key,
+    required this.onClose,
+  });
+
+  final VoidCallback onClose;
+
+  static const List<({String group, List<({String keys, String desc})> items})>
+      _sections = [
+    (
+      group: '节点编辑与换行',
+      items: [
+        (keys: '双击 / F2', desc: '进入画布行内编辑'),
+        (keys: 'Ctrl + Enter', desc: '行内编辑插入文本换行（兼容 Shift+Enter）'),
+        (keys: 'Enter', desc: '编辑态提交内容 / 选中态下方新建同级'),
+        (keys: 'Esc', desc: '编辑态取消还原 / 关闭浮层 / 取消选中'),
+        (keys: 'Tab / Shift+Tab', desc: '新建子节点 / 插入父节点'),
+        (keys: 'Shift + Enter', desc: '选中态上方插入同级节点'),
+        (keys: 'Alt + ↑ / ↓', desc: '调整同级节点排序'),
+        (keys: 'Space', desc: '快速勾选 / 取消任务完成'),
+      ],
+    ),
+    (
+      group: '富内容节点与模板',
+      items: [
+        (keys: 'Ctrl + Shift + N', desc: '打开节点模板选择器（单节点 / 子树）'),
+        (keys: 'Alt + E', desc: '收起收纳 / 展开图片、文件、清单等功能节点'),
+        (keys: 'Alt + P', desc: '文件节点切换「文件卡片 ↔ 内容预览」'),
+        (keys: 'Ctrl + V', desc: '智能粘贴：节点 / 截图图片 / 网页书签 / Markdown'),
+        (keys: '双击空白画布', desc: '创建独立自由主题节点'),
+      ],
+    ),
+    (
+      group: '工作台侧栏与画布视图',
+      items: [
+        (keys: 'Ctrl + Shift + T', desc: '展开 / 收起左侧独立项目 Todo 悬浮侧栏'),
+        (keys: 'Ctrl + \\', desc: '展开 / 收起左侧全局导航栏（大纲 / AI / 资料）'),
+        (keys: 'Ctrl + K', desc: '打开全局命令面板与搜索定位'),
+        (keys: 'Ctrl + /', desc: '折叠 / 展开选中节点的子分支'),
+        (keys: 'Ctrl + 0 / 1 / + / -', desc: '适应屏幕 / 100% 缩放 / 放大 / 缩小'),
+        (keys: '右键拖动 / 左键框选', desc: '平移画布 / 框选多节点批量编辑'),
+        (keys: 'Ctrl + Z / Y', desc: '多步撤销 / 重做'),
+      ],
+    ),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AetherTheme.colorsOf(context);
+    final scheme = colors.scheme;
+    final isDark = scheme.brightness == Brightness.dark;
+    final hairline = scheme.onSurface.withValues(alpha: isDark ? 0.06 : 0.07);
+    final cardBg = isDark ? colors.surfaceContainerLow : Colors.white;
+    final canvasBg = isDark ? colors.surface : colors.surfaceContainerLow;
+
+    return Material(
+      key: const ValueKey('shortcuts_cheatsheet_sheet'),
+      color: canvasBg,
+      child: Column(
+        children: [
+          Container(
+            height: 56,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            decoration: BoxDecoration(
+              color: isDark ? colors.surfaceContainerLow : colors.surface,
+              border: Border(bottom: BorderSide(color: hairline)),
+            ),
+            child: Row(
+              children: [
+                AetherIcon(
+                  AetherIcons.keyboard,
+                  size: 16,
+                  color: scheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '快捷键速查表',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: colors.onSurface,
+                    ),
+                  ),
+                ),
+                AetherIconButton(
+                  key: const ValueKey('close_shortcuts_sheet_btn'),
+                  icon: AetherIcons.close,
+                  semanticLabel: '关闭快捷键速查表',
+                  size: AetherControlSize.small,
+                  onPressed: onClose,
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.all(24),
+              children: [
+                for (final sec in _sections) ...[
+                  Padding(
+                    padding: const EdgeInsets.only(left: 4, bottom: 8),
+                    child: Text(
+                      sec.group,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 16),
+                    decoration: BoxDecoration(
+                      color: cardBg,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: hairline),
+                    ),
+                    child: Column(
+                      children: [
+                        for (var i = 0; i < sec.items.length; i++) ...[
+                          if (i > 0)
+                            Divider(
+                              height: 1,
+                              indent: 12,
+                              endIndent: 12,
+                              color: hairline,
+                            ),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 10,
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    sec.items[i].desc,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      color: colors.onSurface,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: scheme.onSurface
+                                        .withValues(alpha: isDark ? 0.08 : 0.06),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    sec.items[i].keys,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      fontFamily: 'Consolas',
+                                      fontFamilyFallback: const [
+                                        'JetBrains Mono',
+                                        'monospace',
+                                      ],
+                                      color: colors.onSurface,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
