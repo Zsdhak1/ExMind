@@ -794,10 +794,10 @@ class TreeLayoutEngine {
       if (node.kind == NodeKind.image) {
         final targetW =
             (payload?.displayWidth ?? node.style.fixedWidth ?? 248.0)
-                .clamp(164.0, 520.0);
+                .clamp(140.0, 880.0);
         final innerW = math.max(88.0, targetW - 20.0);
         final aspect = payload?.effectiveImageAspectRatio ?? 1.6;
-        final imgH = (innerW / aspect).clamp(96.0, 300.0);
+        final imgH = (innerW / aspect).clamp(80.0, 620.0);
         final cardH =
             36.0 + imgH + 14.0 + (hasFooterMeta ? 24.0 : 0.0) + noteExtraHeight;
         return Size(
@@ -809,7 +809,7 @@ class TreeLayoutEngine {
       if (node.kind == NodeKind.file) {
         final mode = payload?.fileDisplayMode ?? FileNodeDisplayMode.badgeCard;
         if (mode == FileNodeDisplayMode.badgeCard) {
-          final cardW = (node.style.fixedWidth ?? 258.0).clamp(200.0, 380.0);
+          final cardW = (node.style.fixedWidth ?? 258.0).clamp(180.0, 640.0);
           final cardH =
               (hasFooterMeta ? 92.0 : 72.0) + noteExtraHeight + harnessReserve;
           return Size(
@@ -819,13 +819,13 @@ class TreeLayoutEngine {
         }
         final targetW =
             (payload?.displayWidth ?? node.style.fixedWidth ?? 280.0)
-                .clamp(210.0, 480.0);
+                .clamp(200.0, 720.0);
         final innerW = math.max(120.0, targetW - 20.0);
         final fileName = payload?.fileRef?.name ?? node.title;
         final badge = describeFileType(fileName, payload?.fileRef?.mimeType);
         final aspect = (payload?.previewAspectRatio ?? badge.defaultAspectRatio)
             .clamp(0.55, 2.2);
-        final previewH = (innerW / aspect).clamp(150.0, 290.0);
+        final previewH = (innerW / aspect).clamp(140.0, 520.0);
         final cardH = 38.0 +
             previewH +
             32.0 +
@@ -843,7 +843,7 @@ class TreeLayoutEngine {
         final visibleCount = items.isEmpty ? 1 : math.min(items.length, 6);
         final extraMoreH = items.length > 6 ? 18.0 : 0.0;
         final w = (payload?.displayWidth ?? node.style.fixedWidth ?? 248.0)
-            .clamp(196.0, 420.0);
+            .clamp(196.0, 640.0);
         final h = 38.0 +
             visibleCount * 22.0 +
             extraMoreH +
@@ -859,7 +859,7 @@ class TreeLayoutEngine {
             ? 2
             : code.replaceAll('\r\n', '\n').split('\n').length.clamp(2, 8);
         final w = (payload?.displayWidth ?? node.style.fixedWidth ?? 276.0)
-            .clamp(208.0, 480.0);
+            .clamp(208.0, 680.0);
         final h = 38.0 +
             lineCount * 16.0 +
             26.0 +
@@ -870,7 +870,7 @@ class TreeLayoutEngine {
 
       if (node.kind == NodeKind.link) {
         final w = (payload?.displayWidth ?? node.style.fixedWidth ?? 258.0)
-            .clamp(200.0, 420.0);
+            .clamp(200.0, 640.0);
         final h = (hasFooterMeta ? 116.0 : 94.0) + noteExtraHeight;
         return Size(hasHarness ? math.max(w, 212.0) : w, h + harnessReserve);
       }
@@ -878,7 +878,7 @@ class TreeLayoutEngine {
       if (node.kind == NodeKind.metric) {
         final hasBar = payload?.metricProgress != null;
         final w = (payload?.displayWidth ?? node.style.fixedWidth ?? 232.0)
-            .clamp(184.0, 380.0);
+            .clamp(184.0, 560.0);
         final h = (hasBar ? 92.0 : 78.0) +
             (hasFooterMeta ? 22.0 : 0.0) +
             noteExtraHeight;
@@ -887,7 +887,7 @@ class TreeLayoutEngine {
 
       if (node.kind == NodeKind.callout) {
         final w = (payload?.displayWidth ?? node.style.fixedWidth ?? 264.0)
-            .clamp(200.0, 440.0);
+            .clamp(200.0, 640.0);
         final hasBody = node.note.trim().isNotEmpty;
         final h = (hasBody ? 104.0 : 76.0) +
             (hasFooterMeta ? 20.0 : 0.0) +

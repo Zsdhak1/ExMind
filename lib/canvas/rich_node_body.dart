@@ -155,8 +155,12 @@ class ImageNodeBody extends StatelessWidget {
     final isDark = theme.brightness == Brightness.dark;
     final payload = node.payload;
     final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0;
-    final displayW = (payload?.displayWidth ?? 248.0).clamp(164.0, 520.0);
-    final cacheW = (displayW * dpr).round().clamp(180, 1280);
+    final displayW = (payload?.displayWidth ?? 248.0).clamp(140.0, 880.0);
+    // 将解码缓存宽度按粗档位量化（640 / 1280 / 1920），避免缩放时每像素变更 cacheWidth 引发反复重载与闪烁
+    final rawTargetPx = displayW * dpr;
+    final int cacheW = rawTargetPx <= 560
+        ? 640
+        : (rawTargetPx <= 1120 ? 1280 : 1920);
 
     final localPath = payload?.effectiveImageLocalPath;
     final webUrl = payload?.imageWebUrl?.trim();

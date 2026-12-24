@@ -33,6 +33,8 @@ enum NodeContextAction {
   toggleTask,
   toggleDeliverable,
   editStyle,
+  copyStyle,
+  pasteStyle,
   editNote,
   aiDecompose,
   aiChat,
@@ -63,6 +65,7 @@ class NodeCard extends StatefulWidget {
     required this.isEditing,
     required this.isDimmed,
     required this.isBeingDragged,
+    this.hasCopiedStyle = false,
     required this.onTap,
     required this.onDoubleTap,
     required this.onToggleDone,
@@ -101,6 +104,7 @@ class NodeCard extends StatefulWidget {
   final bool isEditing;
   final bool isDimmed;
   final bool isBeingDragged;
+  final bool hasCopiedStyle;
   final double? minEditHeight;
 
   final VoidCallback onTap;
@@ -452,6 +456,19 @@ class _NodeCardState extends State<NodeCard> {
         icon: AetherIcons.palette,
         onPressed: () => widget.onContextAction(NodeContextAction.editStyle),
       ),
+      AetherMenuItem(
+        '复制样式',
+        icon: AetherIcons.contentCopy,
+        shortcut: 'Ctrl+Alt+C',
+        onPressed: () => widget.onContextAction(NodeContextAction.copyStyle),
+      ),
+      if (widget.hasCopiedStyle)
+        AetherMenuItem(
+          '粘贴样式',
+          icon: AetherIcons.contentPaste,
+          shortcut: 'Ctrl+Alt+V',
+          onPressed: () => widget.onContextAction(NodeContextAction.pasteStyle),
+        ),
       AetherMenuItem(
         widget.node.isTask ? '改为普通主题' : '改为可勾选任务',
         icon: widget.node.isTask
@@ -1023,45 +1040,6 @@ class _NodeCardState extends State<NodeCard> {
                               : scheme.onSurfaceVariant,
                           height: 1.0,
                         ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          if (widget.isSelected &&
-              !widget.isEditing &&
-              !widget.node.isContentCollapsed &&
-              (widget.node.kind == NodeKind.image ||
-                  (widget.node.kind == NodeKind.file &&
-                      (widget.node.payload?.fileDisplayMode ??
-                              FileNodeDisplayMode.badgeCard) ==
-                          FileNodeDisplayMode.inlinePreview)) &&
-              widget.onResizeRichWidth != null)
-            Positioned(
-              right: -3,
-              top: 16,
-              bottom: 16,
-              width: 8,
-              child: MouseRegion(
-                cursor: SystemMouseCursors.resizeLeftRight,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onDoubleTap: () => widget.onResizeRichWidth!(null),
-                  onHorizontalDragUpdate: (details) {
-                    final curW = widget.node.payload?.displayWidth ??
-                        (widget.node.kind == NodeKind.image ? 248.0 : 280.0);
-                    widget.onResizeRichWidth!(
-                      (curW + details.delta.dx).clamp(164.0, 520.0),
-                    );
-                  },
-                  child: Center(
-                    child: Container(
-                      width: 3,
-                      height: 28,
-                      decoration: BoxDecoration(
-                        color: accent.withValues(alpha: 0.55),
-                        borderRadius: BorderRadius.circular(2),
                       ),
                     ),
                   ),

@@ -115,6 +115,10 @@ class MindMapController extends ChangeNotifier {
   final List<MindMapProject> _undoStack = <MindMapProject>[];
   final List<MindMapProject> _redoStack = <MindMapProject>[];
   final List<String> recentColors = <String>[];
+  NodeStyle? _copiedNodeStyle;
+
+  NodeStyle? get copiedNodeStyle => _copiedNodeStyle;
+  bool get hasCopiedNodeStyle => _copiedNodeStyle != null;
 
   /// 仅供根部主题与光影监听，避免选中节点/拖拽画布时触发 MaterialApp 整棵重建。
   final ValueNotifier<int> appearanceRevision = ValueNotifier<int>(0);

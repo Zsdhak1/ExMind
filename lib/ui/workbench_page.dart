@@ -305,6 +305,32 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     final isShift = hw.isShiftPressed;
     final isAlt = hw.isAltPressed;
 
+    if (isPrimaryMod && isAlt) {
+      final selectedId = ctrl.selectedNodeId;
+      if (key == LogicalKeyboardKey.keyC && selectedId != null) {
+        if (ctrl.copyNodeStyle(selectedId)) {
+          AetherToastManager.of(context).show(
+            '已复制节点样式，选中其他节点按 Ctrl+Alt+V 粘贴',
+            tone: AetherFeedbackTone.info,
+          );
+          return true;
+        }
+      }
+      if (key == LogicalKeyboardKey.keyV &&
+          ctrl.hasCopiedNodeStyle &&
+          ctrl.selectedCount > 0) {
+        final pasted = ctrl.pasteNodeStyleToNodes(ctrl.selectedNodeIds);
+        if (pasted > 0) {
+          AetherToastManager.of(context).show(
+            pasted > 1 ? '已将样式粘贴到 $pasted 个节点' : '已粘贴节点样式',
+            tone: AetherFeedbackTone.success,
+          );
+          return true;
+        }
+      }
+      return false;
+    }
+
     if (isPrimaryMod && !isAlt) {
       if (key == LogicalKeyboardKey.keyZ) {
         if (isShift) {
@@ -1798,6 +1824,14 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                   ? '已断开 $count 个节点的上级连线（转为自由节点）'
                   : '已断开与上一级连接（转为自由节点）',
               tone: AetherFeedbackTone.info,
+            ),
+            onStyleCopied: () => AetherToastManager.of(context).show(
+              '已复制节点样式，选中其他节点按 Ctrl+Alt+V 粘贴',
+              tone: AetherFeedbackTone.info,
+            ),
+            onStylePasted: (count) => AetherToastManager.of(context).show(
+              count > 1 ? '已将样式粘贴到 $count 个节点' : '已粘贴节点样式',
+              tone: AetherFeedbackTone.success,
             ),
             onSaveNodeAsTemplate: (id) =>
                 unawaited(_handleSaveNodeAsTemplate(id)),

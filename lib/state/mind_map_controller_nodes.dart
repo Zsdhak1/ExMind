@@ -1679,6 +1679,100 @@ extension MindMapControllerNodes on MindMapController {
     _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
   }
 
+  /// 统一提交节点缩放宽度（用于 8 方向虚线框缩放松手后一次性原子提交，一步可撤销）：
+  /// - 富内容节点（展开态图片/文件预览/清单/代码/书签/指标/标注）写入 `payload.displayWidth`；
+  /// - 普通文本节点、收起态节点与卡片态文件节点写入 `style.fixedWidth`；
+  /// - 若节点为自由定位且从左/上边缘拖动，可同步更新 `freePosition` 使对侧边缘原地锚定。
+  bool resizeNodeWidth(
+    String nodeId,
+    double? newWidth, {
+    Offset? updatedFreePosition,
+  }) {
+    final project = _activeProject;
+    if (project == null) return false;
+    final node = project.nodes[nodeId];
+    if (node == null) return false;
+
+    final usesPayloadWidth = node.kind != NodeKind.topic &&
+        !node.isContentCollapsed &&
+        !(node.kind == NodeKind.file &&
+            (node.payload?.fileDisplayMode ?? FileNodeDisplayMode.badgeCard) ==
+                FileNodeDisplayMode.badgeCard);
+
+    final (double minW, double maxW) = switch (node.kind) {
+      NodeKind.image => (140.0, 880.0),
+      NodeKind.file => (180.0, 720.0),
+      NodeKind.code => (208.0, 680.0),
+      NodeKind.topic => (116.0, 760.0),
+      _ => (176.0, 640.0),
+    };
+    final clampedW = newWidth?.clamp(minW, maxW);
+
+    final now = DateTime.now().toUtc();
+    final MindNode updated;
+    if (usesPayloadWidth) {
+      final basePayload = node.payload ?? NodePayload();
+      updated = node.copyWith(
+        payload: basePayload.copyWith(displayWidth: clampedW),
+        freePosition: updatedFreePosition ?? node.freePosition,
+        updatedAt: now,
+      );
+    } else {
+      updated = node.copyWith(
+        style: node.style.copyWith(fixedWidth: clampedW),
+        freePosition: updatedFreePosition ?? node.freePosition,
+        updatedAt: now,
+      );
+    }
+
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    nodes[nodeId] = updated;
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+    return true;
+  }
+
+  /// 复制节点视觉样式到格式刷剪贴板（用于跨节点一键粘贴样式）。
+  bool copyNodeStyle(String nodeId) {
+    final node = _activeProject?.nodes[nodeId];
+    if (node == null) return false;
+    _copiedNodeStyle = node.style;
+    _safeNotify();
+    return true;
+  }
+
+  /// 将格式刷已复制的样式批量粘贴到指定节点（保护自由节点/连接节点的 edgeStyle 不被误覆盖，一步可撤销）。
+  int pasteNodeStyleToNodes(Iterable<String> nodeIds) {
+    final project = _activeProject;
+    final copied = _copiedNodeStyle;
+    if (project == null || copied == null) return 0;
+
+    final targets = nodeIds
+        .where((id) => project.nodes.containsKey(id))
+        .toSet()
+        .toList();
+    if (targets.isEmpty) return 0;
+
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    for (final id in targets) {
+      final target = nodes[id]!;
+      final nextEdgeStyle = target.isFloating
+          ? EdgeStyle.none
+          : (copied.edgeStyle == EdgeStyle.none
+              ? target.style.edgeStyle
+              : copied.edgeStyle);
+      nodes[id] = target.copyWith(
+        style: copied.copyWith(
+          edgeStyle: nextEdgeStyle,
+          emoji: target.style.emoji,
+        ),
+        updatedAt: now,
+      );
+    }
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+    return targets.length;
+  }
+
   /// 插入富内容节点（图片 / 文件 / 清单 / 代码 / 书签 / 指标 / 标注）：
   /// - 传 `parentId` 时作为其子节点；
   /// - 传 `floatingRelativeToRoot`（且 `parentId == null`）时作为画布独立自由节点。

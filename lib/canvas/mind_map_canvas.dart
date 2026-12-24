@@ -123,6 +123,8 @@ class MindMapCanvas extends StatefulWidget {
     this.onAiGenerateProject,
     this.onNodesConnected,
     this.onNodesDetached,
+    this.onStyleCopied,
+    this.onStylePasted,
   });
 
   final MindMapController controller;
@@ -155,6 +157,8 @@ class MindMapCanvas extends StatefulWidget {
   final VoidCallback? onAiGenerateProject;
   final void Function(int connectedCount, String targetTitle)? onNodesConnected;
   final ValueChanged<int>? onNodesDetached;
+  final VoidCallback? onStyleCopied;
+  final ValueChanged<int>? onStylePasted;
 
   @override
   State<MindMapCanvas> createState() => _MindMapCanvasState();
@@ -229,6 +233,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     _isBlankTouchPanning = false;
     _blankTouchLastLocal = null;
     _endMarquee();
+    _cancelNodeResize();
     if (_draggingNodeId != null) {
       _handleNodeDragCancel();
     }
@@ -299,6 +304,16 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
 
   bool get _isConnectingToParent => _connectingNodeIds.isNotEmpty;
 
+  // 8 方向边框/角落无闪烁虚线框缩放状态（拖动全程仅更新 ValueNotifier 驱动纯 GPU 虚线预览，零重排零重载）
+  String? _resizingNodeId;
+  _ResizeHandleKind? _resizeHandle;
+  Offset? _resizeStartLocal;
+  Rect? _resizeStartWorldRect;
+  final ValueNotifier<Rect?> _resizePreviewWorldRect =
+      ValueNotifier<Rect?>(null);
+  final ValueNotifier<String?> _resizePreviewLabel =
+      ValueNotifier<String?>(null);
+
   @override
   void initState() {
     super.initState();
@@ -346,7 +361,200 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     _marqueeViewportRect.dispose();
     _connectPointerLocal.dispose();
     _connectHoverTargetId.dispose();
+    _resizePreviewWorldRect.dispose();
+    _resizePreviewLabel.dispose();
     super.dispose();
+  }
+
+  void _beginNodeResize(
+    String nodeId,
+    _ResizeHandleKind handle,
+    Offset globalPos,
+  ) {
+    if (_isMultiTouchActive ||
+        _suppressTouchAfterPinch ||
+        _activeTouchPointers.length >= 2) {
+      return;
+    }
+    final project = widget.controller.activeProject;
+    final node = project?.nodes[nodeId];
+    final fullRect = _latestLayout.nodeRects[nodeId];
+    if (node == null || fullRect == null) return;
+
+    final capsuleReserve =
+        node.harness != null ? TreeLayoutEngine.harnessCapsuleReserve : 0.0;
+    final cardRect = Rect.fromLTRB(
+      fullRect.left,
+      fullRect.top,
+      fullRect.right,
+      fullRect.bottom - capsuleReserve,
+    );
+    _resizingNodeId = nodeId;
+    _resizeHandle = handle;
+    _resizeStartLocal = _globalToViewport(globalPos);
+    _resizeStartWorldRect = cardRect;
+    _resizePreviewWorldRect.value = cardRect;
+    _resizePreviewLabel.value = _formatResizeLabel(node, cardRect);
+  }
+
+  String _formatResizeLabel(MindNode node, Rect rect) {
+    final isProportionalMedia = !node.isContentCollapsed &&
+        (node.kind == NodeKind.image ||
+            (node.kind == NodeKind.file &&
+                (node.payload?.fileDisplayMode ??
+                        FileNodeDisplayMode.badgeCard) ==
+                    FileNodeDisplayMode.inlinePreview));
+    if (isProportionalMedia) {
+      return '${rect.width.round()} × ${rect.height.round()} px';
+    }
+    return '宽度 ${rect.width.round()} px';
+  }
+
+  void _updateNodeResize(Offset globalPos) {
+    if (_isMultiTouchActive || _activeTouchPointers.length >= 2) {
+      _cancelNodeResize();
+      return;
+    }
+    final nodeId = _resizingNodeId;
+    final handle = _resizeHandle;
+    final startLocal = _resizeStartLocal;
+    final startRect = _resizeStartWorldRect;
+    final node = nodeId == null
+        ? null
+        : widget.controller.activeProject?.nodes[nodeId];
+    if (node == null ||
+        handle == null ||
+        startLocal == null ||
+        startRect == null) {
+      return;
+    }
+
+    final currentLocal = _globalToViewport(globalPos);
+    final worldDelta = (currentLocal - startLocal) / _scale;
+
+    final isImage = node.kind == NodeKind.image && !node.isContentCollapsed;
+    final isFilePreview = node.kind == NodeKind.file &&
+        !node.isContentCollapsed &&
+        (node.payload?.fileDisplayMode ?? FileNodeDisplayMode.badgeCard) ==
+            FileNodeDisplayMode.inlinePreview;
+    final isProportional = isImage || isFilePreview;
+
+    final (double minW, double maxW) = switch (node.kind) {
+      NodeKind.image => (140.0, 880.0),
+      NodeKind.file => (180.0, 720.0),
+      NodeKind.code => (208.0, 680.0),
+      NodeKind.topic => (116.0, 760.0),
+      _ => (176.0, 640.0),
+    };
+
+    double nextW = startRect.width;
+    double nextH = startRect.height;
+
+    final affectsLeft = handle == _ResizeHandleKind.left ||
+        handle == _ResizeHandleKind.topLeft ||
+        handle == _ResizeHandleKind.bottomLeft;
+    final affectsRight = handle == _ResizeHandleKind.right ||
+        handle == _ResizeHandleKind.topRight ||
+        handle == _ResizeHandleKind.bottomRight;
+    final affectsTop = handle == _ResizeHandleKind.top ||
+        handle == _ResizeHandleKind.topLeft ||
+        handle == _ResizeHandleKind.topRight;
+    final affectsBottom = handle == _ResizeHandleKind.bottom ||
+        handle == _ResizeHandleKind.bottomLeft ||
+        handle == _ResizeHandleKind.bottomRight;
+
+    if (isProportional) {
+      final chromeH = isImage ? 50.0 : 84.0;
+      final minMediaH = isImage ? 80.0 : 140.0;
+      final maxMediaH = isImage ? 620.0 : 520.0;
+      final aspect = isImage
+          ? (node.payload?.effectiveImageAspectRatio ?? 1.6)
+          : (node.payload?.previewAspectRatio ?? 1.33).clamp(0.55, 2.2);
+
+      final widthFromX = affectsLeft
+          ? startRect.width - worldDelta.dx
+          : (affectsRight ? startRect.width + worldDelta.dx : startRect.width);
+      final rawHFromY = affectsTop
+          ? startRect.height - worldDelta.dy
+          : (affectsBottom
+              ? startRect.height + worldDelta.dy
+              : startRect.height);
+      final widthFromY =
+          ((rawHFromY - chromeH).clamp(minMediaH, maxMediaH) * aspect) + 20.0;
+
+      if ((affectsTop || affectsBottom) && !(affectsLeft || affectsRight)) {
+        nextW = widthFromY.clamp(minW, maxW);
+      } else if ((affectsLeft || affectsRight) &&
+          !(affectsTop || affectsBottom)) {
+        nextW = widthFromX.clamp(minW, maxW);
+      } else {
+        // 四角同时拖动：取相对原尺寸变化幅度更大的轴作为主驱动，手感贴合鼠标/手指
+        final ratioX = (widthFromX - startRect.width).abs() /
+            math.max(1.0, startRect.width);
+        final ratioY = (widthFromY - startRect.width).abs() /
+            math.max(1.0, startRect.width);
+        nextW = (ratioY > ratioX ? widthFromY : widthFromX).clamp(minW, maxW);
+      }
+      final mediaH = ((nextW - 20.0) / aspect).clamp(minMediaH, maxMediaH);
+      nextH = chromeH + mediaH;
+    } else {
+      if (affectsLeft) {
+        nextW = (startRect.width - worldDelta.dx).clamp(minW, maxW);
+      } else if (affectsRight) {
+        nextW = (startRect.width + worldDelta.dx).clamp(minW, maxW);
+      }
+    }
+
+    final left = affectsLeft
+        ? startRect.right - nextW
+        : (affectsRight
+            ? startRect.left
+            : startRect.center.dx - nextW / 2);
+    final top = affectsTop ? startRect.bottom - nextH : startRect.top;
+    final previewRect = Rect.fromLTWH(left, top, nextW, nextH);
+    _resizePreviewWorldRect.value = previewRect;
+    _resizePreviewLabel.value = _formatResizeLabel(node, previewRect);
+  }
+
+  void _endNodeResize() {
+    final nodeId = _resizingNodeId;
+    final startRect = _resizeStartWorldRect;
+    final finalRect = _resizePreviewWorldRect.value;
+    _resizingNodeId = null;
+    _resizeHandle = null;
+    _resizeStartLocal = null;
+    _resizeStartWorldRect = null;
+    _resizePreviewWorldRect.value = null;
+    _resizePreviewLabel.value = null;
+
+    if (nodeId == null || startRect == null || finalRect == null) return;
+    if ((finalRect.width - startRect.width).abs() < 1.5 &&
+        (finalRect.height - startRect.height).abs() < 1.5) {
+      return;
+    }
+
+    final node = widget.controller.activeProject?.nodes[nodeId];
+    Offset? nextFreePos;
+    if (node != null && node.isFreePositioned && node.freePosition != null) {
+      final shift = finalRect.topLeft - startRect.topLeft;
+      if (shift.distance > 0.5) {
+        nextFreePos = node.freePosition! + shift;
+      }
+    }
+    widget.controller.resizeNodeWidth(
+      nodeId,
+      finalRect.width,
+      updatedFreePosition: nextFreePos,
+    );
+  }
+
+  void _cancelNodeResize() {
+    _resizingNodeId = null;
+    _resizeHandle = null;
+    _resizeStartLocal = null;
+    _resizeStartWorldRect = null;
+    _resizePreviewWorldRect.value = null;
+    _resizePreviewLabel.value = null;
   }
 
   bool _isValidConnectTarget(String candidateId) {
@@ -1198,6 +1406,18 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         ctrl.toggleDeliverable(nodeId);
       case NodeContextAction.editStyle:
         widget.onEditStyle(nodeId);
+      case NodeContextAction.copyStyle:
+        if (ctrl.copyNodeStyle(nodeId)) {
+          widget.onStyleCopied?.call();
+        }
+      case NodeContextAction.pasteStyle:
+        final targets = (ctrl.selectedCount > 1 && ctrl.isNodeSelected(nodeId))
+            ? ctrl.selectedNodeIds
+            : <String>[nodeId];
+        final pasted = ctrl.pasteNodeStyleToNodes(targets);
+        if (pasted > 0) {
+          widget.onStylePasted?.call(pasted);
+        }
       case NodeContextAction.editNote:
         widget.onEditNote(nodeId);
       case NodeContextAction.aiDecompose:
@@ -1323,6 +1543,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                   isDimmed: hasFocusFilter && !focusedIds.contains(entry.key),
                   isBeingDragged: project.layoutMode == LayoutMode.auto &&
                       _draggingNodeIds.contains(entry.key),
+                  hasCopiedStyle: widget.controller.hasCopiedNodeStyle,
                   onTap: () {
                     if (_isMultiTouchActive || _suppressTouchAfterPinch) return;
                     if (_isConnectingToParent) {
@@ -1773,6 +1994,20 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                   ),
                 ),
               ),
+              // 8 方向边框/角落无闪烁虚线缩放预览层（60fps 纯 GPU 虚线框 + 实时像素标签，拖动期间零重排零重载）
+              Positioned.fill(
+                key: const ValueKey('resize_ghost_preview_layer'),
+                child: IgnorePointer(
+                  child: CustomPaint(
+                    painter: _ResizeGhostPreviewPainter(
+                      camera: _camera,
+                      rectListenable: _resizePreviewWorldRect,
+                      labelListenable: _resizePreviewLabel,
+                      color: scheme.primary,
+                    ),
+                  ),
+                ),
+              ),
               // 自由节点「连接到上一级」实时弹性连线预览与目标吸附高亮层（60fps 纯 CustomPaint，零节点重建）
               if (_isConnectingToParent)
                 Positioned.fill(
@@ -2018,24 +2253,32 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       connectPos = Offset(centerX - connectSize / 2, top - connectSize - gap);
     } else if (expandLeft) {
       childPos = Offset(left - btnSize - gap, cardCenterY - btnSize / 2);
-      // 贴近下边缘居中；有下方悬浮胶囊时放在胶囊下方避免遮挡
+      // 放在卡片底边外侧 gap 处，避免与底边缩放手柄重叠；有下方悬浮胶囊时放在胶囊下方
       siblingPos = Offset(
         centerX - btnSize / 2,
-        node.harness != null ? bottom + 2 : bottom - 5,
+        node.harness != null ? bottom + 3 : bottom + gap,
       );
       connectPos = Offset(right + gap, cardCenterY - connectSize / 2);
     } else {
       childPos = Offset(right + gap, cardCenterY - btnSize / 2);
       siblingPos = Offset(
         centerX - btnSize / 2,
-        node.harness != null ? bottom + 2 : bottom - 5,
+        node.harness != null ? bottom + 3 : bottom + gap,
       );
       connectPos = Offset(left - connectSize - gap, cardCenterY - connectSize / 2);
     }
 
     return <Widget>[
+      if (!_isConnectingToParent)
+        ..._buildResizeHandles(
+          node: node,
+          rect: rect,
+          accentColor: accentColor,
+          haloColor: surfaceColor,
+        ),
       if (node.isFloating)
         Positioned(
+          key: const ValueKey('quick_connect_parent_pos'),
           left: connectPos.dx,
           top: connectPos.dy,
           child: _QuickConnectParentButton(
@@ -2095,6 +2338,314 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
           ),
         ),
     ];
+  }
+
+  List<Widget> _buildResizeHandles({
+    required MindNode node,
+    required Rect rect,
+    required Color accentColor,
+    required Color haloColor,
+  }) {
+    final capsuleReserve =
+        node.harness != null ? TreeLayoutEngine.harnessCapsuleReserve : 0.0;
+    final left = rect.left * _scale + _panOffset.dx;
+    final top = rect.top * _scale + _panOffset.dy;
+    final right = rect.right * _scale + _panOffset.dx;
+    final bottom = (rect.bottom - capsuleReserve) * _scale + _panOffset.dy;
+    final w = right - left;
+    final h = bottom - top;
+    if (w < 36 || h < 20) return const <Widget>[];
+
+    final isProportionalMedia = !node.isContentCollapsed &&
+        (node.kind == NodeKind.image ||
+            (node.kind == NodeKind.file &&
+                (node.payload?.fileDisplayMode ??
+                        FileNodeDisplayMode.badgeCard) ==
+                    FileNodeDisplayMode.inlinePreview));
+
+    const double cornerHit = 16.0;
+    const double edgeThickness = 8.0;
+    final edgeInsetX = math.min(12.0, w * 0.25);
+    final edgeInsetY = math.min(10.0, h * 0.25);
+
+    Widget buildEdge(_ResizeHandleKind kind, Rect box, MouseCursor cursor) {
+      return Positioned(
+        key: ValueKey('resize_handle_${kind.name}'),
+        left: box.left,
+        top: box.top,
+        width: math.max(1.0, box.width),
+        height: math.max(1.0, box.height),
+        child: MouseRegion(
+          cursor: cursor,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onDoubleTap: () => widget.controller.resizeNodeWidth(node.id, null),
+            onPanDown: (d) =>
+                _beginNodeResize(node.id, kind, d.globalPosition),
+            onPanStart: (d) {
+              if (_resizingNodeId == null) {
+                _beginNodeResize(node.id, kind, d.globalPosition);
+              } else {
+                _updateNodeResize(d.globalPosition);
+              }
+            },
+            onPanUpdate: (d) => _updateNodeResize(d.globalPosition),
+            onPanEnd: (_) => _endNodeResize(),
+            onPanCancel: _cancelNodeResize,
+            child: const SizedBox.expand(),
+          ),
+        ),
+      );
+    }
+
+    Widget buildCorner(_ResizeHandleKind kind, Offset center, MouseCursor cursor) {
+      return Positioned(
+        key: ValueKey('resize_handle_${kind.name}'),
+        left: center.dx - cornerHit / 2,
+        top: center.dy - cornerHit / 2,
+        width: cornerHit,
+        height: cornerHit,
+        child: Tooltip(
+          message: '拖拽缩放（双击恢复默认宽度）',
+          waitDuration: const Duration(milliseconds: 650),
+          child: MouseRegion(
+            cursor: cursor,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onDoubleTap: () =>
+                  widget.controller.resizeNodeWidth(node.id, null),
+              onPanDown: (d) =>
+                  _beginNodeResize(node.id, kind, d.globalPosition),
+              onPanStart: (d) {
+                if (_resizingNodeId == null) {
+                  _beginNodeResize(node.id, kind, d.globalPosition);
+                } else {
+                  _updateNodeResize(d.globalPosition);
+                }
+              },
+              onPanUpdate: (d) => _updateNodeResize(d.globalPosition),
+              onPanEnd: (_) => _endNodeResize(),
+              onPanCancel: _cancelNodeResize,
+              child: Center(
+                child: Container(
+                  width: 8.5,
+                  height: 8.5,
+                  decoration: BoxDecoration(
+                    color: haloColor,
+                    borderRadius: BorderRadius.circular(2.5),
+                    border: Border.all(color: accentColor, width: 1.6),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.14),
+                        blurRadius: 3,
+                        offset: const Offset(0, 1),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return <Widget>[
+      // 4 条边框拖动手柄：左右边全节点可用，上下边在图片/文件等比缩放节点上启用
+      buildEdge(
+        _ResizeHandleKind.left,
+        Rect.fromLTWH(
+          left - edgeThickness / 2,
+          top + edgeInsetY,
+          edgeThickness,
+          math.max(4.0, h - edgeInsetY * 2),
+        ),
+        SystemMouseCursors.resizeLeftRight,
+      ),
+      buildEdge(
+        _ResizeHandleKind.right,
+        Rect.fromLTWH(
+          right - edgeThickness / 2,
+          top + edgeInsetY,
+          edgeThickness,
+          math.max(4.0, h - edgeInsetY * 2),
+        ),
+        SystemMouseCursors.resizeLeftRight,
+      ),
+      if (isProportionalMedia) ...[
+        buildEdge(
+          _ResizeHandleKind.top,
+          Rect.fromLTWH(
+            left + edgeInsetX,
+            top - edgeThickness / 2,
+            math.max(4.0, w - edgeInsetX * 2),
+            edgeThickness,
+          ),
+          SystemMouseCursors.resizeUpDown,
+        ),
+        buildEdge(
+          _ResizeHandleKind.bottom,
+          Rect.fromLTWH(
+            left + edgeInsetX,
+            bottom - edgeThickness / 2,
+            math.max(4.0, w - edgeInsetX * 2),
+            edgeThickness,
+          ),
+          SystemMouseCursors.resizeUpDown,
+        ),
+      ],
+      // 4 个角落缩放控制点
+      buildCorner(
+        _ResizeHandleKind.topLeft,
+        Offset(left, top),
+        SystemMouseCursors.resizeUpLeftDownRight,
+      ),
+      buildCorner(
+        _ResizeHandleKind.topRight,
+        Offset(right, top),
+        SystemMouseCursors.resizeUpRightDownLeft,
+      ),
+      buildCorner(
+        _ResizeHandleKind.bottomLeft,
+        Offset(left, bottom),
+        SystemMouseCursors.resizeUpRightDownLeft,
+      ),
+      buildCorner(
+        _ResizeHandleKind.bottomRight,
+        Offset(right, bottom),
+        SystemMouseCursors.resizeUpLeftDownRight,
+      ),
+    ];
+  }
+}
+
+enum _ResizeHandleKind {
+  topLeft,
+  top,
+  topRight,
+  right,
+  bottomRight,
+  bottom,
+  bottomLeft,
+  left,
+}
+
+/// 8 方向缩放过程中的纯 GPU 虚线框与实时像素尺寸标签（零重排、零图片重载闪烁）。
+class _ResizeGhostPreviewPainter extends CustomPainter {
+  _ResizeGhostPreviewPainter({
+    required this.camera,
+    required this.rectListenable,
+    required this.labelListenable,
+    required this.color,
+  }) : super(
+          repaint: Listenable.merge(<Listenable>[
+            camera,
+            rectListenable,
+            labelListenable,
+          ]),
+        );
+
+  final CanvasCameraNotifier camera;
+  final ValueNotifier<Rect?> rectListenable;
+  final ValueNotifier<String?> labelListenable;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final worldRect = rectListenable.value;
+    if (worldRect == null) return;
+
+    final s = camera.scale;
+    final p = camera.pan;
+    final vpRect = Rect.fromLTRB(
+      worldRect.left * s + p.dx,
+      worldRect.top * s + p.dy,
+      worldRect.right * s + p.dx,
+      worldRect.bottom * s + p.dy,
+    );
+
+    final rrect = RRect.fromRectAndRadius(vpRect, const Radius.circular(10));
+    canvas.drawRRect(
+      rrect,
+      Paint()
+        ..color = color.withValues(alpha: 0.08)
+        ..style = PaintingStyle.fill,
+    );
+
+    // 绘制虚线边框
+    final dashPaint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.8
+      ..strokeCap = StrokeCap.round;
+    final path = Path()..addRRect(rrect);
+    for (final metric in path.computeMetrics()) {
+      double distance = 0;
+      const double dashLen = 7.0;
+      const double gapLen = 4.5;
+      while (distance < metric.length) {
+        final next = math.min(distance + dashLen, metric.length);
+        canvas.drawPath(metric.extractPath(distance, next), dashPaint);
+        distance = next + gapLen;
+      }
+    }
+
+    // 绘制 4 个角落圆点标识
+    final dotFill = Paint()..color = Colors.white;
+    final dotStroke = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.6;
+    for (final corner in <Offset>[
+      vpRect.topLeft,
+      vpRect.topRight,
+      vpRect.bottomLeft,
+      vpRect.bottomRight,
+    ]) {
+      canvas.drawCircle(corner, 4.0, dotFill);
+      canvas.drawCircle(corner, 4.0, dotStroke);
+    }
+
+    // 绘制下方居中实时尺寸微标签
+    final label = labelListenable.value;
+    if (label != null && label.isNotEmpty) {
+      final tp = TextPainter(
+        text: TextSpan(
+          text: label,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            fontFeatures: [FontFeature.tabularFigures()],
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      final pillW = tp.width + 14;
+      final pillH = tp.height + 6;
+      final pillRect = RRect.fromRectAndRadius(
+        Rect.fromLTWH(
+          vpRect.center.dx - pillW / 2,
+          vpRect.bottom + 8,
+          pillW,
+          pillH,
+        ),
+        const Radius.circular(6),
+      );
+      canvas.drawRRect(
+        pillRect,
+        Paint()..color = const Color(0xFF18181B).withValues(alpha: 0.88),
+      );
+      tp.paint(
+        canvas,
+        Offset(pillRect.left + 7, pillRect.top + 3),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _ResizeGhostPreviewPainter oldDelegate) {
+    return oldDelegate.color != color;
   }
 }
 
