@@ -23,6 +23,12 @@ class CanvasCameraNotifier extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 在 build 阶段同步预对齐相机坐标（不触发额外通知，避免切换画布时出现 1 帧旧相机闪烁）。
+  void setTransformSilent(Offset pan, double scale) {
+    _pan = pan;
+    _scale = scale;
+  }
+
   void panBy(Offset delta) {
     if (delta == Offset.zero) return;
     _pan += delta;

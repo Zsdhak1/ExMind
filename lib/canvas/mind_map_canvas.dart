@@ -1121,6 +1121,21 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     _setScale(1.0, center);
   }
 
+  void _fitToScreenSilent(LayoutResult layout) {
+    if (_viewportSize.isEmpty || layout.nodeRects.isEmpty) return;
+    final bounds = layout.bounds.inflate(64);
+    if (bounds.width <= 0 || bounds.height <= 0) return;
+
+    final scaleX = _viewportSize.width / bounds.width;
+    final scaleY = _viewportSize.height / bounds.height;
+    final targetScale = math.min(scaleX, scaleY).clamp(_minScale, 1.15);
+
+    final viewportCenter =
+        Offset(_viewportSize.width / 2, _viewportSize.height / 2);
+    final nextPan = viewportCenter - bounds.center * targetScale;
+    _camera.setTransformSilent(nextPan, targetScale);
+  }
+
   void _fitToScreen() {
     if (_viewportSize.isEmpty || _latestLayout.nodeRects.isEmpty) return;
     final bounds = _latestLayout.bounds.inflate(64);
@@ -1788,6 +1803,30 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     }
 
     final layout = _layoutFor(project, scheme.primary);
+
+    // 若已掌握视口尺寸且刚刚切换了项目/画布/专注根，在构建节点层前同步预对齐相机，
+    // 彻底消除切画布时的 1 帧旧位置闪烁与次帧瞬间跳变。
+    final curDrillId = widget.controller.drillDownRootId;
+    if ((_fittedProjectId != project.id ||
+            _fittedSheetId != project.activeSheetId ||
+            _fittedDrillRootId != curDrillId) &&
+        !_viewportSize.isEmpty) {
+      _fittedProjectId = project.id;
+      _fittedSheetId = project.activeSheetId;
+      _fittedDrillRootId = curDrillId;
+      if (_isConnectingToParent) {
+        _connectingNodeIds = const <String>[];
+        _isConnectDragging = false;
+        _connectPointerLocal.value = null;
+        _connectHoverTargetId.value = null;
+      }
+      _fitToScreenSilent(layout);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          widget.viewportController._updateScale(_camera.scale);
+        }
+      });
+    }
     final focusedIds = widget.controller.computeFocusedNodeIds();
     final searchHighlightIds = widget.controller.searchHighlightedNodeIds;
     final searchActiveId = widget.controller.searchActiveMatchId;
@@ -3268,7 +3307,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
           _viewportSize = nextSize;
         }
 
-        // 首次加载、切换项目、切换画布标签或切换专注分支时自动居中适配屏幕
+        // 首次冷启动（LayoutBuilder 首次获得非空视口尺寸）时自动居中适配屏幕
         final curDrillId = widget.controller.drillDownRootId;
         if ((_fittedProjectId != project.id ||
                 _fittedSheetId != project.activeSheetId ||

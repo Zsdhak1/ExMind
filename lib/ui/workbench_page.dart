@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' as ui;
 
 import 'package:aether_ui/aether_ui.dart';
 import 'package:aether_window/aether_window.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -57,7 +59,7 @@ class WorkbenchPage extends StatefulWidget {
 }
 
 class _WorkbenchPageState extends State<WorkbenchPage>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   static const double _defaultInspectorWidth = 288.0;
   static const double _minInspectorWidth = 252.0;
   static const double _maxInspectorWidth = 400.0;
@@ -87,6 +89,13 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     curve: Curves.easeOutCubic,
     reverseCurve: Curves.easeInCubic,
   );
+  late final AnimationController _sheetTransitionAnim = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 340),
+  );
+  final GlobalKey _canvasBoundaryKey = GlobalKey();
+  ui.Image? _outgoingSheetSnapshot;
+  double _sheetTransitionDirection = 1.0;
   late final Listenable _sidebarsListenable = Listenable.merge(<Listenable>[
     _panelSpring,
     _leftSidebarSpring,
@@ -131,6 +140,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     _panelSpring.addListener(_onPanelSpringTick);
     _leftSidebarSpring.addListener(_onLeftSidebarSpringTick);
     _centerOverlayAnim.addStatusListener(_onCenterOverlayAnimStatus);
+    _sheetTransitionAnim.addStatusListener(_onSheetTransitionStatus);
     widget.controller.uiScaleListenable.addListener(_onUiScaleChanged);
     widget.windowController?.addListener(_onWindowStateChanged);
   }
@@ -160,9 +170,85 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     _centerOverlayAnim.removeStatusListener(_onCenterOverlayAnimStatus);
     _centerOverlayCurve.dispose();
     _centerOverlayAnim.dispose();
+    _sheetTransitionAnim.removeStatusListener(_onSheetTransitionStatus);
+    _sheetTransitionAnim.dispose();
+    _outgoingSheetSnapshot?.dispose();
+    _outgoingSheetSnapshot = null;
     _viewportController.dispose();
     _shortcutFocusNode.dispose();
     super.dispose();
+  }
+
+  void _onSheetTransitionStatus(AnimationStatus status) {
+    if (!mounted) return;
+    if (status == AnimationStatus.completed ||
+        status == AnimationStatus.dismissed) {
+      if (_outgoingSheetSnapshot != null) {
+        _outgoingSheetSnapshot?.dispose();
+        setState(() => _outgoingSheetSnapshot = null);
+      }
+    }
+  }
+
+  /// 捕获离场画布的零拷贝 GPU 纹理快照，并驱动方向感知的左右滑动 + 高斯模糊切页动画。
+  void _performAnimatedSheetSwitch({
+    required double direction,
+    required VoidCallback action,
+  }) {
+    if (_reduceMotion) {
+      action();
+      return;
+    }
+
+    ui.Image? snapshot;
+    final ro = _canvasBoundaryKey.currentContext?.findRenderObject();
+    if (ro is RenderRepaintBoundary &&
+        !ro.debugNeedsPaint &&
+        ro.hasSize &&
+        !ro.size.isEmpty) {
+      try {
+        final dpr = MediaQuery.devicePixelRatioOf(context).clamp(1.0, 2.0);
+        snapshot = ro.toImageSync(pixelRatio: dpr);
+      } catch (_) {
+        snapshot = null;
+      }
+    }
+
+    _outgoingSheetSnapshot?.dispose();
+    _outgoingSheetSnapshot = snapshot;
+    _sheetTransitionDirection = direction;
+
+    action();
+    _sheetTransitionAnim.forward(from: 0.0);
+  }
+
+  void _handleSelectSheet(String sheetId) {
+    final project = widget.controller.activeProject;
+    if (project == null || project.activeSheetId == sheetId) return;
+    final sheets = project.resolvedSheets;
+    final oldIdx = sheets.indexWhere((s) => s.id == project.activeSheetId);
+    final newIdx = sheets.indexWhere((s) => s.id == sheetId);
+    final dir = (oldIdx >= 0 && newIdx >= 0 && newIdx < oldIdx) ? -1.0 : 1.0;
+    _performAnimatedSheetSwitch(
+      direction: dir,
+      action: () => widget.controller.switchSheet(sheetId),
+    );
+  }
+
+  void _handleAddSheet() {
+    _performAnimatedSheetSwitch(
+      direction: 1.0,
+      action: widget.controller.addSheet,
+    );
+  }
+
+  void _handleDeleteSheet(String sheetId) {
+    final project = widget.controller.activeProject;
+    if (project == null || project.resolvedSheets.length <= 1) return;
+    _performAnimatedSheetSwitch(
+      direction: -1.0,
+      action: () => widget.controller.deleteSheet(sheetId),
+    );
   }
 
   void _onCenterOverlayAnimStatus(AnimationStatus status) {
@@ -2063,6 +2149,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
 
         // 将画布包进 RepaintBoundary：侧栏滑入/滑出全程仅做 GPU 平移，画布与节点卡片零重排零重绘
         final cachedCanvas = RepaintBoundary(
+          key: _canvasBoundaryKey,
           child: MindMapCanvas(
             controller: ctrl,
             viewportController: _viewportController,
@@ -2383,14 +2470,110 @@ class _WorkbenchPageState extends State<WorkbenchPage>
 
                             return Stack(
                               children: [
-                                // 1. 无限画布层：双侧栏均通过纯 GPU Transform 平移，展开/收回零重排
+                                // 1. 无限画布层：双侧栏均通过纯 GPU Transform 平移，切画布时附加方向感知左右滑动 + 高斯模糊
                                 Positioned.fill(
                                   child: Transform.translate(
                                     offset: Offset(
                                       (leftOffset - rightOffset) * 0.5,
                                       0,
                                     ),
-                                    child: cachedCanvas,
+                                    child: AnimatedBuilder(
+                                      animation: _sheetTransitionAnim,
+                                      child: cachedCanvas,
+                                      builder: (context, canvasChild) {
+                                        final animating =
+                                            _sheetTransitionAnim.isAnimating;
+                                        final outgoing = _outgoingSheetSnapshot;
+                                        if (!animating && outgoing == null) {
+                                          return canvasChild!;
+                                        }
+                                        final t = _sheetTransitionAnim.value
+                                            .clamp(0.0, 1.0);
+                                        final slideT = Curves.easeOutQuart
+                                            .transform(t);
+                                        final outT = Curves.easeOutCubic
+                                            .transform(t);
+                                        const travel = 96.0;
+                                        final dir = _sheetTransitionDirection;
+
+                                        final inBlurFactor =
+                                            (1.0 - outT).clamp(0.0, 1.0);
+                                        final inSigmaX = 11.0 * inBlurFactor;
+                                        final inSigmaY = 5.5 * inBlurFactor;
+                                        final inOpacity =
+                                            (t / 0.52).clamp(0.0, 1.0);
+
+                                        Widget incomingLayer = Transform.translate(
+                                          offset: Offset(
+                                            dir * travel * (1.0 - slideT),
+                                            0,
+                                          ),
+                                          child: Transform.scale(
+                                            scale: 0.985 + 0.015 * slideT,
+                                            child: Opacity(
+                                              opacity: inOpacity,
+                                              child: canvasChild!,
+                                            ),
+                                          ),
+                                        );
+                                        if (inSigmaX > 0.08) {
+                                          incomingLayer = ImageFiltered(
+                                            imageFilter: ui.ImageFilter.blur(
+                                              sigmaX: inSigmaX,
+                                              sigmaY: inSigmaY,
+                                              tileMode: TileMode.decal,
+                                            ),
+                                            child: incomingLayer,
+                                          );
+                                        }
+
+                                        final outOpacity =
+                                            (1.0 - t / 0.72).clamp(0.0, 1.0);
+                                        final outSigmaX = 12.0 * outT;
+                                        final outSigmaY = 6.0 * outT;
+
+                                        return ClipRect(
+                                          child: Stack(
+                                            fit: StackFit.expand,
+                                            children: [
+                                              incomingLayer,
+                                              if (outgoing != null &&
+                                                  outOpacity > 0.005)
+                                                IgnorePointer(
+                                                  child: ImageFiltered(
+                                                    imageFilter:
+                                                        ui.ImageFilter.blur(
+                                                      sigmaX: outSigmaX,
+                                                      sigmaY: outSigmaY,
+                                                      tileMode: TileMode.decal,
+                                                    ),
+                                                    child: Transform.translate(
+                                                      offset: Offset(
+                                                        -dir *
+                                                            travel *
+                                                            0.85 *
+                                                            outT,
+                                                        0,
+                                                      ),
+                                                      child: Transform.scale(
+                                                        scale: 1.0 -
+                                                            0.025 * outT,
+                                                        child: Opacity(
+                                                          opacity: outOpacity,
+                                                          child: RawImage(
+                                                            image: outgoing,
+                                                            fit: BoxFit.fill,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                            ],
+                                          ),
+                                        );
+                                      },
+                                    ),
                                   ),
                                 ),
                                 // 2. Windows 顶部 52px 透明拖拽/双击最大化带（位于浮岛下方、画布上方）
@@ -2449,12 +2632,12 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                         WorkbenchSheetTabsPill(
                                           sheets: project.resolvedSheets,
                                           activeSheetId: project.activeSheetId,
-                                          onSelectSheet: ctrl.switchSheet,
-                                          onAddSheet: ctrl.addSheet,
+                                          onSelectSheet: _handleSelectSheet,
+                                          onAddSheet: _handleAddSheet,
                                           onRenameSheet: (sheet) => unawaited(
                                             _promptRenameSheet(sheet),
                                           ),
-                                          onDeleteSheet: ctrl.deleteSheet,
+                                          onDeleteSheet: _handleDeleteSheet,
                                         ),
                                       ],
                                     ],
