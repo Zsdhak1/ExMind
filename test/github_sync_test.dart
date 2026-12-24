@@ -5,6 +5,7 @@ import 'package:exmind/models/github_sync_config.dart';
 import 'package:exmind/models/mind_map_project.dart';
 import 'package:exmind/models/node_chat.dart';
 import 'package:exmind/models/project_index.dart';
+import 'package:exmind/services/github_oauth_helper.dart';
 import 'package:exmind/services/github_sync_service.dart';
 import 'package:exmind/state/mind_map_controller.dart';
 import 'package:exmind/storage/storage_repository.dart';
@@ -362,5 +363,45 @@ void main() {
     expect(find.text('登录 GitHub 并自动配置私有库'), findsOneWidget);
     expect(find.byKey(const ValueKey('gh_auth_repo_name_input')), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  test('Web OAuth 基地址解析与服务端健康探测', () async {
+    final sameOrigin = GitHubOAuthHelper.resolveWebOAuthBaseUri(
+      currentOrigin: 'https://exmind.hljup.cn',
+    );
+    expect(sameOrigin.toString(), 'https://exmind.hljup.cn');
+
+    final overrideUri = GitHubOAuthHelper.resolveWebOAuthBaseUri(
+      currentOrigin: 'http://127.0.0.1:8765',
+      overrideBaseUrl: 'https://exmind.hljup.cn/some/path',
+    );
+    expect(overrideUri.toString(), 'https://exmind.hljup.cn');
+
+    expect(
+      GitHubOAuthHelper.resolveWebOAuthBaseUri(
+        currentOrigin: 'javascript:alert(1)',
+      ),
+      isNull,
+    );
+
+    final mockClient = MockClient((req) async {
+      expect(req.url.toString(), 'https://exmind.hljup.cn/auth/github/health');
+      return http.Response(
+        jsonEncode(<String, dynamic>{
+          'ok': true,
+          'configured': true,
+          'loginUrl': 'https://exmind.hljup.cn/auth/github/login',
+          'callbackUrl': 'https://exmind.hljup.cn/auth/github/callback',
+        }),
+        200,
+      );
+    });
+    final status = await GitHubOAuthHelper.instance.checkWebOAuthServer(
+      Uri.parse('https://exmind.hljup.cn'),
+      client: mockClient,
+    );
+    expect(status.reachable, true);
+    expect(status.configured, true);
+    expect(status.callbackUrl, 'https://exmind.hljup.cn/auth/github/callback');
   });
 }

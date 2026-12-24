@@ -27,12 +27,30 @@ class _IoGhCliWebLoginSession implements GhCliWebLoginSession {
   }
 }
 
-class _IoGitHubOAuthHelper implements GitHubOAuthHelper {
+class _IoGitHubOAuthHelper extends GitHubOAuthHelper {
   @override
   bool get supportsDeviceFlow => true;
 
   @override
+  bool get supportsWebOAuthPopup => false;
+
+  @override
+  String get webOrigin => '';
+
+  @override
   bool get supportsSystemBrowser => true;
+
+  @override
+  Future<String?> startWebOAuthPopup({
+    required Uri loginUri,
+    required String expectedOrigin,
+    required String nonce,
+    Duration timeout = const Duration(minutes: 5),
+  }) async =>
+      null;
+
+  @override
+  void cancelWebOAuthPopup() {}
 
   @override
   Future<bool> openUrlInBrowser(Uri uri) async {

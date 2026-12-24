@@ -42,6 +42,7 @@ dependencies:
   archive: ^4.8.0
   pdfrx: ^3.8.2
   desktop_drop: ^0.9.2
+  web: ^1.1.1
 
 dev_dependencies:
   flutter_test:

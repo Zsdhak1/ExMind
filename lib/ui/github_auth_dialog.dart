@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:aether_ui/aether_ui.dart';
 import 'package:flutter/services.dart';
@@ -43,11 +44,13 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
   late final TextEditingController _clientIdCtrl;
   late final TextEditingController _patCtrl;
 
-  bool _checkingCli = true;
+  bool _checkingEnv = true;
   bool _ghCliAvailable = false;
   bool _ghCliLoggedIn = false;
+  WebOAuthServerStatus? _webOAuthStatus;
 
   bool _busy = false;
+  bool _waitingWebPopup = false;
   String? _statusText;
   String? _errorText;
 
@@ -58,7 +61,7 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
   bool _cancelled = false;
   GhCliWebLoginSession? _cliSession;
 
-  int _modeTab = 0; // 0: 浏览器 OAuth 登录, 1: Token 一键建库
+  int _modeTab = 0; // 0: OAuth 浏览器登录, 1: Token 一键建库
 
   @override
   void initState() {
@@ -71,10 +74,7 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
     );
     _clientIdCtrl = TextEditingController(text: cfg.effectiveOAuthClientId);
     _patCtrl = TextEditingController(text: cfg.token);
-    if (!_helper.supportsDeviceFlow) {
-      _modeTab = 1;
-    }
-    unawaited(_probeCliStatus());
+    unawaited(_probeAuthEnvironment());
   }
 
   @override
@@ -82,17 +82,45 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
     _cancelled = true;
     _pollTimer?.cancel();
     _cliSession?.cancel();
+    if (_waitingWebPopup) {
+      _helper.cancelWebOAuthPopup();
+    }
     _repoNameCtrl.dispose();
     _clientIdCtrl.dispose();
     _patCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _probeCliStatus() async {
-    if (!_helper.supportsDeviceFlow) {
-      if (mounted) setState(() => _checkingCli = false);
+  Future<void> _probeAuthEnvironment() async {
+    if (_helper.supportsWebOAuthPopup) {
+      final baseUri = GitHubOAuthHelper.resolveWebOAuthBaseUri(
+        currentOrigin: _helper.webOrigin,
+      );
+      final status = baseUri == null
+          ? WebOAuthServerStatus.unreachable
+          : await _helper.checkWebOAuthServer(baseUri);
+      if (!mounted) return;
+      setState(() {
+        _checkingEnv = false;
+        _webOAuthStatus = status;
+        // 服务端在线且尚未配置凭据时仍留在 OAuth 页给出清晰指引；完全无服务端则默认切到 Token 页
+        if (!status.reachable) {
+          _modeTab = 1;
+        }
+      });
       return;
     }
+
+    if (!_helper.supportsDeviceFlow) {
+      if (mounted) {
+        setState(() {
+          _checkingEnv = false;
+          _modeTab = 1;
+        });
+      }
+      return;
+    }
+
     final available = await _helper.isGhCliAvailable();
     String? existingToken;
     if (available) {
@@ -100,7 +128,7 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
     }
     if (!mounted) return;
     setState(() {
-      _checkingCli = false;
+      _checkingEnv = false;
       _ghCliAvailable = available;
       _ghCliLoggedIn = existingToken != null && existingToken.isNotEmpty;
     });
@@ -111,6 +139,16 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
     return v.isEmpty ? GitHubSyncConfig.defaultRepoName : v;
   }
 
+  static String _generateNonce() {
+    final rng = math.Random.secure();
+    const alphabet =
+        'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-';
+    return List<String>.generate(
+      24,
+      (_) => alphabet[rng.nextInt(alphabet.length)],
+    ).join();
+  }
+
   Future<void> _finishWithToken(
     String token, {
     required String authMethod,
@@ -119,6 +157,7 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
     if (!mounted || _cancelled) return;
     setState(() {
       _busy = true;
+      _waitingWebPopup = false;
       _errorText = null;
       _statusText = '授权成功，正在读取账号信息并自动检查/创建私有仓库「$_preferredRepoName」...';
     });
@@ -135,6 +174,64 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
       if (!mounted) return;
       setState(() {
         _busy = false;
+        _statusText = null;
+        _errorText = e.toString().replaceFirst('Exception: ', '');
+      });
+    }
+  }
+
+  /// 网页端标准 OAuth 2.0 授权码弹窗登录（同源服务端完成令牌交换）。
+  Future<void> _startWebOAuthLogin() async {
+    if (_busy) return;
+    final baseUri = GitHubOAuthHelper.resolveWebOAuthBaseUri(
+      currentOrigin: _helper.webOrigin,
+    );
+    if (baseUri == null) {
+      setState(() {
+        _errorText = '无法解析当前网页来源地址，请改用 Token 一键建库';
+      });
+      return;
+    }
+
+    final nonce = _generateNonce();
+    final loginUri = baseUri.replace(
+      path: '/auth/github/login',
+      queryParameters: <String, String>{
+        'origin': _helper.webOrigin,
+        'nonce': nonce,
+      },
+    );
+    final portSuffix = baseUri.hasPort ? ':${baseUri.port}' : '';
+    final expectedOrigin = '${baseUri.scheme}://${baseUri.host}$portSuffix';
+
+    setState(() {
+      _busy = true;
+      _waitingWebPopup = true;
+      _errorText = null;
+      _statusText = '已打开 GitHub 授权小窗，请在弹窗内完成登录与授权...';
+    });
+
+    try {
+      final token = await _helper.startWebOAuthPopup(
+        loginUri: loginUri,
+        expectedOrigin: expectedOrigin,
+        nonce: nonce,
+      );
+      if (!mounted || _cancelled) return;
+      if (token == null || token.isEmpty) {
+        setState(() {
+          _busy = false;
+          _waitingWebPopup = false;
+          _statusText = null;
+        });
+        return;
+      }
+      await _finishWithToken(token, authMethod: 'oauth');
+    } catch (e) {
+      if (!mounted || _cancelled) return;
+      setState(() {
+        _busy = false;
+        _waitingWebPopup = false;
         _statusText = null;
         _errorText = e.toString().replaceFirst('Exception: ', '');
       });
@@ -209,7 +306,6 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
       return;
     }
 
-    // 持久化 Client ID，方便下次直接一键弹出浏览器
     widget.controller.updateGitHubSyncConfig(
       widget.controller.githubSyncConfig.copyWith(oauthClientId: clientId),
     );
@@ -303,7 +399,7 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
     }
   }
 
-  /// 路径 3（全端/Web 通用）：输入 Personal Access Token 后自动识别账号并创建私有库。
+  /// 全端通用：输入 Personal Access Token 后自动识别账号并创建私有库。
   Future<void> _submitTokenAutoSetup() async {
     final token = _patCtrl.text.trim();
     if (token.isEmpty) {
@@ -317,8 +413,12 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
     _pollTimer?.cancel();
     _cliSession?.cancel();
     _cliSession = null;
+    if (_waitingWebPopup) {
+      _helper.cancelWebOAuthPopup();
+    }
     setState(() {
       _busy = false;
+      _waitingWebPopup = false;
       _userCode = null;
       _verificationUri = null;
       _statusText = null;
@@ -330,6 +430,7 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
     final colors = AetherTheme.colorsOf(context);
     final scheme = colors.scheme;
     final hasCustomClientId = _clientIdCtrl.text.trim().isNotEmpty;
+    final showOAuthTab = _helper.supportsDeviceFlow || _helper.supportsWebOAuthPopup;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -352,7 +453,7 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
           size: AetherControlSize.small,
           enabled: !_busy,
         ),
-        if (_helper.supportsDeviceFlow)
+        if (showOAuthTab)
           AetherSegmentedControl<int>(
             size: AetherControlSize.small,
             value: _modeTab,
@@ -363,15 +464,11 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
             ],
           ),
         if (_userCode != null)
-          Container(
+          AetherCard(
+            variant: AetherCardVariant.outlined,
+            magneticHover: false,
+            elevateOnHover: false,
             padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: scheme.primary.withValues(alpha: 0.08),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: scheme.primary.withValues(alpha: 0.28),
-              ),
-            ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               spacing: 8,
@@ -431,8 +528,86 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
               ],
             ),
           )
-        else if (_modeTab == 0 && _helper.supportsDeviceFlow) ...[
-          if (_checkingCli)
+        else if (_modeTab == 0 && _helper.supportsWebOAuthPopup) ...[
+          if (_checkingEnv)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 8),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  AetherBusyIndicator(size: 16),
+                  SizedBox(width: 8),
+                  Text('正在连接 OAuth 授权服务...', style: TextStyle(fontSize: 12)),
+                ],
+              ),
+            )
+          else if (_webOAuthStatus?.reachable == true &&
+              _webOAuthStatus?.configured == true)
+            AetherCard(
+              variant: AetherCardVariant.filled,
+              compact: true,
+              magneticHover: false,
+              elevateOnHover: false,
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 10,
+                children: [
+                  Text(
+                    '点击下方按钮弹出 GitHub 官方授权窗口，确认后自动识别账号并配置私有同步库（密钥仅保存在服务端）。',
+                    style: TextStyle(
+                      fontSize: 12,
+                      height: 1.45,
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      AetherButton(
+                        key: const ValueKey('gh_web_oauth_login_btn'),
+                        label: _waitingWebPopup ? '等待弹窗授权...' : '用 GitHub 账号登录',
+                        leadingIcon: AetherIcons.openInNew,
+                        variant: AetherButtonVariant.filled,
+                        size: AetherControlSize.small,
+                        loading: _waitingWebPopup,
+                        onPressed: _busy
+                            ? null
+                            : () => unawaited(_startWebOAuthLogin()),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            )
+          else if (_webOAuthStatus?.reachable == true)
+            AetherInlineAlert(
+              tone: AetherFeedbackTone.warning,
+              title: 'OAuth 服务已在线，等待填入凭据',
+              message:
+                  '请先在 GitHub 创建 OAuth App（回调地址填 ${_webOAuthStatus?.callbackUrl ?? '${_helper.webOrigin}/auth/github/callback'}），并将 Client ID / Secret 写入服务器 /etc/exmind-oauth.env 后重启服务。',
+              action: AetherButton(
+                label: '改用 Token 登录',
+                variant: AetherButtonVariant.tonal,
+                size: AetherControlSize.small,
+                onPressed: () => setState(() => _modeTab = 1),
+              ),
+            )
+          else
+            AetherInlineAlert(
+              tone: AetherFeedbackTone.info,
+              title: '当前站点未挂载 OAuth 后端',
+              message: '本地纯静态预览模式请切换到「Token 一键建库」，或部署到已挂载 /auth/github/* 的正式域名使用。',
+              action: AetherButton(
+                label: '切换到 Token',
+                variant: AetherButtonVariant.tonal,
+                size: AetherControlSize.small,
+                onPressed: () => setState(() => _modeTab = 1),
+              ),
+            ),
+        ] else if (_modeTab == 0 && _helper.supportsDeviceFlow) ...[
+          if (_checkingEnv)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 8),
               child: Row(
@@ -446,12 +621,12 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
             )
           else ...[
             if (_ghCliAvailable)
-              Container(
+              AetherCard(
+                variant: AetherCardVariant.filled,
+                compact: true,
+                magneticHover: false,
+                elevateOnHover: false,
                 padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: colors.surfaceContainerHighest.withValues(alpha: 0.45),
-                  borderRadius: BorderRadius.circular(10),
-                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   spacing: 8,
@@ -551,14 +726,6 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
             ),
           ],
         ] else ...[
-          if (!_helper.supportsDeviceFlow)
-            Text(
-              '浏览器端受 GitHub OAuth CORS 限制，粘贴一次 GitHub Token（带 repo 权限）即可自动识别账号并创建私有同步库：',
-              style: TextStyle(
-                fontSize: 12,
-                color: colors.onSurfaceVariant,
-              ),
-            ),
           AetherTextField(
             key: const ValueKey('gh_auth_pat_input'),
             controller: _patCtrl,
@@ -620,18 +787,15 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
             ],
           ),
         if (_errorText != null)
-          Text(
-            _errorText!,
-            style: TextStyle(
-              fontSize: 12,
-              color: colors.semantic.danger.base,
-            ),
+          AetherInlineAlert(
+            tone: AetherFeedbackTone.danger,
+            message: _errorText!,
           ),
         Row(
           mainAxisAlignment: MainAxisAlignment.end,
           spacing: 8,
           children: [
-            if (_busy && _userCode != null)
+            if (_busy && (_userCode != null || _waitingWebPopup))
               AetherButton(
                 label: '取消授权',
                 variant: AetherButtonVariant.outlined,

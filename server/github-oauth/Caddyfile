@@ -1,0 +1,32 @@
+exmind.hljup.cn {
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Frame-Options "SAMEORIGIN"
+		# Must stay same-origin-allow-popups so GitHub OAuth popup keeps window.opener.
+		Cross-Origin-Opener-Policy "same-origin-allow-popups"
+	}
+
+	handle /auth/github/* {
+		reverse_proxy 127.0.0.1:8788
+	}
+
+	handle {
+		root * /srv/exmind-web
+
+		@mutable {
+			path / /index.html /flutter_bootstrap.js /main.dart.js /flutter_service_worker.js /version.json /manifest.json
+		}
+		header @mutable Cache-Control "no-cache"
+
+		@static_assets {
+			path /assets/* /canvaskit/*
+		}
+		header @static_assets Cache-Control "public, max-age=86400"
+
+		try_files {path} /index.html
+		file_server
+	}
+}
