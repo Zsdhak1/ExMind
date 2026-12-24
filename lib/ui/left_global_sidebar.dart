@@ -376,7 +376,7 @@ class _OutlineTabState extends State<_OutlineTab> {
   }
 }
 
-class _OutlineNodeTile extends StatelessWidget {
+class _OutlineNodeTile extends StatefulWidget {
   const _OutlineNodeTile({
     required this.node,
     required this.title,
@@ -408,167 +408,191 @@ class _OutlineNodeTile extends StatelessWidget {
   final VoidCallback onToggleDone;
 
   @override
+  State<_OutlineNodeTile> createState() => _OutlineNodeTileState();
+}
+
+class _OutlineNodeTileState extends State<_OutlineNodeTile> {
+  bool _hovered = false;
+  bool _pressed = false;
+
+  @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final node = widget.node;
     final harness = node.harness;
+    final radius = BorderRadius.circular(8);
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 1),
-      child: Material(
-        color: isSelected
-            ? scheme.primary.withValues(alpha: 0.13)
-            : Colors.transparent,
-        borderRadius: BorderRadius.circular(8),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(8),
-          onTap: onTap,
-          onDoubleTap: onDoubleTap,
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(6 + indent, 5.5, 6, 5.5),
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: showChevron
-                      ? GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: onToggleCollapse,
-                          child: Center(
-                            child: AetherIcon(
-                              node.isCollapsed
-                                  ? AetherIcons.chevronRight
-                                  : AetherIcons.expandMore,
-                              size: 14,
-                              color: scheme.onSurfaceVariant,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() {
+          _hovered = false;
+          _pressed = false;
+        }),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          onDoubleTap: widget.onDoubleTap,
+          onTapDown: (_) => setState(() => _pressed = true),
+          onTapUp: (_) => setState(() => _pressed = false),
+          onTapCancel: () => setState(() => _pressed = false),
+          child: AetherStateLayer(
+            hovered: _hovered,
+            pressed: _pressed,
+            selected: widget.isSelected,
+            color: widget.isSelected ? scheme.primary : null,
+            borderRadius: radius,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(6 + widget.indent, 5.5, 6, 5.5),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: widget.showChevron
+                        ? GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: widget.onToggleCollapse,
+                            child: Center(
+                              child: AetherIcon(
+                                node.isCollapsed
+                                    ? AetherIcons.chevronRight
+                                    : AetherIcons.expandMore,
+                                size: 14,
+                                color: scheme.onSurfaceVariant,
+                              ),
                             ),
-                          ),
-                        )
-                      : null,
-                ),
-                if (node.isTask)
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: onToggleDone,
-                    child: Padding(
-                      padding: const EdgeInsets.only(right: 5),
-                      child: AetherIcon(
-                        node.isDone
-                            ? AetherIcons.checkBox
-                            : AetherIcons.checkBoxOutlineBlank,
-                        size: 14,
-                        color: node.isDone ? accent : scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  )
-                else
-                  Container(
-                    width: 6.5,
-                    height: 6.5,
-                    margin: const EdgeInsets.only(left: 2, right: 7),
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: isFloating
-                          ? scheme.onSurfaceVariant.withValues(alpha: 0.45)
-                          : accent,
-                    ),
+                          )
+                        : null,
                   ),
-                if (node.isDeliverable)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 4),
-                    child: AetherIcon(
-                      AetherIcons.star,
-                      size: 12.5,
-                      color: scheme.primary,
-                    ),
-                  ),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12.2,
-                          fontWeight: node.isRoot || isSelected
-                              ? FontWeight.w600
-                              : FontWeight.w400,
+                  if (node.isTask)
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: widget.onToggleDone,
+                      child: Padding(
+                        padding: const EdgeInsets.only(right: 5),
+                        child: AetherIcon(
+                          node.isDone
+                              ? AetherIcons.checkBox
+                              : AetherIcons.checkBoxOutlineBlank,
+                          size: 14,
                           color: node.isDone
-                              ? scheme.onSurfaceVariant
-                              : (isSelected
-                                  ? scheme.primary
-                                  : scheme.onSurface),
-                          decoration: node.isDone
-                              ? TextDecoration.lineThrough
-                              : null,
+                              ? widget.accent
+                              : scheme.onSurfaceVariant,
                         ),
                       ),
-                      if (parentBreadcrumb != null &&
-                          parentBreadcrumb!.isNotEmpty)
+                    )
+                  else
+                    Container(
+                      width: 6.5,
+                      height: 6.5,
+                      margin: const EdgeInsets.only(left: 2, right: 7),
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: widget.isFloating
+                            ? scheme.onSurfaceVariant.withValues(alpha: 0.45)
+                            : widget.accent,
+                      ),
+                    ),
+                  if (node.isDeliverable)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 4),
+                      child: AetherIcon(
+                        AetherIcons.star,
+                        size: 12.5,
+                        color: scheme.primary,
+                      ),
+                    ),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
                         Text(
-                          parentBreadcrumb!,
+                          widget.title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontSize: 10,
-                            color: scheme.onSurfaceVariant,
+                            fontSize: 12.2,
+                            fontWeight: node.isRoot || widget.isSelected
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                            color: node.isDone
+                                ? scheme.onSurfaceVariant
+                                : (widget.isSelected
+                                    ? scheme.primary
+                                    : scheme.onSurface),
+                            decoration: node.isDone
+                                ? TextDecoration.lineThrough
+                                : null,
                           ),
                         ),
-                    ],
+                        if (widget.parentBreadcrumb != null &&
+                            widget.parentBreadcrumb!.isNotEmpty)
+                          Text(
+                            widget.parentBreadcrumb!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 10,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
-                ),
-                if (isFloating)
-                  Container(
-                    margin: const EdgeInsets.only(left: 4),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 4,
-                      vertical: 1,
-                    ),
-                    decoration: BoxDecoration(
-                      color: scheme.surfaceContainerHighest,
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: Text(
-                      '自由',
-                      style: TextStyle(
-                        fontSize: 9.5,
-                        color: scheme.onSurfaceVariant,
+                  if (widget.isFloating)
+                    Container(
+                      margin: const EdgeInsets.only(left: 4),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 1,
+                      ),
+                      decoration: BoxDecoration(
+                        color: scheme.surfaceContainerHighest,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        '自由',
+                        style: TextStyle(
+                          fontSize: 9.5,
+                          color: scheme.onSurfaceVariant,
+                        ),
                       ),
                     ),
-                  ),
-                if (harness != null)
-                  Container(
-                    width: 7,
-                    height: 7,
-                    margin: const EdgeInsets.only(left: 5),
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: _harnessStatusColor(harness.status),
+                  if (harness != null)
+                    Container(
+                      width: 7,
+                      height: 7,
+                      margin: const EdgeInsets.only(left: 5),
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: _harnessStatusColor(harness.status),
+                      ),
                     ),
-                  ),
-                if (node.attachments.isNotEmpty) ...[
-                  const SizedBox(width: 4),
-                  AetherIcon(
-                    AetherIcons.attachFile,
-                    size: 11.5,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ],
-                if (progress.hasTasks) ...[
-                  const SizedBox(width: 4),
-                  Text(
-                    '${progress.done}/${progress.total}',
-                    style: TextStyle(
-                      fontSize: 10,
+                  if (node.attachments.isNotEmpty) ...[
+                    const SizedBox(width: 4),
+                    AetherIcon(
+                      AetherIcons.attachFile,
+                      size: 11.5,
                       color: scheme.onSurfaceVariant,
-                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
-                  ),
+                  ],
+                  if (widget.progress.hasTasks) ...[
+                    const SizedBox(width: 4),
+                    Text(
+                      '${widget.progress.done}/${widget.progress.total}',
+                      style: TextStyle(
+                        fontSize: 10,
+                        color: scheme.onSurfaceVariant,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),
@@ -834,15 +858,12 @@ class _HarnessMonitorCard extends StatelessWidget {
     final hasWorkspace = (binding.workspacePath ?? '').trim().isNotEmpty;
     final previewTodos = binding.todos.take(3).toList();
 
-    return Container(
+    return AetherCard(
+      variant: AetherCardVariant.outlined,
+      magneticHover: false,
+      elevateOnHover: false,
       padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest.withValues(alpha: 0.36),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: scheme.onSurface.withValues(alpha: 0.06),
-        ),
-      ),
+      borderRadius: BorderRadius.circular(10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -897,11 +918,10 @@ class _HarnessMonitorCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 3),
-          InkWell(
-            borderRadius: BorderRadius.circular(4),
+          _StateLayerLink(
             onTap: onFocusNode,
             child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 1),
+              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
               child: Row(
                 children: [
                   AetherIcon(
@@ -952,14 +972,10 @@ class _HarnessMonitorCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 6),
-                Text(
-                  '${binding.doneTodoCount}/${binding.totalTodoCount}',
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w600,
-                    color: scheme.onSurfaceVariant,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
+                AetherBadge(
+                  label: '${binding.doneTodoCount}/${binding.totalTodoCount}',
+                  tone: AetherTone.neutral,
+                  bordered: false,
                 ),
               ],
             ),
@@ -1261,142 +1277,129 @@ class _MaterialsTabState extends State<_MaterialsTab> {
                   ),
                 )
               : ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(10, 8, 10, 16),
+                  padding: const EdgeInsets.fromLTRB(6, 6, 6, 16),
                   itemCount: filtered.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 6),
+                  separatorBuilder: (_, _) =>
+                      const AetherDivider(insetStart: 12, insetEnd: 12),
                   itemBuilder: (context, index) {
                     final item = filtered[index];
                     final att = item.attachment;
                     final nodeTitle = extractPlainFirstLine(item.node.title);
+                    final sourceLabel =
+                        nodeTitle.isEmpty ? item.node.id : nodeTitle;
                     final targetText =
                         att.localPath ?? att.webFallbackUrl ?? '';
+                    final subtitle = targetText.isNotEmpty
+                        ? '$sourceLabel · $targetText'
+                        : sourceLabel;
+                    final hasLocalFile =
+                        _attachmentService.supportsLocalFiles &&
+                            (att.localPath ?? '').isNotEmpty;
 
-                    return Material(
-                      color: scheme.surfaceContainerHighest
-                          .withValues(alpha: 0.36),
-                      borderRadius: BorderRadius.circular(10),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(10),
-                        onTap: () => unawaited(_openAttachment(att)),
-                        child: Container(
-                          padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(
-                              color:
-                                  scheme.onSurface.withValues(alpha: 0.06),
+                    return AetherListItem(
+                      title: att.name,
+                      subtitle: subtitle,
+                      leading: AetherIcon(
+                        _iconForAttachment(att),
+                        size: 16,
+                        color: scheme.primary,
+                      ),
+                      onPressed: () => unawaited(_openAttachment(att)),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ExMindTooltip(
+                            message: '定位所属节点：$sourceLabel',
+                            child: AetherIconButton(
+                              icon: AetherIcons.accountTree,
+                              semanticLabel: '定位所属节点',
+                              size: AetherControlSize.small,
+                              onPressed: () =>
+                                  widget.onFocusNode(item.node.id),
                             ),
                           ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  AetherIcon(
-                                    _iconForAttachment(att),
-                                    size: 15,
-                                    color: scheme.primary,
-                                  ),
-                                  const SizedBox(width: 7),
-                                  Expanded(
-                                    child: Text(
-                                      att.name,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ),
-                                  if (_attachmentService.supportsLocalFiles &&
-                                      (att.localPath ?? '').isNotEmpty)
-                                    ExMindTooltip(
-                                      message: '在文件夹中定位',
-                                      child: AetherIconButton(
-                                        icon: AetherIcons.folderOpen,
-                                        semanticLabel: '在文件夹中定位',
-                                        size: AetherControlSize.small,
-                                        onPressed: () => unawaited(
-                                          _revealAttachment(att.localPath!),
-                                        ),
-                                      ),
-                                    ),
-                                  ExMindTooltip(
-                                    message: '移除附件',
-                                    child: AetherIconButton(
-                                      icon: AetherIcons.close,
-                                      semanticLabel: '移除附件',
-                                      size: AetherControlSize.small,
-                                      onPressed: () {
-                                        widget.controller.removeNodeAttachment(
-                                          item.node.id,
-                                          att.id,
-                                        );
-                                        AetherToastManager.of(context).show(
-                                          '已移除附件「${att.name}」（Ctrl+Z 可撤销）',
-                                          tone: AetherFeedbackTone.info,
-                                        );
-                                      },
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              if (targetText.isNotEmpty) ...[
-                                const SizedBox(height: 3),
-                                Text(
-                                  targetText,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 10.2,
-                                    color: scheme.onSurfaceVariant,
-                                  ),
-                                ),
-                              ],
-                              const SizedBox(height: 5),
-                              InkWell(
-                                borderRadius: BorderRadius.circular(4),
-                                onTap: () => widget.onFocusNode(item.node.id),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 1,
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      AetherIcon(
-                                        AetherIcons.accountTree,
-                                        size: 11,
-                                        color: scheme.primary,
-                                      ),
-                                      const SizedBox(width: 4),
-                                      Flexible(
-                                        child: Text(
-                                          nodeTitle.isEmpty
-                                              ? item.node.id
-                                              : nodeTitle,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 10.8,
-                                            color: scheme.primary,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
+                          if (hasLocalFile)
+                            ExMindTooltip(
+                              message: '在文件夹中定位',
+                              child: AetherIconButton(
+                                icon: AetherIcons.folderOpen,
+                                semanticLabel: '在文件夹中定位',
+                                size: AetherControlSize.small,
+                                onPressed: () => unawaited(
+                                  _revealAttachment(att.localPath!),
                                 ),
                               ),
-                            ],
+                            ),
+                          ExMindTooltip(
+                            message: '移除附件',
+                            child: AetherIconButton(
+                              icon: AetherIcons.close,
+                              semanticLabel: '移除附件',
+                              size: AetherControlSize.small,
+                              onPressed: () {
+                                widget.controller.removeNodeAttachment(
+                                  item.node.id,
+                                  att.id,
+                                );
+                                AetherToastManager.of(context).show(
+                                  '已移除附件「${att.name}」（Ctrl+Z 可撤销）',
+                                  tone: AetherFeedbackTone.info,
+                                );
+                              },
+                            ),
                           ),
-                        ),
+                        ],
                       ),
                     );
                   },
                 ),
         ),
       ],
+    );
+  }
+}
+
+class _StateLayerLink extends StatefulWidget {
+  const _StateLayerLink({
+    required this.onTap,
+    required this.child,
+  });
+
+  final VoidCallback onTap;
+  final Widget child;
+
+  @override
+  State<_StateLayerLink> createState() => _StateLayerLinkState();
+}
+
+class _StateLayerLinkState extends State<_StateLayerLink> {
+  bool _hovered = false;
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() {
+        _hovered = false;
+        _pressed = false;
+      }),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        onTapDown: (_) => setState(() => _pressed = true),
+        onTapUp: (_) => setState(() => _pressed = false),
+        onTapCancel: () => setState(() => _pressed = false),
+        child: AetherStateLayer(
+          hovered: _hovered,
+          pressed: _pressed,
+          color: scheme.primary,
+          borderRadius: BorderRadius.circular(6),
+          child: widget.child,
+        ),
+      ),
     );
   }
 }

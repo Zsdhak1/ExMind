@@ -122,7 +122,6 @@ class ShortcutsCheatsheetSheet extends StatelessWidget {
     final scheme = colors.scheme;
     final isDark = scheme.brightness == Brightness.dark;
     final hairline = scheme.onSurface.withValues(alpha: isDark ? 0.06 : 0.07);
-    final cardBg = isDark ? colors.surfaceContainerLow : Colors.white;
     final canvasBg = isDark ? colors.surface : colors.surfaceContainerLow;
 
     return Material(
@@ -181,41 +180,42 @@ class ShortcutsCheatsheetSheet extends StatelessWidget {
                       ),
                     ),
                   ),
-                  Container(
-                    margin: const EdgeInsets.only(bottom: 16),
-                    decoration: BoxDecoration(
-                      color: cardBg,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: hairline),
-                    ),
-                    child: Column(
-                      children: [
-                        for (var i = 0; i < sec.items.length; i++) ...[
-                          if (i > 0)
-                            const AetherDivider(insetStart: 12, insetEnd: 12),
-                          Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 10,
-                            ),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    sec.items[i].desc,
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      color: colors.onSurface,
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 16),
+                    child: AetherCard(
+                      variant: AetherCardVariant.outlined,
+                      padding: EdgeInsets.zero,
+                      magneticHover: false,
+                      elevateOnHover: false,
+                      child: Column(
+                        children: [
+                          for (var i = 0; i < sec.items.length; i++) ...[
+                            if (i > 0)
+                              const AetherDivider(insetStart: 12, insetEnd: 12),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 10,
+                              ),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      sec.items[i].desc,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        color: colors.onSurface,
+                                      ),
                                     ),
                                   ),
-                                ),
-                                const SizedBox(width: 12),
-                                _buildKeycaps(context, sec.items[i].keys),
-                              ],
+                                  const SizedBox(width: 12),
+                                  _buildKeycaps(context, sec.items[i].keys),
+                                ],
+                              ),
                             ),
-                          ),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
                   ),
                 ],

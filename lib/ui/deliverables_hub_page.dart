@@ -716,17 +716,13 @@ class _MetricTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = AetherTheme.colorsOf(context);
-    final scheme = colors.scheme;
-    return Container(
+    final scheme = AetherTheme.colorsOf(context).scheme;
+    return AetherCard(
+      variant: AetherCardVariant.filled,
+      compact: true,
+      magneticHover: false,
+      elevateOnHover: false,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: scheme.onSurface.withValues(alpha: 0.06),
-        ),
-      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -773,21 +769,13 @@ class _DeliverableCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final isDark = scheme.brightness == Brightness.dark;
 
-    return Container(
+    return AetherCard(
+      variant: AetherCardVariant.outlined,
+      selected: checked,
+      magneticHover: false,
+      elevateOnHover: false,
       padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: checked
-            ? scheme.primary.withValues(alpha: isDark ? 0.10 : 0.06)
-            : scheme.surfaceContainerHighest.withValues(alpha: 0.34),
-        borderRadius: BorderRadius.circular(12),
-        border: checked
-            ? Border.all(
-                color: scheme.primary.withValues(alpha: 0.28),
-              )
-            : null,
-      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

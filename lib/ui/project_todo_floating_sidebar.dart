@@ -1,4 +1,5 @@
 import 'package:aether_ui/aether_ui.dart';
+import 'package:aether_ui/surface_lab.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../canvas/markdown_node_content.dart';
@@ -181,65 +182,12 @@ class _ProjectTodoFloatingSidebarState
     final totalCount = allEntries.length;
     final ratio = totalCount == 0 ? 0.0 : doneCount / totalCount;
 
-    final hairline = scheme.onSurface.withValues(alpha: isDark ? 0.08 : 0.08);
-    final surfaceBg = isDark ? colors.surfaceContainerLow : Colors.white;
-
     if (!widget.expanded) {
-      return ExMindTooltip(
-        message: '展开项目待办悬浮侧栏 (Ctrl+Shift+T)',
-        child: Material(
-          color: surfaceBg.withValues(alpha: isDark ? 0.94 : 0.96),
-          borderRadius: BorderRadius.circular(10),
-          elevation: 0,
-          child: InkWell(
-            key: const ValueKey('project_todo_floating_pill'),
-            onTap: widget.onToggleExpanded,
-            borderRadius: BorderRadius.circular(10),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: hairline),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.07),
-                    blurRadius: 12,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  AetherIcon(
-                    AetherIcons.taskAlt,
-                    size: 14,
-                    color: scheme.primary,
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    '待办',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: colors.onSurface,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    '$doneCount/$totalCount',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w600,
-                      color: scheme.onSurfaceVariant,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
+      return _TodoFloatingPill(
+        key: const ValueKey('project_todo_floating_pill'),
+        doneCount: doneCount,
+        totalCount: totalCount,
+        onPressed: widget.onToggleExpanded,
       );
     }
 
@@ -257,71 +205,69 @@ class _ProjectTodoFloatingSidebarState
           e.contextLabel.toLowerCase().contains(q);
     }).toList();
 
-    return Container(
+    final panelRadius = BorderRadius.circular(12);
+    final panelFill = isDark
+        ? colors.surfaceContainerLow
+        : colors.surfaceContainerLowest;
+    final line = AetherTheme.layoutOf(context).hairline;
+
+    return SizedBox(
       key: const ValueKey('project_todo_floating_panel'),
       width: 280,
-      decoration: BoxDecoration(
-        color: surfaceBg.withValues(alpha: isDark ? 0.96 : 0.98),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: hairline),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.36 : 0.10),
-            blurRadius: 24,
-            offset: const Offset(0, 10),
-          ),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(12),
-        child: Material(
-          color: Colors.transparent,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // 顶部标题 + 进度统计 + 收起
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 10, 8, 8),
-                child: Row(
-                  children: [
-                    AetherIcon(
-                      AetherIcons.taskAlt,
-                      size: 15,
-                      color: scheme.primary,
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      '项目待办',
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w600,
-                        color: colors.onSurface,
+      child: AetherSurfaceBox(
+        lab: AetherSurfaceLab.maybeOf(context),
+        borderRadius: panelRadius,
+        fill: panelFill,
+        borderColor: colors.outlineVariant,
+        borderWidth: line,
+        elevation: 2,
+        height: 1.5,
+        child: ClipRRect(
+          borderRadius: panelRadius,
+          child: Material(
+            type: MaterialType.transparency,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // 顶部标题 + 进度统计 + 收起
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 10, 8, 8),
+                  child: Row(
+                    children: [
+                      AetherIcon(
+                        AetherIcons.taskAlt,
+                        size: 15,
+                        color: scheme.primary,
                       ),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      '$doneCount/$totalCount',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: scheme.onSurfaceVariant,
-                        fontFeatures: const [FontFeature.tabularFigures()],
+                      const SizedBox(width: 6),
+                      Text(
+                        '项目待办',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: colors.onSurface,
+                        ),
                       ),
-                    ),
-                    const Spacer(),
-                    ExMindTooltip(
-                      message: '收起待办侧栏 (Ctrl+Shift+T)',
-                      child: AetherIconButton(
-                        key: const ValueKey('close_todo_floating_btn'),
-                        icon: AetherIcons.close,
-                        semanticLabel: '收起待办侧栏',
-                        size: AetherControlSize.small,
-                        onPressed: widget.onToggleExpanded,
+                      const SizedBox(width: 6),
+                      AetherBadge(
+                        label: '$doneCount/$totalCount',
+                        tone: AetherTone.neutral,
+                        bordered: false,
                       ),
-                    ),
-                  ],
+                      const Spacer(),
+                      ExMindTooltip(
+                        message: '收起待办侧栏 (Ctrl+Shift+T)',
+                        child: AetherIconButton(
+                          key: const ValueKey('close_todo_floating_btn'),
+                          icon: AetherIcons.close,
+                          semanticLabel: '收起待办侧栏',
+                          size: AetherControlSize.small,
+                          onPressed: widget.onToggleExpanded,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 child: AetherProgressBar(
@@ -431,147 +377,25 @@ class _ProjectTodoFloatingSidebarState
                               item.kind == _TodoEntryKind.taskNode ||
                                   (item.kind == _TodoEntryKind.checklistItem &&
                                       item.itemId != null);
-                          return Material(
-                            color: isSelected
-                                ? scheme.primary
-                                    .withValues(alpha: isDark ? 0.14 : 0.08)
-                                : Colors.transparent,
-                            borderRadius: BorderRadius.circular(8),
-                            child: InkWell(
-                              key: ValueKey('todo_row_${item.key}'),
-                              borderRadius: BorderRadius.circular(8),
-                              onTap: () => widget.onFocusNode(item.nodeId),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 5,
-                                ),
-                                child: Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Padding(
-                                      padding: const EdgeInsets.only(right: 4),
-                                      child: AetherCheckBox(
-                                        key: ValueKey(
-                                          'todo_check_${item.key}',
-                                        ),
-                                        value: item.isDone,
-                                        size: AetherControlSize.small,
-                                        onChanged: canToggle
-                                            ? (_) {
-                                                if (item.kind ==
-                                                    _TodoEntryKind.taskNode) {
-                                                  widget.controller
-                                                      .toggleDone(item.nodeId);
-                                                } else if (item.kind ==
-                                                        _TodoEntryKind
-                                                            .checklistItem &&
-                                                    item.itemId != null) {
-                                                  widget.controller
-                                                      .toggleChecklistItem(
-                                                    item.nodeId,
-                                                    item.itemId!,
-                                                  );
-                                                }
-                                              }
-                                            : null,
-                                      ),
-                                    ),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            item.title,
-                                            maxLines: 2,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontSize: 12.5,
-                                              height: 1.32,
-                                              fontWeight: FontWeight.w500,
-                                              color: item.isDone
-                                                  ? scheme.onSurfaceVariant
-                                                      .withValues(alpha: 0.65)
-                                                  : colors.onSurface,
-                                              decoration: item.isDone
-                                                  ? TextDecoration.lineThrough
-                                                  : null,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 2),
-                                          Row(
-                                            children: [
-                                              if (item.badge != null) ...[
-                                                Container(
-                                                  padding: const EdgeInsets
-                                                      .symmetric(
-                                                    horizontal: 4,
-                                                    vertical: 1,
-                                                  ),
-                                                  margin: const EdgeInsets.only(
-                                                    right: 5,
-                                                  ),
-                                                  decoration: BoxDecoration(
-                                                    color: scheme.onSurface
-                                                        .withValues(
-                                                      alpha: 0.07,
-                                                    ),
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                      4,
-                                                    ),
-                                                  ),
-                                                  child: Text(
-                                                    item.badge!,
-                                                    style: TextStyle(
-                                                      fontSize: 9.5,
-                                                      fontWeight:
-                                                          FontWeight.w600,
-                                                      color: scheme
-                                                          .onSurfaceVariant,
-                                                    ),
-                                                  ),
-                                                ),
-                                              ],
-                                              Expanded(
-                                                child: Text(
-                                                  item.contextLabel,
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: TextStyle(
-                                                    fontSize: 10.5,
-                                                    color: scheme
-                                                        .onSurfaceVariant
-                                                        .withValues(
-                                                      alpha: 0.8,
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                              if (item.dueDate != null &&
-                                                  item.dueDate!.isNotEmpty)
-                                                Text(
-                                                  item.dueDate!,
-                                                  style: TextStyle(
-                                                    fontSize: 10,
-                                                    color: scheme.primary,
-                                                    fontFeatures: const [
-                                                      FontFeature
-                                                          .tabularFigures(),
-                                                    ],
-                                                  ),
-                                                ),
-                                            ],
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
+                          return _TodoItemRow(
+                            key: ValueKey('todo_row_${item.key}'),
+                            item: item,
+                            isSelected: isSelected,
+                            onTap: () => widget.onFocusNode(item.nodeId),
+                            onToggleChecked: canToggle
+                                ? () {
+                                    if (item.kind == _TodoEntryKind.taskNode) {
+                                      widget.controller.toggleDone(item.nodeId);
+                                    } else if (item.kind ==
+                                            _TodoEntryKind.checklistItem &&
+                                        item.itemId != null) {
+                                      widget.controller.toggleChecklistItem(
+                                        item.nodeId,
+                                        item.itemId!,
+                                      );
+                                    }
+                                  }
+                                : null,
                           );
                         },
                       ),
@@ -602,6 +426,233 @@ class _ProjectTodoFloatingSidebarState
                 ),
               ),
             ],
+          ),
+        ),
+      ),
+    ),
+    );
+  }
+}
+
+class _TodoFloatingPill extends StatefulWidget {
+  const _TodoFloatingPill({
+    super.key,
+    required this.doneCount,
+    required this.totalCount,
+    required this.onPressed,
+  });
+
+  final int doneCount;
+  final int totalCount;
+  final VoidCallback onPressed;
+
+  @override
+  State<_TodoFloatingPill> createState() => _TodoFloatingPillState();
+}
+
+class _TodoFloatingPillState extends State<_TodoFloatingPill> {
+  bool _hovered = false;
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AetherTheme.colorsOf(context);
+    final scheme = colors.scheme;
+    const height = 34.0;
+    final radius = BorderRadius.circular(height / 2);
+
+    return ExMindTooltip(
+      message: '展开项目待办悬浮侧栏 (Ctrl+Shift+T)',
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() {
+          _hovered = false;
+          _pressed = false;
+        }),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onPressed,
+          onTapDown: (_) => setState(() => _pressed = true),
+          onTapUp: (_) => setState(() => _pressed = false),
+          onTapCancel: () => setState(() => _pressed = false),
+          child: AetherStateLayer(
+            hovered: _hovered,
+            pressed: _pressed,
+            borderRadius: radius,
+            child: AetherFloatingBar(
+              pill: true,
+              height: height,
+              elevation: 2,
+              spacing: 6,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              children: [
+                AetherIcon(
+                  AetherIcons.taskAlt,
+                  size: 14,
+                  color: scheme.primary,
+                ),
+                Text(
+                  '待办',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: colors.onSurface,
+                  ),
+                ),
+                AetherBadge(
+                  label: '${widget.doneCount}/${widget.totalCount}',
+                  tone: AetherTone.neutral,
+                  bordered: false,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TodoItemRow extends StatefulWidget {
+  const _TodoItemRow({
+    super.key,
+    required this.item,
+    required this.isSelected,
+    required this.onTap,
+    required this.onToggleChecked,
+  });
+
+  final _ProjectTodoEntry item;
+  final bool isSelected;
+  final VoidCallback onTap;
+  final VoidCallback? onToggleChecked;
+
+  @override
+  State<_TodoItemRow> createState() => _TodoItemRowState();
+}
+
+class _TodoItemRowState extends State<_TodoItemRow> {
+  bool _hovered = false;
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AetherTheme.colorsOf(context);
+    final scheme = colors.scheme;
+    final item = widget.item;
+    final radius = BorderRadius.circular(8);
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() {
+        _hovered = false;
+        _pressed = false;
+      }),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        onTapDown: (_) => setState(() => _pressed = true),
+        onTapUp: (_) => setState(() => _pressed = false),
+        onTapCancel: () => setState(() => _pressed = false),
+        child: AetherStateLayer(
+          hovered: _hovered,
+          pressed: _pressed,
+          selected: widget.isSelected,
+          color: widget.isSelected ? scheme.primary : null,
+          borderRadius: radius,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(right: 4),
+                  child: AetherCheckBox(
+                    key: ValueKey('todo_check_${item.key}'),
+                    value: item.isDone,
+                    size: AetherControlSize.small,
+                    onChanged: widget.onToggleChecked == null
+                        ? null
+                        : (_) => widget.onToggleChecked!(),
+                  ),
+                ),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        item.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          height: 1.32,
+                          fontWeight: FontWeight.w500,
+                          color: item.isDone
+                              ? scheme.onSurfaceVariant.withValues(alpha: 0.65)
+                              : colors.onSurface,
+                          decoration: item.isDone
+                              ? TextDecoration.lineThrough
+                              : null,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Row(
+                        children: [
+                          if (item.badge != null) ...[
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                                vertical: 1,
+                              ),
+                              margin: const EdgeInsets.only(right: 5),
+                              decoration: BoxDecoration(
+                                color: scheme.onSurface.withValues(alpha: 0.07),
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Text(
+                                item.badge!,
+                                style: TextStyle(
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                          ],
+                          Expanded(
+                            child: Text(
+                              item.contextLabel,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                color: scheme.onSurfaceVariant
+                                    .withValues(alpha: 0.8),
+                              ),
+                            ),
+                          ),
+                          if (item.dueDate != null &&
+                              item.dueDate!.isNotEmpty)
+                            Text(
+                              item.dueDate!,
+                              style: TextStyle(
+                                fontSize: 10,
+                                color: scheme.primary,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

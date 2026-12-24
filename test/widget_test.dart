@@ -233,7 +233,7 @@ void main() {
     await tester.tap(
       find.descendant(
         of: find.byType(NodeInspector),
-        matching: find.text('B'),
+        matching: find.bySemanticsLabel('粗体'),
       ),
     );
     await tester.pumpAndSettle();

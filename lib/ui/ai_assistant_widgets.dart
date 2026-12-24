@@ -399,15 +399,12 @@ class _ChatBubble extends StatelessWidget {
       );
     }
 
-    return Container(
+    return AetherCard(
+      variant: AetherCardVariant.outlined,
+      compact: true,
+      magneticHover: false,
+      elevateOnHover: false,
       padding: const EdgeInsets.fromLTRB(11, 9, 11, 8),
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(11),
-        border: Border.all(
-          color: colors.outlineVariant.withValues(alpha: 0.45),
-        ),
-      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         spacing: 8,
@@ -503,7 +500,8 @@ class AiGenerateProjectDialog extends StatefulWidget {
 }
 
 class _AiGenerateProjectDialogState extends State<AiGenerateProjectDialog> {
-  final TextEditingController _promptController = TextEditingController();
+  final AetherTextFieldController _promptController =
+      AetherTextFieldController();
   bool _generating = false;
   String? _errorText;
 
@@ -569,13 +567,25 @@ class _AiGenerateProjectDialogState extends State<AiGenerateProjectDialog> {
             color: colors.onSurfaceVariant,
           ),
         ),
-        AetherTextField(
-          controller: _promptController,
-          hintText: '例如：准备年底毕业设计，包含调研、系统实现、实验对比与论文答辩',
-          minLines: 2,
-          maxLines: 4,
-          enabled: !_generating,
-          onSubmitted: (_) => _submit(),
+        AbsorbPointer(
+          absorbing: _generating,
+          child: Opacity(
+            opacity: _generating ? 0.6 : 1.0,
+            child: AetherTextArea(
+              controller: _promptController,
+              hintText: '例如：准备年底毕业设计，包含调研、系统实现、实验对比与论文答辩',
+              autoGrow: true,
+              autofocus: true,
+              minLines: 3,
+              maxLines: 6,
+              showCounter: false,
+              onChanged: (_) {
+                if (_errorText != null) {
+                  setState(() => _errorText = null);
+                }
+              },
+            ),
+          ),
         ),
         Wrap(
           spacing: 6,

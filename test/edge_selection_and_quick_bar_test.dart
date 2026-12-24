@@ -102,7 +102,7 @@ void main() {
     expect(find.byKey(const ValueKey('node_quick_edit_bar')), findsOneWidget);
 
     // 验证快捷栏：点击加粗 -> 节点标题包裹 **...**
-    await tester.tap(find.byKey(const ValueKey('quick_bar_bold')));
+    await tester.tap(find.bySemanticsLabel('加粗 (**文本**)'));
     await tester.pumpAndSettle();
     expect(ctrl.activeProject!.nodes[stage1Id]!.title, contains('**'));
 

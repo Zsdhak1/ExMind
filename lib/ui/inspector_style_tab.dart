@@ -7,7 +7,6 @@ import '../models/mind_node.dart';
 import '../state/mind_map_controller.dart';
 import '../theme/node_palette.dart';
 import 'color_picker_popover.dart';
-import 'exmind_tooltip.dart';
 import 'inspector_previews.dart';
 import 'inspector_shared.dart';
 
@@ -580,65 +579,51 @@ class _InspectorStyleTabState extends State<InspectorStyleTab> {
             ),
             const SizedBox(height: 8),
             // B / I / S / U 连体工具条（对齐 XMind，直接联动 Markdown 符号）
-            ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: Container(
-                height: 28,
-                decoration: BoxDecoration(
-                  color: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                    color: scheme.outlineVariant.withValues(alpha: 0.5),
+            AetherToggleGroup(
+              expand: true,
+              size: AetherControlSize.small,
+              items: [
+                AetherToggleItem(
+                  icon: AetherIcons.formatBold,
+                  semanticLabel: '粗体',
+                  tooltip: '切换 Markdown 粗体 (**...**)',
+                  selected: boldOn,
+                  onChanged: (_) => ctrl.toggleNodeMarkdownFormat(
+                    node.id,
+                    MdInlineFormat.bold,
                   ),
                 ),
-                child: Row(
-                  children: [
-                    _MdFormatButton(
-                      label: 'B',
-                      tooltip: '切换 Markdown 粗体 (**...**)',
-                      active: boldOn,
-                      fontWeight: FontWeight.w800,
-                      onTap: () => ctrl.toggleNodeMarkdownFormat(
-                        node.id,
-                        MdInlineFormat.bold,
-                      ),
-                    ),
-                    _barDivider(scheme),
-                    _MdFormatButton(
-                      label: 'I',
-                      tooltip: '切换 Markdown 斜体 (*...*)',
-                      active: italicOn,
-                      fontStyle: FontStyle.italic,
-                      onTap: () => ctrl.toggleNodeMarkdownFormat(
-                        node.id,
-                        MdInlineFormat.italic,
-                      ),
-                    ),
-                    _barDivider(scheme),
-                    _MdFormatButton(
-                      label: 'S',
-                      tooltip: '切换 Markdown 删除线 (~~...~~)',
-                      active: strikeOn,
-                      decoration: TextDecoration.lineThrough,
-                      onTap: () => ctrl.toggleNodeMarkdownFormat(
-                        node.id,
-                        MdInlineFormat.strikethrough,
-                      ),
-                    ),
-                    _barDivider(scheme),
-                    _MdFormatButton(
-                      label: 'U',
-                      tooltip: '切换下划线 (<u>...</u>)',
-                      active: underlineOn,
-                      decoration: TextDecoration.underline,
-                      onTap: () => ctrl.toggleNodeMarkdownFormat(
-                        node.id,
-                        MdInlineFormat.underline,
-                      ),
-                    ),
-                  ],
+                AetherToggleItem(
+                  icon: AetherIcons.formatItalic,
+                  semanticLabel: '斜体',
+                  tooltip: '切换 Markdown 斜体 (*...*)',
+                  selected: italicOn,
+                  onChanged: (_) => ctrl.toggleNodeMarkdownFormat(
+                    node.id,
+                    MdInlineFormat.italic,
+                  ),
                 ),
-              ),
+                AetherToggleItem(
+                  icon: AetherIcons.formatStrikethrough,
+                  semanticLabel: '删除线',
+                  tooltip: '切换 Markdown 删除线 (~~...~~)',
+                  selected: strikeOn,
+                  onChanged: (_) => ctrl.toggleNodeMarkdownFormat(
+                    node.id,
+                    MdInlineFormat.strikethrough,
+                  ),
+                ),
+                AetherToggleItem(
+                  icon: AetherIcons.formatUnderlined,
+                  semanticLabel: '下划线',
+                  tooltip: '切换下划线 (<u>...</u>)',
+                  selected: underlineOn,
+                  onChanged: (_) => ctrl.toggleNodeMarkdownFormat(
+                    node.id,
+                    MdInlineFormat.underline,
+                  ),
+                ),
+              ],
             ),
             const SizedBox(height: 8),
             AetherSegmentedControl<NodeTextAlign>(
@@ -882,62 +867,6 @@ class _InspectorStyleTabState extends State<InspectorStyleTab> {
           ),
         ),
       ],
-    );
-  }
-}
-
-Widget _barDivider(ColorScheme scheme) => Container(
-      width: 1,
-      height: 14,
-      color: scheme.outlineVariant.withValues(alpha: 0.6),
-    );
-
-class _MdFormatButton extends StatelessWidget {
-  const _MdFormatButton({
-    required this.label,
-    required this.tooltip,
-    required this.active,
-    required this.onTap,
-    this.fontWeight = FontWeight.w600,
-    this.fontStyle = FontStyle.normal,
-    this.decoration,
-  });
-
-  final String label;
-  final String tooltip;
-  final bool active;
-  final VoidCallback onTap;
-  final FontWeight fontWeight;
-  final FontStyle fontStyle;
-  final TextDecoration? decoration;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Expanded(
-      child: ExMindTooltip(
-        message: tooltip,
-        child: InkWell(
-          onTap: onTap,
-          child: Container(
-            height: 28,
-            alignment: Alignment.center,
-            color: active
-                ? scheme.primaryContainer.withValues(alpha: 0.85)
-                : Colors.transparent,
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: fontWeight,
-                fontStyle: fontStyle,
-                decoration: decoration,
-                color: active ? scheme.primary : scheme.onSurface,
-              ),
-            ),
-          ),
-        ),
-      ),
     );
   }
 }

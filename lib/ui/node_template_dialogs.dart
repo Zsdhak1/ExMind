@@ -181,93 +181,75 @@ class _NodeTemplatePickerDialogState extends State<NodeTemplatePickerDialog> {
     ColorScheme scheme, {
     bool allowDelete = false,
   }) {
-    final isDark = scheme.brightness == Brightness.dark;
     return SizedBox(
       width: 248,
-      child: Material(
-        color: isDark
-            ? scheme.surfaceContainerHigh
-            : scheme.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(10),
-        child: InkWell(
-          key: ValueKey('template_item_${tpl.id}'),
-          borderRadius: BorderRadius.circular(10),
-          onTap: () => Navigator.of(context).pop(tpl),
-          child: Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: scheme.onSurface.withValues(alpha: 0.07),
+      child: AetherCard(
+        key: ValueKey('template_item_${tpl.id}'),
+        variant: AetherCardVariant.outlined,
+        compact: true,
+        elevateOnHover: false,
+        magneticHover: false,
+        padding: const EdgeInsets.all(10),
+        onPressed: () => Navigator.of(context).pop(tpl),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: 28,
+              height: 28,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: scheme.primary.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(7),
+              ),
+              child: AetherIcon(
+                iconForNodeKind(tpl.primaryKind),
+                size: 15,
+                color: scheme.primary,
               ),
             ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  width: 28,
-                  height: 28,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: scheme.primary.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(7),
-                  ),
-                  child: AetherIcon(
-                    iconForNodeKind(tpl.primaryKind),
-                    size: 15,
-                    color: scheme.primary,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        tpl.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                          color: scheme.onSurface,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        tpl.description,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11,
-                          height: 1.35,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (allowDelete)
-                  InkWell(
-                    onTap: () {
-                      widget.onDeleteCustomTemplate(tpl.id);
-                      setState(() {
-                        _customList.removeWhere((e) => e.id == tpl.id);
-                      });
-                    },
-                    borderRadius: BorderRadius.circular(6),
-                    child: Padding(
-                      padding: const EdgeInsets.all(2),
-                      child: AetherIcon(
-                        AetherIcons.delete,
-                        size: 14,
-                        color: scheme.onSurfaceVariant,
-                      ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    tpl.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: scheme.onSurface,
                     ),
                   ),
-              ],
+                  const SizedBox(height: 2),
+                  Text(
+                    tpl.description,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      height: 1.35,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
+            if (allowDelete)
+              AetherIconButton(
+                icon: AetherIcons.delete,
+                semanticLabel: '删除模板 ${tpl.name}',
+                size: AetherControlSize.small,
+                onPressed: () {
+                  widget.onDeleteCustomTemplate(tpl.id);
+                  setState(() {
+                    _customList.removeWhere((e) => e.id == tpl.id);
+                  });
+                },
+              ),
+          ],
         ),
       ),
     );
@@ -317,63 +299,24 @@ class ConvertNodeKindDialog extends StatelessWidget {
       children: [
         for (final opt in _options)
           Padding(
-            padding: const EdgeInsets.only(bottom: 6),
-            child: Material(
-              color: opt.kind == currentKind
-                  ? scheme.primary.withValues(alpha: 0.12)
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(8),
-              child: InkWell(
-                key: ValueKey('convert_kind_${opt.kind.name}'),
-                borderRadius: BorderRadius.circular(8),
-                onTap: opt.kind == currentKind
-                    ? null
-                    : () => Navigator.of(context).pop(opt.kind),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 8,
-                  ),
-                  child: Row(
-                    children: [
-                      AetherIcon(
-                        iconForNodeKind(opt.kind),
-                        size: 16,
-                        color: opt.kind == currentKind
-                            ? scheme.primary
-                            : scheme.onSurfaceVariant,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              opt.kind == currentKind
-                                  ? '${opt.kind.label}（当前）'
-                                  : opt.kind.label,
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: opt.kind == currentKind
-                                    ? scheme.primary
-                                    : scheme.onSurface,
-                              ),
-                            ),
-                            Text(
-                              opt.hint,
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: scheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+            padding: const EdgeInsets.only(bottom: 4),
+            child: AetherListItem(
+              key: ValueKey('convert_kind_${opt.kind.name}'),
+              title: opt.kind == currentKind
+                  ? '${opt.kind.label}（当前）'
+                  : opt.kind.label,
+              subtitle: opt.hint,
+              selected: opt.kind == currentKind,
+              leading: AetherIcon(
+                iconForNodeKind(opt.kind),
+                size: 16,
+                color: opt.kind == currentKind
+                    ? scheme.primary
+                    : scheme.onSurfaceVariant,
               ),
+              onPressed: opt.kind == currentKind
+                  ? null
+                  : () => Navigator.of(context).pop(opt.kind),
             ),
           ),
         const SizedBox(height: 8),
@@ -435,9 +378,9 @@ class RichNodeEditorDialog extends StatefulWidget {
 
 class _RichNodeEditorDialogState extends State<RichNodeEditorDialog> {
   late final TextEditingController _titleCtrl;
-  late final TextEditingController _field1Ctrl;
-  late final TextEditingController _field2Ctrl;
-  late final TextEditingController _field3Ctrl;
+  late final AetherTextFieldController _field1Ctrl;
+  late final AetherTextFieldController _field2Ctrl;
+  late final AetherTextFieldController _field3Ctrl;
   late final TextEditingController _newItemCtrl;
   late List<NodeChecklistItem> _items;
   late double _metricProgress;
@@ -456,25 +399,25 @@ class _RichNodeEditorDialogState extends State<RichNodeEditorDialog> {
 
     switch (n.kind) {
       case NodeKind.code:
-        _field1Ctrl = TextEditingController(text: p.codeLanguage ?? 'bash');
-        _field2Ctrl = TextEditingController(text: p.codeContent ?? '');
-        _field3Ctrl = TextEditingController();
+        _field1Ctrl = AetherTextFieldController(text: p.codeLanguage ?? 'bash');
+        _field2Ctrl = AetherTextFieldController(text: p.codeContent ?? '');
+        _field3Ctrl = AetherTextFieldController();
       case NodeKind.link:
-        _field1Ctrl = TextEditingController(text: p.linkUrl ?? '');
-        _field2Ctrl = TextEditingController(text: p.linkDescription ?? '');
-        _field3Ctrl = TextEditingController();
+        _field1Ctrl = AetherTextFieldController(text: p.linkUrl ?? '');
+        _field2Ctrl = AetherTextFieldController(text: p.linkDescription ?? '');
+        _field3Ctrl = AetherTextFieldController();
       case NodeKind.metric:
-        _field1Ctrl = TextEditingController(text: p.metricValue ?? '');
-        _field2Ctrl = TextEditingController(text: p.metricTarget ?? '');
-        _field3Ctrl = TextEditingController(text: p.metricUnit ?? '');
+        _field1Ctrl = AetherTextFieldController(text: p.metricValue ?? '');
+        _field2Ctrl = AetherTextFieldController(text: p.metricTarget ?? '');
+        _field3Ctrl = AetherTextFieldController(text: p.metricUnit ?? '');
       case NodeKind.callout:
-        _field1Ctrl = TextEditingController(text: n.note);
-        _field2Ctrl = TextEditingController();
-        _field3Ctrl = TextEditingController();
+        _field1Ctrl = AetherTextFieldController(text: n.note);
+        _field2Ctrl = AetherTextFieldController();
+        _field3Ctrl = AetherTextFieldController();
       default:
-        _field1Ctrl = TextEditingController();
-        _field2Ctrl = TextEditingController();
-        _field3Ctrl = TextEditingController();
+        _field1Ctrl = AetherTextFieldController();
+        _field2Ctrl = AetherTextFieldController();
+        _field3Ctrl = AetherTextFieldController();
     }
   }
 
@@ -628,14 +571,15 @@ class _RichNodeEditorDialogState extends State<RichNodeEditorDialog> {
             label: '语言标识',
             hintText: 'dart / bash / sql / json',
           ),
-          AetherTextField(
+          AetherTextArea(
             controller: _field2Ctrl,
             label: '代码或命令片段',
             monospace: true,
+            autoGrow: true,
             minLines: 4,
             maxLines: 8,
+            showCounter: false,
             hintText: '输入代码或命令片段...',
-            clearOnEscape: false,
           ),
         ],
         if (n.kind == NodeKind.link) ...[
@@ -644,8 +588,12 @@ class _RichNodeEditorDialogState extends State<RichNodeEditorDialog> {
             hintText: 'https://...',
             leadingIcon: AetherIcons.link,
           ),
-          AetherTextField(
+          AetherTextArea(
             controller: _field2Ctrl,
+            autoGrow: true,
+            minLines: 2,
+            maxLines: 4,
+            showCounter: false,
             hintText: '简短摘要或用途说明（可选）',
           ),
         ],
@@ -709,12 +657,13 @@ class _RichNodeEditorDialogState extends State<RichNodeEditorDialog> {
                 ),
             ],
           ),
-          AetherTextField(
+          AetherTextArea(
             controller: _field1Ctrl,
+            autoGrow: true,
             minLines: 3,
-            maxLines: 5,
+            maxLines: 6,
+            showCounter: false,
             hintText: '输入决策依据、风险点或待确认事项...',
-            clearOnEscape: false,
           ),
         ],
         const SizedBox(height: 4),

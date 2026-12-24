@@ -29,9 +29,9 @@ class InspectorDetailsTab extends StatefulWidget {
 
 class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
   late TextEditingController _titleController;
-  late TextEditingController _noteController;
+  late AetherTextFieldController _noteController;
   final FocusNode _titleFocus = FocusNode();
-  final FocusNode _noteFocus = FocusNode();
+  bool _noteHasFocus = false;
   final AttachmentService _attachmentService = createAttachmentService();
   bool _previewNote = false;
   bool _pickingFile = false;
@@ -40,12 +40,9 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
   void initState() {
     super.initState();
     _titleController = TextEditingController(text: widget.node.title);
-    _noteController = TextEditingController(text: widget.node.note);
+    _noteController = AetherTextFieldController(text: widget.node.note);
     _titleFocus.addListener(() {
       if (!_titleFocus.hasFocus) _commitTitle();
-    });
-    _noteFocus.addListener(() {
-      if (!_noteFocus.hasFocus) _commitNote();
     });
   }
 
@@ -63,11 +60,12 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
       _titleController.text = widget.node.title;
       _noteController.text = widget.node.note;
       _previewNote = false;
+      _noteHasFocus = false;
     } else {
       if (!_titleFocus.hasFocus && _titleController.text != widget.node.title) {
         _titleController.text = widget.node.title;
       }
-      if (!_noteFocus.hasFocus && _noteController.text != widget.node.note) {
+      if (!_noteHasFocus && _noteController.text != widget.node.note) {
         _noteController.text = widget.node.note;
       }
     }
@@ -270,7 +268,6 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
       pendingNote: _noteController.text,
     );
     _titleFocus.dispose();
-    _noteFocus.dispose();
     _titleController.dispose();
     _noteController.dispose();
     super.dispose();
@@ -560,7 +557,10 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
                   AetherSegment<bool>(value: true, label: '预览'),
                 ],
                 onChanged: (preview) {
-                  if (preview) _commitNote();
+                  if (preview) {
+                    _commitNote();
+                    _noteHasFocus = false;
+                  }
                   setState(() => _previewNote = preview);
                 },
               ),
@@ -598,14 +598,22 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
                   ),
           )
         else
-          AetherTextField(
-            controller: _noteController,
-            focusNode: _noteFocus,
-            minLines: 5,
-            maxLines: 10,
-            size: AetherControlSize.small,
-            hintText: '写下想法、要点或给 AI 的上下文...',
-            onChanged: (_) => _commitNote(),
+          Focus(
+            canRequestFocus: false,
+            skipTraversal: true,
+            onFocusChange: (hasFocus) {
+              _noteHasFocus = hasFocus;
+              if (!hasFocus) _commitNote();
+            },
+            child: AetherTextArea(
+              controller: _noteController,
+              autoGrow: true,
+              minLines: 4,
+              maxLines: 10,
+              showCounter: false,
+              hintText: '写下想法、要点或给 AI 的上下文...',
+              onChanged: (_) => _commitNote(),
+            ),
           ),
       ],
     );

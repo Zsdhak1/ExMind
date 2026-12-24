@@ -464,9 +464,6 @@ class _SettingsPageState extends State<SettingsPage> {
   Color _chromeBg(AetherColorPalette colors, bool isDark) =>
       isDark ? colors.surfaceContainerLow : colors.surface;
 
-  Color _cardBg(AetherColorPalette colors, bool isDark) =>
-      isDark ? colors.surfaceContainerLow : Colors.white;
-
   Color _insetBg(AetherColorPalette colors, bool isDark) =>
       isDark ? colors.surfaceContainerHigh : colors.surfaceContainerLow;
 
@@ -913,22 +910,16 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  /// 统一的 L1 中性卡片容器：四类设置共用同款底色、同心 12px 圆角与极弱细线，消除材质割裂。
+  /// 统一的 L1 中性卡片容器：基于 AetherCard(outlined) 承载设置区块，统一圆角、描边与光影材质。
   Widget _buildSectionCard({
-    required AetherColorPalette colors,
-    required bool isDark,
     required Widget child,
     EdgeInsetsGeometry padding = const EdgeInsets.all(16),
   }) {
-    return Container(
+    return AetherCard(
+      variant: AetherCardVariant.outlined,
       padding: padding,
-      decoration: BoxDecoration(
-        color: _cardBg(colors, isDark),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: _hairlineColor(colors.scheme, isDark),
-        ),
-      ),
+      magneticHover: false,
+      elevateOnHover: false,
       child: child,
     );
   }
@@ -1157,8 +1148,6 @@ class _SettingsPageState extends State<SettingsPage> {
         const SizedBox(height: 16),
         _buildSubSectionLabel('实时手感试玩区', colors),
         _buildSectionCard(
-          colors: colors,
-          isDark: isDark,
           padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1239,8 +1228,6 @@ class _SettingsPageState extends State<SettingsPage> {
     required bool isDark,
   }) {
     return _buildSectionCard(
-      colors: colors,
-      isDark: isDark,
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1389,8 +1376,6 @@ class _SettingsPageState extends State<SettingsPage> {
           children: [
             if (ctrl.supportsLocalMcpServer) ...[
               _buildSectionCard(
-                colors: colors,
-                isDark: isDark,
                 padding: const EdgeInsets.all(16),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1482,8 +1467,6 @@ class _SettingsPageState extends State<SettingsPage> {
             ],
             _buildSubSectionLabel('接入配置片段', colors),
             _buildSectionCard(
-              colors: colors,
-              isDark: isDark,
               padding: const EdgeInsets.all(16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1565,8 +1548,6 @@ class _SettingsPageState extends State<SettingsPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _buildSectionCard(
-            colors: colors,
-            isDark: isDark,
             padding: const EdgeInsets.all(16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1708,8 +1689,6 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           const SizedBox(height: 16),
           _buildSectionCard(
-            colors: colors,
-            isDark: isDark,
             padding: const EdgeInsets.all(16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,

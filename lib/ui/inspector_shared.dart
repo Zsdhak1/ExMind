@@ -20,44 +20,24 @@ class InspectorCollapsibleSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SizedBox(height: 10),
+        const SizedBox(height: 6),
         const AetherDivider(),
-        const SizedBox(height: 8),
-        InkWell(
-          onTap: onToggle,
-          borderRadius: BorderRadius.circular(6),
+        const SizedBox(height: 4),
+        AetherExpander(
+          title: title,
+          expanded: expanded,
+          onChanged: (_) => onToggle(),
           child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 2),
-            child: Row(
-              children: [
-                AetherIcon(
-                  expanded
-                      ? AetherIcons.expandMore
-                      : AetherIcons.chevronRight,
-                  size: 16,
-                  color: scheme.onSurfaceVariant,
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: scheme.onSurface,
-                  ),
-                ),
-              ],
+            padding: const EdgeInsets.fromLTRB(4, 6, 4, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: children,
             ),
           ),
         ),
-        if (expanded) ...[
-          const SizedBox(height: 8),
-          ...children,
-        ],
       ],
     );
   }
