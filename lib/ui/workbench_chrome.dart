@@ -5,6 +5,7 @@ import 'package:aether_window/aether_window.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../canvas/mind_map_canvas.dart';
+import '../models/mind_map_project.dart';
 import '../state/mind_map_controller.dart';
 
 /// 顶部左侧全局导航开关、项目切换与本地保存状态胶囊。
@@ -392,12 +393,16 @@ class WorkbenchBottomStatusPill extends StatelessWidget {
     required this.selectedIndex,
     required this.selectedCount,
     required this.viewportController,
+    required this.showMinimap,
+    required this.onToggleMinimap,
   });
 
   final int totalCount;
   final int selectedIndex;
   final int selectedCount;
   final CanvasViewportController viewportController;
+  final bool showMinimap;
+  final VoidCallback onToggleMinimap;
 
   @override
   Widget build(BuildContext context) {
@@ -474,7 +479,167 @@ class WorkbenchBottomStatusPill extends StatelessWidget {
           tooltip: '适应屏幕居中 (Ctrl+0)',
           onPressed: viewportController.fitToScreen,
         ),
+        WorkbenchToolbarIconButton(
+          key: const ValueKey('toggle_minimap_btn'),
+          icon: AetherIcons.gridView,
+          semanticLabel: showMinimap ? '隐藏小地图' : '显示画布小地图',
+          tooltip: showMinimap ? '隐藏画布小地图 (Ctrl+M)' : '显示画布小地图 (Ctrl+M)',
+          selected: showMinimap,
+          onPressed: onToggleMinimap,
+        ),
       ],
+    );
+  }
+}
+
+/// 底部左下角 XMind 风格多画布标签页胶囊（支持一键切换、双击改名、删除与新增画布）。
+class WorkbenchSheetTabsPill extends StatelessWidget {
+  const WorkbenchSheetTabsPill({
+    super.key,
+    required this.sheets,
+    required this.activeSheetId,
+    required this.onSelectSheet,
+    required this.onAddSheet,
+    required this.onRenameSheet,
+    required this.onDeleteSheet,
+  });
+
+  final List<MindCanvasSheet> sheets;
+  final String activeSheetId;
+  final ValueChanged<String> onSelectSheet;
+  final VoidCallback onAddSheet;
+  final void Function(MindCanvasSheet sheet) onRenameSheet;
+  final ValueChanged<String> onDeleteSheet;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AetherTheme.colorsOf(context);
+    final scheme = colors.scheme;
+    final isDark = scheme.brightness == Brightness.dark;
+
+    return AetherFloatingBar(
+      key: const ValueKey('sheet_tabs_pill'),
+      pill: false,
+      height: 36,
+      elevation: 1,
+      spacing: 2,
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      children: [
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final sheet in sheets) ...[
+                  _SheetTabChip(
+                    key: ValueKey('sheet_tab_${sheet.id}'),
+                    sheet: sheet,
+                    active: sheet.id == activeSheetId,
+                    canDelete: sheets.length > 1,
+                    isDark: isDark,
+                    accentColor: colors.primary,
+                    onTap: () => onSelectSheet(sheet.id),
+                    onDoubleTap: () => onRenameSheet(sheet),
+                    onDelete: () => onDeleteSheet(sheet.id),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const WorkbenchToolbarDivider(),
+        WorkbenchToolbarIconButton(
+          key: const ValueKey('add_sheet_btn'),
+          icon: AetherIcons.add,
+          semanticLabel: '新建画布标签页',
+          tooltip: '在当前项目新建独立画布标签页',
+          onPressed: onAddSheet,
+        ),
+      ],
+    );
+  }
+}
+
+class _SheetTabChip extends StatelessWidget {
+  const _SheetTabChip({
+    super.key,
+    required this.sheet,
+    required this.active,
+    required this.canDelete,
+    required this.isDark,
+    required this.accentColor,
+    required this.onTap,
+    required this.onDoubleTap,
+    required this.onDelete,
+  });
+
+  final MindCanvasSheet sheet;
+  final bool active;
+  final bool canDelete;
+  final bool isDark;
+  final Color accentColor;
+  final VoidCallback onTap;
+  final VoidCallback onDoubleTap;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Tooltip(
+      message: active ? '双击重命名画布' : '切换到「${sheet.title}」',
+      waitDuration: const Duration(milliseconds: 600),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        onDoubleTap: active ? onDoubleTap : null,
+        child: Container(
+          height: 28,
+          margin: const EdgeInsets.symmetric(horizontal: 1),
+          padding: EdgeInsets.only(left: 9, right: (active && canDelete) ? 4 : 9),
+          decoration: BoxDecoration(
+            color: active
+                ? accentColor.withValues(alpha: isDark ? 0.22 : 0.12)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 112),
+                child: Text(
+                  sheet.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                    color: active ? accentColor : scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              if (active && canDelete) ...[
+                const SizedBox(width: 4),
+                InkWell(
+                  key: ValueKey('delete_sheet_${sheet.id}'),
+                  borderRadius: BorderRadius.circular(6),
+                  onTap: onDelete,
+                  child: Padding(
+                    padding: const EdgeInsets.all(2),
+                    child: AetherIcon(
+                      AetherIcons.close,
+                      size: 12,
+                      color: accentColor.withValues(alpha: 0.78),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

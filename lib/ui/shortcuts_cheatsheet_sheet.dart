@@ -52,6 +52,7 @@ class ShortcutsCheatsheetSheet extends StatelessWidget {
         (keys: 'Ctrl + Shift + F', desc: '专注当前分支（Drill Down）/ 返回全图'),
         (keys: 'Ctrl + /', desc: '折叠 / 展开选中节点的子分支'),
         (keys: 'Ctrl + 0 / 1 / + / -', desc: '适应屏幕 / 100% 缩放 / 放大 / 缩小'),
+        (keys: 'Ctrl + M', desc: '显示 / 隐藏右下角画布小地图 (Minimap)'),
         (keys: '右键拖动 / 左键框选', desc: '鼠标平移画布 / 框选多节点批量编辑'),
         (keys: '单指拖空白 / 双指捏合', desc: '触屏平移画布 / 焦点锚定双指缩放（同步支持触控板捏合）'),
         (keys: '长按节点 / 长按空白', desc: '触屏呼出节点快捷菜单 / 画布菜单'),

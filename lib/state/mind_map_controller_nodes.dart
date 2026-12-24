@@ -2165,6 +2165,154 @@ extension MindMapControllerNodes on MindMapController {
     return count;
   }
 
+  // ── M6：同项目多画布标签页管理（新建 / 切换 / 重命名 / 删除）────────────────
+
+  List<MindCanvasSheet> get activeProjectSheets =>
+      _activeProject?.resolvedSheets ?? const <MindCanvasSheet>[];
+
+  String? get activeSheetId => _activeProject?.activeSheetId;
+
+  /// 在当前项目下新建一张独立画布并立即切换过去。
+  String? addSheet({String? title}) {
+    final project = _activeProject;
+    if (project == null) return null;
+    final synced = List<MindCanvasSheet>.from(project.resolvedSheets);
+    final now = DateTime.now().toUtc();
+    final newId = 'sheet_${MindMapController._uuid.v4().substring(0, 8)}';
+    final sheetTitle = (title?.trim().isNotEmpty ?? false)
+        ? title!.trim()
+        : '画布 ${synced.length + 1}';
+    const rootId = 'root';
+    final freshNodes = <String, MindNode>{
+      rootId: MindNode(
+        id: rootId,
+        title: sheetTitle,
+        createdAt: now,
+        updatedAt: now,
+      ),
+    };
+    final newSheet = MindCanvasSheet(
+      id: newId,
+      title: sheetTitle,
+      rootNodeId: rootId,
+      layoutMode: project.layoutMode,
+      canvasStyle: project.canvasStyle,
+      nodes: freshNodes,
+    );
+    synced.add(newSheet);
+
+    _drillDownRootId = null;
+    _searchHighlightedNodeIds = const <String>{};
+    _searchActiveMatchId = null;
+    editingNodeId = null;
+    _commitMutation(
+      project.copyWith(
+        activeSheetId: newId,
+        rootNodeId: newSheet.rootNodeId,
+        layoutMode: newSheet.layoutMode,
+        canvasStyle: newSheet.canvasStyle,
+        nodes: newSheet.nodes,
+        relationships: const <MindRelationship>[],
+        boundaries: const <MindBoundary>[],
+        summaries: const <MindSummary>[],
+        sheets: synced,
+        updatedAt: now,
+      ),
+    );
+    _setSingleSelectionInternal(rootId);
+    _safeNotify();
+    return newId;
+  }
+
+  /// 切换到同项目下的指定画布标签页（自动保存当前画布快照并恢复目标画布数据）。
+  bool switchSheet(String sheetId) {
+    final project = _activeProject;
+    if (project == null || project.activeSheetId == sheetId) return false;
+    final synced = project.resolvedSheets;
+    final targetIdx = synced.indexWhere((s) => s.id == sheetId);
+    if (targetIdx < 0) return false;
+    final target = synced[targetIdx];
+
+    _drillDownRootId = null;
+    _searchHighlightedNodeIds = const <String>{};
+    _searchActiveMatchId = null;
+    editingNodeId = null;
+
+    _activeProject = project.copyWith(
+      activeSheetId: target.id,
+      rootNodeId: target.rootNodeId,
+      layoutMode: target.layoutMode,
+      canvasStyle: target.canvasStyle,
+      nodes: target.nodes,
+      relationships: target.relationships,
+      boundaries: target.boundaries,
+      summaries: target.summaries,
+      sheets: synced,
+      updatedAt: DateTime.now().toUtc(),
+    );
+    _setSingleSelectionInternal(target.rootNodeId);
+    _scheduleSave();
+    _safeNotify();
+    return true;
+  }
+
+  /// 重命名指定画布标签页名称。
+  bool renameSheet(String sheetId, String newTitle) {
+    final project = _activeProject;
+    final clean = newTitle.trim();
+    if (project == null || clean.isEmpty) return false;
+    final synced = List<MindCanvasSheet>.from(project.resolvedSheets);
+    final idx = synced.indexWhere((s) => s.id == sheetId);
+    if (idx < 0 || synced[idx].title == clean) return false;
+    synced[idx] = synced[idx].copyWith(title: clean);
+    _commitMutation(
+      project.copyWith(
+        sheets: synced,
+        updatedAt: DateTime.now().toUtc(),
+      ),
+    );
+    return true;
+  }
+
+  /// 删除指定画布（项目至少保留 1 张画布，删除当前活动画布时自动切换到相邻画布，一步可撤销）。
+  bool deleteSheet(String sheetId) {
+    final project = _activeProject;
+    if (project == null) return false;
+    final synced = List<MindCanvasSheet>.from(project.resolvedSheets);
+    if (synced.length <= 1) return false;
+    final idx = synced.indexWhere((s) => s.id == sheetId);
+    if (idx < 0) return false;
+
+    synced.removeAt(idx);
+    final now = DateTime.now().toUtc();
+    if (project.activeSheetId == sheetId) {
+      final fallback = synced[idx > 0 ? idx - 1 : 0];
+      _drillDownRootId = null;
+      _searchHighlightedNodeIds = const <String>{};
+      _searchActiveMatchId = null;
+      editingNodeId = null;
+      _commitMutation(
+        project.copyWith(
+          activeSheetId: fallback.id,
+          rootNodeId: fallback.rootNodeId,
+          layoutMode: fallback.layoutMode,
+          canvasStyle: fallback.canvasStyle,
+          nodes: fallback.nodes,
+          relationships: fallback.relationships,
+          boundaries: fallback.boundaries,
+          summaries: fallback.summaries,
+          sheets: synced,
+          updatedAt: now,
+        ),
+      );
+      _setSingleSelectionInternal(fallback.rootNodeId);
+      _safeNotify();
+    } else {
+      _commitMutation(project.copyWith(sheets: synced, updatedAt: now));
+    }
+    return true;
+  }
+
   /// 插入富内容节点（图片 / 文件 / 清单 / 代码 / 书签 / 指标 / 标注）：
   /// - 传 `parentId` 时作为其子节点；
   /// - 传 `floatingRelativeToRoot`（且 `parentId == null`）时作为画布独立自由节点。

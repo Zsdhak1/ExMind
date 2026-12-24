@@ -171,6 +171,119 @@ class CanvasStyle {
       );
 }
 
+/// 项目内的单张画布快照（同项目可包含多张独立思维导图画布，类似 XMind 底部画布标签页）。
+class MindCanvasSheet {
+  MindCanvasSheet({
+    required this.id,
+    required this.title,
+    required this.rootNodeId,
+    this.layoutMode = LayoutMode.auto,
+    this.canvasStyle = const CanvasStyle(),
+    required Map<String, MindNode> nodes,
+    List<MindRelationship> relationships = const <MindRelationship>[],
+    List<MindBoundary> boundaries = const <MindBoundary>[],
+    List<MindSummary> summaries = const <MindSummary>[],
+  })  : nodes = Map<String, MindNode>.unmodifiable(nodes),
+        relationships = List<MindRelationship>.unmodifiable(relationships),
+        boundaries = List<MindBoundary>.unmodifiable(boundaries),
+        summaries = List<MindSummary>.unmodifiable(summaries);
+
+  final String id;
+  final String title;
+  final String rootNodeId;
+  final LayoutMode layoutMode;
+  final CanvasStyle canvasStyle;
+  final Map<String, MindNode> nodes;
+  final List<MindRelationship> relationships;
+  final List<MindBoundary> boundaries;
+  final List<MindSummary> summaries;
+
+  MindCanvasSheet copyWith({
+    String? id,
+    String? title,
+    String? rootNodeId,
+    LayoutMode? layoutMode,
+    CanvasStyle? canvasStyle,
+    Map<String, MindNode>? nodes,
+    List<MindRelationship>? relationships,
+    List<MindBoundary>? boundaries,
+    List<MindSummary>? summaries,
+  }) {
+    return MindCanvasSheet(
+      id: id ?? this.id,
+      title: title ?? this.title,
+      rootNodeId: rootNodeId ?? this.rootNodeId,
+      layoutMode: layoutMode ?? this.layoutMode,
+      canvasStyle: canvasStyle ?? this.canvasStyle,
+      nodes: nodes ?? this.nodes,
+      relationships: relationships ?? this.relationships,
+      boundaries: boundaries ?? this.boundaries,
+      summaries: summaries ?? this.summaries,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'id': id,
+      'title': title,
+      'rootNodeId': rootNodeId,
+      'layoutMode': layoutMode.name,
+      'canvasStyle': canvasStyle.toJson(),
+      if (relationships.isNotEmpty)
+        'relationships': relationships.map((e) => e.toJson()).toList(),
+      if (boundaries.isNotEmpty)
+        'boundaries': boundaries.map((e) => e.toJson()).toList(),
+      if (summaries.isNotEmpty)
+        'summaries': summaries.map((e) => e.toJson()).toList(),
+      'nodes': nodes.map((k, v) => MapEntry(k, v.toJson())),
+    };
+  }
+
+  factory MindCanvasSheet.fromJson(Map<String, dynamic> json) {
+    final rawNodes =
+        json['nodes'] as Map<String, dynamic>? ?? const <String, dynamic>{};
+    final nodes = <String, MindNode>{};
+    for (final entry in rawNodes.entries) {
+      if (entry.value is Map<String, dynamic>) {
+        nodes[entry.key] = MindNode.fromJson(entry.value as Map<String, dynamic>);
+      }
+    }
+    final rawMode = json['layoutMode'] as String?;
+    final layoutMode = LayoutMode.values.firstWhere(
+      (mode) => mode.name == rawMode,
+      orElse: () => LayoutMode.auto,
+    );
+    final rawRels = json['relationships'] as List<dynamic>? ?? const <dynamic>[];
+    final rawBounds = json['boundaries'] as List<dynamic>? ?? const <dynamic>[];
+    final rawSums = json['summaries'] as List<dynamic>? ?? const <dynamic>[];
+    return MindCanvasSheet(
+      id: json['id'] as String? ?? 'sheet_1',
+      title: json['title'] as String? ?? '画布 1',
+      rootNodeId: json['rootNodeId'] as String? ?? 'root',
+      layoutMode: layoutMode,
+      canvasStyle: CanvasStyle.fromJson(
+        json['canvasStyle'] as Map<String, dynamic>?,
+      ),
+      nodes: nodes,
+      relationships: rawRels
+          .whereType<Map<String, dynamic>>()
+          .map(MindRelationship.fromJson)
+          .where((r) => r.id.isNotEmpty)
+          .toList(),
+      boundaries: rawBounds
+          .whereType<Map<String, dynamic>>()
+          .map(MindBoundary.fromJson)
+          .where((b) => b.id.isNotEmpty && b.nodeIds.isNotEmpty)
+          .toList(),
+      summaries: rawSums
+          .whereType<Map<String, dynamic>>()
+          .map(MindSummary.fromJson)
+          .where((s) => s.id.isNotEmpty && s.childIds.isNotEmpty)
+          .toList(),
+    );
+  }
+}
+
 /// 单个思维导图项目的完整数据文件（对应 `projects/<id>.json`）。
 class MindMapProject {
   MindMapProject({
@@ -185,6 +298,8 @@ class MindMapProject {
     List<MindRelationship> relationships = const <MindRelationship>[],
     List<MindBoundary> boundaries = const <MindBoundary>[],
     List<MindSummary> summaries = const <MindSummary>[],
+    this.activeSheetId = defaultSheetId,
+    List<MindCanvasSheet> sheets = const <MindCanvasSheet>[],
     DateTime? createdAt,
     DateTime? updatedAt,
   })  : nodes = Map<String, MindNode>.unmodifiable(nodes),
@@ -192,10 +307,12 @@ class MindMapProject {
         relationships = List<MindRelationship>.unmodifiable(relationships),
         boundaries = List<MindBoundary>.unmodifiable(boundaries),
         summaries = List<MindSummary>.unmodifiable(summaries),
+        sheets = List<MindCanvasSheet>.unmodifiable(sheets),
         createdAt = (createdAt ?? DateTime.now()).toUtc(),
         updatedAt = (updatedAt ?? createdAt ?? DateTime.now()).toUtc();
 
   static const int currentSchemaVersion = 1;
+  static const String defaultSheetId = 'sheet_1';
 
   final int schemaVersion;
   final String id;
@@ -208,8 +325,66 @@ class MindMapProject {
   final List<MindRelationship> relationships;
   final List<MindBoundary> boundaries;
   final List<MindSummary> summaries;
+  final String activeSheetId;
+  final List<MindCanvasSheet> sheets;
   final DateTime createdAt;
   final DateTime updatedAt;
+
+  /// 将当前实时编辑中的活动画布数据同步到有序画布列表中（旧单画布项目自动归一化为 1 张「画布 1」）。
+  List<MindCanvasSheet> get resolvedSheets {
+    if (sheets.isEmpty) {
+      return <MindCanvasSheet>[
+        MindCanvasSheet(
+          id: activeSheetId,
+          title: '画布 1',
+          rootNodeId: rootNodeId,
+          layoutMode: layoutMode,
+          canvasStyle: canvasStyle,
+          nodes: nodes,
+          relationships: relationships,
+          boundaries: boundaries,
+          summaries: summaries,
+        ),
+      ];
+    }
+    var matched = false;
+    final out = <MindCanvasSheet>[];
+    for (final s in sheets) {
+      if (s.id == activeSheetId) {
+        matched = true;
+        out.add(
+          s.copyWith(
+            rootNodeId: rootNodeId,
+            layoutMode: layoutMode,
+            canvasStyle: canvasStyle,
+            nodes: nodes,
+            relationships: relationships,
+            boundaries: boundaries,
+            summaries: summaries,
+          ),
+        );
+      } else {
+        out.add(s);
+      }
+    }
+    if (!matched) {
+      out.insert(
+        0,
+        MindCanvasSheet(
+          id: activeSheetId,
+          title: '画布 1',
+          rootNodeId: rootNodeId,
+          layoutMode: layoutMode,
+          canvasStyle: canvasStyle,
+          nodes: nodes,
+          relationships: relationships,
+          boundaries: boundaries,
+          summaries: summaries,
+        ),
+      );
+    }
+    return out;
+  }
 
   MindNode? get rootNode => nodes[rootNodeId];
 
@@ -281,6 +456,8 @@ class MindMapProject {
     List<MindRelationship>? relationships,
     List<MindBoundary>? boundaries,
     List<MindSummary>? summaries,
+    String? activeSheetId,
+    List<MindCanvasSheet>? sheets,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) {
@@ -296,12 +473,15 @@ class MindMapProject {
       relationships: relationships ?? this.relationships,
       boundaries: boundaries ?? this.boundaries,
       summaries: summaries ?? this.summaries,
+      activeSheetId: activeSheetId ?? this.activeSheetId,
+      sheets: sheets ?? this.sheets,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
   }
 
   Map<String, dynamic> toJson() {
+    final syncedSheets = resolvedSheets;
     return <String, dynamic>{
       'schemaVersion': schemaVersion,
       'id': id,
@@ -316,6 +496,12 @@ class MindMapProject {
         'boundaries': boundaries.map((e) => e.toJson()).toList(),
       if (summaries.isNotEmpty)
         'summaries': summaries.map((e) => e.toJson()).toList(),
+      if (syncedSheets.length > 1 ||
+          syncedSheets.first.title != '画布 1' ||
+          activeSheetId != defaultSheetId) ...{
+        'activeSheetId': activeSheetId,
+        'sheets': syncedSheets.map((e) => e.toJson()).toList(),
+      },
       'createdAt': createdAt.toUtc().toIso8601String(),
       'updatedAt': updatedAt.toUtc().toIso8601String(),
       'nodes': nodes.map((key, value) => MapEntry(key, value.toJson())),
@@ -341,6 +527,9 @@ class MindMapProject {
     final rawRels = json['relationships'] as List<dynamic>? ?? const <dynamic>[];
     final rawBounds = json['boundaries'] as List<dynamic>? ?? const <dynamic>[];
     final rawSums = json['summaries'] as List<dynamic>? ?? const <dynamic>[];
+    final rawSheets = json['sheets'] as List<dynamic>? ?? const <dynamic>[];
+    final activeSheetId =
+        json['activeSheetId'] as String? ?? defaultSheetId;
     final createdAt = DateTime.tryParse(json['createdAt'] as String? ?? '');
     final updatedAt = DateTime.tryParse(json['updatedAt'] as String? ?? '');
 
@@ -371,6 +560,12 @@ class MindMapProject {
           .whereType<Map<String, dynamic>>()
           .map(MindSummary.fromJson)
           .where((s) => s.id.isNotEmpty && s.childIds.isNotEmpty)
+          .toList(),
+      activeSheetId: activeSheetId,
+      sheets: rawSheets
+          .whereType<Map<String, dynamic>>()
+          .map(MindCanvasSheet.fromJson)
+          .where((s) => s.id.isNotEmpty && s.nodes.isNotEmpty)
           .toList(),
       createdAt: createdAt?.toUtc(),
       updatedAt: updatedAt?.toUtc(),

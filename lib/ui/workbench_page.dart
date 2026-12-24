@@ -110,6 +110,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   bool _hoverLeftResizeHandle = false;
   bool _showFloatingTodoSidebar = false;
   bool _showFindBar = false;
+  bool _showMinimap = false;
   bool _reduceMotion = false;
 
   _CenterOverlayKind? _activeCenterOverlay;
@@ -442,6 +443,10 @@ class _WorkbenchPageState extends State<WorkbenchPage>
       }
       if (isShift && key == LogicalKeyboardKey.keyE) {
         unawaited(_openImportExportHub());
+        return true;
+      }
+      if (!isShift && key == LogicalKeyboardKey.keyM) {
+        setState(() => _showMinimap = !_showMinimap);
         return true;
       }
       if (key == LogicalKeyboardKey.keyF) {
@@ -793,6 +798,39 @@ class _WorkbenchPageState extends State<WorkbenchPage>
       return;
     }
     _paletteController.open();
+  }
+
+  Future<void> _promptRenameSheet(MindCanvasSheet sheet) async {
+    final textCtrl = TextEditingController(text: sheet.title);
+    final next = await showDialog<String>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: const Text('重命名画布'),
+        content: TextField(
+          controller: textCtrl,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: '画布名称',
+            border: OutlineInputBorder(),
+            isDense: true,
+          ),
+          onSubmitted: (v) => Navigator.of(dialogCtx).pop(v),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(textCtrl.text),
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+    textCtrl.dispose();
+    if (!mounted || next == null || next.trim().isEmpty) return;
+    widget.controller.renameSheet(sheet.id, next);
   }
 
   Future<void> _openImportExportHub() async {
@@ -2063,6 +2101,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
             selectedIndex: selectedIndex,
             selectedCount: ctrl.selectedCount,
             viewportController: _viewportController,
+            showMinimap: _showMinimap,
+            onToggleMinimap: () => setState(() => _showMinimap = !_showMinimap),
           ),
         );
 
@@ -2071,6 +2111,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
           child: MindMapCanvas(
             controller: ctrl,
             viewportController: _viewportController,
+            showMinimap: _showMinimap,
+            minimapRightInset: _showInspector ? _inspectorWidth + 16.0 : 16.0,
             onEditNote: (id) => _openInspectorFor(id, tabIndex: 2),
             onEditStyle: (id) => _openInspectorFor(id, tabIndex: 0),
             onAiDecompose: (id) => unawaited(_runAiDecomposeFor(id)),
@@ -2439,11 +2481,29 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                     ],
                                   ),
                                 ),
-                                // 4. 画布左下角极简排布胶囊（随左侧栏同步右移）
+                                // 4. 画布左下角多画布标签条 + 极简排布胶囊（随左侧栏同步右移）
                                 Positioned(
                                   left: leftOffset + 16,
                                   bottom: 16,
-                                  child: bottomLeftPill,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      bottomLeftPill,
+                                      if (project != null) ...[
+                                        const SizedBox(width: 8),
+                                        WorkbenchSheetTabsPill(
+                                          sheets: project.resolvedSheets,
+                                          activeSheetId: project.activeSheetId,
+                                          onSelectSheet: ctrl.switchSheet,
+                                          onAddSheet: ctrl.addSheet,
+                                          onRenameSheet: (sheet) => unawaited(
+                                            _promptRenameSheet(sheet),
+                                          ),
+                                          onDeleteSheet: ctrl.deleteSheet,
+                                        ),
+                                      ],
+                                    ],
+                                  ),
                                 ),
                                 // 4.5 左侧独立项目级 Todo 悬浮侧栏（自动贴靠左侧全局栏外侧避让，不遮挡顶栏与底栏）
                                 Positioned(

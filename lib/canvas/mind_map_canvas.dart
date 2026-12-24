@@ -161,6 +161,8 @@ class MindMapCanvas extends StatefulWidget {
     this.onStyleCopied,
     this.onStylePasted,
     this.onExternalFilesDropped,
+    this.showMinimap = false,
+    this.minimapRightInset = 16.0,
   });
 
   final MindMapController controller;
@@ -200,6 +202,8 @@ class MindMapCanvas extends StatefulWidget {
     String? targetParentId,
     Offset? floatingRelativeToRoot,
   )? onExternalFilesDropped;
+  final bool showMinimap;
+  final double minimapRightInset;
 
   @override
   State<MindMapCanvas> createState() => _MindMapCanvasState();
@@ -217,6 +221,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
 
   Size _viewportSize = Size.zero;
   String? _fittedProjectId;
+  String? _fittedSheetId;
   String? _fittedDrillRootId;
   MindMapProject? _cachedLayoutProject;
   Color? _cachedRootPrimary;
@@ -2935,6 +2940,27 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                   ),
                 ),
               ),
+              // 8. 可折叠实时画布小地图（Minimap，纯 GPU _camera 驱动，支持点击/拖动快速定位）
+              if (widget.showMinimap &&
+                  !_viewportSize.isEmpty &&
+                  layout.nodeRects.isNotEmpty)
+                Positioned(
+                  right: widget.minimapRightInset,
+                  bottom: 60,
+                  child: _CanvasMinimapCard(
+                    key: const ValueKey('canvas_minimap_card'),
+                    camera: _camera,
+                    viewportSize: _viewportSize,
+                    layout: layout,
+                    rootNodeId: widget.controller.drillDownRootId ??
+                        project.rootNodeId,
+                    selectedNodeIds: widget.controller.selectedNodeIds,
+                    accentColor: scheme.primary,
+                    isDark: isDark,
+                    onJumpCameraPan: (nextPan) =>
+                        _camera.setTransform(nextPan, _scale),
+                  ),
+                ),
               // 自动排版模式下的悬浮拖拽幽灵卡片
               if (draggingAutoNode != null && _dragPointerLocal != null)
                 Positioned(
@@ -3003,12 +3029,14 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
           _viewportSize = nextSize;
         }
 
-        // 首次加载、切换项目或切换专注分支时自动居中适配屏幕
+        // 首次加载、切换项目、切换画布标签或切换专注分支时自动居中适配屏幕
         final curDrillId = widget.controller.drillDownRootId;
         if ((_fittedProjectId != project.id ||
+                _fittedSheetId != project.activeSheetId ||
                 _fittedDrillRootId != curDrillId) &&
             !_viewportSize.isEmpty) {
           _fittedProjectId = project.id;
+          _fittedSheetId = project.activeSheetId;
           _fittedDrillRootId = curDrillId;
           if (_isConnectingToParent) {
             _connectingNodeIds = const <String>[];
@@ -3589,6 +3617,218 @@ class _ExternalDropTargetPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _ExternalDropTargetPainter oldDelegate) {
     return oldDelegate.color != color || oldDelegate.nodeRects != nodeRects;
+  }
+}
+
+/// 右下角可折叠实时画布小地图（Minimap）：展示全图节点缩略分布与当前视口框，支持点击/拖动直达任意位置。
+class _CanvasMinimapCard extends StatelessWidget {
+  const _CanvasMinimapCard({
+    super.key,
+    required this.camera,
+    required this.viewportSize,
+    required this.layout,
+    required this.rootNodeId,
+    required this.selectedNodeIds,
+    required this.accentColor,
+    required this.isDark,
+    required this.onJumpCameraPan,
+  });
+
+  static const double _width = 196.0;
+  static const double _height = 128.0;
+  static const double _pad = 10.0;
+
+  final CanvasCameraNotifier camera;
+  final Size viewportSize;
+  final LayoutResult layout;
+  final String rootNodeId;
+  final Set<String> selectedNodeIds;
+  final Color accentColor;
+  final bool isDark;
+  final ValueChanged<Offset> onJumpCameraPan;
+
+  ({Rect worldBounds, double scale, Offset origin}) _computeMapping() {
+    final wb = layout.bounds.inflate(80);
+    final innerW = _width - _pad * 2;
+    final innerH = _height - _pad * 2;
+    final sx = innerW / math.max(1.0, wb.width);
+    final sy = innerH / math.max(1.0, wb.height);
+    final s = math.min(sx, sy);
+    final drawnW = wb.width * s;
+    final drawnH = wb.height * s;
+    final ox = _pad + (innerW - drawnW) * 0.5 - wb.left * s;
+    final oy = _pad + (innerH - drawnH) * 0.5 - wb.top * s;
+    return (worldBounds: wb, scale: s, origin: Offset(ox, oy));
+  }
+
+  void _jumpToLocal(Offset localPos) {
+    final m = _computeMapping();
+    final worldPt = Offset(
+      (localPos.dx - m.origin.dx) / m.scale,
+      (localPos.dy - m.origin.dy) / m.scale,
+    );
+    final nextPan = Offset(
+      viewportSize.width * 0.5 - worldPt.dx * camera.scale,
+      viewportSize.height * 0.5 - worldPt.dy * camera.scale,
+    );
+    onJumpCameraPan(nextPan);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final m = _computeMapping();
+    return Container(
+      width: _width,
+      height: _height,
+      decoration: BoxDecoration(
+        color: isDark
+            ? const Color(0xFF1A1E28).withValues(alpha: 0.90)
+            : Colors.white.withValues(alpha: 0.92),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: (isDark ? Colors.white : Colors.black).withValues(alpha: 0.10),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.36 : 0.10),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(11),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: (d) => _jumpToLocal(d.localPosition),
+          onPanStart: (d) => _jumpToLocal(d.localPosition),
+          onPanUpdate: (d) => _jumpToLocal(d.localPosition),
+          child: CustomPaint(
+            painter: _MinimapPainter(
+              camera: camera,
+              viewportSize: viewportSize,
+              layout: layout,
+              rootNodeId: rootNodeId,
+              selectedNodeIds: selectedNodeIds,
+              accentColor: accentColor,
+              isDark: isDark,
+              mapScale: m.scale,
+              mapOrigin: m.origin,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MinimapPainter extends CustomPainter {
+  _MinimapPainter({
+    required this.camera,
+    required this.viewportSize,
+    required this.layout,
+    required this.rootNodeId,
+    required this.selectedNodeIds,
+    required this.accentColor,
+    required this.isDark,
+    required this.mapScale,
+    required this.mapOrigin,
+  }) : super(repaint: camera);
+
+  final CanvasCameraNotifier camera;
+  final Size viewportSize;
+  final LayoutResult layout;
+  final String rootNodeId;
+  final Set<String> selectedNodeIds;
+  final Color accentColor;
+  final bool isDark;
+  final double mapScale;
+  final Offset mapOrigin;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final nodePaint = Paint()
+      ..color = (isDark ? Colors.white : const Color(0xFF334155))
+          .withValues(alpha: 0.36)
+      ..style = PaintingStyle.fill;
+    final rootPaint = Paint()
+      ..color = accentColor.withValues(alpha: 0.92)
+      ..style = PaintingStyle.fill;
+    final selectedPaint = Paint()
+      ..color = accentColor.withValues(alpha: 0.72)
+      ..style = PaintingStyle.fill;
+    final edgePaint = Paint()
+      ..color = (isDark ? Colors.white : Colors.black).withValues(alpha: 0.16)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.8;
+
+    for (final edge in layout.edges) {
+      if (edge.style == EdgeStyle.none) continue;
+      canvas.drawLine(
+        Offset(edge.start.dx * mapScale + mapOrigin.dx,
+            edge.start.dy * mapScale + mapOrigin.dy),
+        Offset(edge.end.dx * mapScale + mapOrigin.dx,
+            edge.end.dy * mapScale + mapOrigin.dy),
+        edgePaint,
+      );
+    }
+
+    for (final entry in layout.nodeRects.entries) {
+      final r = entry.value;
+      final mr = Rect.fromLTRB(
+        r.left * mapScale + mapOrigin.dx,
+        r.top * mapScale + mapOrigin.dy,
+        math.max(r.left * mapScale + mapOrigin.dx + 2.5,
+            r.right * mapScale + mapOrigin.dx),
+        math.max(r.top * mapScale + mapOrigin.dy + 1.8,
+            r.bottom * mapScale + mapOrigin.dy),
+      );
+      final paint = entry.key == rootNodeId
+          ? rootPaint
+          : (selectedNodeIds.contains(entry.key) ? selectedPaint : nodePaint);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(mr, const Radius.circular(1.5)),
+        paint,
+      );
+    }
+
+    // 当前可见相机视口在世界坐标中的矩形
+    final camScale = camera.scale;
+    final camPan = camera.pan;
+    final vpWorldLeft = -camPan.dx / camScale;
+    final vpWorldTop = -camPan.dy / camScale;
+    final vpWorldRight = (viewportSize.width - camPan.dx) / camScale;
+    final vpWorldBottom = (viewportSize.height - camPan.dy) / camScale;
+
+    final vpMiniRect = Rect.fromLTRB(
+      vpWorldLeft * mapScale + mapOrigin.dx,
+      vpWorldTop * mapScale + mapOrigin.dy,
+      vpWorldRight * mapScale + mapOrigin.dx,
+      vpWorldBottom * mapScale + mapOrigin.dy,
+    );
+    final vpRRect = RRect.fromRectAndRadius(vpMiniRect, const Radius.circular(3));
+    canvas.drawRRect(
+      vpRRect,
+      Paint()
+        ..color = accentColor.withValues(alpha: 0.12)
+        ..style = PaintingStyle.fill,
+    );
+    canvas.drawRRect(
+      vpRRect,
+      Paint()
+        ..color = accentColor.withValues(alpha: 0.85)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.3,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _MinimapPainter oldDelegate) {
+    return oldDelegate.layout != layout ||
+        oldDelegate.selectedNodeIds != selectedNodeIds ||
+        oldDelegate.viewportSize != viewportSize ||
+        oldDelegate.accentColor != accentColor ||
+        oldDelegate.isDark != isDark;
   }
 }
 
