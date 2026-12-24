@@ -411,6 +411,29 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         );
         return true;
       }
+      if (isShift && key == LogicalKeyboardKey.keyR && ctrl.selectedNodeId != null) {
+        return _viewportController.startAddRelationship(ctrl.selectedNodeId!);
+      }
+      if (isShift && key == LogicalKeyboardKey.keyB && ctrl.selectedCount > 0) {
+        final id = ctrl.addBoundaryForNodes(ctrl.selectedNodeIds);
+        if (id != null) {
+          AetherToastManager.of(context).show(
+            '已添加外框分组（点击标题可编辑或删除）',
+            tone: AetherFeedbackTone.success,
+          );
+          return true;
+        }
+      }
+      if (isShift && key == LogicalKeyboardKey.keyS && ctrl.selectedCount > 0) {
+        final id = ctrl.addSummaryForNodes(ctrl.selectedNodeIds);
+        if (id != null) {
+          AetherToastManager.of(context).show(
+            '已添加分支概要（点击概要卡片可编辑或删除）',
+            tone: AetherFeedbackTone.success,
+          );
+          return true;
+        }
+      }
       return false;
     }
 
@@ -471,6 +494,9 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     }
 
     if (key == LogicalKeyboardKey.escape) {
+      if (_viewportController.cancelAddRelationship()) {
+        return true;
+      }
       if (_viewportController.cancelConnectToParent()) {
         return true;
       }

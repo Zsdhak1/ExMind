@@ -1773,6 +1773,240 @@ extension MindMapControllerNodes on MindMapController {
     return targets.length;
   }
 
+  // ── M3：XMind 三件套（跨分支联系线 / 节点外框 / 概要）──────────────────────
+
+  /// 在任意两个节点之间添加跨分支联系线（禁止自连，一步可撤销）。
+  String? addRelationship(
+    String sourceNodeId,
+    String targetNodeId, {
+    String label = '联系',
+    String? colorHex,
+    bool dashed = true,
+  }) {
+    final project = _activeProject;
+    if (project == null || sourceNodeId == targetNodeId) return null;
+    if (!project.nodes.containsKey(sourceNodeId) ||
+        !project.nodes.containsKey(targetNodeId)) {
+      return null;
+    }
+    final now = DateTime.now().toUtc();
+    final id = 'rel_${MindMapController._uuid.v4().substring(0, 8)}';
+    final rel = MindRelationship(
+      id: id,
+      sourceNodeId: sourceNodeId,
+      targetNodeId: targetNodeId,
+      label: label.trim(),
+      colorHex: colorHex,
+      dashed: dashed,
+    );
+    _commitMutation(
+      project.copyWith(
+        relationships: <MindRelationship>[...project.relationships, rel],
+        updatedAt: now,
+      ),
+    );
+    return id;
+  }
+
+  /// 更新联系线文字、弧度偏移、颜色或虚线状态（拖动弧度时可传 `recordUndo: false`，松手时合并提交）。
+  void updateRelationship(
+    String relationshipId, {
+    String? label,
+    Offset? controlOffset,
+    String? colorHex,
+    bool clearColor = false,
+    bool? dashed,
+    bool recordUndo = true,
+  }) {
+    final project = _activeProject;
+    if (project == null) return;
+    final idx = project.relationships.indexWhere((r) => r.id == relationshipId);
+    if (idx < 0) return;
+
+    final current = project.relationships[idx];
+    final next = current.copyWith(
+      label: label,
+      controlOffset: controlOffset,
+      colorHex: clearColor ? null : (colorHex ?? current.colorHex),
+      dashed: dashed,
+    );
+    final list = List<MindRelationship>.from(project.relationships);
+    list[idx] = next;
+    final now = DateTime.now().toUtc();
+    final updated = project.copyWith(relationships: list, updatedAt: now);
+    if (recordUndo) {
+      _commitMutation(updated);
+    } else {
+      _activeProject = updated;
+      _scheduleSave();
+      _safeNotify();
+    }
+  }
+
+  void deleteRelationship(String relationshipId) {
+    final project = _activeProject;
+    if (project == null) return;
+    final list =
+        project.relationships.where((r) => r.id != relationshipId).toList();
+    if (list.length == project.relationships.length) return;
+    _commitMutation(
+      project.copyWith(
+        relationships: list,
+        updatedAt: DateTime.now().toUtc(),
+      ),
+    );
+  }
+
+  /// 为指定节点（或当前多选节点）添加一个外框，包裹其可见子分支（一步可撤销）。
+  String? addBoundaryForNodes(
+    Iterable<String> nodeIds, {
+    String title = '外框分组',
+    String? colorHex,
+  }) {
+    final project = _activeProject;
+    if (project == null) return null;
+    final valid = nodeIds
+        .where((id) => project.nodes.containsKey(id))
+        .toSet()
+        .toList();
+    if (valid.isEmpty) return null;
+
+    final now = DateTime.now().toUtc();
+    final id = 'bnd_${MindMapController._uuid.v4().substring(0, 8)}';
+    final boundary = MindBoundary(
+      id: id,
+      nodeIds: valid,
+      title: title.trim().isEmpty ? '外框分组' : title.trim(),
+      colorHex: colorHex,
+    );
+    _commitMutation(
+      project.copyWith(
+        boundaries: <MindBoundary>[...project.boundaries, boundary],
+        updatedAt: now,
+      ),
+    );
+    return id;
+  }
+
+  void updateBoundary(
+    String boundaryId, {
+    String? title,
+    String? colorHex,
+    bool clearColor = false,
+  }) {
+    final project = _activeProject;
+    if (project == null) return;
+    final idx = project.boundaries.indexWhere((b) => b.id == boundaryId);
+    if (idx < 0) return;
+    final current = project.boundaries[idx];
+    final next = current.copyWith(
+      title: title?.trim(),
+      colorHex: clearColor ? null : (colorHex ?? current.colorHex),
+    );
+    final list = List<MindBoundary>.from(project.boundaries);
+    list[idx] = next;
+    _commitMutation(
+      project.copyWith(
+        boundaries: list,
+        updatedAt: DateTime.now().toUtc(),
+      ),
+    );
+  }
+
+  void deleteBoundary(String boundaryId) {
+    final project = _activeProject;
+    if (project == null) return;
+    final list = project.boundaries.where((b) => b.id != boundaryId).toList();
+    if (list.length == project.boundaries.length) return;
+    _commitMutation(
+      project.copyWith(
+        boundaries: list,
+        updatedAt: DateTime.now().toUtc(),
+      ),
+    );
+  }
+
+  /// 为选中的节点（或同级节点组）添加花括号「概要」总结卡片（一步可撤销）。
+  String? addSummaryForNodes(
+    Iterable<String> nodeIds, {
+    String title = '概要',
+    String? colorHex,
+  }) {
+    final project = _activeProject;
+    if (project == null) return null;
+    final validNodes = nodeIds
+        .map((id) => project.nodes[id])
+        .whereType<MindNode>()
+        .where((n) => !n.isRoot && n.parentId != null)
+        .toList();
+    if (validNodes.isEmpty) return null;
+
+    // 统一按首个选中节点的父节点筛选同级集合，并按 parent.childrenIds 顺序排列
+    final parentId = validNodes.first.parentId!;
+    final parent = project.nodes[parentId];
+    if (parent == null) return null;
+    final selectedSet = validNodes.map((n) => n.id).toSet();
+    final orderedSiblings = parent.childrenIds
+        .where(selectedSet.contains)
+        .toList();
+    if (orderedSiblings.isEmpty) return null;
+
+    final now = DateTime.now().toUtc();
+    final id = 'sum_${MindMapController._uuid.v4().substring(0, 8)}';
+    final summary = MindSummary(
+      id: id,
+      parentId: parentId,
+      childIds: orderedSiblings,
+      title: title.trim().isEmpty ? '概要' : title.trim(),
+      colorHex: colorHex,
+    );
+    _commitMutation(
+      project.copyWith(
+        summaries: <MindSummary>[...project.summaries, summary],
+        updatedAt: now,
+      ),
+    );
+    return id;
+  }
+
+  void updateSummary(
+    String summaryId, {
+    String? title,
+    String? colorHex,
+    bool clearColor = false,
+  }) {
+    final project = _activeProject;
+    if (project == null) return;
+    final idx = project.summaries.indexWhere((s) => s.id == summaryId);
+    if (idx < 0) return;
+    final current = project.summaries[idx];
+    final next = current.copyWith(
+      title: title?.trim().isEmpty == true ? '概要' : title?.trim(),
+      colorHex: clearColor ? null : (colorHex ?? current.colorHex),
+    );
+    final list = List<MindSummary>.from(project.summaries);
+    list[idx] = next;
+    _commitMutation(
+      project.copyWith(
+        summaries: list,
+        updatedAt: DateTime.now().toUtc(),
+      ),
+    );
+  }
+
+  void deleteSummary(String summaryId) {
+    final project = _activeProject;
+    if (project == null) return;
+    final list = project.summaries.where((s) => s.id != summaryId).toList();
+    if (list.length == project.summaries.length) return;
+    _commitMutation(
+      project.copyWith(
+        summaries: list,
+        updatedAt: DateTime.now().toUtc(),
+      ),
+    );
+  }
+
   /// 插入富内容节点（图片 / 文件 / 清单 / 代码 / 书签 / 指标 / 标注）：
   /// - 传 `parentId` 时作为其子节点；
   /// - 传 `floatingRelativeToRoot`（且 `parentId == null`）时作为画布独立自由节点。

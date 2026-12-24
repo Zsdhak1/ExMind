@@ -20,6 +20,9 @@ enum NodeContextAction {
   connectToParent,
   connectToRoot,
   detachFromParent,
+  addRelationship,
+  addBoundary,
+  addSummary,
   insertFromTemplate,
   insertImageChild,
   insertFileChild,
@@ -487,6 +490,27 @@ class _NodeCardState extends State<NodeCard> {
         icon: AetherIcons.stickyNote2,
         onPressed: () => widget.onContextAction(NodeContextAction.editNote),
       ),
+      const AetherMenuSeparator(),
+      AetherMenuItem(
+        '添加跨分支联系线...',
+        icon: AetherIcons.link,
+        shortcut: 'Ctrl+Shift+R',
+        onPressed: () =>
+            widget.onContextAction(NodeContextAction.addRelationship),
+      ),
+      AetherMenuItem(
+        '添加节点外框',
+        icon: AetherIcons.dashboard,
+        shortcut: 'Ctrl+Shift+B',
+        onPressed: () => widget.onContextAction(NodeContextAction.addBoundary),
+      ),
+      if (!isRoot)
+        AetherMenuItem(
+          '添加分支概要',
+          icon: AetherIcons.accountTree,
+          shortcut: 'Ctrl+Shift+S',
+          onPressed: () => widget.onContextAction(NodeContextAction.addSummary),
+        ),
       const AetherMenuSeparator(),
       AetherMenuItem(
         'AI 拆解为子任务',

@@ -38,6 +38,7 @@ class ShortcutsCheatsheetSheet extends StatelessWidget {
         (keys: 'Alt + Shift + L', desc: '断开节点与上一级连接（原地转为自由节点）'),
         (keys: '拖节点四边/四角', desc: '8 方向虚线框无闪烁缩放节点尺寸（双击手柄恢复默认宽度）'),
         (keys: 'Ctrl + Alt + C / V', desc: '样式格式刷：复制节点样式 / 批量粘贴样式'),
+        (keys: 'Ctrl + Shift + R / B / S', desc: '添加跨分支联系线 / 节点外框 / 分支概要'),
       ],
     ),
     (

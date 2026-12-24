@@ -1,4 +1,7 @@
+import 'mind_annotations.dart';
 import 'mind_node.dart';
+
+export 'mind_annotations.dart';
 
 const Object _canvasUnset = Object();
 
@@ -179,10 +182,16 @@ class MindMapProject {
     this.canvasStyle = const CanvasStyle(),
     required Map<String, MindNode> nodes,
     Map<String, String> customProps = const <String, String>{},
+    List<MindRelationship> relationships = const <MindRelationship>[],
+    List<MindBoundary> boundaries = const <MindBoundary>[],
+    List<MindSummary> summaries = const <MindSummary>[],
     DateTime? createdAt,
     DateTime? updatedAt,
   })  : nodes = Map<String, MindNode>.unmodifiable(nodes),
         customProps = Map<String, String>.unmodifiable(customProps),
+        relationships = List<MindRelationship>.unmodifiable(relationships),
+        boundaries = List<MindBoundary>.unmodifiable(boundaries),
+        summaries = List<MindSummary>.unmodifiable(summaries),
         createdAt = (createdAt ?? DateTime.now()).toUtc(),
         updatedAt = (updatedAt ?? createdAt ?? DateTime.now()).toUtc();
 
@@ -196,6 +205,9 @@ class MindMapProject {
   final CanvasStyle canvasStyle;
   final Map<String, MindNode> nodes;
   final Map<String, String> customProps;
+  final List<MindRelationship> relationships;
+  final List<MindBoundary> boundaries;
+  final List<MindSummary> summaries;
   final DateTime createdAt;
   final DateTime updatedAt;
 
@@ -266,6 +278,9 @@ class MindMapProject {
     CanvasStyle? canvasStyle,
     Map<String, MindNode>? nodes,
     Map<String, String>? customProps,
+    List<MindRelationship>? relationships,
+    List<MindBoundary>? boundaries,
+    List<MindSummary>? summaries,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) {
@@ -278,6 +293,9 @@ class MindMapProject {
       canvasStyle: canvasStyle ?? this.canvasStyle,
       nodes: nodes ?? this.nodes,
       customProps: customProps ?? this.customProps,
+      relationships: relationships ?? this.relationships,
+      boundaries: boundaries ?? this.boundaries,
+      summaries: summaries ?? this.summaries,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
@@ -292,6 +310,12 @@ class MindMapProject {
       'layoutMode': layoutMode.name,
       'canvasStyle': canvasStyle.toJson(),
       'customProps': customProps,
+      if (relationships.isNotEmpty)
+        'relationships': relationships.map((e) => e.toJson()).toList(),
+      if (boundaries.isNotEmpty)
+        'boundaries': boundaries.map((e) => e.toJson()).toList(),
+      if (summaries.isNotEmpty)
+        'summaries': summaries.map((e) => e.toJson()).toList(),
       'createdAt': createdAt.toUtc().toIso8601String(),
       'updatedAt': updatedAt.toUtc().toIso8601String(),
       'nodes': nodes.map((key, value) => MapEntry(key, value.toJson())),
@@ -314,6 +338,9 @@ class MindMapProject {
     );
     final rawProps =
         json['customProps'] as Map<String, dynamic>? ?? const <String, dynamic>{};
+    final rawRels = json['relationships'] as List<dynamic>? ?? const <dynamic>[];
+    final rawBounds = json['boundaries'] as List<dynamic>? ?? const <dynamic>[];
+    final rawSums = json['summaries'] as List<dynamic>? ?? const <dynamic>[];
     final createdAt = DateTime.tryParse(json['createdAt'] as String? ?? '');
     final updatedAt = DateTime.tryParse(json['updatedAt'] as String? ?? '');
 
@@ -330,6 +357,21 @@ class MindMapProject {
       customProps: rawProps.map(
         (key, value) => MapEntry(key, value?.toString() ?? ''),
       ),
+      relationships: rawRels
+          .whereType<Map<String, dynamic>>()
+          .map(MindRelationship.fromJson)
+          .where((r) => r.id.isNotEmpty)
+          .toList(),
+      boundaries: rawBounds
+          .whereType<Map<String, dynamic>>()
+          .map(MindBoundary.fromJson)
+          .where((b) => b.id.isNotEmpty && b.nodeIds.isNotEmpty)
+          .toList(),
+      summaries: rawSums
+          .whereType<Map<String, dynamic>>()
+          .map(MindSummary.fromJson)
+          .where((s) => s.id.isNotEmpty && s.childIds.isNotEmpty)
+          .toList(),
       createdAt: createdAt?.toUtc(),
       updatedAt: updatedAt?.toUtc(),
     );

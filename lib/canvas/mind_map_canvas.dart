@@ -10,6 +10,7 @@ import '../models/mind_map_project.dart';
 import '../models/mind_node.dart';
 import '../state/mind_map_controller.dart';
 import '../theme/node_palette.dart';
+import 'annotations_painter.dart';
 import 'edge_painter.dart';
 import 'node_card.dart';
 import 'tree_layout_engine.dart';
@@ -31,6 +32,9 @@ class CanvasViewportController extends ChangeNotifier {
   bool Function()? _isConnectingToParent;
   bool Function(String nodeId)? _onDetachFromParent;
   void Function(List<String> paths, Offset localPos)? _onSimulateExternalDrop;
+  bool Function(String sourceNodeId)? _onStartAddRelationship;
+  bool Function()? _onCancelAddRelationship;
+  bool Function()? _isAddingRelationship;
 
   void _attach({
     required VoidCallback onFitToScreen,
@@ -46,6 +50,9 @@ class CanvasViewportController extends ChangeNotifier {
     required bool Function(String nodeId) onDetachFromParent,
     required void Function(List<String> paths, Offset localPos)
         onSimulateExternalDrop,
+    required bool Function(String sourceNodeId) onStartAddRelationship,
+    required bool Function() onCancelAddRelationship,
+    required bool Function() isAddingRelationship,
   }) {
     _onFitToScreen = onFitToScreen;
     _onResetZoom = onResetZoom;
@@ -59,6 +66,9 @@ class CanvasViewportController extends ChangeNotifier {
     _isConnectingToParent = isConnectingToParent;
     _onDetachFromParent = onDetachFromParent;
     _onSimulateExternalDrop = onSimulateExternalDrop;
+    _onStartAddRelationship = onStartAddRelationship;
+    _onCancelAddRelationship = onCancelAddRelationship;
+    _isAddingRelationship = isAddingRelationship;
   }
 
   void _detach() {
@@ -74,6 +84,9 @@ class CanvasViewportController extends ChangeNotifier {
     _isConnectingToParent = null;
     _onDetachFromParent = null;
     _onSimulateExternalDrop = null;
+    _onStartAddRelationship = null;
+    _onCancelAddRelationship = null;
+    _isAddingRelationship = null;
   }
 
   void _updateScale(double value) {
@@ -99,6 +112,10 @@ class CanvasViewportController extends ChangeNotifier {
       _onDetachFromParent?.call(nodeId) ?? false;
   void handleExternalFilesDrop(List<String> paths, Offset localPos) =>
       _onSimulateExternalDrop?.call(paths, localPos);
+  bool startAddRelationship(String sourceNodeId) =>
+      _onStartAddRelationship?.call(sourceNodeId) ?? false;
+  bool cancelAddRelationship() => _onCancelAddRelationship?.call() ?? false;
+  bool get isAddingRelationship => _isAddingRelationship?.call() ?? false;
 }
 
 /// 无限画布：采用视口坐标定位所有节点，避免负坐标点击裁切，并支持双模式拖拽。
@@ -335,6 +352,14 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
   final ValueNotifier<String?> _externalDropHoverNodeId =
       ValueNotifier<String?>(null);
 
+  // M3：跨分支联系线拾取模式 & 中点弧度实时拖拽状态
+  String? _relationshipSourceId;
+  bool get _isAddingRelationship => _relationshipSourceId != null;
+  String? _draggingRelId;
+  Offset? _draggingRelBaseOffset;
+  Offset? _draggingRelLiveOffset;
+  Offset? _draggingRelStartGlobal;
+
   @override
   void initState() {
     super.initState();
@@ -351,6 +376,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       isConnectingToParent: () => _isConnectingToParent,
       onDetachFromParent: _detachFromParent,
       onSimulateExternalDrop: _dispatchExternalFileDrop,
+      onStartAddRelationship: _startAddRelationship,
+      onCancelAddRelationship: _cancelAddRelationship,
+      isAddingRelationship: () => _isAddingRelationship,
     );
   }
 
@@ -372,6 +400,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         isConnectingToParent: () => _isConnectingToParent,
         onDetachFromParent: _detachFromParent,
         onSimulateExternalDrop: _dispatchExternalFileDrop,
+        onStartAddRelationship: _startAddRelationship,
+        onCancelAddRelationship: _cancelAddRelationship,
+        isAddingRelationship: () => _isAddingRelationship,
       );
     }
   }
@@ -409,6 +440,157 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     final floatingPos =
         hitNodeId == null ? _viewportToRelativeToRoot(localPos) : null;
     widget.onExternalFilesDropped?.call(cleaned, hitNodeId, floatingPos);
+  }
+
+  bool _startAddRelationship(String sourceNodeId) {
+    final project = widget.controller.activeProject;
+    if (project == null || !project.nodes.containsKey(sourceNodeId)) {
+      return false;
+    }
+    if (widget.controller.isEditing) {
+      FocusManager.instance.primaryFocus?.unfocus();
+    }
+    _connectingNodeIds = const <String>[];
+    _isConnectDragging = false;
+    _connectPointerLocal.value = null;
+    _connectHoverTargetId.value = null;
+    setState(() => _relationshipSourceId = sourceNodeId);
+    return true;
+  }
+
+  bool _cancelAddRelationship() {
+    if (_relationshipSourceId == null) return false;
+    _connectPointerLocal.value = null;
+    _connectHoverTargetId.value = null;
+    setState(() => _relationshipSourceId = null);
+    return true;
+  }
+
+  bool _isValidRelationshipTarget(String candidateId) {
+    final src = _relationshipSourceId;
+    final project = widget.controller.activeProject;
+    if (src == null || project == null) return false;
+    return candidateId != src && project.nodes.containsKey(candidateId);
+  }
+
+  String? _hitTestRelationshipTarget(Offset localPos) {
+    if (_relationshipSourceId == null) return null;
+    final worldPos = (localPos - _panOffset) / _scale;
+    for (final entry in _latestLayout.nodeRects.entries) {
+      if (!_isValidRelationshipTarget(entry.key)) continue;
+      if (entry.value.inflate(12).contains(worldPos)) {
+        return entry.key;
+      }
+    }
+    return null;
+  }
+
+  void _completeAddRelationship(String targetNodeId) {
+    final src = _relationshipSourceId;
+    if (src == null || !_isValidRelationshipTarget(targetNodeId)) return;
+    widget.controller.addRelationship(src, targetNodeId);
+    _cancelAddRelationship();
+  }
+
+  Future<void> _showAnnotationEditDialog({
+    required String dialogTitle,
+    required String initialText,
+    required String? initialColorHex,
+    required void Function(String nextText, String? nextColorHex) onSave,
+    required VoidCallback onDelete,
+  }) async {
+    final textCtrl = TextEditingController(text: initialText);
+    String? selectedHex = initialColorHex;
+    const palette = <({String label, String? hex, Color color})>[
+      (label: '默认', hex: null, color: Color(0xFF3B6EF5)),
+      (label: '翠绿', hex: '#059669', color: Color(0xFF059669)),
+      (label: '琥珀', hex: '#D97706', color: Color(0xFFD97706)),
+      (label: '绯红', hex: '#DC2626', color: Color(0xFFDC2626)),
+      (label: '靛紫', hex: '#7C3AED', color: Color(0xFF7C3AED)),
+      (label: '石板', hex: '#64748B', color: Color(0xFF64748B)),
+    ];
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text(dialogTitle),
+          content: SizedBox(
+            width: 320,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  controller: textCtrl,
+                  autofocus: true,
+                  decoration: const InputDecoration(
+                    labelText: '文字标签',
+                    isDense: true,
+                    border: OutlineInputBorder(),
+                  ),
+                  onSubmitted: (_) {
+                    onSave(textCtrl.text, selectedHex);
+                    Navigator.of(dialogCtx).pop();
+                  },
+                ),
+                const SizedBox(height: 14),
+                const Text('配色', style: TextStyle(fontSize: 12)),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final item in palette)
+                      GestureDetector(
+                        onTap: () =>
+                            setDialogState(() => selectedHex = item.hex),
+                        child: Container(
+                          width: 24,
+                          height: 24,
+                          decoration: BoxDecoration(
+                            color: item.color,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: selectedHex == item.hex
+                                  ? Theme.of(ctx).colorScheme.onSurface
+                                  : Colors.transparent,
+                              width: 2.2,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                onDelete();
+                Navigator.of(dialogCtx).pop();
+              },
+              style: TextButton.styleFrom(
+                foregroundColor: Theme.of(ctx).colorScheme.error,
+              ),
+              child: const Text('删除'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(dialogCtx).pop(),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () {
+                onSave(textCtrl.text, selectedHex);
+                Navigator.of(dialogCtx).pop();
+              },
+              child: const Text('保存'),
+            ),
+          ],
+        ),
+      ),
+    );
+    textCtrl.dispose();
   }
 
   void _beginNodeResize(
@@ -1256,6 +1438,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
 
   void _handleNodeDragStart(String nodeId, Offset globalPos) {
     if (_isConnectingToParent ||
+        _isAddingRelationship ||
         _isMultiTouchActive ||
         _suppressTouchAfterPinch ||
         _activeTouchPointers.length >= 2) {
@@ -1415,6 +1598,18 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         }
       case NodeContextAction.detachFromParent:
         _detachFromParent(nodeId);
+      case NodeContextAction.addRelationship:
+        _startAddRelationship(nodeId);
+      case NodeContextAction.addBoundary:
+        final targets = (ctrl.selectedCount > 1 && ctrl.isNodeSelected(nodeId))
+            ? ctrl.selectedNodeIds
+            : <String>[nodeId];
+        ctrl.addBoundaryForNodes(targets);
+      case NodeContextAction.addSummary:
+        final targets = (ctrl.selectedCount > 1 && ctrl.isNodeSelected(nodeId))
+            ? ctrl.selectedNodeIds
+            : <String>[nodeId];
+        ctrl.addSummaryForNodes(targets);
       case NodeContextAction.insertFromTemplate:
         widget.onInsertFromTemplate?.call(nodeId, null);
       case NodeContextAction.insertImageChild:
@@ -1528,9 +1723,47 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         (isDark ? colorScheme.canvasBgDark : colorScheme.canvasBgLight);
     final dpr = View.maybeOf(context)?.devicePixelRatio ?? 1.0;
 
-    // 预构建固定世界坐标场景：所有节点与连线均位于正坐标包围盒内，
+    // 预构建固定世界坐标场景：所有节点、连线与三件套标注均位于正坐标包围盒内，
     // 窗口改尺寸、画布平移、滚轮缩放全程仅更新外层 GPU Transform，零节点重建零连线重绘。
-    final contentBounds = layout.bounds.inflate(160);
+    final resolvedBoundaries = MindAnnotationsResolver.resolveBoundaries(
+      project,
+      layout,
+      scheme.primary,
+    );
+    final resolvedSummaries = MindAnnotationsResolver.resolveSummaries(
+      project,
+      layout,
+      scheme.primary,
+    );
+    final resolvedRelationships = MindAnnotationsResolver.resolveRelationships(
+      project,
+      layout,
+      scheme.primary,
+      overrideRelId: _draggingRelId,
+      overrideControlOffset: _draggingRelLiveOffset,
+    );
+
+    var expandedBounds = layout.bounds;
+    for (final b in resolvedBoundaries) {
+      expandedBounds = expandedBounds.expandToInclude(b.rect);
+    }
+    for (final s in resolvedSummaries) {
+      final cardRect = Rect.fromCenter(
+        center: Offset(
+          s.isLeftSide ? s.tipPoint.dx - 76 : s.tipPoint.dx + 76,
+          s.tipPoint.dy,
+        ),
+        width: 152,
+        height: 44,
+      );
+      expandedBounds = expandedBounds.expandToInclude(cardRect);
+    }
+    for (final r in resolvedRelationships) {
+      expandedBounds = expandedBounds.expandToInclude(
+        Rect.fromCenter(center: r.midpoint, width: 120, height: 48),
+      );
+    }
+    final contentBounds = expandedBounds.inflate(160);
     final worldOrigin = contentBounds.topLeft;
     final worldScene = SizedBox(
       width: math.max(1.0, contentBounds.width),
@@ -1538,6 +1771,20 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       child: Stack(
         clipBehavior: Clip.none,
         children: [
+          if (resolvedBoundaries.isNotEmpty || resolvedSummaries.isNotEmpty)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: RepaintBoundary(
+                  child: CustomPaint(
+                    painter: MindAnnotationsBackdropPainter(
+                      boundaries: resolvedBoundaries,
+                      summaries: resolvedSummaries,
+                      worldOrigin: worldOrigin,
+                    ),
+                  ),
+                ),
+              ),
+            ),
           Positioned.fill(
             child: IgnorePointer(
               child: RepaintBoundary(
@@ -1591,6 +1838,12 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                   hasCopiedStyle: widget.controller.hasCopiedNodeStyle,
                   onTap: () {
                     if (_isMultiTouchActive || _suppressTouchAfterPinch) return;
+                    if (_isAddingRelationship) {
+                      if (_isValidRelationshipTarget(entry.key)) {
+                        _completeAddRelationship(entry.key);
+                      }
+                      return;
+                    }
                     if (_isConnectingToParent) {
                       if (_isValidConnectTarget(entry.key)) {
                         _completeConnectToParent(entry.key);
@@ -1613,7 +1866,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                   onDoubleTap: () {
                     if (_isMultiTouchActive ||
                         _suppressTouchAfterPinch ||
-                        _isConnectingToParent) {
+                        _isConnectingToParent ||
+                        _isAddingRelationship) {
                       return;
                     }
                     widget.controller.startEditing(entry.key);
@@ -1733,6 +1987,236 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                 ),
               );
             }(),
+          // 跨分支联系线（绘制于节点之上以便清晰穿行）
+          if (resolvedRelationships.isNotEmpty)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: RepaintBoundary(
+                  child: CustomPaint(
+                    painter: MindRelationshipsPainter(
+                      relationships: resolvedRelationships,
+                      worldOrigin: worldOrigin,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          // 外框标题交互胶囊（点击编辑标题、配色或删除）
+          for (final b in resolvedBoundaries)
+            Positioned(
+              key: ValueKey('boundary_pill_${b.boundary.id}'),
+              left: b.rect.left - worldOrigin.dx + 10,
+              top: b.rect.top - worldOrigin.dy - 11,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => _showAnnotationEditDialog(
+                  dialogTitle: '编辑外框分组',
+                  initialText: b.boundary.title,
+                  initialColorHex: b.boundary.colorHex,
+                  onSave: (title, hex) => widget.controller.updateBoundary(
+                    b.boundary.id,
+                    title: title,
+                    colorHex: hex,
+                    clearColor: hex == null,
+                  ),
+                  onDelete: () =>
+                      widget.controller.deleteBoundary(b.boundary.id),
+                ),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2.5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: b.color,
+                    borderRadius: BorderRadius.circular(6),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.12),
+                        blurRadius: 4,
+                        offset: const Offset(0, 1),
+                      ),
+                    ],
+                  ),
+                  child: Text(
+                    b.boundary.title,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white,
+                      height: 1.2,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          // 概要总结卡片（紧贴花括号尖端，点击编辑文字、配色或删除）
+          for (final s in resolvedSummaries)
+            Positioned(
+              key: ValueKey('summary_card_${s.summary.id}'),
+              left: s.isLeftSide
+                  ? s.tipPoint.dx - worldOrigin.dx - 134
+                  : s.tipPoint.dx - worldOrigin.dx + 8,
+              top: s.tipPoint.dy - worldOrigin.dy - 17,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => _showAnnotationEditDialog(
+                  dialogTitle: '编辑分支概要',
+                  initialText: s.summary.title,
+                  initialColorHex: s.summary.colorHex,
+                  onSave: (title, hex) => widget.controller.updateSummary(
+                    s.summary.id,
+                    title: title,
+                    colorHex: hex,
+                    clearColor: hex == null,
+                  ),
+                  onDelete: () =>
+                      widget.controller.deleteSummary(s.summary.id),
+                ),
+                child: Container(
+                  constraints: const BoxConstraints(
+                    minWidth: 72,
+                    maxWidth: 168,
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? const Color(0xFF1F2430)
+                        : Colors.white,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: s.color.withValues(alpha: 0.65),
+                      width: 1.4,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(
+                          alpha: isDark ? 0.28 : 0.07,
+                        ),
+                        blurRadius: 6,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                  child: Text(
+                    s.summary.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: scheme.onSurface,
+                      height: 1.25,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          // 联系线中点标签与拖拽调弧度手柄（点击编辑/删除，拖拽平滑调整弧度）
+          for (final r in resolvedRelationships)
+            Positioned(
+              key: ValueKey('rel_pill_${r.relationship.id}'),
+              left: r.midpoint.dx - worldOrigin.dx - 44,
+              top: r.midpoint.dy - worldOrigin.dy - 13,
+              width: 88,
+              child: Center(
+                child: MouseRegion(
+                  cursor: SystemMouseCursors.grab,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => _showAnnotationEditDialog(
+                      dialogTitle: '编辑跨分支联系线',
+                      initialText: r.relationship.label,
+                      initialColorHex: r.relationship.colorHex,
+                      onSave: (label, hex) =>
+                          widget.controller.updateRelationship(
+                        r.relationship.id,
+                        label: label,
+                        colorHex: hex,
+                        clearColor: hex == null,
+                      ),
+                      onDelete: () => widget.controller
+                          .deleteRelationship(r.relationship.id),
+                    ),
+                    onPanStart: (d) {
+                      _draggingRelId = r.relationship.id;
+                      _draggingRelBaseOffset = r.relationship.controlOffset;
+                      _draggingRelLiveOffset = r.relationship.controlOffset;
+                      _draggingRelStartGlobal = d.globalPosition;
+                    },
+                    onPanUpdate: (d) {
+                      if (_draggingRelId != r.relationship.id ||
+                          _draggingRelStartGlobal == null ||
+                          _draggingRelBaseOffset == null) {
+                        return;
+                      }
+                      final deltaWorld =
+                          (d.globalPosition - _draggingRelStartGlobal!) /
+                              _scale;
+                      // 中点位移量 × 2 对应二次贝塞尔控制点位移，跟手度 1:1
+                      setState(() {
+                        _draggingRelLiveOffset =
+                            _draggingRelBaseOffset! + deltaWorld * 2.0;
+                      });
+                    },
+                    onPanEnd: (_) {
+                      final relId = _draggingRelId;
+                      final live = _draggingRelLiveOffset;
+                      _draggingRelId = null;
+                      _draggingRelBaseOffset = null;
+                      _draggingRelLiveOffset = null;
+                      _draggingRelStartGlobal = null;
+                      if (relId != null && live != null) {
+                        widget.controller.updateRelationship(
+                          relId,
+                          controlOffset: live,
+                        );
+                      }
+                    },
+                    onPanCancel: () {
+                      setState(() {
+                        _draggingRelId = null;
+                        _draggingRelBaseOffset = null;
+                        _draggingRelLiveOffset = null;
+                        _draggingRelStartGlobal = null;
+                      });
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 2.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? const Color(0xFF1F2430).withValues(alpha: 0.94)
+                            : Colors.white.withValues(alpha: 0.96),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: r.color.withValues(alpha: 0.72),
+                          width: 1.2,
+                        ),
+                      ),
+                      child: Text(
+                        r.relationship.label.isEmpty
+                            ? '联系'
+                            : r.relationship.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                          color: r.color,
+                          height: 1.2,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );
@@ -1796,7 +2280,11 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         }
       },
       onPointerHover: (event) {
-        if (_isConnectingToParent && !_isConnectDragging) {
+        if (_isAddingRelationship) {
+          _connectPointerLocal.value = event.localPosition;
+          _connectHoverTargetId.value =
+              _hitTestRelationshipTarget(event.localPosition);
+        } else if (_isConnectingToParent && !_isConnectDragging) {
           _connectPointerLocal.value = event.localPosition;
           _connectHoverTargetId.value =
               _hitTestConnectTarget(event.localPosition);
@@ -1874,6 +2362,10 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                     onTapUp: (details) {
                       _marqueeStartLocal = null;
                       _isBlankTouchPanning = false;
+                      if (_isAddingRelationship) {
+                        _cancelAddRelationship();
+                        return;
+                      }
                       if (_isConnectingToParent) {
                         _cancelConnectToParent();
                         return;
@@ -2053,8 +2545,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                   ),
                 ),
               ),
-              // 自由节点「连接到上一级」实时弹性连线预览与目标吸附高亮层（60fps 纯 CustomPaint，零节点重建）
-              if (_isConnectingToParent)
+              // 自由节点「连接到上一级」/「添加跨分支联系线」实时弹性连线预览与目标吸附高亮层（60fps 纯 CustomPaint，零节点重建）
+              if (_isConnectingToParent || _isAddingRelationship)
                 Positioned.fill(
                   key: const ValueKey('connect_parent_preview_layer'),
                   child: IgnorePointer(
@@ -2063,7 +2555,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                         camera: _camera,
                         pointerListenable: _connectPointerLocal,
                         hoverTargetListenable: _connectHoverTargetId,
-                        sourceNodeIds: _connectingNodeIds,
+                        sourceNodeIds: _isAddingRelationship
+                            ? <String>[_relationshipSourceId!]
+                            : _connectingNodeIds,
                         nodeRects: layout.nodeRects,
                         color: scheme.primary,
                       ),
@@ -2090,6 +2584,83 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                         rootRect: rootRect,
                         accentColor: scheme.primary,
                         surfaceColor: canvasBg,
+                      ),
+                    ),
+                  ),
+                ),
+              // 跨分支联系线拾取模式顶部轻提示条
+              if (_isAddingRelationship)
+                Positioned(
+                  top: 66,
+                  left: 0,
+                  right: 0,
+                  child: Center(
+                    child: Container(
+                      key: const ValueKey('relationship_pick_banner'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 7,
+                      ),
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? const Color(0xFF1F2430).withValues(alpha: 0.94)
+                            : Colors.white.withValues(alpha: 0.96),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: scheme.primary.withValues(alpha: 0.35),
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black
+                                .withValues(alpha: isDark ? 0.32 : 0.10),
+                            blurRadius: 14,
+                            offset: const Offset(0, 4),
+                          ),
+                        ],
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          AetherIcon(
+                            AetherIcons.link,
+                            size: 14,
+                            color: scheme.primary,
+                          ),
+                          const SizedBox(width: 7),
+                          Text(
+                            '点击画布中任意目标节点创建跨分支联系线',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w500,
+                              color: scheme.onSurface,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          GestureDetector(
+                            key: const ValueKey('cancel_relationship_btn'),
+                            behavior: HitTestBehavior.opaque,
+                            onTap: _cancelAddRelationship,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 2.5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: scheme.onSurface
+                                    .withValues(alpha: isDark ? 0.10 : 0.07),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                '取消 (Esc)',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w500,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
