@@ -1268,12 +1268,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         );
       }
     } else {
-      final isLeftSide = structure == MapStructure.logicLeft ||
-          (structure == MapStructure.mindMap &&
-              !current.isRoot &&
-              rootRect != null &&
-              currentRect != null &&
-              currentRect.center.dx < rootRect.center.dx);
+      final isLeftSide = !current.isRoot &&
+          ((_latestLayout.branchSides[currentId] ?? 1) < 0);
 
       if (current.isRoot &&
           structure == MapStructure.mindMap &&
@@ -1911,6 +1907,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                   isBeingDragged: project.layoutMode == LayoutMode.auto &&
                       _draggingNodeIds.contains(entry.key),
                   hasCopiedStyle: widget.controller.hasCopiedNodeStyle,
+                  expandLeft: !project.nodes[entry.key]!.isRoot &&
+                      (layout.branchSides[entry.key] ?? 1) < 0,
                   onTap: () {
                     if (_isMultiTouchActive || _suppressTouchAfterPinch) return;
                     if (_isAddingRelationship) {
@@ -3113,11 +3111,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     final centerX = rect.center.dx * _scale + _panOffset.dx;
     final cardCenterY = ((rect.top + cardBottom) / 2) * _scale + _panOffset.dy;
 
-    final bool expandLeft = structure == MapStructure.logicLeft ||
-        (structure == MapStructure.mindMap &&
-            !node.isRoot &&
-            rootRect != null &&
-            rect.center.dx < rootRect.center.dx);
+    final bool expandLeft = !node.isRoot &&
+        (_latestLayout.branchSides[node.id] ?? 1) < 0;
 
     late final Offset childPos;
     late final Offset siblingPos;

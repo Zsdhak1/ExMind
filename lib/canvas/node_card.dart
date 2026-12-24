@@ -70,6 +70,7 @@ class NodeCard extends StatefulWidget {
     required this.isDimmed,
     required this.isBeingDragged,
     this.hasCopiedStyle = false,
+    this.expandLeft = false,
     required this.onTap,
     required this.onDoubleTap,
     required this.onToggleDone,
@@ -109,6 +110,7 @@ class NodeCard extends StatefulWidget {
   final bool isDimmed;
   final bool isBeingDragged;
   final bool hasCopiedStyle;
+  final bool expandLeft;
   final double? minEditHeight;
 
   final VoidCallback onTap;
@@ -1020,10 +1022,10 @@ class _NodeCardState extends State<NodeCard> {
             Positioned(
               right: widget.canvasStyle.structure == MapStructure.orgChart
                   ? 0
-                  : -13,
+                  : (widget.expandLeft ? null : -13),
               left: widget.canvasStyle.structure == MapStructure.orgChart
                   ? 0
-                  : null,
+                  : (widget.expandLeft ? -13 : null),
               top: widget.canvasStyle.structure == MapStructure.orgChart
                   ? null
                   : 0,

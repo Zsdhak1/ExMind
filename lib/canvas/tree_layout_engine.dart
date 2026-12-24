@@ -67,6 +67,7 @@ class LayoutResult {
     required this.depths,
     required this.taskProgressMap,
     required this.numberLabels,
+    this.branchSides = const <String, int>{},
   });
 
   final Map<String, Rect> nodeRects;
@@ -76,6 +77,7 @@ class LayoutResult {
   final Map<String, int> depths;
   final Map<String, TaskProgress> taskProgressMap;
   final Map<String, String> numberLabels;
+  final Map<String, int> branchSides;
 
   static const LayoutResult empty = LayoutResult(
     nodeRects: <String, Rect>{},
@@ -85,6 +87,7 @@ class LayoutResult {
     depths: <String, int>{},
     taskProgressMap: <String, TaskProgress>{},
     numberLabels: <String, String>{},
+    branchSides: <String, int>{},
   );
 }
 
@@ -155,19 +158,18 @@ class TreeLayoutEngine {
     final branchSide = <String, int>{root.id: 0}; // 1=右, -1=左, 0=垂直/根
     final visited = <String>{};
 
-    void measure(String nodeId, int depth, int side) {
+    // 1. 先自顶向下测量所有可见节点尺寸、深度与同级编号（尺寸计算与左右方位无关）
+    void measureSizes(String nodeId, int depth) {
       if (!visited.add(nodeId)) return;
       final node = project.nodes[nodeId];
       if (node == null) return;
 
       depths[nodeId] = depth;
-      branchSide[nodeId] = side;
       final visibleChildren = node.isCollapsed
           ? const <String>[]
           : node.childrenIds.where(project.nodes.containsKey).toList();
       visibleChildrenMap[nodeId] = visibleChildren;
 
-      // 先计算直接子节点编号标签（按 1-based 同级顺序）
       for (var i = 0; i < visibleChildren.length; i++) {
         final cid = visibleChildren[i];
         final child = project.nodes[cid]!;
@@ -186,35 +188,14 @@ class TreeLayoutEngine {
         numberLabel: numberLabels[nodeId],
       );
 
-      if (visibleChildren.isEmpty) return;
-      if (depth == 0 && structure == MapStructure.mindMap) {
-        final autoChildren = visibleChildren
-            .where((id) => !project.nodes[id]!.isFreePositioned)
-            .toList();
-        final splitIdx = (autoChildren.length + 1) ~/ 2;
-        final rightSet = autoChildren.take(splitIdx).toSet();
-        for (final cid in visibleChildren) {
-          final nextSide = rightSet.contains(cid)
-              ? 1
-              : (project.nodes[cid]!.isFreePositioned ? 1 : -1);
-          measure(cid, depth + 1, nextSide);
-        }
-      } else {
-        final nextSide = switch (structure) {
-          MapStructure.logicLeft => -1,
-          MapStructure.orgChart => 0,
-          MapStructure.mindMap => side == 0 ? 1 : side,
-          _ => 1,
-        };
-        for (final cid in visibleChildren) {
-          measure(cid, depth + 1, nextSide);
-        }
+      for (final cid in visibleChildren) {
+        measureSizes(cid, depth + 1);
       }
     }
 
-    measure(root.id, 0, structure == MapStructure.logicLeft ? -1 : 1);
+    measureSizes(root.id, 0);
 
-    // 统一同级主题长度（忽略已显式指定 fixedWidth 的节点）
+    // 2. 统一同级主题长度（忽略已显式指定 fixedWidth 的节点）
     if (cs.uniformSiblingWidth) {
       for (final children in visibleChildrenMap.values) {
         if (children.length < 2) continue;
@@ -233,6 +214,80 @@ class TreeLayoutEngine {
         }
       }
     }
+
+    // 3. 按结构与自由定位方位分配整棵子树的展开方向（父节点拖到主节点左侧时，子节点自动镜像到左侧展开；拖回右侧自动回到右侧）
+    final assignedSides = <String>{};
+    final supportsMirrorSide = structure == MapStructure.mindMap ||
+        structure == MapStructure.logicRight ||
+        structure == MapStructure.logicLeft;
+
+    void assignBranchSides(String nodeId, int depth, int side) {
+      if (!assignedSides.add(nodeId)) return;
+      branchSide[nodeId] = side;
+      final visibleChildren = visibleChildrenMap[nodeId] ?? const <String>[];
+      if (visibleChildren.isEmpty) return;
+
+      final parentW = sizes[nodeId]?.width ?? 0.0;
+
+      if (depth == 0) {
+        final autoChildren = visibleChildren
+            .where((id) => !project.nodes[id]!.isFreePositioned)
+            .toList();
+        final splitIdx = (autoChildren.length + 1) ~/ 2;
+        final rightAutoSet = autoChildren.take(splitIdx).toSet();
+
+        for (final cid in visibleChildren) {
+          final child = project.nodes[cid]!;
+          final int nextSide;
+          if (isOrgChart) {
+            nextSide = 0;
+          } else if (supportsMirrorSide &&
+              child.isFreePositioned &&
+              !child.isFloating) {
+            final freePos = child.freePosition!;
+            final childW = sizes[cid]?.width ?? 0.0;
+            final childCenterX = freePos.dx + childW * 0.5;
+            nextSide = childCenterX < parentW * 0.5 ? -1 : 1;
+          } else if (child.isFloating) {
+            nextSide = structure == MapStructure.logicLeft ? -1 : 1;
+          } else if (structure == MapStructure.mindMap) {
+            nextSide = rightAutoSet.contains(cid) ? 1 : -1;
+          } else if (structure == MapStructure.logicLeft) {
+            nextSide = -1;
+          } else {
+            nextSide = 1;
+          }
+          assignBranchSides(cid, depth + 1, nextSide);
+        }
+      } else {
+        final inheritedSide = switch (structure) {
+          MapStructure.orgChart => 0,
+          MapStructure.brace => 1,
+          _ => side == 0 ? 1 : side,
+        };
+        for (final cid in visibleChildren) {
+          final child = project.nodes[cid]!;
+          final int nextSide;
+          if (supportsMirrorSide &&
+              child.isFreePositioned &&
+              !child.isFloating) {
+            final freePos = child.freePosition!;
+            final childW = sizes[cid]?.width ?? 0.0;
+            final childCenterX = freePos.dx + childW * 0.5;
+            nextSide = childCenterX < parentW * 0.5 ? -1 : 1;
+          } else {
+            nextSide = inheritedSide;
+          }
+          assignBranchSides(cid, depth + 1, nextSide);
+        }
+      }
+    }
+
+    assignBranchSides(
+      root.id,
+      0,
+      isOrgChart ? 0 : (structure == MapStructure.logicLeft ? -1 : 1),
+    );
 
     _SubtreeLayout layoutSubtree(String nodeId) {
       final node = project.nodes[nodeId]!;
@@ -481,9 +536,7 @@ class TreeLayoutEngine {
         final isLeftward = !isOrgChart &&
             (childNode.isFreePositioned
                 ? childRect.center.dx < parentRect.center.dx
-                : (structure == MapStructure.logicLeft ||
-                    (structure == MapStructure.mindMap &&
-                        (branchSide[cid] ?? 1) < 0)));
+                : (branchSide[cid] ?? 1) < 0);
 
         final Offset start;
         final Offset end;
@@ -555,6 +608,7 @@ class TreeLayoutEngine {
       depths: depths,
       taskProgressMap: progressMap,
       numberLabels: numberLabels,
+      branchSides: branchSide,
     );
   }
 

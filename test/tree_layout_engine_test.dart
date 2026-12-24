@@ -278,4 +278,75 @@ void main() {
       uniform.nodeRects['s1_t3']!.width,
     );
   });
+
+  test('父节点拖动到主节点左侧或右侧时，子孙节点与连线自动镜像到对应外侧展开且零重叠', () {
+    final base = MindMapProject.createStarter();
+    final nodes = Map.of(base.nodes);
+    // 给 stage_1 下的 s1_t1 增加孙子节点，验证多层子孙一并镜像
+    nodes['s1_t1'] = nodes['s1_t1']!.copyWith(childrenIds: const ['gc_left']);
+    nodes['gc_left'] = MindNode(
+      id: 'gc_left',
+      parentId: 's1_t1',
+      title: '孙子节点',
+    );
+
+    // 1. 将原本在主节点右侧的 stage_1 拖到主节点左侧
+    nodes['stage_1'] = nodes['stage_1']!.copyWith(
+      freePosition: const Offset(-380, -140),
+    );
+    final movedLeft = engine.compute(
+      base.copyWith(layoutMode: LayoutMode.free, nodes: nodes),
+    );
+    final stage1LeftRect = movedLeft.nodeRects['stage_1']!;
+    final s1t1LeftRect = movedLeft.nodeRects['s1_t1']!;
+    final gcLeftRect = movedLeft.nodeRects['gc_left']!;
+    expect(movedLeft.branchSides['stage_1'], -1);
+    expect(s1t1LeftRect.right, lessThan(stage1LeftRect.left));
+    expect(gcLeftRect.right, lessThan(s1t1LeftRect.left));
+    expect(
+      movedLeft.edges.firstWhere((e) => e.childId == 's1_t1').isLeftward,
+      true,
+    );
+    expect(
+      movedLeft.edges.firstWhere((e) => e.childId == 'gc_left').isLeftward,
+      true,
+    );
+    _expectNoOverlaps(movedLeft);
+
+    // 2. 将原本在主节点左侧的 stage_3 拖到主节点右侧
+    final nodesRight = Map.of(base.nodes);
+    nodesRight['stage_3'] = nodesRight['stage_3']!.copyWith(
+      freePosition: const Offset(420, 180),
+    );
+    final movedRight = engine.compute(
+      base.copyWith(layoutMode: LayoutMode.free, nodes: nodesRight),
+    );
+    final stage3RightRect = movedRight.nodeRects['stage_3']!;
+    final s3t1RightRect = movedRight.nodeRects['s3_t1']!;
+    expect(movedRight.branchSides['stage_3'], 1);
+    expect(s3t1RightRect.left, greaterThan(stage3RightRect.right));
+    expect(
+      movedRight.edges.firstWhere((e) => e.childId == 's3_t1').isLeftward,
+      false,
+    );
+    _expectNoOverlaps(movedRight);
+
+    // 3. 向右逻辑图结构下将父节点拖到主节点左侧，子节点同样自动适配向左展开
+    final logicMovedLeft = engine.compute(
+      base.copyWith(
+        layoutMode: LayoutMode.free,
+        canvasStyle: const CanvasStyle(structure: MapStructure.logicRight),
+        nodes: nodes,
+      ),
+    );
+    expect(
+      logicMovedLeft.nodeRects['s1_t1']!.right,
+      lessThan(logicMovedLeft.nodeRects['stage_1']!.left),
+    );
+    expect(
+      logicMovedLeft.edges.firstWhere((e) => e.childId == 's1_t1').isLeftward,
+      true,
+    );
+    _expectNoOverlaps(logicMovedLeft);
+  });
 }
