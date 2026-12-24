@@ -418,13 +418,28 @@ class _WorkbenchPageState extends State<WorkbenchPage>
             return true;
           }
         }
+        if (key == LogicalKeyboardKey.keyL) {
+          final project = ctrl.activeProject;
+          final node = project?.nodes[selectedId];
+          final hasFloatingSelected = project != null &&
+              ctrl.selectedNodeIds
+                  .any((id) => project.nodes[id]?.isFloating ?? false);
+          if ((node?.isFloating ?? false) || hasFloatingSelected) {
+            return _viewportController.startConnectToParent(selectedId);
+          }
+        }
       }
       return false;
     }
 
-    if (key == LogicalKeyboardKey.escape && ctrl.selectedCount > 0) {
-      ctrl.clearSelection();
-      return true;
+    if (key == LogicalKeyboardKey.escape) {
+      if (_viewportController.cancelConnectToParent()) {
+        return true;
+      }
+      if (ctrl.selectedCount > 0) {
+        ctrl.clearSelection();
+        return true;
+      }
     }
 
     if (key == LogicalKeyboardKey.arrowUp ||
@@ -1759,6 +1774,13 @@ class _WorkbenchPageState extends State<WorkbenchPage>
               ),
             ),
             onConvertNodeKind: (id) => unawaited(_handleConvertNodeKind(id)),
+            onNodesConnected: (count, targetTitle) =>
+                AetherToastManager.of(context).show(
+              count > 1
+                  ? '已将 $count 个节点连接到「$targetTitle」'
+                  : '已连接到「$targetTitle」',
+              tone: AetherFeedbackTone.success,
+            ),
             onSaveNodeAsTemplate: (id) =>
                 unawaited(_handleSaveNodeAsTemplate(id)),
             onEditRichNodeContent: (id) =>

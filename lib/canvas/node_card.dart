@@ -17,6 +17,8 @@ enum NodeContextAction {
   addSibling,
   addSiblingAbove,
   insertParent,
+  connectToParent,
+  connectToRoot,
   insertFromTemplate,
   insertImageChild,
   insertFileChild,
@@ -290,6 +292,22 @@ class _NodeCardState extends State<NodeCard> {
   List<AetherMenuEntry> _buildContextMenuItems() {
     final isRoot = widget.node.isRoot;
     return <AetherMenuEntry>[
+      if (widget.node.isFloating) ...[
+        AetherMenuItem(
+          '连接到上一级...',
+          icon: AetherIcons.link,
+          shortcut: 'Alt+L',
+          onPressed: () =>
+              widget.onContextAction(NodeContextAction.connectToParent),
+        ),
+        AetherMenuItem(
+          '快速连接到中心主题',
+          icon: AetherIcons.accountTree,
+          onPressed: () =>
+              widget.onContextAction(NodeContextAction.connectToRoot),
+        ),
+        const AetherMenuSeparator(),
+      ],
       AetherMenuItem(
         '新建子节点',
         icon: AetherIcons.subdirectoryArrowRight,

@@ -703,6 +703,8 @@ class MindNode {
   bool get hasChildren => childrenIds.isNotEmpty;
   bool get hasNote => note.trim().isNotEmpty;
   bool get isFreePositioned => freePosition != null;
+  /// 是否为画布上的独立自由主题（无线条，可独立生发分支，也支持随时连接到任意上一级节点）。
+  bool get isFloating => !isRoot && style.edgeStyle == EdgeStyle.none;
   bool get supportsContentCollapse => kind.supportsContentCollapse;
 
   MindNode copyWith({

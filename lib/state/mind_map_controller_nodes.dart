@@ -1480,16 +1480,102 @@ extension MindMapControllerNodes on MindMapController {
     _safeNotify();
   }
 
-  /// 将单个自由定位节点恢复为自动排版。
+  /// 将一个或多个自由节点连接到指定上一级父节点（自动防自连与循环嵌套，一步可撤销）：
+  /// - 清除 `EdgeStyle.none` 恢复正式分支连线；
+  /// - 自动排版模式下清空 `freePosition` 整齐并入目标父节点分支；
+  /// - 自由排版模式下可传入 `preservedRelativePositions` 保持节点当前视觉坐标不变并拉出连线；
+  /// - 若目标父节点处于折叠状态，自动展开以确保连接后的子节点立即可见。
+  bool attachFloatingNodesToParent(
+    List<String> nodeIds,
+    String targetParentId, {
+    Map<String, Offset>? preservedRelativePositions,
+  }) {
+    final project = _activeProject;
+    if (project == null || nodeIds.isEmpty) return false;
+    final targetParent = project.nodes[targetParentId];
+    if (targetParent == null) return false;
+
+    final valid = <String>[];
+    final seen = <String>{};
+    for (final id in nodeIds) {
+      if (!seen.add(id)) continue;
+      if (id == project.rootNodeId || id == targetParentId) continue;
+      if (isDescendant(id, targetParentId)) continue;
+      final node = project.nodes[id];
+      if (node == null || node.parentId == null) continue;
+      // 仅允许本身为自由节点，或目标父节点不同于原父节点时执行连接
+      if (!node.isFloating && node.parentId == targetParentId) continue;
+      valid.add(id);
+    }
+    if (valid.isEmpty) return false;
+
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    final validSet = valid.toSet();
+
+    for (final id in valid) {
+      final pid = nodes[id]!.parentId!;
+      final oldParent = nodes[pid];
+      if (oldParent == null) continue;
+      nodes[pid] = oldParent.copyWith(
+        childrenIds: oldParent.childrenIds
+            .where((cid) => !validSet.contains(cid))
+            .toList(),
+        updatedAt: now,
+      );
+    }
+
+    final freshTarget = nodes[targetParentId]!;
+    final nextChildren = List<String>.from(freshTarget.childrenIds)
+      ..addAll(valid);
+    nodes[targetParentId] = freshTarget.copyWith(
+      childrenIds: nextChildren,
+      isCollapsed: false,
+      updatedAt: now,
+    );
+
+    for (final id in valid) {
+      final n = nodes[id]!;
+      final preservedPos = preservedRelativePositions?[id];
+      nodes[id] = n.copyWith(
+        parentId: targetParentId,
+        freePosition: preservedPos,
+        style: n.style.edgeStyle == EdgeStyle.none
+            ? n.style.copyWith(edgeStyle: null)
+            : n.style,
+        updatedAt: now,
+      );
+    }
+
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+    if (valid.length == 1) {
+      _setSingleSelectionInternal(valid.first);
+    } else {
+      _selectedNodeIds
+        ..clear()
+        ..addAll(valid);
+      selectedNodeId = valid.first;
+    }
+    _safeNotify();
+    return true;
+  }
+
+  /// 将单个自由定位节点恢复为自动排版（若是自由主题，同步恢复与上级的连线）。
   void resetNodeToAutoLayout(String nodeId) {
     final project = _activeProject;
     if (project == null) return;
     final node = project.nodes[nodeId];
-    if (node == null || !node.isFreePositioned) return;
+    if (node == null || (!node.isFreePositioned && !node.isFloating)) return;
 
     final now = DateTime.now().toUtc();
     final nodes = Map<String, MindNode>.from(project.nodes);
-    nodes[nodeId] = node.copyWith(freePosition: null, updatedAt: now);
+    nodes[nodeId] = node.copyWith(
+      freePosition: null,
+      style: node.style.edgeStyle == EdgeStyle.none
+          ? node.style.copyWith(edgeStyle: null)
+          : node.style,
+      updatedAt: now,
+    );
     _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
   }
 

@@ -33,6 +33,7 @@ class ShortcutsCheatsheetSheet extends StatelessWidget {
         (keys: 'Alt + P', desc: '文件节点切换「文件卡片 ↔ 内容预览」'),
         (keys: 'Ctrl + V', desc: '智能粘贴：节点 / 截图图片 / 网页书签 / Markdown'),
         (keys: '双击空白画布', desc: '创建独立自由主题节点'),
+        (keys: 'Alt + L / 拖连线手柄', desc: '将自由节点连接到上一级父节点'),
       ],
     ),
     (

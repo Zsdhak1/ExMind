@@ -474,9 +474,11 @@ class TreeLayoutEngine {
             childShape == NodeShape.doubleUnderline;
 
         final isLeftward = !isOrgChart &&
-            (structure == MapStructure.logicLeft ||
-                (structure == MapStructure.mindMap &&
-                    (branchSide[cid] ?? 1) < 0));
+            (childNode.isFreePositioned
+                ? childRect.center.dx < parentRect.center.dx
+                : (structure == MapStructure.logicLeft ||
+                    (structure == MapStructure.mindMap &&
+                        (branchSide[cid] ?? 1) < 0)));
 
         final Offset start;
         final Offset end;

@@ -25,6 +25,9 @@ class CanvasViewportController extends ChangeNotifier {
   ValueChanged<String>? _onCenterOnNode;
   bool Function(LogicalKeyboardKey key)? _onNavigateDirection;
   Offset Function()? _onViewportCenterRelativeToRoot;
+  bool Function(String nodeId)? _onStartConnectToParent;
+  bool Function()? _onCancelConnectToParent;
+  bool Function()? _isConnectingToParent;
 
   void _attach({
     required VoidCallback onFitToScreen,
@@ -34,6 +37,9 @@ class CanvasViewportController extends ChangeNotifier {
     required ValueChanged<String> onCenterOnNode,
     required bool Function(LogicalKeyboardKey key) onNavigateDirection,
     required Offset Function() onViewportCenterRelativeToRoot,
+    required bool Function(String nodeId) onStartConnectToParent,
+    required bool Function() onCancelConnectToParent,
+    required bool Function() isConnectingToParent,
   }) {
     _onFitToScreen = onFitToScreen;
     _onResetZoom = onResetZoom;
@@ -42,6 +48,9 @@ class CanvasViewportController extends ChangeNotifier {
     _onCenterOnNode = onCenterOnNode;
     _onNavigateDirection = onNavigateDirection;
     _onViewportCenterRelativeToRoot = onViewportCenterRelativeToRoot;
+    _onStartConnectToParent = onStartConnectToParent;
+    _onCancelConnectToParent = onCancelConnectToParent;
+    _isConnectingToParent = isConnectingToParent;
   }
 
   void _detach() {
@@ -52,6 +61,9 @@ class CanvasViewportController extends ChangeNotifier {
     _onCenterOnNode = null;
     _onNavigateDirection = null;
     _onViewportCenterRelativeToRoot = null;
+    _onStartConnectToParent = null;
+    _onCancelConnectToParent = null;
+    _isConnectingToParent = null;
   }
 
   void _updateScale(double value) {
@@ -69,6 +81,10 @@ class CanvasViewportController extends ChangeNotifier {
       _onNavigateDirection?.call(key) ?? false;
   Offset viewportCenterRelativeToRoot() =>
       _onViewportCenterRelativeToRoot?.call() ?? Offset.zero;
+  bool startConnectToParent(String nodeId) =>
+      _onStartConnectToParent?.call(nodeId) ?? false;
+  bool cancelConnectToParent() => _onCancelConnectToParent?.call() ?? false;
+  bool get isConnectingToParent => _isConnectingToParent?.call() ?? false;
 }
 
 /// 无限画布：采用视口坐标定位所有节点，避免负坐标点击裁切，并支持双模式拖拽。
@@ -99,6 +115,7 @@ class MindMapCanvas extends StatefulWidget {
     this.onOpenFileNodeExternal,
     this.onRelocateNodeMedia,
     this.onAiGenerateProject,
+    this.onNodesConnected,
   });
 
   final MindMapController controller;
@@ -129,6 +146,7 @@ class MindMapCanvas extends StatefulWidget {
   final ValueChanged<String>? onOpenFileNodeExternal;
   final ValueChanged<String>? onRelocateNodeMedia;
   final VoidCallback? onAiGenerateProject;
+  final void Function(int connectedCount, String targetTitle)? onNodesConnected;
 
   @override
   State<MindMapCanvas> createState() => _MindMapCanvasState();
@@ -263,6 +281,16 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
   Offset? _lastFreeGlobalPos;
   DropPreviewTarget? _dropTarget;
 
+  // 自由节点「连接到上一级」交互模式状态（连线预览纯 ValueNotifier 驱动，60fps 零节点重建）
+  List<String> _connectingNodeIds = const <String>[];
+  bool _isConnectDragging = false;
+  final ValueNotifier<Offset?> _connectPointerLocal =
+      ValueNotifier<Offset?>(null);
+  final ValueNotifier<String?> _connectHoverTargetId =
+      ValueNotifier<String?>(null);
+
+  bool get _isConnectingToParent => _connectingNodeIds.isNotEmpty;
+
   @override
   void initState() {
     super.initState();
@@ -274,6 +302,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       onCenterOnNode: _centerOnNode,
       onNavigateDirection: _navigateDirection,
       onViewportCenterRelativeToRoot: _viewportCenterRelativeToRoot,
+      onStartConnectToParent: _startConnectToParent,
+      onCancelConnectToParent: _cancelConnectToParent,
+      isConnectingToParent: () => _isConnectingToParent,
     );
   }
 
@@ -290,6 +321,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         onCenterOnNode: _centerOnNode,
         onNavigateDirection: _navigateDirection,
         onViewportCenterRelativeToRoot: _viewportCenterRelativeToRoot,
+        onStartConnectToParent: _startConnectToParent,
+        onCancelConnectToParent: _cancelConnectToParent,
+        isConnectingToParent: () => _isConnectingToParent,
       );
     }
   }
@@ -300,7 +334,128 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     _camera.dispose();
     _isCanvasPanning.dispose();
     _marqueeViewportRect.dispose();
+    _connectPointerLocal.dispose();
+    _connectHoverTargetId.dispose();
     super.dispose();
+  }
+
+  bool _isValidConnectTarget(String candidateId) {
+    final project = widget.controller.activeProject;
+    if (project == null || _connectingNodeIds.isEmpty) return false;
+    if (!project.nodes.containsKey(candidateId)) return false;
+    if (_connectingNodeIds.contains(candidateId)) return false;
+    for (final srcId in _connectingNodeIds) {
+      if (widget.controller.isDescendant(srcId, candidateId)) return false;
+    }
+    return true;
+  }
+
+  String? _hitTestConnectTarget(Offset localPos) {
+    if (_connectingNodeIds.isEmpty) return null;
+    final worldPos = (localPos - _panOffset) / _scale;
+    for (final entry in _latestLayout.nodeRects.entries) {
+      if (!_isValidConnectTarget(entry.key)) continue;
+      if (entry.value.inflate(12).contains(worldPos)) {
+        return entry.key;
+      }
+    }
+    return null;
+  }
+
+  bool _startConnectToParent(
+    String nodeId, {
+    bool fromDrag = false,
+    Offset? initialLocal,
+  }) {
+    final project = widget.controller.activeProject;
+    if (project == null) return false;
+    final anchorNode = project.nodes[nodeId];
+    if (anchorNode == null || anchorNode.isRoot) return false;
+
+    if (widget.controller.isEditing) {
+      FocusManager.instance.primaryFocus?.unfocus();
+    }
+
+    final List<String> targets;
+    if (widget.controller.selectedCount > 1 &&
+        widget.controller.isNodeSelected(nodeId)) {
+      final selectedFloating = widget.controller
+          .topLevelSelectedNodeIds(excludeRoot: true)
+          .where((id) => project.nodes[id]?.isFloating ?? false)
+          .toList();
+      targets = selectedFloating.isNotEmpty ? selectedFloating : <String>[nodeId];
+    } else {
+      targets = <String>[nodeId];
+    }
+
+    _connectPointerLocal.value = initialLocal;
+    setState(() {
+      _connectingNodeIds = targets;
+      _isConnectDragging = fromDrag;
+    });
+    _connectHoverTargetId.value =
+        initialLocal == null ? null : _hitTestConnectTarget(initialLocal);
+    return true;
+  }
+
+  bool _cancelConnectToParent() {
+    if (_connectingNodeIds.isEmpty) return false;
+    _connectPointerLocal.value = null;
+    _connectHoverTargetId.value = null;
+    setState(() {
+      _connectingNodeIds = const <String>[];
+      _isConnectDragging = false;
+    });
+    return true;
+  }
+
+  bool _completeConnectToParentFor(
+    List<String> sourceIds,
+    String targetParentId,
+  ) {
+    final project = widget.controller.activeProject;
+    if (project == null || sourceIds.isEmpty) return false;
+    final targetNode = project.nodes[targetParentId];
+    if (targetNode == null) return false;
+
+    Map<String, Offset>? preserved;
+    if (project.layoutMode == LayoutMode.free) {
+      final targetRect = _latestLayout.nodeRects[targetParentId];
+      if (targetRect != null) {
+        preserved = <String, Offset>{};
+        for (final id in sourceIds) {
+          final r = _latestLayout.nodeRects[id];
+          if (r != null) {
+            preserved[id] = r.topLeft - targetRect.topLeft;
+          }
+        }
+      }
+    }
+
+    final ok = widget.controller.attachFloatingNodesToParent(
+      sourceIds,
+      targetParentId,
+      preservedRelativePositions: preserved,
+    );
+    _cancelConnectToParent();
+    if (ok) {
+      final cleanTitle = targetNode.title.replaceAll('\n', ' ').trim();
+      widget.onNodesConnected?.call(
+        sourceIds.length,
+        cleanTitle.isEmpty ? '目标节点' : cleanTitle,
+      );
+    }
+    return ok;
+  }
+
+  bool _completeConnectToParent(String targetParentId) {
+    if (_connectingNodeIds.isEmpty || !_isValidConnectTarget(targetParentId)) {
+      return false;
+    }
+    return _completeConnectToParentFor(
+      List<String>.from(_connectingNodeIds),
+      targetParentId,
+    );
   }
 
   void _beginMarquee(Offset originLocal, Offset currentLocal) {
@@ -805,7 +960,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
   }
 
   void _handleNodeDragStart(String nodeId, Offset globalPos) {
-    if (_isMultiTouchActive ||
+    if (_isConnectingToParent ||
+        _isMultiTouchActive ||
         _suppressTouchAfterPinch ||
         _activeTouchPointers.length >= 2) {
       return;
@@ -946,6 +1102,22 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         ctrl.addSiblingNode(nodeId, insertBefore: true);
       case NodeContextAction.insertParent:
         ctrl.insertParentNode(nodeId);
+      case NodeContextAction.connectToParent:
+        _startConnectToParent(nodeId);
+      case NodeContextAction.connectToRoot:
+        final project = ctrl.activeProject;
+        if (project != null) {
+          final targets = (ctrl.selectedCount > 1 && ctrl.isNodeSelected(nodeId))
+              ? ctrl
+                  .topLevelSelectedNodeIds(excludeRoot: true)
+                  .where((id) => project.nodes[id]?.isFloating ?? false)
+                  .toList()
+              : <String>[nodeId];
+          _completeConnectToParentFor(
+            targets.isEmpty ? <String>[nodeId] : targets,
+            project.rootNodeId,
+          );
+        }
       case NodeContextAction.insertFromTemplate:
         widget.onInsertFromTemplate?.call(nodeId, null);
       case NodeContextAction.insertImageChild:
@@ -1109,6 +1281,12 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                       _draggingNodeIds.contains(entry.key),
                   onTap: () {
                     if (_isMultiTouchActive || _suppressTouchAfterPinch) return;
+                    if (_isConnectingToParent) {
+                      if (_isValidConnectTarget(entry.key)) {
+                        _completeConnectToParent(entry.key);
+                      }
+                      return;
+                    }
                     if (widget.controller.editingNodeId != null &&
                         widget.controller.editingNodeId != entry.key) {
                       FocusManager.instance.primaryFocus?.unfocus();
@@ -1123,7 +1301,11 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                     }
                   },
                   onDoubleTap: () {
-                    if (_isMultiTouchActive || _suppressTouchAfterPinch) return;
+                    if (_isMultiTouchActive ||
+                        _suppressTouchAfterPinch ||
+                        _isConnectingToParent) {
+                      return;
+                    }
                     widget.controller.startEditing(entry.key);
                   },
                   isMultiTouchActive: () =>
@@ -1303,6 +1485,13 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
           }
         }
       },
+      onPointerHover: (event) {
+        if (_isConnectingToParent && !_isConnectDragging) {
+          _connectPointerLocal.value = event.localPosition;
+          _connectHoverTargetId.value =
+              _hitTestConnectTarget(event.localPosition);
+        }
+      },
       onPointerMove: (event) {
         if (event.kind == PointerDeviceKind.touch &&
             _activeTouchPointers.containsKey(event.pointer)) {
@@ -1375,6 +1564,10 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                     onTapUp: (details) {
                       _marqueeStartLocal = null;
                       _isBlankTouchPanning = false;
+                      if (_isConnectingToParent) {
+                        _cancelConnectToParent();
+                        return;
+                      }
                       if (_isMultiTouchActive || _suppressTouchAfterPinch) {
                         return;
                       }
@@ -1536,13 +1729,32 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                   ),
                 ),
               ),
-              // 选中单个节点旁边的 XMind 风格悬浮“+”快捷新增按钮（多选时隐藏保持画面整洁）
+              // 自由节点「连接到上一级」实时弹性连线预览与目标吸附高亮层（60fps 纯 CustomPaint，零节点重建）
+              if (_isConnectingToParent)
+                Positioned.fill(
+                  key: const ValueKey('connect_parent_preview_layer'),
+                  child: IgnorePointer(
+                    child: CustomPaint(
+                      painter: _ConnectParentPreviewPainter(
+                        camera: _camera,
+                        pointerListenable: _connectPointerLocal,
+                        hoverTargetListenable: _connectHoverTargetId,
+                        sourceNodeIds: _connectingNodeIds,
+                        nodeRects: layout.nodeRects,
+                        color: scheme.primary,
+                      ),
+                    ),
+                  ),
+                ),
+              // 选中单个节点旁边的 XMind 风格悬浮“+”与自由节点「连接到上一级」手柄（拖拽连线手柄期间保持挂载以完整接收松手事件）
               if (widget.controller.selectedCount == 1 &&
                   selectedNode != null &&
                   selectedRect != null &&
                   !widget.controller.isEditing &&
-                  _draggingNodeId == null)
+                  _draggingNodeId == null &&
+                  (!_isConnectingToParent || _isConnectDragging))
                 Positioned.fill(
+                  key: const ValueKey('quick_actions_overlay_layer'),
                   child: ListenableBuilder(
                     listenable: _camera,
                     builder: (context, _) => Stack(
@@ -1554,6 +1766,87 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                         rootRect: rootRect,
                         accentColor: scheme.primary,
                         surfaceColor: canvasBg,
+                      ),
+                    ),
+                  ),
+                ),
+              // 自由节点连线拾取模式顶部轻提示条（支持点选取消，触控与键鼠均友好）
+              if (_isConnectingToParent)
+                Positioned(
+                  top: 66,
+                  left: 0,
+                  right: 0,
+                  child: Center(
+                    child: Container(
+                      key: const ValueKey('connect_parent_banner'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 7,
+                      ),
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? const Color(0xFF1F2430).withValues(alpha: 0.94)
+                            : Colors.white.withValues(alpha: 0.96),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: scheme.primary.withValues(alpha: 0.35),
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black
+                                .withValues(alpha: isDark ? 0.32 : 0.10),
+                            blurRadius: 14,
+                            offset: const Offset(0, 4),
+                          ),
+                        ],
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          AetherIcon(
+                            AetherIcons.link,
+                            size: 14,
+                            color: scheme.primary,
+                          ),
+                          const SizedBox(width: 7),
+                          Text(
+                            _isConnectDragging
+                                ? '拖向目标节点松手即可设为上一级'
+                                : (_connectingNodeIds.length > 1
+                                    ? '点击目标节点，将 ${_connectingNodeIds.length} 个自由节点连接到其下方'
+                                    : '点击画布中任意目标节点，将其设为上一级'),
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w500,
+                              color: scheme.onSurface,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          GestureDetector(
+                            key: const ValueKey('cancel_connect_parent_btn'),
+                            behavior: HitTestBehavior.opaque,
+                            onTap: _cancelConnectToParent,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 2.5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: scheme.onSurface
+                                    .withValues(alpha: isDark ? 0.10 : 0.07),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                '取消 (Esc)',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w500,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -1589,9 +1882,14 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                             ConstrainedBox(
                               constraints: const BoxConstraints(maxWidth: 180),
                               child: Text(
-                                _draggingNodeIds.length > 1
-                                    ? '移动 ${_draggingNodeIds.length} 个节点'
-                                    : draggingAutoNode.title,
+                                draggingAutoNode.isFloating &&
+                                        _dropTarget != null &&
+                                        project.nodes[_dropTarget!.targetId] !=
+                                            null
+                                    ? '连接到「${project.nodes[_dropTarget!.targetId]!.title.replaceAll('\n', ' ')}」'
+                                    : (_draggingNodeIds.length > 1
+                                        ? '移动 ${_draggingNodeIds.length} 个节点'
+                                        : draggingAutoNode.title),
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   fontSize: 13,
@@ -1624,6 +1922,12 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         // 首次加载或切换项目时自动居中适配屏幕
         if (_fittedProjectId != project.id && !_viewportSize.isEmpty) {
           _fittedProjectId = project.id;
+          if (_isConnectingToParent) {
+            _connectingNodeIds = const <String>[];
+            _isConnectDragging = false;
+            _connectPointerLocal.value = null;
+            _connectHoverTargetId.value = null;
+          }
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) _fitToScreen();
           });
@@ -1661,9 +1965,13 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
 
     late final Offset childPos;
     late final Offset siblingPos;
+    late final Offset connectPos;
+    const double connectSize = 20;
+    final top = rect.top * _scale + _panOffset.dy;
     if (structure == MapStructure.orgChart) {
       childPos = Offset(centerX - btnSize / 2, bottom + gap);
       siblingPos = Offset(right + gap, cardCenterY - btnSize / 2);
+      connectPos = Offset(centerX - connectSize / 2, top - connectSize - gap);
     } else if (expandLeft) {
       childPos = Offset(left - btnSize - gap, cardCenterY - btnSize / 2);
       // 贴近下边缘居中；有下方悬浮胶囊时放在胶囊下方避免遮挡
@@ -1671,27 +1979,66 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         centerX - btnSize / 2,
         node.harness != null ? bottom + 2 : bottom - 5,
       );
+      connectPos = Offset(right + gap, cardCenterY - connectSize / 2);
     } else {
       childPos = Offset(right + gap, cardCenterY - btnSize / 2);
       siblingPos = Offset(
         centerX - btnSize / 2,
         node.harness != null ? bottom + 2 : bottom - 5,
       );
+      connectPos = Offset(left - connectSize - gap, cardCenterY - connectSize / 2);
     }
 
     return <Widget>[
-      Positioned(
-        left: childPos.dx,
-        top: childPos.dy,
-        child: _QuickAddDotButton(
-          key: const ValueKey('quick_add_child'),
-          tooltip: '添加子节点 (Tab)',
-          accentColor: accentColor,
-          haloColor: surfaceColor,
-          onTap: () => widget.controller.addChildNode(node.id),
+      if (node.isFloating)
+        Positioned(
+          left: connectPos.dx,
+          top: connectPos.dy,
+          child: _QuickConnectParentButton(
+            key: const ValueKey('quick_connect_parent'),
+            tooltip: '连接到上一级 (点选目标节点，或直接拖向目标节点 · Alt+L)',
+            accentColor: accentColor,
+            haloColor: surfaceColor,
+            onTap: () => _startConnectToParent(node.id),
+            onDragStart: (globalPos) {
+              HapticFeedback.selectionClick();
+              _startConnectToParent(
+                node.id,
+                fromDrag: true,
+                initialLocal: _globalToViewport(globalPos),
+              );
+            },
+            onDragUpdate: (globalPos) {
+              if (!_isConnectingToParent) return;
+              final localPos = _globalToViewport(globalPos);
+              _connectPointerLocal.value = localPos;
+              _connectHoverTargetId.value = _hitTestConnectTarget(localPos);
+            },
+            onDragEnd: () {
+              final hoverId = _connectHoverTargetId.value;
+              if (hoverId != null && _isValidConnectTarget(hoverId)) {
+                HapticFeedback.mediumImpact();
+                _completeConnectToParent(hoverId);
+              } else {
+                _cancelConnectToParent();
+              }
+            },
+            onDragCancel: _cancelConnectToParent,
+          ),
         ),
-      ),
-      if (!node.isRoot)
+      if (!_isConnectingToParent)
+        Positioned(
+          left: childPos.dx,
+          top: childPos.dy,
+          child: _QuickAddDotButton(
+            key: const ValueKey('quick_add_child'),
+            tooltip: '添加子节点 (Tab)',
+            accentColor: accentColor,
+            haloColor: surfaceColor,
+            onTap: () => widget.controller.addChildNode(node.id),
+          ),
+        ),
+      if (!node.isRoot && !_isConnectingToParent)
         Positioned(
           left: siblingPos.dx,
           top: siblingPos.dy,
@@ -1801,5 +2148,200 @@ class _MarqueeSelectionPainter extends CustomPainter {
   bool shouldRepaint(covariant _MarqueeSelectionPainter oldDelegate) {
     return oldDelegate.color != color ||
         oldDelegate.rectListenable != rectListenable;
+  }
+}
+
+/// 自由节点选中时出现在入边侧的悬浮「连接到上一级」手柄：
+/// 支持单击进入点选目标父节点模式，也支持按住直接拖线到目标节点松手即连（鼠标与触控屏均适用）。
+class _QuickConnectParentButton extends StatefulWidget {
+  const _QuickConnectParentButton({
+    super.key,
+    required this.tooltip,
+    required this.accentColor,
+    required this.haloColor,
+    required this.onTap,
+    required this.onDragStart,
+    required this.onDragUpdate,
+    required this.onDragEnd,
+    required this.onDragCancel,
+  });
+
+  final String tooltip;
+  final Color accentColor;
+  final Color haloColor;
+  final VoidCallback onTap;
+  final ValueChanged<Offset> onDragStart;
+  final ValueChanged<Offset> onDragUpdate;
+  final VoidCallback onDragEnd;
+  final VoidCallback onDragCancel;
+
+  @override
+  State<_QuickConnectParentButton> createState() =>
+      _QuickConnectParentButtonState();
+}
+
+class _QuickConnectParentButtonState extends State<_QuickConnectParentButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: widget.tooltip,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.grab,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          onPanStart: (details) => widget.onDragStart(details.globalPosition),
+          onPanUpdate: (details) => widget.onDragUpdate(details.globalPosition),
+          onPanEnd: (_) => widget.onDragEnd(),
+          onPanCancel: widget.onDragCancel,
+          child: AnimatedScale(
+            scale: _hovered ? 1.15 : 1.0,
+            duration: const Duration(milliseconds: 110),
+            child: Container(
+              width: 20,
+              height: 20,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: widget.haloColor,
+                border: Border.all(color: widget.accentColor, width: 1.6),
+                boxShadow: [
+                  BoxShadow(
+                    color: widget.accentColor.withValues(alpha: 0.24),
+                    blurRadius: 5,
+                    offset: const Offset(0, 1.5),
+                  ),
+                ],
+              ),
+              child: Icon(
+                Icons.link_rounded,
+                size: 12,
+                color: widget.accentColor,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 自由节点连接到上一级时的实时弹性贝塞尔连线与目标节点吸附高亮框（60fps 纯绘制层）。
+class _ConnectParentPreviewPainter extends CustomPainter {
+  _ConnectParentPreviewPainter({
+    required this.camera,
+    required this.pointerListenable,
+    required this.hoverTargetListenable,
+    required this.sourceNodeIds,
+    required this.nodeRects,
+    required this.color,
+  }) : super(
+          repaint: Listenable.merge(<Listenable>[
+            camera,
+            pointerListenable,
+            hoverTargetListenable,
+          ]),
+        );
+
+  final CanvasCameraNotifier camera;
+  final ValueNotifier<Offset?> pointerListenable;
+  final ValueNotifier<String?> hoverTargetListenable;
+  final List<String> sourceNodeIds;
+  final Map<String, Rect> nodeRects;
+  final Color color;
+
+  Rect _worldToViewport(Rect worldRect) {
+    final s = camera.scale;
+    final p = camera.pan;
+    return Rect.fromLTRB(
+      worldRect.left * s + p.dx,
+      worldRect.top * s + p.dy,
+      worldRect.right * s + p.dx,
+      worldRect.bottom * s + p.dy,
+    );
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final hoverId = hoverTargetListenable.value;
+    final hoverWorld = hoverId == null ? null : nodeRects[hoverId];
+    final hoverVp = hoverWorld == null ? null : _worldToViewport(hoverWorld);
+    final pointer = pointerListenable.value;
+
+    // 1. 高亮当前悬停的合法目标上一级节点
+    if (hoverVp != null) {
+      final highlight = RRect.fromRectAndRadius(
+        hoverVp.inflate(4),
+        const Radius.circular(12),
+      );
+      canvas.drawRRect(
+        highlight,
+        Paint()
+          ..color = color.withValues(alpha: 0.14)
+          ..style = PaintingStyle.fill,
+      );
+      canvas.drawRRect(
+        highlight,
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.2,
+      );
+    }
+
+    // 2. 为每个待连接的自由节点绘制实时曲线到目标节点（吸附）或当前光标
+    final targetPointFallback = pointer;
+    if (hoverVp == null && targetPointFallback == null) return;
+
+    final linePaint = Paint()
+      ..color = hoverVp != null ? color : color.withValues(alpha: 0.72)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = hoverVp != null ? 2.4 : 1.8
+      ..strokeCap = StrokeCap.round;
+
+    final dotPaint = Paint()
+      ..color = color
+      ..style = PaintingStyle.fill;
+
+    for (final srcId in sourceNodeIds) {
+      final srcWorld = nodeRects[srcId];
+      if (srcWorld == null) continue;
+      final srcVp = _worldToViewport(srcWorld);
+
+      final destCenter = hoverVp?.center ?? targetPointFallback!;
+      final targetIsLeft = destCenter.dx < srcVp.center.dx;
+      final start = Offset(
+        targetIsLeft ? srcVp.left : srcVp.right,
+        srcVp.center.dy,
+      );
+      final end = hoverVp != null
+          ? Offset(
+              targetIsLeft ? hoverVp.right : hoverVp.left,
+              hoverVp.center.dy,
+            )
+          : targetPointFallback!;
+
+      final dx = (end.dx - start.dx).abs().clamp(36.0, 220.0) * 0.5;
+      final c1 = Offset(start.dx + (targetIsLeft ? -dx : dx), start.dy);
+      final c2 = Offset(end.dx + (targetIsLeft ? dx : -dx), end.dy);
+
+      final path = Path()
+        ..moveTo(start.dx, start.dy)
+        ..cubicTo(c1.dx, c1.dy, c2.dx, c2.dy, end.dx, end.dy);
+      canvas.drawPath(path, linePaint);
+
+      canvas.drawCircle(start, 3.5, dotPaint);
+      canvas.drawCircle(end, hoverVp != null ? 5.0 : 3.5, dotPaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _ConnectParentPreviewPainter oldDelegate) {
+    return oldDelegate.color != color ||
+        oldDelegate.sourceNodeIds != sourceNodeIds ||
+        oldDelegate.nodeRects != nodeRects;
   }
 }
