@@ -1,5 +1,4 @@
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
@@ -7,6 +6,15 @@ import 'package:flutter/rendering.dart';
 import '../models/mind_node.dart';
 import '../state/mind_map_controller.dart';
 import 'tree_layout_engine.dart';
+
+export 'dot_grid_painter.dart'
+    show
+        CanvasDotGridLayer,
+        CanvasGridPainter,
+        DotGridLod,
+        DotGridLodConfig,
+        DotGridShaderProgramCache,
+        DotGridTier;
 
 /// 共享画布相机状态：平移、缩放与窗口尺寸居中偏移只驱动轻量 GPU 变换，不重建节点树。
 class CanvasCameraNotifier extends ChangeNotifier {
@@ -33,101 +41,6 @@ class CanvasCameraNotifier extends ChangeNotifier {
     if (delta == Offset.zero) return;
     _pan += delta;
     notifyListeners();
-  }
-}
-
-/// 随画布平移与缩放同步流动的柔和点阵背景：
-/// 使用缓存的单格高分纹理 + ImageShader 平铺，无论 1080p 还是 4K 全屏仅需 1 次 GPU 绘制调用。
-class CanvasGridPainter extends CustomPainter {
-  CanvasGridPainter({
-    required this.camera,
-    required this.dotColor,
-    required this.devicePixelRatio,
-  }) : super(repaint: camera);
-
-  final CanvasCameraNotifier camera;
-  final Color dotColor;
-  final double devicePixelRatio;
-
-  static const int _maxTileCacheEntries = 8;
-  static final Map<int, ({ui.Image image, double invScale})> _tileCache =
-      <int, ({ui.Image image, double invScale})>{};
-
-  static ({ui.Image image, double invScale}) _getOrCreateTile({
-    required double spacing,
-    required double radius,
-    required Color dotColor,
-    required double dpr,
-  }) {
-    final oversample = dpr.clamp(1.0, 2.5);
-    final tilePx = (spacing * oversample).round().clamp(12, 512);
-    final radiusPx = (radius * oversample).clamp(0.8, 12.0);
-    final radiusKey = (radiusPx * 10).round();
-    final key = Object.hash(tilePx, radiusKey, dotColor.toARGB32());
-
-    final cached = _tileCache[key];
-    if (cached != null) return cached;
-
-    final recorder = ui.PictureRecorder();
-    final canvas = Canvas(recorder);
-    final paint = Paint()
-      ..color = dotColor
-      ..style = PaintingStyle.fill
-      ..isAntiAlias = true;
-    final center = tilePx * 0.5;
-    canvas.drawCircle(Offset(center, center), radiusPx, paint);
-    final picture = recorder.endRecording();
-    final image = picture.toImageSync(tilePx, tilePx);
-    picture.dispose();
-
-    final entry = (image: image, invScale: spacing / tilePx);
-    if (_tileCache.length >= _maxTileCacheEntries) {
-      _tileCache.remove(_tileCache.keys.first)?.image.dispose();
-    }
-    _tileCache[key] = entry;
-    return entry;
-  }
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final scale = camera.scale;
-    final spacing = 28.0 * scale;
-    if (spacing < 10.0 || size.isEmpty) return;
-
-    final radius = (1.35 * scale).clamp(0.85, 1.85);
-    final tile = _getOrCreateTile(
-      spacing: spacing,
-      radius: radius,
-      dotColor: dotColor,
-      dpr: devicePixelRatio,
-    );
-
-    final startX = (camera.pan.dx % spacing) - spacing * 0.5;
-    final startY = (camera.pan.dy % spacing) - spacing * 0.5;
-    final matrix = Float64List(16)
-      ..[0] = tile.invScale
-      ..[5] = tile.invScale
-      ..[10] = 1.0
-      ..[15] = 1.0
-      ..[12] = startX
-      ..[13] = startY;
-
-    final paint = Paint()
-      ..shader = ui.ImageShader(
-        tile.image,
-        TileMode.repeated,
-        TileMode.repeated,
-        matrix,
-        filterQuality: FilterQuality.low,
-      );
-    canvas.drawRect(Offset.zero & size, paint);
-  }
-
-  @override
-  bool shouldRepaint(covariant CanvasGridPainter oldDelegate) {
-    return oldDelegate.camera != camera ||
-        oldDelegate.dotColor != dotColor ||
-        (oldDelegate.devicePixelRatio - devicePixelRatio).abs() > 0.01;
   }
 }
 

@@ -2450,15 +2450,13 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
 
     final gridLayer = cs.showGrid
         ? RepaintBoundary(
-            child: CustomPaint(
-              painter: CanvasGridPainter(
-                camera: _camera,
-                dotColor: (canvasBg.computeLuminance() < 0.45
-                        ? Colors.white
-                        : Colors.black)
-                    .withValues(alpha: isDark ? 0.09 : 0.085),
-                devicePixelRatio: dpr,
-              ),
+            child: CanvasDotGridLayer(
+              camera: _camera,
+              dotColor: (canvasBg.computeLuminance() < 0.45
+                      ? Colors.white
+                      : Colors.black)
+                  .withValues(alpha: isDark ? 0.13 : 0.12),
+              devicePixelRatio: dpr,
             ),
           )
         : const SizedBox.expand();

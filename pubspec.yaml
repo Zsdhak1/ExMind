@@ -65,6 +65,9 @@ flutter:
   # the material Icons class.
   uses-material-design: true
 
+  shaders:
+    - shaders/dot_grid.frag
+
   fonts:
     - family: MiSans
       fonts:
