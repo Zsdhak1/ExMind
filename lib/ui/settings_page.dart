@@ -7,10 +7,12 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/ai_config.dart';
 import '../models/mind_node.dart';
+import '../services/github_oauth_helper.dart';
 import '../services/github_sync_service.dart';
 import '../services/harness_bridge_service.dart';
 import '../state/mind_map_controller.dart';
 import '../theme/app_theme.dart';
+import 'github_auth_dialog.dart';
 
 /// 设置页左侧分类导航枚举。
 enum SettingsCategory {
@@ -46,12 +48,14 @@ class SettingsPage extends StatefulWidget {
     required this.controller,
     this.focusAiSection = false,
     this.focusMcpSection = false,
+    this.focusCloudSyncSection = false,
     this.onClose,
   });
 
   final MindMapController controller;
   final bool focusAiSection;
   final bool focusMcpSection;
+  final bool focusCloudSyncSection;
   final VoidCallback? onClose;
 
   @override
@@ -143,6 +147,7 @@ class _SettingsPageState extends State<SettingsPage> {
     _selectedCategory = _resolveInitialCategory(
       focusAi: widget.focusAiSection,
       focusMcp: widget.focusMcpSection,
+      focusCloudSync: widget.focusCloudSyncSection,
     );
     final ai = widget.controller.aiConfig;
     _aiBaseUrlField = TextEditingController(text: ai.baseUrl);
@@ -162,7 +167,9 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void didUpdateWidget(covariant SettingsPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.focusMcpSection && !oldWidget.focusMcpSection) {
+    if (widget.focusCloudSyncSection && !oldWidget.focusCloudSyncSection) {
+      _selectCategory(SettingsCategory.cloudSync);
+    } else if (widget.focusMcpSection && !oldWidget.focusMcpSection) {
       _selectCategory(SettingsCategory.localMcp);
     } else if (widget.focusAiSection && !oldWidget.focusAiSection) {
       _selectCategory(SettingsCategory.aiModel);
@@ -238,10 +245,42 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
+  void _refreshGitHubFieldsFromConfig() {
+    final gh = widget.controller.githubSyncConfig;
+    _ghOwnerField.text = gh.owner;
+    _ghRepoField.text = gh.repo;
+    _ghBranchField.text = gh.branch;
+    _ghBasePathField.text = gh.basePath;
+    _ghTokenField.text = gh.token;
+  }
+
+  Future<void> _openGitHubAuthFromSettings(BuildContext toastCtx) async {
+    final summary = await showGitHubAuthDialog(
+      context,
+      controller: widget.controller,
+    );
+    if (!mounted || summary == null) return;
+    _refreshGitHubFieldsFromConfig();
+    setState(() {
+      _githubTestSuccess = true;
+      _githubTestResult = summary.repoCreated
+          ? '已登录 @${summary.accountLogin} 并自动创建私有库 ${summary.repoFullName}'
+          : '已登录 @${summary.accountLogin} 并连接 ${summary.repoFullName}';
+    });
+    if (toastCtx.mounted) {
+      AetherToastManager.of(toastCtx).show(
+        summary.initialSyncMessage,
+        tone: AetherFeedbackTone.success,
+      );
+    }
+  }
+
   SettingsCategory _resolveInitialCategory({
     required bool focusAi,
     required bool focusMcp,
+    required bool focusCloudSync,
   }) {
+    if (focusCloudSync) return SettingsCategory.cloudSync;
     if (focusMcp) return SettingsCategory.localMcp;
     if (focusAi) return SettingsCategory.aiModel;
     return SettingsCategory.appearance;
@@ -1643,6 +1682,115 @@ class _SettingsPageState extends State<SettingsPage> {
         key: const ValueKey('settings_section_cloud_sync'),
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          _buildSectionCard(
+            colors: colors,
+            isDark: isDark,
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    AetherIcon(
+                      gh.hasAccount
+                          ? AetherIcons.cloudDone
+                          : AetherIcons.accountCircle,
+                      size: 18,
+                      color: gh.hasAccount ? positive : colors.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            gh.hasAccount
+                                ? '已登录 GitHub：@${gh.displayAccountLogin}'
+                                : '一键登录 GitHub 并自动创建私有同步库',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                              color: colors.onSurface,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            gh.hasAccount
+                                ? '目标仓库：${gh.repoFullName}（分支 ${gh.branch} · ${switch (gh.authMethod) {
+                                    'oauth' => 'OAuth 授权',
+                                    'gh_cli' => 'GitHub CLI',
+                                    _ => 'Access Token',
+                                  }}）'
+                                : '弹出浏览器登录自己的 GitHub 账号后，程序自动检查并创建私有仓库（默认 exmind-vault）并开始同步',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: colors.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    AetherButton(
+                      key: const ValueKey('gh_oauth_login_btn'),
+                      label: gh.hasAccount
+                          ? '重新登录 / 自动配置仓库'
+                          : '使用 GitHub 账号登录',
+                      leadingIcon: AetherIcons.openInNew,
+                      variant: gh.hasAccount
+                          ? AetherButtonVariant.outlined
+                          : AetherButtonVariant.filled,
+                      tone: gh.hasAccount
+                          ? AetherTone.neutral
+                          : AetherTone.primary,
+                      size: AetherControlSize.small,
+                      onPressed: () =>
+                          unawaited(_openGitHubAuthFromSettings(toastCtx)),
+                    ),
+                    if (gh.hasAccount &&
+                        gh.repoWebUri != null &&
+                        GitHubOAuthHelper.instance.supportsSystemBrowser)
+                      AetherButton(
+                        label: '在浏览器查看仓库',
+                        leadingIcon: AetherIcons.openInNew,
+                        variant: AetherButtonVariant.text,
+                        tone: AetherTone.neutral,
+                        size: AetherControlSize.small,
+                        onPressed: () => unawaited(
+                          GitHubOAuthHelper.instance
+                              .openUrlInBrowser(gh.repoWebUri!),
+                        ),
+                      ),
+                    if (gh.hasAccount)
+                      AetherButton(
+                        key: const ValueKey('gh_sign_out_btn'),
+                        label: '退出登录',
+                        leadingIcon: AetherIcons.logout,
+                        variant: AetherButtonVariant.text,
+                        tone: AetherTone.danger,
+                        size: AetherControlSize.small,
+                        onPressed: () {
+                          ctrl.signOutGitHubSync();
+                          _refreshGitHubFieldsFromConfig();
+                          setState(() => _githubTestResult = null);
+                          AetherToastManager.of(toastCtx).show(
+                            '已退出 GitHub 云端同步账号',
+                            tone: AetherFeedbackTone.info,
+                          );
+                        },
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
           _buildSettingRowsCard(
             colors: colors,
             isDark: isDark,

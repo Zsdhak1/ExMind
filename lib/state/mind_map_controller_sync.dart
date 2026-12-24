@@ -1,6 +1,21 @@
 part of 'mind_map_controller.dart';
 
-/// GitHub 私有库直连同步、防抖自动推送与 SHA 冲突解决扩展。
+/// 一键 GitHub 登录并自动建库绑定后的摘要结果。
+class GitHubSetupSummary {
+  const GitHubSetupSummary({
+    required this.accountLogin,
+    required this.repoFullName,
+    required this.repoCreated,
+    required this.initialSyncMessage,
+  });
+
+  final String accountLogin;
+  final String repoFullName;
+  final bool repoCreated;
+  final String initialSyncMessage;
+}
+
+/// GitHub 私有库直连同步、OAuth 登录自动建库、防抖自动推送与 SHA 冲突解决扩展。
 extension MindMapControllerGitHubSync on MindMapController {
   void updateGitHubSyncConfig(GitHubSyncConfig next) {
     _githubSyncConfig = next;
@@ -10,6 +25,105 @@ extension MindMapControllerGitHubSync on MindMapController {
 
   Future<String> testGitHubSyncConnection() {
     return _githubSyncService.testConnection(_githubSyncConfig);
+  }
+
+  Future<GitHubDeviceCode> requestGitHubDeviceCode(String clientId) {
+    return _githubSyncService.requestDeviceCode(clientId);
+  }
+
+  Future<GitHubDevicePollResult> pollGitHubDeviceToken({
+    required String clientId,
+    required String deviceCode,
+  }) {
+    return _githubSyncService.pollDeviceAccessToken(
+      clientId: clientId,
+      deviceCode: deviceCode,
+    );
+  }
+
+  /// 拿到 GitHub Token（来自 OAuth Device Flow、本机 gh CLI 或 PAT）后：
+  /// 1) 自动读取当前账号信息；
+  /// 2) 自动检查目标私有仓库，不存在时自动创建并初始化；
+  /// 3) 自动保存配置并开启云端同步；
+  /// 4) 若为新建库则立即推送当前项目，若为已有库则拉取云端项目（若云端为空则推送当前项目）。
+  Future<GitHubSetupSummary> completeGitHubLoginAndSetupRepo({
+    required String token,
+    required String authMethod,
+    String? oauthClientId,
+    String preferredRepoName = GitHubSyncConfig.defaultRepoName,
+    String? basePath,
+  }) async {
+    _isSyncingGitHub = true;
+    _safeNotify();
+    try {
+      final account = await _githubSyncService.fetchAuthenticatedUser(token);
+      final repoSetup = await _githubSyncService.ensureSyncRepository(
+        token: token,
+        owner: account.login,
+        repoName: preferredRepoName,
+      );
+
+      _pendingSyncConflict = null;
+      _githubSyncConfig = _githubSyncConfig.copyWith(
+        enabled: true,
+        owner: repoSetup.owner,
+        repo: repoSetup.repo,
+        branch: repoSetup.branch,
+        basePath: (basePath ?? _githubSyncConfig.basePath).trim().isEmpty
+            ? 'exmind-data'
+            : (basePath ?? _githubSyncConfig.basePath).trim(),
+        token: token.trim(),
+        oauthClientId: oauthClientId?.trim().isNotEmpty == true
+            ? oauthClientId!.trim()
+            : _githubSyncConfig.oauthClientId,
+        accountLogin: account.login,
+        accountName: account.name,
+        accountAvatarUrl: account.avatarUrl,
+        authMethod: authMethod,
+        lastSyncMessage: repoSetup.created
+            ? '已自动创建私有仓库 ${repoSetup.fullName}，准备首次同步...'
+            : '已连接到仓库 ${repoSetup.fullName}，正在同步...',
+      );
+      _scheduleAppearanceSave();
+      _safeNotify();
+    } finally {
+      _isSyncingGitHub = false;
+      _safeNotify();
+    }
+
+    final repoFullName = _githubSyncConfig.repoFullName;
+    final repoCreated =
+        _githubSyncConfig.lastSyncMessage?.contains('已自动创建私有仓库') ?? false;
+    String syncMsg;
+
+    if (repoCreated) {
+      final pushRes = await pushActiveProjectToGitHub(forceOverwrite: false);
+      syncMsg = pushRes.message;
+    } else {
+      final pulledCount = await pullProjectsFromGitHub();
+      if (pulledCount > 0) {
+        syncMsg = '已从 $repoFullName 拉取 $pulledCount 个云端项目';
+      } else {
+        final pushRes = await pushActiveProjectToGitHub(forceOverwrite: false);
+        syncMsg = pushRes.message;
+      }
+    }
+
+    return GitHubSetupSummary(
+      accountLogin: _githubSyncConfig.displayAccountLogin,
+      repoFullName: repoFullName,
+      repoCreated: repoCreated,
+      initialSyncMessage: syncMsg,
+    );
+  }
+
+  /// 退出 GitHub 登录并停用云端同步（保留本地项目与已填写的 OAuth Client ID）。
+  void signOutGitHubSync() {
+    _autoSyncTimer?.cancel();
+    _pendingSyncConflict = null;
+    _githubSyncConfig = _githubSyncConfig.signOut();
+    _scheduleAppearanceSave();
+    _safeNotify();
   }
 
   void _scheduleAutoGitHubSync() {

@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../canvas/mind_map_canvas.dart';
 import '../models/mind_map_project.dart';
+import '../services/github_oauth_helper.dart';
+import '../services/github_sync_service.dart';
 import '../state/mind_map_controller.dart';
 import 'exmind_dialog.dart';
 import 'exmind_tooltip.dart';
@@ -24,6 +26,8 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
     required this.onImportExport,
     required this.onRenameProject,
     required this.onDeleteProject,
+    required this.onOpenGitHubAuth,
+    required this.onOpenCloudSyncSettings,
   });
 
   final MindMapController controller;
@@ -36,6 +40,8 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
   final VoidCallback onImportExport;
   final VoidCallback onRenameProject;
   final VoidCallback onDeleteProject;
+  final VoidCallback onOpenGitHubAuth;
+  final VoidCallback onOpenCloudSyncSettings;
 
   @override
   Widget build(BuildContext context) {
@@ -221,7 +227,253 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
             ),
           ),
         ),
+        const WorkbenchToolbarDivider(),
+        _TopBarGitHubSyncBadge(
+          controller: controller,
+          onMenuChanged: onProjectMenuChanged,
+          onOpenGitHubAuth: onOpenGitHubAuth,
+          onOpenCloudSyncSettings: onOpenCloudSyncSettings,
+        ),
       ],
+    );
+  }
+}
+
+/// 顶部栏右侧的 GitHub 云端同步状态胶囊：
+/// - 未登录/未配置：展示紧凑云图标，点击直接弹出 GitHub OAuth 登录与自动建库向导；
+/// - 同步中：展示 AetherBusyIndicator；
+/// - 存在冲突：展示警示徽标，点击一键选择采用云端或覆盖云端；
+/// - 已连接：展示同步状态，点击弹出推送/拉取/打开仓库/切换账号菜单。
+class _TopBarGitHubSyncBadge extends StatelessWidget {
+  const _TopBarGitHubSyncBadge({
+    required this.controller,
+    required this.onMenuChanged,
+    required this.onOpenGitHubAuth,
+    required this.onOpenCloudSyncSettings,
+  });
+
+  final MindMapController controller;
+  final ValueChanged<bool> onMenuChanged;
+  final VoidCallback onOpenGitHubAuth;
+  final VoidCallback onOpenCloudSyncSettings;
+
+  String _formatLastSynced(DateTime? dt) {
+    if (dt == null) return '尚未同步';
+    final local = dt.toLocal();
+    final hh = local.hour.toString().padLeft(2, '0');
+    final mm = local.minute.toString().padLeft(2, '0');
+    return '上次同步 $hh:$mm';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AetherTheme.colorsOf(context);
+    final scheme = colors.scheme;
+    final isDark = scheme.brightness == Brightness.dark;
+    final gh = controller.githubSyncConfig;
+    final syncing = controller.isSyncingGitHub;
+    final conflict = controller.pendingSyncConflict;
+    final connected = gh.enabled && gh.isConfigured;
+
+    final Color positive =
+        isDark ? const Color(0xFF34D399) : const Color(0xFF047857);
+    final Color warning =
+        isDark ? const Color(0xFFFBBF24) : const Color(0xFFB45309);
+
+    if (syncing) {
+      return ExMindTooltip(
+        message: '正在与 GitHub 私有库同步...',
+        child: Padding(
+          key: const ValueKey('topbar_github_sync_btn'),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AetherBusyIndicator(size: 11.5, color: scheme.primary),
+              const SizedBox(width: 5),
+              Text(
+                '同步中',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: scheme.primary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (!connected) {
+      return ExMindTooltip(
+        message: gh.isConfigured
+            ? 'GitHub 云端同步已暂停（点击打开同步设置）'
+            : '登录 GitHub 账号自动建私有库同步',
+        child: InkWell(
+          key: const ValueKey('topbar_github_sync_btn'),
+          borderRadius: BorderRadius.circular(8),
+          onTap: gh.isConfigured ? onOpenCloudSyncSettings : onOpenGitHubAuth,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AetherIcon(
+                  AetherIcons.cloudOff,
+                  size: 14,
+                  color: scheme.onSurfaceVariant.withValues(alpha: 0.72),
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  '云同步',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    final tooltipMsg = conflict != null
+        ? 'GitHub 同步冲突（${gh.repoFullName}）\n点击处理版本冲突'
+        : 'GitHub 已连接：${gh.repoFullName}\n${_formatLastSynced(gh.lastSyncedAt)}（点击管理同步）';
+
+    return AetherMenu(
+      onChanged: onMenuChanged,
+      width: 248,
+      items: [
+        AetherMenuSectionHeader(
+          '${gh.repoFullName} · ${_formatLastSynced(gh.lastSyncedAt)}',
+        ),
+        if (conflict != null) ...[
+          if (conflict.remoteProject != null)
+            AetherMenuItem(
+              '采用云端版本（覆盖本地）',
+              icon: AetherIcons.cloudDownload,
+              onPressed: () async {
+                final ok = await controller.acceptRemoteConflictVersion();
+                if (!context.mounted || !ok) return;
+                AetherToastManager.of(context).show(
+                  '已采用云端最新版本',
+                  tone: AetherFeedbackTone.success,
+                );
+              },
+            ),
+          AetherMenuItem(
+            '覆盖云端版本（保留本地）',
+            icon: AetherIcons.cloudUpload,
+            destructive: true,
+            onPressed: () async {
+              final res = await controller.pushActiveProjectToGitHub(
+                forceOverwrite: true,
+              );
+              if (!context.mounted) return;
+              AetherToastManager.of(context).show(
+                res.message,
+                tone: res.outcome == GitHubPushOutcome.synced
+                    ? AetherFeedbackTone.success
+                    : AetherFeedbackTone.danger,
+              );
+            },
+          ),
+          const AetherMenuSeparator(),
+        ],
+        AetherMenuItem(
+          '立即推送当前项目',
+          icon: AetherIcons.cloudUpload,
+          onPressed: () async {
+            final res = await controller.pushActiveProjectToGitHub();
+            if (!context.mounted) return;
+            AetherToastManager.of(context).show(
+              res.message,
+              tone: switch (res.outcome) {
+                GitHubPushOutcome.synced => AetherFeedbackTone.success,
+                GitHubPushOutcome.conflict => AetherFeedbackTone.warning,
+                GitHubPushOutcome.failed => AetherFeedbackTone.danger,
+              },
+            );
+          },
+        ),
+        AetherMenuItem(
+          '从云端拉取全部项目',
+          icon: AetherIcons.cloudDownload,
+          onPressed: () async {
+            try {
+              final count = await controller.pullProjectsFromGitHub();
+              if (!context.mounted) return;
+              AetherToastManager.of(context).show(
+                '已从 GitHub 拉取 $count 个项目',
+                tone: AetherFeedbackTone.success,
+              );
+            } catch (e) {
+              if (!context.mounted) return;
+              AetherToastManager.of(context).show(
+                '拉取失败：$e',
+                tone: AetherFeedbackTone.danger,
+              );
+            }
+          },
+        ),
+        if (gh.repoWebUri != null &&
+            GitHubOAuthHelper.instance.supportsSystemBrowser)
+          AetherMenuItem(
+            '在浏览器打开 GitHub 仓库',
+            icon: AetherIcons.openInNew,
+            onPressed: () {
+              unawaited(GitHubOAuthHelper.instance.openUrlInBrowser(gh.repoWebUri!));
+            },
+          ),
+        const AetherMenuSeparator(),
+        AetherMenuItem(
+          '云端同步设置 / 切换账号...',
+          icon: AetherIcons.settings,
+          onPressed: onOpenCloudSyncSettings,
+        ),
+      ],
+      trigger: (_, open) => ExMindTooltip(
+        message: tooltipMsg,
+        child: InkWell(
+          key: const ValueKey('topbar_github_sync_btn'),
+          borderRadius: BorderRadius.circular(8),
+          onTap: open,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            decoration: conflict != null
+                ? BoxDecoration(
+                    color: warning.withValues(alpha: isDark ? 0.18 : 0.12),
+                    borderRadius: BorderRadius.circular(7),
+                  )
+                : null,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AetherIcon(
+                  conflict != null
+                      ? AetherIcons.warning
+                      : AetherIcons.cloudDone,
+                  size: 14,
+                  color: conflict != null ? warning : positive,
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  conflict != null ? '冲突' : '已同步',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: conflict != null ? warning : positive,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

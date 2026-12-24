@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:aether_ui/aether_ui.dart';
 import 'package:desktop_drop/desktop_drop.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -3290,7 +3291,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         final isWidgetTestBinding = WidgetsBinding.instance.runtimeType
             .toString()
             .contains('TestWidgetsFlutterBinding');
-        if (isWidgetTestBinding) {
+        if (isWidgetTestBinding || kIsWeb) {
           return canvasContent;
         }
         return DropTarget(

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../models/github_sync_config.dart';
@@ -35,20 +36,96 @@ class GitHubPulledProject {
   final String remoteSha;
 }
 
-/// 基于 GitHub REST Contents API 的纯 Dart 私有库同步服务（支持 SHA 冲突检测与可注入测试 Client）。
+/// 已认证的 GitHub 用户身份信息。
+class GitHubAccountInfo {
+  const GitHubAccountInfo({
+    required this.login,
+    this.name,
+    this.avatarUrl,
+  });
+
+  final String login;
+  final String? name;
+  final String? avatarUrl;
+}
+
+/// 自动检查或创建私有同步仓库的结果。
+class GitHubRepoSetupResult {
+  const GitHubRepoSetupResult({
+    required this.owner,
+    required this.repo,
+    required this.branch,
+    required this.isPrivate,
+    required this.created,
+  });
+
+  final String owner;
+  final String repo;
+  final String branch;
+  final bool isPrivate;
+  final bool created;
+
+  String get fullName => '$owner/$repo';
+}
+
+/// GitHub OAuth Device Flow 返回的一次性设备授权码。
+class GitHubDeviceCode {
+  const GitHubDeviceCode({
+    required this.deviceCode,
+    required this.userCode,
+    required this.verificationUri,
+    required this.expiresIn,
+    required this.interval,
+  });
+
+  final String deviceCode;
+  final String userCode;
+  final String verificationUri;
+  final int expiresIn;
+  final int interval;
+}
+
+enum GitHubDevicePollStatus {
+  pending,
+  slowDown,
+  authorized,
+  expired,
+  accessDenied,
+  failed,
+}
+
+class GitHubDevicePollResult {
+  const GitHubDevicePollResult({
+    required this.status,
+    this.accessToken,
+    this.interval,
+    this.message,
+  });
+
+  final GitHubDevicePollStatus status;
+  final String? accessToken;
+  final int? interval;
+  final String? message;
+}
+
+/// 基于 GitHub REST API + OAuth Device Flow 的纯 Dart 私有库同步服务（支持自动建库、SHA 冲突检测与可注入测试 Client）。
 class GitHubSyncService {
   GitHubSyncService({http.Client? client}) : _client = client ?? http.Client();
 
   static const String _apiHost = 'https://api.github.com';
+  static const String _oauthHost = 'https://github.com';
   final http.Client _client;
 
-  Map<String, String> _headers(GitHubSyncConfig config) => <String, String>{
-        'Authorization': 'Bearer ${config.token.trim()}',
+  Map<String, String> _tokenHeaders(String token) => <String, String>{
+        'Authorization': 'Bearer ${token.trim()}',
         'Accept': 'application/vnd.github+json',
         'X-GitHub-Api-Version': '2022-11-28',
         'Content-Type': 'application/json; charset=utf-8',
-        'User-Agent': 'ExMind-Desktop',
+        if (!kIsWeb) 'User-Agent': 'ExMind-Desktop',
       };
+
+  Map<String, String> _headers(GitHubSyncConfig config) =>
+      _tokenHeaders(config.token);
 
   String _projectRemotePath(GitHubSyncConfig config, String projectId) {
     final base = config.normalizedBasePath;
@@ -65,28 +142,238 @@ class GitHubSyncService {
   Uri _contentsUri(GitHubSyncConfig config, String path, {bool withRef = true}) {
     final owner = Uri.encodeComponent(config.owner.trim());
     final repo = Uri.encodeComponent(config.repo.trim());
-    final encodedPath =
-        path.split('/').map(Uri.encodeComponent).join('/');
+    final encodedPath = path.split('/').map(Uri.encodeComponent).join('/');
     final base = '$_apiHost/repos/$owner/$repo/contents/$encodedPath';
     if (!withRef) return Uri.parse(base);
     final branch = Uri.encodeQueryComponent(config.branch.trim());
     return Uri.parse('$base?ref=$branch');
   }
 
-  /// 测试 GitHub PAT 与目标仓库连通性及写权限。
+  /// 发起 GitHub OAuth Device Flow 授权码申请（无需 Client Secret）。
+  Future<GitHubDeviceCode> requestDeviceCode(
+    String clientId, {
+    String scope = 'repo',
+  }) async {
+    final cleanId = clientId.trim();
+    if (cleanId.isEmpty) {
+      throw const FormatException('请先填写 GitHub OAuth App 的 Client ID');
+    }
+    final resp = await _client.post(
+      Uri.parse('$_oauthHost/login/device/code'),
+      headers: const <String, String>{
+        'Accept': 'application/json',
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: <String, String>{
+        'client_id': cleanId,
+        'scope': scope,
+      },
+    );
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw Exception('申请 GitHub 登录授权码失败 (${resp.statusCode})：${resp.body}');
+    }
+    final data = jsonDecode(resp.body) as Map<String, dynamic>;
+    final error = data['error']?.toString();
+    if (error != null && error.isNotEmpty) {
+      final desc = data['error_description']?.toString() ?? error;
+      throw Exception('GitHub OAuth 初始化失败：$desc');
+    }
+    final deviceCode = data['device_code']?.toString() ?? '';
+    final userCode = data['user_code']?.toString() ?? '';
+    final verificationUri = data['verification_uri']?.toString() ??
+        'https://github.com/login/device';
+    if (deviceCode.isEmpty || userCode.isEmpty) {
+      throw Exception('GitHub 未返回有效的设备授权码，请确认该 OAuth App 已启用 Device Flow');
+    }
+    return GitHubDeviceCode(
+      deviceCode: deviceCode,
+      userCode: userCode,
+      verificationUri: verificationUri,
+      expiresIn: (data['expires_in'] as num?)?.toInt() ?? 900,
+      interval: (data['interval'] as num?)?.toInt() ?? 5,
+    );
+  }
+
+  /// 轮询 GitHub OAuth Device Flow 授权结果。
+  Future<GitHubDevicePollResult> pollDeviceAccessToken({
+    required String clientId,
+    required String deviceCode,
+  }) async {
+    final resp = await _client.post(
+      Uri.parse('$_oauthHost/login/oauth/access_token'),
+      headers: const <String, String>{
+        'Accept': 'application/json',
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: <String, String>{
+        'client_id': clientId.trim(),
+        'device_code': deviceCode,
+        'grant_type': 'urn:ietf:params:oauth:grant-type:device_code',
+      },
+    );
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      return GitHubDevicePollResult(
+        status: GitHubDevicePollStatus.failed,
+        message: '轮询授权状态失败 (${resp.statusCode})',
+      );
+    }
+    final data = jsonDecode(resp.body) as Map<String, dynamic>;
+    final token = data['access_token']?.toString() ?? '';
+    if (token.isNotEmpty) {
+      return GitHubDevicePollResult(
+        status: GitHubDevicePollStatus.authorized,
+        accessToken: token,
+      );
+    }
+    final error = data['error']?.toString() ?? '';
+    final desc = data['error_description']?.toString();
+    return switch (error) {
+      'authorization_pending' => const GitHubDevicePollResult(
+          status: GitHubDevicePollStatus.pending,
+        ),
+      'slow_down' => GitHubDevicePollResult(
+          status: GitHubDevicePollStatus.slowDown,
+          interval: (data['interval'] as num?)?.toInt(),
+        ),
+      'expired_token' => const GitHubDevicePollResult(
+          status: GitHubDevicePollStatus.expired,
+          message: '登录授权码已过期，请重新发起登录',
+        ),
+      'access_denied' => const GitHubDevicePollResult(
+          status: GitHubDevicePollStatus.accessDenied,
+          message: '已取消 GitHub 授权',
+        ),
+      _ => GitHubDevicePollResult(
+          status: GitHubDevicePollStatus.failed,
+          message: desc ?? '授权失败：$error',
+        ),
+    };
+  }
+
+  /// 获取当前 Token 对应的 GitHub 账号信息。
+  Future<GitHubAccountInfo> fetchAuthenticatedUser(String token) async {
+    final cleanToken = token.trim();
+    if (cleanToken.isEmpty) {
+      throw const FormatException('访问令牌不能为空');
+    }
+    final resp = await _client.get(
+      Uri.parse('$_apiHost/user'),
+      headers: _tokenHeaders(cleanToken),
+    );
+    if (resp.statusCode == 401) {
+      throw Exception('GitHub 身份认证失败 (401)：令牌无效或已过期');
+    }
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw Exception('获取 GitHub 账号信息失败 (${resp.statusCode})');
+    }
+    final data = jsonDecode(resp.body) as Map<String, dynamic>;
+    final login = data['login']?.toString().trim() ?? '';
+    if (login.isEmpty) {
+      throw Exception('无法读取 GitHub 用户名');
+    }
+    return GitHubAccountInfo(
+      login: login,
+      name: (data['name'] as String?)?.trim().isNotEmpty == true
+          ? (data['name'] as String).trim()
+          : null,
+      avatarUrl: data['avatar_url']?.toString(),
+    );
+  }
+
+  /// 自动检查并在不存在时创建一个属于当前账号的私有同步仓库（默认 `exmind-vault`）。
+  Future<GitHubRepoSetupResult> ensureSyncRepository({
+    required String token,
+    required String owner,
+    String repoName = GitHubSyncConfig.defaultRepoName,
+    String description = 'ExMind 私有思维导图同步库',
+  }) async {
+    final cleanOwner = owner.trim();
+    final cleanRepo = repoName.trim().isEmpty
+        ? GitHubSyncConfig.defaultRepoName
+        : repoName.trim();
+    final headers = _tokenHeaders(token);
+
+    // 1. 先检查仓库是否已存在
+    final checkUri = Uri.parse(
+      '$_apiHost/repos/${Uri.encodeComponent(cleanOwner)}/${Uri.encodeComponent(cleanRepo)}',
+    );
+    final checkResp = await _client.get(checkUri, headers: headers);
+    if (checkResp.statusCode == 200) {
+      final data = jsonDecode(checkResp.body) as Map<String, dynamic>;
+      final canPush = (data['permissions'] as Map?)?['push'] != false;
+      if (!canPush) {
+        throw Exception('仓库 $cleanOwner/$cleanRepo 缺少写入权限');
+      }
+      return GitHubRepoSetupResult(
+        owner: (data['owner'] as Map?)?['login']?.toString() ?? cleanOwner,
+        repo: data['name']?.toString() ?? cleanRepo,
+        branch: (data['default_branch'] as String?)?.trim().isNotEmpty == true
+            ? (data['default_branch'] as String).trim()
+            : 'main',
+        isPrivate: data['private'] == true,
+        created: false,
+      );
+    }
+
+    if (checkResp.statusCode != 404) {
+      if (checkResp.statusCode == 401) {
+        throw Exception('认证失败 (401)：令牌无效或已过期');
+      }
+      throw Exception('检查仓库失败 (${checkResp.statusCode})：${checkResp.body}');
+    }
+
+    // 2. 仓库不存在 -> 自动创建私有同步仓库并初始化默认分支
+    final createResp = await _client.post(
+      Uri.parse('$_apiHost/user/repos'),
+      headers: headers,
+      body: jsonEncode(<String, dynamic>{
+        'name': cleanRepo,
+        'description': description,
+        'private': true,
+        'auto_init': true,
+      }),
+    );
+    if (createResp.statusCode == 403) {
+      throw Exception(
+        '当前令牌缺少自动创建私有仓库的权限（OAuth 需 repo 权限，PAT 需开启 Administration/Contents 读写）',
+      );
+    }
+    if (createResp.statusCode == 422) {
+      throw Exception('创建仓库「$cleanRepo」失败 (422)：名称可能不合法或已被占用');
+    }
+    if (createResp.statusCode < 200 || createResp.statusCode >= 300) {
+      throw Exception(
+        '自动创建私有仓库失败 (${createResp.statusCode})：${createResp.body}',
+      );
+    }
+
+    final createdData = jsonDecode(createResp.body) as Map<String, dynamic>;
+    return GitHubRepoSetupResult(
+      owner: (createdData['owner'] as Map?)?['login']?.toString() ?? cleanOwner,
+      repo: createdData['name']?.toString() ?? cleanRepo,
+      branch:
+          (createdData['default_branch'] as String?)?.trim().isNotEmpty == true
+              ? (createdData['default_branch'] as String).trim()
+              : 'main',
+      isPrivate: createdData['private'] == true,
+      created: true,
+    );
+  }
+
+  /// 测试 GitHub 令牌与目标仓库连通性及写权限。
   Future<String> testConnection(GitHubSyncConfig config) async {
     if (!config.isConfigured) {
-      throw const FormatException('请先填写仓库所有者、仓库名与 GitHub PAT Token');
+      throw const FormatException('请先登录 GitHub 或填写仓库所有者、仓库名与访问令牌');
     }
     final owner = Uri.encodeComponent(config.owner.trim());
     final repo = Uri.encodeComponent(config.repo.trim());
     final uri = Uri.parse('$_apiHost/repos/$owner/$repo');
     final resp = await _client.get(uri, headers: _headers(config));
     if (resp.statusCode == 401) {
-      throw Exception('认证失败 (401)：PAT Token 无效或已过期');
+      throw Exception('认证失败 (401)：访问令牌无效或已过期');
     }
     if (resp.statusCode == 404) {
-      throw Exception('未找到仓库 ${config.repoFullName} (404)，请确认仓库名或 PAT 仓库权限');
+      throw Exception('未找到仓库 ${config.repoFullName} (404)，请确认仓库名或权限');
     }
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
       throw Exception('连接失败 (${resp.statusCode})：${resp.body}');
@@ -96,7 +383,7 @@ class GitHubSyncService {
     final fullName = data['full_name']?.toString() ?? config.repoFullName;
     final canPush = (data['permissions'] as Map?)?['push'] != false;
     if (!canPush) {
-      throw Exception('仓库 $fullName 仅可读，当前 PAT 缺少 contents:write 写入权限');
+      throw Exception('仓库 $fullName 仅可读，当前令牌缺少 contents:write 写入权限');
     }
     return '连接成功：$fullName（${isPrivate ? '私有库' : '公开库'}）';
   }
@@ -157,7 +444,8 @@ class GitHubSyncService {
     }
 
     // 2. PUT 提交最新项目 JSON
-    final prettyJson = const JsonEncoder.withIndent('  ').convert(project.toJson());
+    final prettyJson =
+        const JsonEncoder.withIndent('  ').convert(project.toJson());
     final encodedContent = base64Encode(utf8.encode(prettyJson));
     final body = <String, dynamic>{
       'message': 'sync(exmind): update ${project.name} (${project.id})',
@@ -200,7 +488,7 @@ class GitHubSyncService {
     GitHubSyncConfig config,
   ) async {
     if (!config.isConfigured) {
-      throw const FormatException('请先填写完整的 GitHub 同步配置');
+      throw const FormatException('请先完成 GitHub 登录或填写完整同步配置');
     }
     final dirUri = _contentsUri(config, _projectsDirPath(config), withRef: true);
     final listResp = await _client.get(dirUri, headers: _headers(config));

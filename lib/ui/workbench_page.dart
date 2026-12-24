@@ -22,6 +22,7 @@ import 'ai_assistant_widgets.dart';
 import 'canvas_find_bar.dart';
 import 'deliverables_hub_page.dart';
 import 'exmind_dialog.dart';
+import 'github_auth_dialog.dart';
 import 'harness_widgets.dart';
 import 'import_export_dialog.dart';
 import 'left_global_sidebar.dart';
@@ -118,6 +119,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   _CenterOverlayKind? _renderedCenterOverlay;
   bool _settingsFocusAi = false;
   bool _settingsFocusMcp = false;
+  bool _settingsFocusCloudSync = false;
   int _settingsOverlayEpoch = 0;
   bool _returnToDeliverablesAfterSettings = false;
   String? _lightboxNodeId;
@@ -816,6 +818,21 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     widget.controller.renameSheet(sheet.id, next);
   }
 
+  Future<void> _openGitHubAuthWizard() async {
+    if (_hasModalAbove) return;
+    final summary = await showGitHubAuthDialog(
+      context,
+      controller: widget.controller,
+    );
+    if (!mounted || summary == null) return;
+    AetherToastManager.of(context).show(
+      summary.repoCreated
+          ? '已登录 @${summary.accountLogin} 并自动创建私有库 ${summary.repoFullName}'
+          : '已登录 @${summary.accountLogin}：${summary.initialSyncMessage}',
+      tone: AetherFeedbackTone.success,
+    );
+  }
+
   Future<void> _openImportExportHub() async {
     final project = widget.controller.activeProject;
     if (project == null || _hasModalAbove) return;
@@ -961,6 +978,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   void _openSettings({
     bool focusAiSection = false,
     bool focusMcpSection = false,
+    bool focusCloudSyncSection = false,
     bool returnToDeliverables = false,
   }) {
     if (_hasModalAbove) return;
@@ -970,6 +988,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     setState(() {
       _settingsFocusAi = focusAiSection;
       _settingsFocusMcp = focusMcpSection;
+      _settingsFocusCloudSync = focusCloudSyncSection;
       _settingsOverlayEpoch++;
       _returnToDeliverablesAfterSettings = returnToDeliverables;
       _activeCenterOverlay = _CenterOverlayKind.settings;
@@ -1954,6 +1973,9 @@ class _WorkbenchPageState extends State<WorkbenchPage>
               onImportExport: () => unawaited(_openImportExportHub()),
               onRenameProject: _promptRenameCurrentProject,
               onDeleteProject: _confirmDeleteCurrentProject,
+              onOpenGitHubAuth: () => unawaited(_openGitHubAuthWizard()),
+              onOpenCloudSyncSettings: () =>
+                  _openSettings(focusCloudSyncSection: true),
             ),
           ),
         );
@@ -2622,6 +2644,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                               focusAiSection: _settingsFocusAi,
                                               focusMcpSection:
                                                   _settingsFocusMcp,
+                                              focusCloudSyncSection:
+                                                  _settingsFocusCloudSync,
                                               onClose: _closeCenterOverlay,
                                             ),
                                         },

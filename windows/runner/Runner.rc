@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "dev.exmind" "\0"
-            VALUE "FileDescription", "exmind" "\0"
+            VALUE "CompanyName", "ExMind" "\0"
+            VALUE "FileDescription", "ExMind - AI Collaborative Mind Map" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "exmind" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 dev.exmind. All rights reserved." "\0"
+            VALUE "InternalName", "ExMind" "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 ExMind. All rights reserved." "\0"
             VALUE "OriginalFilename", "exmind.exe" "\0"
-            VALUE "ProductName", "exmind" "\0"
+            VALUE "ProductName", "ExMind" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

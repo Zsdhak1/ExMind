@@ -213,12 +213,154 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('settings_section_cloud_sync')), findsOneWidget);
+    expect(find.byKey(const ValueKey('gh_oauth_login_btn')), findsOneWidget);
     expect(find.byKey(const ValueKey('gh_owner_input')), findsOneWidget);
     expect(find.byKey(const ValueKey('gh_repo_input')), findsOneWidget);
     expect(find.byKey(const ValueKey('gh_token_input')), findsOneWidget);
     expect(find.byKey(const ValueKey('gh_test_btn')), findsOneWidget);
     expect(find.byKey(const ValueKey('gh_push_btn')), findsOneWidget);
     expect(find.byKey(const ValueKey('gh_pull_btn')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  test('GitHub OAuth Device Flow 授权、自动创建私有同步库与首次推送闭环', () async {
+    var pollCount = 0;
+    var repoCreatedCalled = false;
+    var pushedToNewRepo = false;
+
+    final mockClient = MockClient((req) async {
+      final path = req.url.path;
+      if (req.method == 'POST' && path == '/login/device/code') {
+        return http.Response(
+          jsonEncode(<String, dynamic>{
+            'device_code': 'dev_code_123',
+            'user_code': 'ABCD-1234',
+            'verification_uri': 'https://github.com/login/device',
+            'expires_in': 900,
+            'interval': 5,
+          }),
+          200,
+        );
+      }
+      if (req.method == 'POST' && path == '/login/oauth/access_token') {
+        pollCount++;
+        if (pollCount == 1) {
+          return http.Response(
+            jsonEncode(<String, dynamic>{'error': 'authorization_pending'}),
+            200,
+          );
+        }
+        return http.Response(
+          jsonEncode(<String, dynamic>{'access_token': 'gho_oauth_token_999'}),
+          200,
+        );
+      }
+      if (req.method == 'GET' && path == '/user') {
+        return http.Response(
+          jsonEncode(<String, dynamic>{
+            'login': 'Zsdhak1',
+            'name': 'ExMind User',
+            'avatar_url': 'https://avatars.githubusercontent.com/u/1',
+          }),
+          200,
+        );
+      }
+      if (req.method == 'GET' && path == '/repos/Zsdhak1/exmind-vault') {
+        return http.Response('{"message":"Not Found"}', 404);
+      }
+      if (req.method == 'POST' && path == '/user/repos') {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        expect(body['name'], 'exmind-vault');
+        expect(body['private'], true);
+        expect(body['auto_init'], true);
+        repoCreatedCalled = true;
+        return http.Response(
+          jsonEncode(<String, dynamic>{
+            'name': 'exmind-vault',
+            'full_name': 'Zsdhak1/exmind-vault',
+            'private': true,
+            'default_branch': 'main',
+            'owner': <String, dynamic>{'login': 'Zsdhak1'},
+          }),
+          201,
+        );
+      }
+      if (req.method == 'GET' &&
+          path.startsWith('/repos/Zsdhak1/exmind-vault/contents/')) {
+        return http.Response('{"message":"Not Found"}', 404);
+      }
+      if (req.method == 'PUT' &&
+          path.startsWith('/repos/Zsdhak1/exmind-vault/contents/')) {
+        pushedToNewRepo = true;
+        return http.Response(
+          jsonEncode(<String, dynamic>{
+            'content': <String, dynamic>{'sha': 'sha_initial_1'},
+          }),
+          201,
+        );
+      }
+      return http.Response('not mocked: ${req.method} ${req.url}', 500);
+    });
+
+    final storage = _MemStorage();
+    final ctrl = MindMapController(
+      storage: storage,
+      githubSyncService: GitHubSyncService(client: mockClient),
+      persistAppearance: false,
+      enableLocalBridge: false,
+    );
+    await ctrl.initialize();
+
+    final device = await ctrl.requestGitHubDeviceCode('Ov23liTestClientId');
+    expect(device.userCode, 'ABCD-1234');
+
+    final poll1 = await ctrl.pollGitHubDeviceToken(
+      clientId: 'Ov23liTestClientId',
+      deviceCode: device.deviceCode,
+    );
+    expect(poll1.status, GitHubDevicePollStatus.pending);
+
+    final poll2 = await ctrl.pollGitHubDeviceToken(
+      clientId: 'Ov23liTestClientId',
+      deviceCode: device.deviceCode,
+    );
+    expect(poll2.status, GitHubDevicePollStatus.authorized);
+    expect(poll2.accessToken, 'gho_oauth_token_999');
+
+    final summary = await ctrl.completeGitHubLoginAndSetupRepo(
+      token: poll2.accessToken!,
+      authMethod: 'oauth',
+      oauthClientId: 'Ov23liTestClientId',
+    );
+    expect(repoCreatedCalled, true);
+    expect(pushedToNewRepo, true);
+    expect(summary.accountLogin, 'Zsdhak1');
+    expect(summary.repoFullName, 'Zsdhak1/exmind-vault');
+    expect(summary.repoCreated, true);
+    expect(ctrl.githubSyncConfig.enabled, true);
+    expect(ctrl.githubSyncConfig.authMethod, 'oauth');
+
+    ctrl.signOutGitHubSync();
+    expect(ctrl.githubSyncConfig.enabled, false);
+    expect(ctrl.githubSyncConfig.token, isEmpty);
+    expect(ctrl.githubSyncConfig.oauthClientId, 'Ov23liTestClientId');
+    ctrl.dispose();
+  });
+
+  testWidgets('顶栏 GitHub 同步状态胶囊未登录时点击直接弹出 OAuth 登录向导', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(ExMindApp(storage: _MemStorage()));
+    await tester.pumpAndSettle();
+
+    final syncBtn = find.byKey(const ValueKey('topbar_github_sync_btn'));
+    expect(syncBtn, findsOneWidget);
+    await tester.tap(syncBtn);
+    await tester.pumpAndSettle();
+
+    expect(find.text('登录 GitHub 并自动配置私有库'), findsOneWidget);
+    expect(find.byKey(const ValueKey('gh_auth_repo_name_input')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }
