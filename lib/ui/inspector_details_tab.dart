@@ -139,61 +139,10 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
     widget.controller.renameNode(widget.node.id, nextText);
   }
 
-  Future<void> _pickDate() async {
-    final current = widget.node.dueDate;
-    final initial =
-        (current == null ? null : DateTime.tryParse(current)) ?? DateTime.now();
-    var selected = DateTime(initial.year, initial.month, initial.day);
-    final picked = await showExMindDialog<DateTime>(
-      context: context,
-      builder: (dialogCtx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => ExMindDialog(
-          titleText: '选择截止日期',
-          width: 340,
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                '点击下方日期控件展开日历选择截止日期：',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: AetherTheme.colorsOf(ctx).onSurfaceVariant,
-                ),
-              ),
-              const SizedBox(height: 12),
-              Center(
-                child: AetherDateTimePicker(
-                  value: selected,
-                  mode: AetherDateTimeMode.date,
-                  minYear: 2020,
-                  maxYear: 2035,
-                  onChanged: (next) => setDialogState(() => selected = next),
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            AetherButton(
-              label: '取消',
-              variant: AetherButtonVariant.text,
-              tone: AetherTone.neutral,
-              size: AetherControlSize.small,
-              onPressed: () => Navigator.of(dialogCtx).pop(),
-            ),
-            AetherButton(
-              label: '确定',
-              variant: AetherButtonVariant.filled,
-              size: AetherControlSize.small,
-              onPressed: () => Navigator.of(dialogCtx).pop(selected),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (picked == null || !mounted) return;
-    final formatted =
-        '${picked.year.toString().padLeft(4, '0')}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}';
+  void _updateDueDate(DateTime? picked) {
+    final formatted = picked == null
+        ? null
+        : '${picked.year.toString().padLeft(4, '0')}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}';
     widget.controller.updateNodeDetails(
       nodeId: widget.node.id,
       note: _noteController.text,
@@ -395,28 +344,20 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
           children: [
             const Text('截止日期', style: TextStyle(fontSize: 12.5)),
             const Spacer(),
-            AetherButton(
-              label: node.dueDate ?? '设置日期',
-              leadingIcon: AetherIcons.calendarToday,
-              variant: AetherButtonVariant.outlined,
-              tone: AetherTone.neutral,
+            AetherDateTimePicker(
+              value: node.dueDate == null
+                  ? null
+                  : DateTime.tryParse(node.dueDate!),
+              placeholder: '设置日期',
+              clearable: true,
+              clearLabel: '清除',
               size: AetherControlSize.small,
-              onPressed: _pickDate,
+              mode: AetherDateTimeMode.date,
+              minYear: 2020,
+              maxYear: 2035,
+              onChanged: _updateDueDate,
+              onClear: () => _updateDueDate(null),
             ),
-            if (node.dueDate != null)
-              ExMindTooltip(
-                message: '清除日期',
-                child: AetherIconButton(
-                  icon: AetherIcons.close,
-                  semanticLabel: '清除日期',
-                  size: AetherControlSize.small,
-                  onPressed: () => widget.controller.updateNodeDetails(
-                    nodeId: node.id,
-                    note: _noteController.text,
-                    dueDate: null,
-                  ),
-                ),
-              ),
           ],
         ),
         const SizedBox(height: 16),

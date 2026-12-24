@@ -560,6 +560,10 @@ class MetricNodeBody extends StatelessWidget {
           const SizedBox(height: 8),
           AetherProgressBar(
             value: progress,
+            color: barAccent,
+            trackColor:
+                (isInverted ? textColor : scheme.onSurface).withValues(alpha: 0.10),
+            height: 4,
             showStopIndicator: false,
           ),
         ],

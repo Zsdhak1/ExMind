@@ -937,6 +937,9 @@ class _HarnessMonitorCard extends StatelessWidget {
                 Expanded(
                   child: AetherProgressBar(
                     value: binding.doneTodoCount / binding.totalTodoCount,
+                    color: statusColor,
+                    trackColor: scheme.outlineVariant.withValues(alpha: 0.35),
+                    height: 4,
                     showStopIndicator: false,
                   ),
                 ),

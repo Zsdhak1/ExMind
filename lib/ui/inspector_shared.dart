@@ -400,42 +400,27 @@ class _CustomPropEditorDialogState extends State<_CustomPropEditorDialog> {
   @override
   Widget build(BuildContext context) {
     final isEdit = widget.initialKey != null;
-    final colors = AetherTheme.colorsOf(context);
     return ExMindDialog(
       titleText: isEdit ? '编辑属性「${widget.initialKey}」' : '添加自定义属性',
       width: 400,
       content: Column(
         mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 12,
         children: [
-          Text(
-            '属性名（Key）',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w500,
-              color: colors.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 6),
           AetherTextField(
             controller: _keyCtrl,
+            autofocus: !isEdit,
             size: AetherControlSize.small,
+            label: '属性名（Key）',
             hintText: '例如：指标、负责人、技术栈、优先级',
             clearOnEscape: false,
           ),
-          const SizedBox(height: 12),
-          Text(
-            '属性值（Value）',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w500,
-              color: colors.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 6),
           AetherTextField(
             controller: _valueCtrl,
+            autofocus: isEdit,
             size: AetherControlSize.small,
+            label: '属性值（Value）',
             hintText: '例如：首屏提速 3x / Flutter + Rust',
             clearOnEscape: false,
             onSubmitted: (_) => _submit(),

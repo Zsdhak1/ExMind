@@ -583,10 +583,13 @@ class _RichNodeEditorDialogState extends State<RichNodeEditorDialog> {
           if (n.kind == NodeKind.code) ...[
             AetherTextField(
               controller: _field1Ctrl,
-              hintText: '语言标识（如 dart / bash / sql / json）',
+              label: '语言标识',
+              hintText: 'dart / bash / sql / json',
             ),
             AetherTextField(
               controller: _field2Ctrl,
+              label: '代码或命令片段',
+              monospace: true,
               minLines: 4,
               maxLines: 8,
               hintText: '输入代码或命令片段...',

@@ -127,76 +127,72 @@ class ExMindDialog extends StatelessWidget {
   }
 }
 
-/// 统一单行文本输入弹窗（自动聚焦 `AetherTextField`、回车提交、Esc 取消）。
+/// 统一单行文本输入弹窗（基于官方 `showAetherDialog` + `AetherTextField.autofocus`）。
 Future<String?> showExMindPromptDialog({
   required BuildContext context,
   required String title,
   String initialValue = '',
+  String? label,
   String? hintText,
   String? helperText,
   String cancelLabel = '取消',
   String confirmLabel = '确定',
   double width = 380,
 }) {
-  return showExMindDialog<String>(
+  return showAetherDialog<String>(
     context: context,
-    builder: (_) => _ExMindPromptDialog(
-      title: title,
+    width: width,
+    header: Text(title),
+    builder: (_) => _ExMindPromptDialogBody(
       initialValue: initialValue,
+      label: label,
       hintText: hintText,
       helperText: helperText,
       cancelLabel: cancelLabel,
       confirmLabel: confirmLabel,
-      width: width,
     ),
   );
 }
 
-class _ExMindPromptDialog extends StatefulWidget {
-  const _ExMindPromptDialog({
-    required this.title,
+class _ExMindPromptDialogBody extends StatefulWidget {
+  const _ExMindPromptDialogBody({
     required this.initialValue,
+    required this.label,
     required this.hintText,
     required this.helperText,
     required this.cancelLabel,
     required this.confirmLabel,
-    required this.width,
   });
 
-  final String title;
   final String initialValue;
+  final String? label;
   final String? hintText;
   final String? helperText;
   final String cancelLabel;
   final String confirmLabel;
-  final double width;
 
   @override
-  State<_ExMindPromptDialog> createState() => _ExMindPromptDialogState();
+  State<_ExMindPromptDialogBody> createState() =>
+      _ExMindPromptDialogBodyState();
 }
 
-class _ExMindPromptDialogState extends State<_ExMindPromptDialog> {
+class _ExMindPromptDialogBodyState extends State<_ExMindPromptDialogBody> {
   late final TextEditingController _ctrl =
       TextEditingController(text: widget.initialValue);
-  final FocusNode _focusNode = FocusNode();
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        _focusNode.requestFocus();
-        _ctrl.selection = TextSelection(
-          baseOffset: 0,
-          extentOffset: _ctrl.text.length,
-        );
-      }
-    });
+    if (_ctrl.text.isNotEmpty) {
+      _ctrl.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: _ctrl.text.length,
+      );
+    }
   }
 
   @override
   void dispose() {
-    _focusNode.dispose();
     _ctrl.dispose();
     super.dispose();
   }
@@ -207,50 +203,45 @@ class _ExMindPromptDialogState extends State<_ExMindPromptDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = AetherTheme.colorsOf(context);
-    return ExMindDialog(
-      titleText: widget.title,
-      width: widget.width,
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          AetherTextField(
-            controller: _ctrl,
-            focusNode: _focusNode,
-            hintText: widget.hintText,
-            clearOnEscape: false,
-            onSubmitted: (_) => _submit(),
-          ),
-          if (widget.helperText != null) ...[
-            const SizedBox(height: 8),
-            Text(
-              widget.helperText!,
-              style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 16,
+      children: [
+        AetherTextField(
+          controller: _ctrl,
+          autofocus: true,
+          label: widget.label,
+          hintText: widget.hintText,
+          helperText: widget.helperText,
+          clearOnEscape: false,
+          onSubmitted: (_) => _submit(),
+        ),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          spacing: 8,
+          children: [
+            AetherButton(
+              label: widget.cancelLabel,
+              variant: AetherButtonVariant.text,
+              tone: AetherTone.neutral,
+              size: AetherControlSize.small,
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+            AetherButton(
+              label: widget.confirmLabel,
+              variant: AetherButtonVariant.filled,
+              size: AetherControlSize.small,
+              onPressed: _submit,
             ),
           ],
-        ],
-      ),
-      actions: [
-        AetherButton(
-          label: widget.cancelLabel,
-          variant: AetherButtonVariant.text,
-          tone: AetherTone.neutral,
-          size: AetherControlSize.small,
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-        AetherButton(
-          label: widget.confirmLabel,
-          variant: AetherButtonVariant.filled,
-          size: AetherControlSize.small,
-          onPressed: _submit,
         ),
       ],
     );
   }
 }
 
-/// 统一二次确认弹窗（支持危险态红按钮）。
+/// 统一二次确认弹窗（直接代理官方 `showAetherConfirmDialog`，支持危险态红按钮）。
 Future<bool> showExMindConfirmDialog({
   required BuildContext context,
   required String title,
@@ -260,29 +251,14 @@ Future<bool> showExMindConfirmDialog({
   bool destructive = false,
   double width = 420,
 }) async {
-  final res = await showExMindDialog<bool>(
+  final res = await showAetherConfirmDialog(
     context: context,
-    builder: (dialogContext) => ExMindDialog(
-      titleText: title,
-      width: width,
-      content: content,
-      actions: [
-        AetherButton(
-          label: cancelLabel,
-          variant: AetherButtonVariant.text,
-          tone: AetherTone.neutral,
-          size: AetherControlSize.small,
-          onPressed: () => Navigator.of(dialogContext).pop(false),
-        ),
-        AetherButton(
-          label: confirmLabel,
-          variant: AetherButtonVariant.filled,
-          tone: destructive ? AetherTone.danger : AetherTone.primary,
-          size: AetherControlSize.small,
-          onPressed: () => Navigator.of(dialogContext).pop(true),
-        ),
-      ],
-    ),
+    title: title,
+    body: content,
+    cancelText: cancelLabel,
+    confirmText: confirmLabel,
+    destructive: destructive,
+    width: width,
   );
   return res ?? false;
 }

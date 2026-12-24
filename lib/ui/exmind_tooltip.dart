@@ -63,8 +63,7 @@ class ExMindTooltip extends StatelessWidget {
     final trimmed = message.trim();
     if (trimmed.isEmpty) return child;
 
-    final hasAetherTheme =
-        context.findAncestorWidgetOfExactType<AetherTheme>() != null;
+    final hasAetherTheme = AetherTheme.maybeOf(context) != null;
     if (hasAetherTheme) {
       final isMultiline = trimmed.contains('\n');
       final parsed = splitShortcut(trimmed, explicitShortcut: shortcut);

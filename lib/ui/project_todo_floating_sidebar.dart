@@ -326,6 +326,9 @@ class _ProjectTodoFloatingSidebarState
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 child: AetherProgressBar(
                   value: ratio,
+                  color: scheme.primary,
+                  trackColor: scheme.onSurface.withValues(alpha: 0.08),
+                  height: 3,
                   showStopIndicator: false,
                 ),
               ),

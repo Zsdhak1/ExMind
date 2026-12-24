@@ -594,11 +594,6 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       (label: '石板', hex: '#64748B', color: Color(0xFF64748B)),
     ];
 
-    final focusNode = FocusNode();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (focusNode.canRequestFocus) focusNode.requestFocus();
-    });
-
     await showExMindDialog<void>(
       context: context,
       builder: (dialogCtx) => StatefulBuilder(
@@ -611,8 +606,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
             children: [
               AetherTextField(
                 controller: textCtrl,
-                focusNode: focusNode,
-                hintText: '文字标签',
+                autofocus: true,
+                label: '文字标签',
+                hintText: '输入说明文字',
                 size: AetherControlSize.small,
                 clearOnEscape: false,
                 onSubmitted: (_) {
@@ -680,7 +676,6 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         ),
       ),
     );
-    focusNode.dispose();
     textCtrl.dispose();
   }
 
