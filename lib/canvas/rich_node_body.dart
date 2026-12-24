@@ -764,13 +764,9 @@ class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            SizedBox(
-              width: 18,
-              height: 18,
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                color: widget.accentColor.withValues(alpha: 0.75),
-              ),
+            AetherBusyIndicator(
+              size: 20,
+              color: widget.accentColor.withValues(alpha: 0.85),
             ),
             const SizedBox(height: 8),
             Text(
@@ -817,13 +813,9 @@ class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
                       color: Colors.black.withValues(alpha: 0.45),
                       borderRadius: BorderRadius.circular(99),
                     ),
-                    child: const SizedBox(
-                      width: 12,
-                      height: 12,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 1.6,
-                        color: Colors.white,
-                      ),
+                    child: const AetherBusyIndicator(
+                      size: 14,
+                      color: Colors.white,
                     ),
                   ),
                 ),
@@ -1272,7 +1264,7 @@ class _MediaLightboxSheetState extends State<MediaLightboxSheet> {
 
   Widget _buildFileViewer(AetherColorPalette colors) {
     if (_loading && _fileResult == null) {
-      return const Center(child: CircularProgressIndicator());
+      return const Center(child: AetherBusyIndicator(size: 26));
     }
     final res = _fileResult;
     if (res == null) return const SizedBox.shrink();

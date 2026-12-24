@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../canvas/mind_map_canvas.dart';
 import '../models/mind_map_project.dart';
 import '../state/mind_map_controller.dart';
+import 'exmind_dialog.dart';
 import 'exmind_tooltip.dart';
 
 /// 顶部左侧全局导航开关、项目切换与本地保存状态胶囊。
@@ -980,67 +981,73 @@ class MarkdownPasteChoiceDialog extends StatelessWidget {
         .take(6)
         .join('\n');
 
-    return AlertDialog(
-      title: const Text('选择 Markdown 粘贴方式'),
-      content: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 420),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '检测到剪贴板包含多行文本或 Markdown 结构，请选择粘贴方式：',
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: scheme.onSurfaceVariant,
+    return ExMindDialog(
+      titleText: '选择 Markdown 粘贴方式',
+      width: 460,
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '检测到剪贴板包含多行文本或 Markdown 结构，请选择粘贴方式：',
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: scheme.outlineVariant.withValues(alpha: 0.5),
               ),
             ),
-            const SizedBox(height: 12),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(
-                  color: scheme.outlineVariant.withValues(alpha: 0.5),
-                ),
-              ),
-              child: Text(
-                previewLines,
-                maxLines: 6,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  fontFamily: 'monospace',
-                  height: 1.4,
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              '• 自动分段粘贴：按标题与缩进层级拆分为 $splitNodeCount 个节点\n'
-              '• 按原文粘贴：将完整 Markdown 保留在单个节点内渲染',
+            child: Text(
+              previewLines,
+              maxLines: 6,
+              overflow: TextOverflow.ellipsis,
               style: theme.textTheme.bodySmall?.copyWith(
-                color: scheme.onSurfaceVariant,
-                height: 1.5,
+                fontFamily: 'monospace',
+                height: 1.4,
               ),
             ),
-          ],
-        ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            '• 自动分段粘贴：按标题与缩进层级拆分为 $splitNodeCount 个节点\n'
+            '• 按原文粘贴：将完整 Markdown 保留在单个节点内渲染',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+              height: 1.5,
+            ),
+          ),
+        ],
       ),
       actions: [
-        TextButton(
+        AetherButton(
+          label: '取消',
+          variant: AetherButtonVariant.text,
+          tone: AetherTone.neutral,
+          size: AetherControlSize.small,
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('取消'),
         ),
-        OutlinedButton(
+        AetherButton(
           key: const ValueKey('paste_markdown_raw_btn'),
+          label: '按原文粘贴',
+          variant: AetherButtonVariant.outlined,
+          tone: AetherTone.neutral,
+          size: AetherControlSize.small,
           onPressed: () => Navigator.of(context).pop(MarkdownPasteMode.raw),
-          child: const Text('按原文粘贴'),
         ),
-        FilledButton(
+        AetherButton(
           key: const ValueKey('paste_markdown_split_btn'),
+          label: '自动分段粘贴（$splitNodeCount 个节点）',
+          variant: AetherButtonVariant.filled,
+          size: AetherControlSize.small,
           onPressed: () => Navigator.of(context).pop(MarkdownPasteMode.split),
-          child: Text('自动分段粘贴（$splitNodeCount 个节点）'),
         ),
       ],
     );

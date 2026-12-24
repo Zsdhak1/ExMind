@@ -2,6 +2,7 @@ import 'package:aether_ui/aether_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/node_palette.dart';
+import 'exmind_dialog.dart';
 
 /// 弹出 XMind 风格颜色选择器：
 /// 返回选中的 `#RRGGBB`；返回 `''` 表示清除/恢复默认；返回 `null` 表示取消。
@@ -13,7 +14,7 @@ Future<String?> showXMindColorPicker(
   String title = '选择颜色',
   bool allowClear = true,
 }) {
-  return showDialog<String>(
+  return showExMindDialog<String>(
     context: context,
     builder: (_) => _XMindColorPickerDialog(
       title: title,

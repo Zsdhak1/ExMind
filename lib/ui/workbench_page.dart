@@ -21,6 +21,7 @@ import '../state/mind_map_controller.dart';
 import 'ai_assistant_widgets.dart';
 import 'canvas_find_bar.dart';
 import 'deliverables_hub_page.dart';
+import 'exmind_dialog.dart';
 import 'harness_widgets.dart';
 import 'import_export_dialog.dart';
 import 'left_global_sidebar.dart';
@@ -744,7 +745,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
       final splitCount = countDraftNodes(drafts);
       if (splitCount <= 0) return;
 
-      final choice = await showDialog<MarkdownPasteMode>(
+      final choice = await showExMindDialog<MarkdownPasteMode>(
         context: context,
         builder: (_) => MarkdownPasteChoiceDialog(
           rawText: clipText,
@@ -804,34 +805,13 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   }
 
   Future<void> _promptRenameSheet(MindCanvasSheet sheet) async {
-    final textCtrl = TextEditingController(text: sheet.title);
-    final next = await showDialog<String>(
+    final next = await showExMindPromptDialog(
       context: context,
-      builder: (dialogCtx) => AlertDialog(
-        title: const Text('重命名画布'),
-        content: TextField(
-          controller: textCtrl,
-          autofocus: true,
-          decoration: const InputDecoration(
-            labelText: '画布名称',
-            border: OutlineInputBorder(),
-            isDense: true,
-          ),
-          onSubmitted: (v) => Navigator.of(dialogCtx).pop(v),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogCtx).pop(),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogCtx).pop(textCtrl.text),
-            child: const Text('保存'),
-          ),
-        ],
-      ),
+      title: '重命名画布',
+      initialValue: sheet.title,
+      hintText: '画布名称',
+      confirmLabel: '保存',
     );
-    textCtrl.dispose();
     if (!mounted || next == null || next.trim().isEmpty) return;
     widget.controller.renameSheet(sheet.id, next);
   }
@@ -1108,10 +1088,11 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     String fileName,
   ) async {
     final badge = describeFileType(fileName);
-    return showDialog<FileNodeDisplayMode>(
+    return showExMindDialog<FileNodeDisplayMode>(
       context: context,
-      builder: (dialogCtx) => AlertDialog(
-        title: const Text('选择文件节点呈现方式'),
+      builder: (dialogCtx) => ExMindDialog(
+        titleText: '选择文件节点呈现方式',
+        width: 440,
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1123,19 +1104,27 @@ class _WorkbenchPageState extends State<WorkbenchPage>
           ],
         ),
         actions: [
-          TextButton(
+          AetherButton(
+            label: '取消',
+            variant: AetherButtonVariant.text,
+            tone: AetherTone.neutral,
+            size: AetherControlSize.small,
             onPressed: () => Navigator.of(dialogCtx).pop(),
-            child: const Text('取消'),
           ),
-          OutlinedButton(
+          AetherButton(
+            label: '文件类型与文件名',
+            variant: AetherButtonVariant.outlined,
+            tone: AetherTone.neutral,
+            size: AetherControlSize.small,
             onPressed: () =>
                 Navigator.of(dialogCtx).pop(FileNodeDisplayMode.badgeCard),
-            child: const Text('文件类型与文件名'),
           ),
-          FilledButton(
+          AetherButton(
+            label: '直接显示内容预览',
+            variant: AetherButtonVariant.filled,
+            size: AetherControlSize.small,
             onPressed: () =>
                 Navigator.of(dialogCtx).pop(FileNodeDisplayMode.inlinePreview),
-            child: const Text('直接显示内容预览'),
           ),
         ],
       ),
@@ -1357,7 +1346,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   }) async {
     final ctrl = widget.controller;
     if (ctrl.activeProject == null || _hasModalAbove) return;
-    final tpl = await showDialog<NodeTemplate>(
+    final tpl = await showExMindDialog<NodeTemplate>(
       context: context,
       builder: (_) => NodeTemplatePickerDialog(
         customTemplates: ctrl.customTemplates,
@@ -1396,7 +1385,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     final ctrl = widget.controller;
     final node = ctrl.activeProject?.nodes[nodeId];
     if (node == null || _hasModalAbove) return;
-    final target = await showDialog<NodeKind>(
+    final target = await showExMindDialog<NodeKind>(
       context: context,
       builder: (_) => ConvertNodeKindDialog(currentKind: node.kind),
     );
@@ -1414,13 +1403,12 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     final ctrl = widget.controller;
     final node = ctrl.activeProject?.nodes[nodeId];
     if (node == null || _hasModalAbove) return;
-    final name = await showDialog<String>(
+    final name = await showExMindPromptDialog(
       context: context,
-      builder: (dialogCtx) => _SimpleNamePromptDialog(
-        title: '保存为我的模板',
-        label: '模板名称',
-        initialValue: extractPlainFirstLine(node.title),
-      ),
+      title: '保存为我的模板',
+      initialValue: extractPlainFirstLine(node.title),
+      hintText: '模板名称',
+      confirmLabel: '保存',
     );
     if (!mounted || name == null || name.trim().isEmpty) return;
     ctrl.saveNodeAsCustomTemplate(nodeId, name);
@@ -1434,7 +1422,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     final ctrl = widget.controller;
     final node = ctrl.activeProject?.nodes[nodeId];
     if (node == null || _hasModalAbove) return;
-    final edited = await showDialog<RichNodeEditResult>(
+    final edited = await showExMindDialog<RichNodeEditResult>(
       context: context,
       builder: (_) => RichNodeEditorDialog(node: node),
     );
@@ -1543,7 +1531,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
 
   Future<void> _promptAiGenerateProject() async {
     if (_hasModalAbove) return;
-    final createdName = await showDialog<String>(
+    final createdName = await showExMindDialog<String>(
       context: context,
       builder: (_) => AiGenerateProjectDialog(
         controller: widget.controller,
@@ -1881,102 +1869,44 @@ class _WorkbenchPageState extends State<WorkbenchPage>
 
   Future<void> _promptCreateProject() async {
     if (_hasModalAbove) return;
-    final textController = TextEditingController();
-    try {
-      final name = await showDialog<String>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('新建项目'),
-          content: TextField(
-            controller: textController,
-            autofocus: true,
-            decoration: const InputDecoration(
-              labelText: '项目名称',
-              hintText: '例如：个人知识库规划',
-            ),
-            onSubmitted: (value) => Navigator.of(dialogContext).pop(value),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () =>
-                  Navigator.of(dialogContext).pop(textController.text),
-              child: const Text('创建'),
-            ),
-          ],
-        ),
-      );
-      if (name != null && name.trim().isNotEmpty && mounted) {
-        await widget.controller.createProject(name);
-      }
-    } finally {
-      textController.dispose();
+    final name = await showExMindPromptDialog(
+      context: context,
+      title: '新建项目',
+      hintText: '项目名称（例如：个人知识库规划）',
+      confirmLabel: '创建',
+    );
+    if (name != null && name.trim().isNotEmpty && mounted) {
+      await widget.controller.createProject(name);
     }
   }
 
   Future<void> _promptRenameCurrentProject() async {
     final project = widget.controller.activeProject;
     if (project == null || _hasModalAbove) return;
-    final textController = TextEditingController(text: project.name);
-    try {
-      final name = await showDialog<String>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('重命名项目'),
-          content: TextField(
-            controller: textController,
-            autofocus: true,
-            decoration: const InputDecoration(labelText: '新名称'),
-            onSubmitted: (value) => Navigator.of(dialogContext).pop(value),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () =>
-                  Navigator.of(dialogContext).pop(textController.text),
-              child: const Text('保存'),
-            ),
-          ],
-        ),
-      );
-      if (name != null && name.trim().isNotEmpty && mounted) {
-        await widget.controller.renameProject(project.id, name);
-      }
-    } finally {
-      textController.dispose();
+    final name = await showExMindPromptDialog(
+      context: context,
+      title: '重命名项目',
+      initialValue: project.name,
+      hintText: '新名称',
+      confirmLabel: '保存',
+    );
+    if (name != null && name.trim().isNotEmpty && mounted) {
+      await widget.controller.renameProject(project.id, name);
     }
   }
 
   Future<void> _confirmDeleteCurrentProject() async {
     final project = widget.controller.activeProject;
     if (project == null || _hasModalAbove) return;
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showExMindConfirmDialog(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('删除项目？'),
-        content: Text('确定要删除“${project.name}”吗？删除后本地文件也会一并移除。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(dialogContext).colorScheme.error,
-            ),
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
+      title: '删除项目？',
+      content: Text('确定要删除“${project.name}”吗？删除后本地文件也会一并移除。'),
+      confirmLabel: '删除',
+      destructive: true,
+      width: 400,
     );
-    if (confirmed == true && mounted) {
+    if (confirmed && mounted) {
       await widget.controller.deleteProject(project.id);
     }
   }
@@ -2409,7 +2339,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                 },
                 child: SizeChangedLayoutNotifier(
                   child: ctrl.isLoading
-                      ? const Center(child: CircularProgressIndicator())
+                      ? const Center(child: AetherBusyIndicator(size: 28))
                       : ListenableBuilder(
                           listenable: _sidebarsListenable,
                           builder: (context, _) {
@@ -2742,57 +2672,6 @@ class _WorkbenchPageState extends State<WorkbenchPage>
           ),
         );
       },
-    );
-  }
-}
-
-class _SimpleNamePromptDialog extends StatefulWidget {
-  const _SimpleNamePromptDialog({
-    required this.title,
-    required this.label,
-    required this.initialValue,
-  });
-
-  final String title;
-  final String label;
-  final String initialValue;
-
-  @override
-  State<_SimpleNamePromptDialog> createState() =>
-      _SimpleNamePromptDialogState();
-}
-
-class _SimpleNamePromptDialogState extends State<_SimpleNamePromptDialog> {
-  late final TextEditingController _ctrl = TextEditingController(
-    text: widget.initialValue,
-  );
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(widget.title),
-      content: TextField(
-        controller: _ctrl,
-        autofocus: true,
-        decoration: InputDecoration(labelText: widget.label),
-        onSubmitted: (v) => Navigator.of(context).pop(v),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('取消'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.of(context).pop(_ctrl.text),
-          child: const Text('保存'),
-        ),
-      ],
     );
   }
 }

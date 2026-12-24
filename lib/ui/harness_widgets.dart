@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/mind_node.dart';
 import '../services/harness_bridge_service.dart';
 import '../state/mind_map_controller.dart';
+import 'exmind_dialog.dart';
 import 'exmind_tooltip.dart';
 
 /// 执行本机终端恢复命令前的二次确认弹窗。
@@ -19,65 +20,68 @@ Future<bool> confirmHarnessTerminalCommand(
   if (cmd == null) return true;
 
   final workspace = (binding.workspacePath ?? '').trim();
-  final result = await showDialog<bool>(
+  final result = await showExMindDialog<bool>(
     context: context,
     builder: (dialogContext) {
       final theme = Theme.of(dialogContext);
       final scheme = theme.colorScheme;
-      return AlertDialog(
-        title: const Text('确认执行终端恢复命令'),
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 440),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
+      return ExMindDialog(
+        titleText: '确认执行终端恢复命令',
+        width: 460,
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '点击后将在本机终端执行以下外部会话恢复命令，请确认命令安全可信：',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: scheme.outlineVariant.withValues(alpha: 0.5),
+                ),
+              ),
+              child: SelectableText(
+                cmd,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  fontFamily: 'monospace',
+                  height: 1.45,
+                ),
+              ),
+            ),
+            if (workspace.isNotEmpty) ...[
+              const SizedBox(height: 10),
               Text(
-                '点击后将在本机终端执行以下外部会话恢复命令，请确认命令安全可信：',
-                style: theme.textTheme.bodyMedium?.copyWith(
+                '工作目录：$workspace',
+                style: theme.textTheme.bodySmall?.copyWith(
                   color: scheme.onSurfaceVariant,
                 ),
               ),
-              const SizedBox(height: 12),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(
-                  color: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                    color: scheme.outlineVariant.withValues(alpha: 0.5),
-                  ),
-                ),
-                child: SelectableText(
-                  cmd,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    fontFamily: 'monospace',
-                    height: 1.45,
-                  ),
-                ),
-              ),
-              if (workspace.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                Text(
-                  '工作目录：$workspace',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
             ],
-          ),
+          ],
         ),
         actions: [
-          TextButton(
+          AetherButton(
+            label: '取消',
+            variant: AetherButtonVariant.text,
+            tone: AetherTone.neutral,
+            size: AetherControlSize.small,
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('取消'),
           ),
-          FilledButton(
+          AetherButton(
             key: const ValueKey('confirm_harness_cmd_btn'),
+            label: '确认执行',
+            variant: AetherButtonVariant.filled,
+            size: AetherControlSize.small,
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('确认执行'),
           ),
         ],
       );
@@ -109,7 +113,7 @@ class NodeHarnessSection extends StatelessWidget {
   }
 
   Future<void> _openBindDialog(BuildContext context) async {
-    final saved = await showDialog<bool>(
+    final saved = await showExMindDialog<bool>(
       context: context,
       builder: (_) => HarnessBindDialog(controller: controller, node: node),
     );
@@ -587,101 +591,102 @@ class _HarnessBindDialogState extends State<HarnessBindDialog> {
   @override
   Widget build(BuildContext context) {
     final colors = AetherTheme.colorsOf(context);
-    return AlertDialog(
-      title: const Text('关联外部 AI Harness 会话'),
-      content: SizedBox(
-        width: 420,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: 10,
+    return ExMindDialog(
+      titleText: '关联外部 AI Harness 会话',
+      width: 460,
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 10,
+        children: [
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
             children: [
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  for (final preset in _presetHarnesses)
-                    AetherTag(
-                      label: preset,
-                      checked: _nameCtrl.text.trim() == preset,
-                      onPressed: () {
-                        setState(() {
-                          _nameCtrl.text = preset;
-                          if (preset == 'Codex CLI' &&
-                              _resumeCtrl.text.trim().isEmpty &&
-                              _sessionCtrl.text.trim().isNotEmpty) {
-                            _resumeCtrl.text =
-                                'codex resume ${_sessionCtrl.text.trim()}';
-                          }
-                        });
-                      },
-                    ),
-                ],
-              ),
-              AetherTextField(
-                controller: _nameCtrl,
-                hintText: 'Harness 名称（如 Antigravity / Codex CLI）',
-                size: AetherControlSize.small,
-                onChanged: (_) => setState(() {}),
-              ),
-              AetherTextField(
-                controller: _titleCtrl,
-                hintText: '本地对话标题（如：ExMind 项目开发）',
-                size: AetherControlSize.small,
-              ),
-              AetherTextField(
-                controller: _sessionCtrl,
-                hintText: '会话 ID（留空将自动生成）',
-                size: AetherControlSize.small,
-              ),
-              AetherSegmentedControl<String>(
-                size: AetherControlSize.small,
-                value: _status,
-                onChanged: (v) => setState(() => _status = v),
-                segments: const [
-                  AetherSegment(value: 'running', label: '执行中'),
-                  AetherSegment(value: 'waiting', label: '待确认'),
-                  AetherSegment(value: 'done', label: '已完成'),
-                  AetherSegment(value: 'error', label: '异常'),
-                ],
-              ),
-              AetherTextField(
-                controller: _workspaceCtrl,
-                hintText: '工作区目录（可选，如 G:\\Projects\\MyRepo）',
-                size: AetherControlSize.small,
-              ),
-              AetherTextField(
-                controller: _resumeCtrl,
-                hintText: '反向跳转命令或链接（可选，如 codex resume <id>）',
-                size: AetherControlSize.small,
-              ),
-              AetherTextField(
-                controller: _summaryCtrl,
-                hintText: '一句话当前进展摘要（可选）',
-                size: AetherControlSize.small,
-                minLines: 1,
-                maxLines: 2,
-              ),
-              Text(
-                '提示：正常使用无需手动填写，外部 AI 通过本地 MCP 工具 bind_harness_session 会自动绑定并刷新 TodoList。',
-                style: TextStyle(
-                  fontSize: 11,
-                  color: colors.onSurfaceVariant,
+              for (final preset in _presetHarnesses)
+                AetherTag(
+                  label: preset,
+                  checked: _nameCtrl.text.trim() == preset,
+                  onPressed: () {
+                    setState(() {
+                      _nameCtrl.text = preset;
+                      if (preset == 'Codex CLI' &&
+                          _resumeCtrl.text.trim().isEmpty &&
+                          _sessionCtrl.text.trim().isNotEmpty) {
+                        _resumeCtrl.text =
+                            'codex resume ${_sessionCtrl.text.trim()}';
+                      }
+                    });
+                  },
                 ),
-              ),
             ],
           ),
-        ),
+          AetherTextField(
+            controller: _nameCtrl,
+            hintText: 'Harness 名称（如 Antigravity / Codex CLI）',
+            size: AetherControlSize.small,
+            onChanged: (_) => setState(() {}),
+          ),
+          AetherTextField(
+            controller: _titleCtrl,
+            hintText: '本地对话标题（如：ExMind 项目开发）',
+            size: AetherControlSize.small,
+          ),
+          AetherTextField(
+            controller: _sessionCtrl,
+            hintText: '会话 ID（留空将自动生成）',
+            size: AetherControlSize.small,
+          ),
+          AetherSegmentedControl<String>(
+            size: AetherControlSize.small,
+            value: _status,
+            onChanged: (v) => setState(() => _status = v),
+            segments: const [
+              AetherSegment(value: 'running', label: '执行中'),
+              AetherSegment(value: 'waiting', label: '待确认'),
+              AetherSegment(value: 'done', label: '已完成'),
+              AetherSegment(value: 'error', label: '异常'),
+            ],
+          ),
+          AetherTextField(
+            controller: _workspaceCtrl,
+            hintText: '工作区目录（可选，如 G:\\Projects\\MyRepo）',
+            size: AetherControlSize.small,
+          ),
+          AetherTextField(
+            controller: _resumeCtrl,
+            hintText: '反向跳转命令或链接（可选，如 codex resume <id>）',
+            size: AetherControlSize.small,
+          ),
+          AetherTextField(
+            controller: _summaryCtrl,
+            hintText: '一句话当前进展摘要（可选）',
+            size: AetherControlSize.small,
+            minLines: 1,
+            maxLines: 2,
+          ),
+          Text(
+            '提示：正常使用无需手动填写，外部 AI 通过本地 MCP 工具 bind_harness_session 会自动绑定并刷新 TodoList。',
+            style: TextStyle(
+              fontSize: 11,
+              color: colors.onSurfaceVariant,
+            ),
+          ),
+        ],
       ),
       actions: [
-        TextButton(
+        AetherButton(
+          label: '取消',
+          variant: AetherButtonVariant.text,
+          tone: AetherTone.neutral,
+          size: AetherControlSize.small,
           onPressed: () => Navigator.of(context).pop(false),
-          child: const Text('取消'),
         ),
-        FilledButton(
+        AetherButton(
+          label: '保存绑定',
+          variant: AetherButtonVariant.filled,
+          size: AetherControlSize.small,
           onPressed: _submit,
-          child: const Text('保存绑定'),
         ),
       ],
     );

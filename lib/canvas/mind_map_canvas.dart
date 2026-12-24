@@ -12,6 +12,7 @@ import '../models/mind_map_project.dart';
 import '../models/mind_node.dart';
 import '../state/mind_map_controller.dart';
 import '../theme/node_palette.dart';
+import '../ui/exmind_dialog.dart';
 import '../ui/exmind_tooltip.dart';
 import 'annotations_painter.dart';
 import 'canvas_quick_bars.dart';
@@ -593,86 +594,93 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       (label: '石板', hex: '#64748B', color: Color(0xFF64748B)),
     ];
 
-    await showDialog<void>(
+    final focusNode = FocusNode();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (focusNode.canRequestFocus) focusNode.requestFocus();
+    });
+
+    await showExMindDialog<void>(
       context: context,
       builder: (dialogCtx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: Text(dialogTitle),
-          content: SizedBox(
-            width: 320,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                TextField(
-                  controller: textCtrl,
-                  autofocus: true,
-                  decoration: const InputDecoration(
-                    labelText: '文字标签',
-                    isDense: true,
-                    border: OutlineInputBorder(),
-                  ),
-                  onSubmitted: (_) {
-                    onSave(textCtrl.text, selectedHex);
-                    Navigator.of(dialogCtx).pop();
-                  },
-                ),
-                const SizedBox(height: 14),
-                const Text('配色', style: TextStyle(fontSize: 12)),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    for (final item in palette)
-                      GestureDetector(
-                        onTap: () =>
-                            setDialogState(() => selectedHex = item.hex),
-                        child: Container(
-                          width: 24,
-                          height: 24,
-                          decoration: BoxDecoration(
-                            color: item.color,
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: selectedHex == item.hex
-                                  ? Theme.of(ctx).colorScheme.onSurface
-                                  : Colors.transparent,
-                              width: 2.2,
-                            ),
+        builder: (ctx, setDialogState) => ExMindDialog(
+          titleText: dialogTitle,
+          width: 360,
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              AetherTextField(
+                controller: textCtrl,
+                focusNode: focusNode,
+                hintText: '文字标签',
+                size: AetherControlSize.small,
+                clearOnEscape: false,
+                onSubmitted: (_) {
+                  onSave(textCtrl.text, selectedHex);
+                  Navigator.of(dialogCtx).pop();
+                },
+              ),
+              const SizedBox(height: 14),
+              const Text('配色', style: TextStyle(fontSize: 12)),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final item in palette)
+                    GestureDetector(
+                      onTap: () =>
+                          setDialogState(() => selectedHex = item.hex),
+                      child: Container(
+                        width: 24,
+                        height: 24,
+                        decoration: BoxDecoration(
+                          color: item.color,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: selectedHex == item.hex
+                                ? Theme.of(ctx).colorScheme.onSurface
+                                : Colors.transparent,
+                            width: 2.2,
                           ),
                         ),
                       ),
-                  ],
-                ),
-              ],
-            ),
+                    ),
+                ],
+              ),
+            ],
           ),
           actions: [
-            TextButton(
+            AetherButton(
+              label: '删除',
+              variant: AetherButtonVariant.text,
+              tone: AetherTone.danger,
+              size: AetherControlSize.small,
               onPressed: () {
                 onDelete();
                 Navigator.of(dialogCtx).pop();
               },
-              style: TextButton.styleFrom(
-                foregroundColor: Theme.of(ctx).colorScheme.error,
-              ),
-              child: const Text('删除'),
             ),
-            TextButton(
+            AetherButton(
+              label: '取消',
+              variant: AetherButtonVariant.text,
+              tone: AetherTone.neutral,
+              size: AetherControlSize.small,
               onPressed: () => Navigator.of(dialogCtx).pop(),
-              child: const Text('取消'),
             ),
-            FilledButton(
+            AetherButton(
+              label: '保存',
+              variant: AetherButtonVariant.filled,
+              size: AetherControlSize.small,
               onPressed: () {
                 onSave(textCtrl.text, selectedHex);
                 Navigator.of(dialogCtx).pop();
               },
-              child: const Text('保存'),
             ),
           ],
         ),
       ),
     );
+    focusNode.dispose();
     textCtrl.dispose();
   }
 
@@ -1780,7 +1788,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     final isDark = theme.brightness == Brightness.dark;
 
     if (project == null) {
-      return const Center(child: CircularProgressIndicator());
+      return const Center(child: AetherBusyIndicator(size: 26));
     }
 
     final layout = _layoutFor(project, scheme.primary);

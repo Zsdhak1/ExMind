@@ -558,15 +558,9 @@ class MetricNodeBody extends StatelessWidget {
         ),
         if (progress != null) ...[
           const SizedBox(height: 8),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(99),
-            child: LinearProgressIndicator(
-              value: progress,
-              minHeight: 4,
-              backgroundColor:
-                  (isInverted ? textColor : scheme.onSurface).withValues(alpha: 0.10),
-              valueColor: AlwaysStoppedAnimation<Color>(barAccent),
-            ),
+          AetherProgressBar(
+            value: progress,
+            showStopIndicator: false,
           ),
         ],
       ],

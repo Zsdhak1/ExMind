@@ -85,7 +85,7 @@ class LeftGlobalSidebar extends StatelessWidget {
           ),
           Expanded(
             child: project == null
-                ? const Center(child: CircularProgressIndicator())
+                ? const Center(child: AetherBusyIndicator(size: 24))
                 : switch (tabIndex) {
                     1 => _AiMonitorTab(
                         controller: controller,
@@ -935,15 +935,9 @@ class _HarnessMonitorCard extends StatelessWidget {
             Row(
               children: [
                 Expanded(
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(99),
-                    child: LinearProgressIndicator(
-                      value: binding.doneTodoCount / binding.totalTodoCount,
-                      minHeight: 4,
-                      backgroundColor:
-                          scheme.outlineVariant.withValues(alpha: 0.35),
-                      valueColor: AlwaysStoppedAnimation<Color>(statusColor),
-                    ),
+                  child: AetherProgressBar(
+                    value: binding.doneTodoCount / binding.totalTodoCount,
+                    showStopIndicator: false,
                   ),
                 ),
                 const SizedBox(width: 6),

@@ -324,14 +324,9 @@ class _ProjectTodoFloatingSidebarState
               ),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(99),
-                  child: LinearProgressIndicator(
-                    value: ratio,
-                    minHeight: 3,
-                    backgroundColor: scheme.onSurface.withValues(alpha: 0.08),
-                    valueColor: AlwaysStoppedAnimation<Color>(scheme.primary),
-                  ),
+                child: AetherProgressBar(
+                  value: ratio,
+                  showStopIndicator: false,
                 ),
               ),
               const SizedBox(height: 8),

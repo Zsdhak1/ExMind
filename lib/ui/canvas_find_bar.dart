@@ -319,51 +319,34 @@ class _CanvasFindBarState extends State<CanvasFindBar> {
                 Row(
                   children: [
                     Expanded(
-                      child: TextField(
+                      child: AetherTextField(
                         key: const ValueKey('canvas_replace_input'),
                         controller: _replaceCtrl,
-                        style: TextStyle(fontSize: 12.5, color: colors.onSurface),
-                        decoration: InputDecoration(
-                          isDense: true,
-                          hintText: '替换为...',
-                          hintStyle: TextStyle(
-                            fontSize: 12,
-                            color: scheme.onSurfaceVariant
-                                .withValues(alpha: 0.7),
-                          ),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(7),
-                            borderSide: BorderSide(color: hairline),
-                          ),
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 6,
-                          ),
-                        ),
+                        size: AetherControlSize.small,
+                        hintText: '替换为...',
+                        clearOnEscape: false,
                       ),
                     ),
                     const SizedBox(width: 6),
-                    TextButton(
+                    AetherButton(
                       key: const ValueKey('canvas_replace_one_btn'),
+                      label: '替换',
+                      variant: AetherButtonVariant.text,
+                      tone: AetherTone.neutral,
+                      size: AetherControlSize.small,
                       onPressed: _matches.isEmpty || _queryCtrl.text.isEmpty
                           ? null
                           : _replaceCurrent,
-                      style: TextButton.styleFrom(
-                        minimumSize: const Size(0, 28),
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                      ),
-                      child: const Text('替换', style: TextStyle(fontSize: 12)),
                     ),
-                    FilledButton.tonal(
+                    const SizedBox(width: 4),
+                    AetherButton(
                       key: const ValueKey('canvas_replace_all_btn'),
+                      label: '全部',
+                      variant: AetherButtonVariant.tonal,
+                      size: AetherControlSize.small,
                       onPressed: _matches.isEmpty || _queryCtrl.text.isEmpty
                           ? null
                           : _replaceAll,
-                      style: FilledButton.styleFrom(
-                        minimumSize: const Size(0, 28),
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                      ),
-                      child: const Text('全部', style: TextStyle(fontSize: 12)),
                     ),
                   ],
                 ),

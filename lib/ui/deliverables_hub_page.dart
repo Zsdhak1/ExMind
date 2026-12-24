@@ -329,7 +329,7 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
                 // 主体双栏区（严格 16px 模块间距、24px 外边距）
                 Expanded(
                   child: _loading
-                      ? const Center(child: CircularProgressIndicator())
+                      ? const Center(child: AetherBusyIndicator(size: 26))
                       : LayoutBuilder(
                           builder: (context, constraints) {
                             final wide = constraints.maxWidth >= 900;

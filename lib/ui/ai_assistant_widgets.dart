@@ -7,6 +7,7 @@ import '../canvas/markdown_node_content.dart';
 import '../models/mind_node.dart';
 import '../models/node_chat.dart';
 import '../state/mind_map_controller.dart';
+import 'exmind_dialog.dart';
 import 'exmind_tooltip.dart';
 
 /// 右侧检查器第四页：节点级 AI 助手（上下文对话 + 一键拆解子任务 + AI 回复一键转子节点）。
@@ -310,13 +311,9 @@ class _NodeAiChatTabState extends State<NodeAiChatTab> {
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              SizedBox(
-                                width: 12,
-                                height: 12,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 1.8,
-                                  color: scheme.primary,
-                                ),
+                              AetherBusyIndicator(
+                                size: 14,
+                                color: scheme.primary,
                               ),
                               const SizedBox(width: 8),
                               Text(
@@ -540,7 +537,8 @@ class _AiGenerateProjectDialogState extends State<AiGenerateProjectDialog> {
     final colors = AetherTheme.colorsOf(context);
     final configured = widget.controller.isAiConfigured;
 
-    return AlertDialog(
+    return ExMindDialog(
+      width: 480,
       title: Row(
         children: [
           AetherIcon(
@@ -549,109 +547,115 @@ class _AiGenerateProjectDialogState extends State<AiGenerateProjectDialog> {
             color: colors.primary,
           ),
           const SizedBox(width: 8),
-          const Text('AI 一句话生成项目导图'),
+          Text(
+            'AI 一句话生成项目导图',
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: colors.onSurface,
+                ),
+          ),
         ],
       ),
-      content: SizedBox(
-        width: 440,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          spacing: 12,
-          children: [
-            Text(
-              '用一句话说出你的目标、场景或时间线，AI 会自动生成 3 层导图框架与可执行任务清单，并存为独立新项目。',
-              style: TextStyle(
-                fontSize: 12.5,
-                height: 1.5,
-                color: colors.onSurfaceVariant,
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 12,
+        children: [
+          Text(
+            '用一句话说出你的目标、场景或时间线，AI 会自动生成 3 层导图框架与可执行任务清单，并存为独立新项目。',
+            style: TextStyle(
+              fontSize: 12.5,
+              height: 1.5,
+              color: colors.onSurfaceVariant,
+            ),
+          ),
+          AetherTextField(
+            controller: _promptController,
+            hintText: '例如：准备年底毕业设计，包含调研、系统实现、实验对比与论文答辩',
+            minLines: 2,
+            maxLines: 4,
+            enabled: !_generating,
+            onSubmitted: (_) => _submit(),
+          ),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final example in _examples)
+                AetherTag(
+                  label: example,
+                  size: AetherControlSize.small,
+                  outlined: true,
+                  onPressed: _generating
+                      ? null
+                      : () {
+                          _promptController.text = example;
+                          setState(() => _errorText = null);
+                        },
+                ),
+            ],
+          ),
+          if (!configured)
+            Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 10,
+                vertical: 8,
               ),
-            ),
-            AetherTextField(
-              controller: _promptController,
-              hintText: '例如：准备年底毕业设计，包含调研、系统实现、实验对比与论文答辩',
-              minLines: 2,
-              maxLines: 4,
-              enabled: !_generating,
-              onSubmitted: (_) => _submit(),
-            ),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                for (final example in _examples)
-                  AetherTag(
-                    label: example,
+              decoration: BoxDecoration(
+                color: colors.surfaceContainerHighest.withValues(alpha: 0.45),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '当前未配置 AI 接口密钥，需先在设置中填写后才能生成。',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  AetherButton(
+                    label: '去配置 AI',
+                    variant: AetherButtonVariant.text,
                     size: AetherControlSize.small,
-                    outlined: true,
                     onPressed: _generating
                         ? null
                         : () {
-                            _promptController.text = example;
-                            setState(() => _errorText = null);
+                            Navigator.of(context).pop();
+                            widget.onOpenAiSettings();
                           },
                   ),
-              ],
+                ],
+              ),
             ),
-            if (!configured)
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 8,
-                ),
-                decoration: BoxDecoration(
-                  color: colors.surfaceContainerHigh,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        '当前未配置 AI 接口密钥，需先在设置中填写后才能生成。',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: colors.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: _generating
-                          ? null
-                          : () {
-                              Navigator.of(context).pop();
-                              widget.onOpenAiSettings();
-                            },
-                      child: const Text('去配置 AI'),
-                    ),
-                  ],
-                ),
+          if (_errorText != null)
+            Text(
+              _errorText!,
+              style: TextStyle(
+                fontSize: 12,
+                color: colors.semantic.danger.base,
               ),
-            if (_errorText != null)
-              Text(
-                _errorText!,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: colors.semantic.danger.base,
-                ),
-              ),
-          ],
-        ),
+            ),
+        ],
       ),
       actions: [
-        TextButton(
+        AetherButton(
+          label: '取消',
+          variant: AetherButtonVariant.text,
+          tone: AetherTone.neutral,
+          size: AetherControlSize.small,
           onPressed: _generating ? null : () => Navigator.of(context).pop(),
-          child: const Text('取消'),
         ),
-        FilledButton.icon(
+        AetherButton(
+          label: _generating ? '正在生成导图...' : '生成导图',
+          leadingIcon: AetherIcons.autoAwesome,
+          variant: AetherButtonVariant.filled,
+          size: AetherControlSize.small,
+          loading: _generating,
           onPressed: _generating ? null : _submit,
-          icon: _generating
-              ? const SizedBox(
-                  width: 14,
-                  height: 14,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : const AetherIcon(AetherIcons.autoAwesome, size: 15),
-          label: Text(_generating ? '正在生成导图...' : '生成导图'),
         ),
       ],
     );

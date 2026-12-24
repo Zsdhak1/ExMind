@@ -6,6 +6,7 @@ import '../models/mind_node.dart';
 import '../services/attachment_service.dart';
 import '../state/mind_map_controller.dart';
 import '../theme/node_palette.dart';
+import 'exmind_dialog.dart';
 import 'exmind_tooltip.dart';
 import 'harness_widgets.dart';
 import 'inspector_shared.dart';
@@ -142,12 +143,53 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
     final current = widget.node.dueDate;
     final initial =
         (current == null ? null : DateTime.tryParse(current)) ?? DateTime.now();
-    final picked = await showDatePicker(
+    var selected = DateTime(initial.year, initial.month, initial.day);
+    final picked = await showExMindDialog<DateTime>(
       context: context,
-      initialDate: initial,
-      firstDate: DateTime(2020),
-      lastDate: DateTime(2035),
-      helpText: '选择截止日期',
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => ExMindDialog(
+          titleText: '选择截止日期',
+          width: 340,
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                '点击下方日期控件展开日历选择截止日期：',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: AetherTheme.colorsOf(ctx).onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Center(
+                child: AetherDateTimePicker(
+                  value: selected,
+                  mode: AetherDateTimeMode.date,
+                  minYear: 2020,
+                  maxYear: 2035,
+                  onChanged: (next) => setDialogState(() => selected = next),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            AetherButton(
+              label: '取消',
+              variant: AetherButtonVariant.text,
+              tone: AetherTone.neutral,
+              size: AetherControlSize.small,
+              onPressed: () => Navigator.of(dialogCtx).pop(),
+            ),
+            AetherButton(
+              label: '确定',
+              variant: AetherButtonVariant.filled,
+              size: AetherControlSize.small,
+              onPressed: () => Navigator.of(dialogCtx).pop(selected),
+            ),
+          ],
+        ),
+      ),
     );
     if (picked == null || !mounted) return;
     final formatted =
@@ -190,7 +232,7 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
   }
 
   Future<void> _promptAddManualAttachment() async {
-    final result = await showDialog<({String name, String target})>(
+    final result = await showExMindDialog<({String name, String target})>(
       context: context,
       builder: (_) => const _AddAttachmentDialog(),
     );
@@ -659,27 +701,25 @@ class _AddAttachmentDialogState extends State<_AddAttachmentDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('添加链接或文件路径'),
-      content: SizedBox(
-        width: 360,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            AetherTextField(
-              controller: _targetCtrl,
-              hintText: '粘贴 https://... 链接或本机路径 C:\\...',
-              size: AetherControlSize.small,
-            ),
-            const SizedBox(height: 10),
-            AetherTextField(
-              controller: _nameCtrl,
-              hintText: '显示名称（留空则自动提取）',
-              size: AetherControlSize.small,
-              onSubmitted: (_) => _submit(),
-            ),
-          ],
-        ),
+    return ExMindDialog(
+      titleText: '添加链接或文件路径',
+      width: 400,
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          AetherTextField(
+            controller: _targetCtrl,
+            hintText: '粘贴 https://... 链接或本机路径 C:\\...',
+            size: AetherControlSize.small,
+          ),
+          const SizedBox(height: 10),
+          AetherTextField(
+            controller: _nameCtrl,
+            hintText: '显示名称（留空则自动提取）',
+            size: AetherControlSize.small,
+            onSubmitted: (_) => _submit(),
+          ),
+        ],
       ),
       actions: [
         AetherButton(
