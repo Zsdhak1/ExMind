@@ -11,6 +11,7 @@ import '../models/mind_map_project.dart';
 import '../services/ai_service.dart';
 import '../state/mind_map_controller.dart';
 import 'ai_assistant_widgets.dart';
+import 'deliverables_hub_page.dart';
 import 'harness_widgets.dart';
 import 'left_global_sidebar.dart';
 import 'node_inspector.dart';
@@ -542,6 +543,44 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     _scheduleHitRegionsReport();
   }
 
+  Future<void> _openDeliverablesHub() async {
+    if (_hasModalAbove) return;
+    final window = widget.windowController;
+    if (window != null) {
+      unawaited(
+        window.setHitRegions(
+          AetherWindowHitGeometry(
+            titleBarHeight: 0,
+            maximizeButtonRect: Rect.zero,
+            interactiveRects: const <Rect>[],
+            dpr: View.of(context).devicePixelRatio,
+          ),
+        ),
+      );
+    }
+    final jump = await Navigator.of(context).push<DeliverableJumpTarget>(
+      MaterialPageRoute<DeliverableJumpTarget>(
+        builder: (_) => DeliverablesHubPage(
+          controller: widget.controller,
+          onOpenAiSettings: () => unawaited(_openSettings(focusAiSection: true)),
+        ),
+      ),
+    );
+    if (!mounted) return;
+    _scheduleHitRegionsReport();
+    if (jump != null) {
+      if (widget.controller.activeProject?.id != jump.projectId) {
+        await widget.controller.switchProject(jump.projectId);
+      }
+      if (!mounted) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _viewportController.centerOnNode(jump.nodeId);
+        }
+      });
+    }
+  }
+
   Future<void> _copyNodeIdToClipboard(String nodeId) async {
     await Clipboard.setData(ClipboardData(text: nodeId));
     if (!mounted) return;
@@ -649,6 +688,14 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
               _viewportController.centerOnNode(node.id);
             },
           ),
+      AetherCommandItem(
+        '跨项目核心交付物汇总 ★ & AI STAR 总结',
+        group: 'AI 助手',
+        subtitle: '汇总所有项目的标星成果与自定义属性，一键生成 STAR 复盘或离线 Markdown',
+        keywords: 'deliverables star summary portfolio 交付物 成果 汇总 总结 简历',
+        icon: AetherIcons.star,
+        onPressed: () => unawaited(_openDeliverablesHub()),
+      ),
       AetherCommandItem(
         'AI 一句话生成项目导图',
         group: 'AI 助手',
@@ -994,6 +1041,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
               controller: ctrl,
               showInspector: _showInspector,
               onToggleInspector: () => _setInspectorVisible(!_showInspector),
+              onOpenDeliverablesHub: () => unawaited(_openDeliverablesHub()),
               onOpenSettings: _openSettings,
             ),
           ),
@@ -1118,6 +1166,8 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                                 unawaited(_handleTapHarnessChip(nodeId)),
                             onOpenMcpSettings: () =>
                                 unawaited(_openSettings(focusMcpSection: true)),
+                            onOpenDeliverablesHub: () =>
+                                unawaited(_openDeliverablesHub()),
                           ),
                         ),
                       ],

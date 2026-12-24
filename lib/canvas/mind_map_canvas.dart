@@ -813,6 +813,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         ctrl.startEditing(nodeId);
       case NodeContextAction.toggleTask:
         ctrl.toggleTask(nodeId);
+      case NodeContextAction.toggleDeliverable:
+        ctrl.toggleDeliverable(nodeId);
       case NodeContextAction.editStyle:
         widget.onEditStyle(nodeId);
       case NodeContextAction.editNote:

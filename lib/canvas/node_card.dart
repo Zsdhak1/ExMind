@@ -17,6 +17,7 @@ enum NodeContextAction {
   insertParent,
   rename,
   toggleTask,
+  toggleDeliverable,
   editStyle,
   editNote,
   aiDecompose,
@@ -283,6 +284,12 @@ class _NodeCardState extends State<NodeCard> {
         onPressed: () => widget.onContextAction(NodeContextAction.toggleTask),
       ),
       AetherMenuItem(
+        widget.node.isDeliverable ? '取消核心交付物 ★' : '标记为核心交付物 ★',
+        icon: AetherIcons.star,
+        onPressed: () =>
+            widget.onContextAction(NodeContextAction.toggleDeliverable),
+      ),
+      AetherMenuItem(
         '备注与文件附件',
         icon: AetherIcons.stickyNote2,
         onPressed: () => widget.onContextAction(NodeContextAction.editNote),
@@ -407,7 +414,8 @@ class _NodeCardState extends State<NodeCard> {
     final hasFooterMeta = widget.progress.hasTasks ||
         widget.node.hasNote ||
         widget.node.dueDate != null ||
-        widget.node.attachments.isNotEmpty;
+        widget.node.attachments.isNotEmpty ||
+        widget.node.customProps.isNotEmpty;
     final showInlineNote =
         widget.canvasStyle.showAllNotes && widget.node.hasNote;
 
@@ -441,6 +449,19 @@ class _NodeCardState extends State<NodeCard> {
             ),
           ),
           const SizedBox(width: 7),
+        ],
+        if (widget.node.isDeliverable) ...[
+          Padding(
+            padding: const EdgeInsets.only(top: 2.0),
+            child: Icon(
+              Icons.star_rounded,
+              size: 14.5,
+              color: isSolid && fillColor.computeLuminance() > 0.55
+                  ? const Color(0xFFD97706)
+                  : const Color(0xFFF59E0B),
+            ),
+          ),
+          const SizedBox(width: 4.5),
         ],
         if (widget.numberLabel != null && widget.numberLabel!.isNotEmpty) ...[
           Text(
@@ -521,6 +542,7 @@ class _NodeCardState extends State<NodeCard> {
               progress: widget.progress,
               hasNote: widget.node.hasNote,
               attachmentCount: widget.node.attachments.length,
+              customPropCount: widget.node.customProps.length,
               dueDate: widget.node.dueDate,
               isInverted: isSolid,
               invertedFg: textColor,
@@ -933,6 +955,7 @@ class _NodeMetaRow extends StatelessWidget {
     required this.progress,
     required this.hasNote,
     required this.attachmentCount,
+    required this.customPropCount,
     required this.dueDate,
     required this.isInverted,
     required this.invertedFg,
@@ -942,6 +965,7 @@ class _NodeMetaRow extends StatelessWidget {
   final TaskProgress progress;
   final bool hasNote;
   final int attachmentCount;
+  final int customPropCount;
   final String? dueDate;
   final bool isInverted;
   final Color invertedFg;
@@ -998,6 +1022,15 @@ class _NodeMetaRow extends StatelessWidget {
           const SizedBox(width: 1.5),
           Text(
             '$attachmentCount',
+            style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: fg),
+          ),
+        ],
+        if (customPropCount > 0) ...[
+          const SizedBox(width: 5),
+          AetherIcon(AetherIcons.tag, size: 11, color: fg),
+          const SizedBox(width: 1.5),
+          Text(
+            '$customPropCount',
             style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: fg),
           ),
         ],

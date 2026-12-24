@@ -294,7 +294,7 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
       children: [
-        const InspectorSectionLabel('任务属性'),
+        const InspectorSectionLabel('任务与交付物'),
         const SizedBox(height: 6),
         InspectorAetherSwitchRow(
           label: '可勾选任务',
@@ -312,6 +312,28 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
               onChanged: (_) => widget.controller.toggleDone(node.id),
             ),
           ),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Row(
+            children: [
+              const Icon(
+                Icons.star_rounded,
+                size: 16,
+                color: Color(0xFFF59E0B),
+              ),
+              const SizedBox(width: 5),
+              const Expanded(
+                child: Text('核心交付物 ★', style: TextStyle(fontSize: 13)),
+              ),
+              AetherSwitch(
+                key: const ValueKey('deliverable_switch'),
+                value: node.isDeliverable,
+                onChanged: (_) => widget.controller.toggleDeliverable(node.id),
+                size: AetherControlSize.small,
+              ),
+            ],
+          ),
+        ),
         if (progress.hasTasks)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
@@ -347,6 +369,22 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
                 ),
               ),
           ],
+        ),
+        const SizedBox(height: 16),
+
+        InspectorCustomPropsSection(
+          title: '自定义属性',
+          props: node.customProps,
+          presetKeys: const <String>['指标', '负责人', '优先级', '版本'],
+          emptyHint: '可添加量化指标、技术栈或优先级等键值属性，生成 STAR 总结时会自动引用',
+          onUpsert: (k, v, {previousKey}) =>
+              widget.controller.setNodeCustomProp(
+                node.id,
+                k,
+                v,
+                previousKey: previousKey,
+              ),
+          onRemove: (k) => widget.controller.removeNodeCustomProp(node.id, k),
         ),
         const SizedBox(height: 16),
 

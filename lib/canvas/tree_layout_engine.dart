@@ -787,6 +787,7 @@ class TreeLayoutEngine {
             ? 4.5
             : 0.0);
     if (node.isTask) horizontalChrome += 25.0;
+    if (node.isDeliverable) horizontalChrome += 19.0;
     if (node.style.emoji != null && node.style.emoji!.isNotEmpty) {
       horizontalChrome += fontSize + 9.0;
     }
@@ -827,7 +828,8 @@ class TreeLayoutEngine {
     final hasFooterMeta = progress.hasTasks ||
         node.hasNote ||
         node.dueDate != null ||
-        node.attachments.isNotEmpty;
+        node.attachments.isNotEmpty ||
+        node.customProps.isNotEmpty;
     final showInlineNote = canvasStyle.showAllNotes && node.hasNote;
     final noteExtraHeight = showInlineNote ? 34.0 : 0.0;
     final verticalChrome =

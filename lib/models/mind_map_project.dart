@@ -501,3 +501,38 @@ class MindMapProject {
     );
   }
 }
+
+/// 跨项目核心交付物汇总条目（用于成果归档页与 AI STAR 总结输入）。
+class DeliverableSummaryItem {
+  const DeliverableSummaryItem({
+    required this.projectId,
+    required this.projectName,
+    required this.projectProps,
+    required this.nodeId,
+    required this.nodeTitle,
+    required this.pathTitles,
+    required this.note,
+    required this.isTask,
+    required this.isDone,
+    required this.dueDate,
+    required this.customProps,
+    required this.attachments,
+    required this.updatedAt,
+  });
+
+  final String projectId;
+  final String projectName;
+  final Map<String, String> projectProps;
+  final String nodeId;
+  final String nodeTitle;
+  final List<String> pathTitles;
+  final String note;
+  final bool isTask;
+  final bool isDone;
+  final String? dueDate;
+  final Map<String, String> customProps;
+  final List<AttachmentRef> attachments;
+  final DateTime updatedAt;
+
+  String get selectionKey => '${projectId}__$nodeId';
+}

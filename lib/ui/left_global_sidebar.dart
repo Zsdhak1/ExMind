@@ -24,6 +24,7 @@ class LeftGlobalSidebar extends StatelessWidget {
     required this.onOpenNodeDetails,
     required this.onJumpBackHarness,
     required this.onOpenMcpSettings,
+    required this.onOpenDeliverablesHub,
   });
 
   final MindMapController controller;
@@ -35,6 +36,7 @@ class LeftGlobalSidebar extends StatelessWidget {
   final ValueChanged<String> onOpenNodeDetails;
   final ValueChanged<String> onJumpBackHarness;
   final VoidCallback onOpenMcpSettings;
+  final VoidCallback onOpenDeliverablesHub;
 
   @override
   Widget build(BuildContext context) {
@@ -102,6 +104,20 @@ class LeftGlobalSidebar extends StatelessWidget {
                       ),
                   },
           ),
+          const Divider(height: 1),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+            child: SizedBox(
+              width: double.infinity,
+              child: AetherButton(
+                label: '跨项目核心交付物汇总 ★',
+                leadingIcon: AetherIcons.star,
+                variant: AetherButtonVariant.tonal,
+                size: AetherControlSize.small,
+                onPressed: onOpenDeliverablesHub,
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -114,6 +130,7 @@ enum _OutlineFilter {
   all,
   tasks,
   undone,
+  deliverables,
 }
 
 class _OutlineRowData {
@@ -175,6 +192,7 @@ class _OutlineTabState extends State<_OutlineTab> {
         _OutlineFilter.all => true,
         _OutlineFilter.tasks => node.isTask,
         _OutlineFilter.undone => node.isTask && !node.isDone,
+        _OutlineFilter.deliverables => node.isDeliverable,
       };
       final matchesQuery = q.isEmpty ||
           node.title.toLowerCase().contains(q) ||
@@ -245,6 +263,13 @@ class _OutlineTabState extends State<_OutlineTab> {
                 label: '待办',
                 selected: _filter == _OutlineFilter.undone,
                 onTap: () => setState(() => _filter = _OutlineFilter.undone),
+              ),
+              const SizedBox(width: 4),
+              _MiniFilterChip(
+                label: '★成果',
+                selected: _filter == _OutlineFilter.deliverables,
+                onTap: () =>
+                    setState(() => _filter = _OutlineFilter.deliverables),
               ),
               const Spacer(),
               Tooltip(
@@ -420,6 +445,15 @@ class _OutlineNodeTile extends StatelessWidget {
                       color: isFloating
                           ? scheme.onSurfaceVariant.withValues(alpha: 0.45)
                           : accent,
+                    ),
+                  ),
+                if (node.isDeliverable)
+                  const Padding(
+                    padding: EdgeInsets.only(right: 4),
+                    child: Icon(
+                      Icons.star_rounded,
+                      size: 13,
+                      color: Color(0xFFF59E0B),
                     ),
                   ),
                 Expanded(

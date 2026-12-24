@@ -241,6 +241,17 @@ class InspectorCanvasTab extends StatelessWidget {
           value: cs.showAllNotes,
           onChanged: (v) => update((c) => c.copyWith(showAllNotes: v)),
         ),
+        const Divider(height: 22),
+
+        InspectorCustomPropsSection(
+          title: '项目级自定义属性',
+          props: project.customProps,
+          presetKeys: const <String>['周期', '角色', '技术栈', '目标'],
+          emptyHint: '补充项目的周期、个人角色与技术栈，跨项目 STAR 总结会自动带入这些背景',
+          onUpsert: (k, v, {previousKey}) =>
+              controller.setProjectCustomProp(k, v, previousKey: previousKey),
+          onRemove: controller.removeProjectCustomProp,
+        ),
       ],
     );
   }

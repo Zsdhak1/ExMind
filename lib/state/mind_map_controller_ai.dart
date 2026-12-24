@@ -44,8 +44,17 @@ extension MindMapControllerAi on MindMapController {
     if (node.isTask) {
       buffer.writeln('任务状态：${node.isDone ? '已完成' : '待完成'}');
     }
+    if (node.isDeliverable) {
+      buffer.writeln('核心交付物：★ 已标星');
+    }
     if (node.dueDate != null && node.dueDate!.trim().isNotEmpty) {
       buffer.writeln('截止日期：${node.dueDate!.trim()}');
+    }
+    if (node.customProps.isNotEmpty) {
+      final propPairs = node.customProps.entries
+          .map((e) => '${e.key}=${e.value}')
+          .join('；');
+      buffer.writeln('自定义属性：$propPairs');
     }
     if (node.hasNote) {
       final clipped = node.note.trim().length > 600
@@ -390,5 +399,132 @@ extension MindMapControllerAi on MindMapController {
     } catch (_) {
       // 忽略落盘失败
     }
+  }
+
+  /// 汇总所有本地项目中标记了「核心交付物 ★」的节点（当前活动项目直接读取内存最新状态）。
+  Future<List<DeliverableSummaryItem>> loadAllProjectsDeliverables() async {
+    final result = <DeliverableSummaryItem>[];
+    final seenProjectIds = <String>{};
+
+    void collectFromProject(MindMapProject project) {
+      if (!seenProjectIds.add(project.id)) return;
+      for (final node in project.nodes.values) {
+        if (!node.isDeliverable) continue;
+        final pathTitles = <String>[];
+        var cursor = node;
+        var guard = 0;
+        while (guard++ < 32) {
+          pathTitles.insert(0, extractPlainFirstLine(cursor.title));
+          final pid = cursor.parentId;
+          if (pid == null) break;
+          final parent = project.nodes[pid];
+          if (parent == null) break;
+          cursor = parent;
+        }
+        result.add(
+          DeliverableSummaryItem(
+            projectId: project.id,
+            projectName: project.name,
+            projectProps: project.customProps,
+            nodeId: node.id,
+            nodeTitle: extractPlainFirstLine(node.title),
+            pathTitles: pathTitles,
+            note: node.note,
+            isTask: node.isTask,
+            isDone: node.isDone,
+            dueDate: node.dueDate,
+            customProps: node.customProps,
+            attachments: node.attachments,
+            updatedAt: node.updatedAt,
+          ),
+        );
+      }
+    }
+
+    if (_activeProject != null) {
+      collectFromProject(_activeProject!);
+    }
+    for (final summary in _index.projects) {
+      if (seenProjectIds.contains(summary.id)) continue;
+      final loaded = await _storage.loadProject(summary.id);
+      if (loaded != null) {
+        collectFromProject(loaded);
+      }
+    }
+
+    result.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    return result;
+  }
+
+  /// 将选中的跨项目核心交付物整理成结构化 Markdown 摘要（无须 API Key 即可一键导出/复制）。
+  String buildDeliverablesMarkdownDigest(List<DeliverableSummaryItem> items) {
+    if (items.isEmpty) return '';
+    final byProject = <String, List<DeliverableSummaryItem>>{};
+    for (final item in items) {
+      byProject.putIfAbsent(item.projectName, () => <DeliverableSummaryItem>[])
+          .add(item);
+    }
+
+    final buffer = StringBuffer()
+      ..writeln('# 跨项目核心交付物汇总')
+      ..writeln();
+
+    for (final entry in byProject.entries) {
+      final first = entry.value.first;
+      buffer.writeln('## ${entry.key}');
+      if (first.projectProps.isNotEmpty) {
+        final props = first.projectProps.entries
+            .map((e) => '${e.key}：${e.value}')
+            .join(' | ');
+        buffer.writeln('> 项目属性：$props');
+      }
+      buffer.writeln();
+      for (final item in entry.value) {
+        final statusTag = item.isTask
+            ? (item.isDone ? '[已完成] ' : '[进行中] ')
+            : '';
+        buffer.writeln('- ★ $statusTag**${item.nodeTitle}**');
+        if (item.pathTitles.length > 1) {
+          buffer.writeln('  - 路径：${item.pathTitles.join(' > ')}');
+        }
+        if (item.dueDate != null && item.dueDate!.trim().isNotEmpty) {
+          buffer.writeln('  - 节点日期：${item.dueDate!.trim()}');
+        }
+        if (item.customProps.isNotEmpty) {
+          final kv = item.customProps.entries
+              .map((e) => '${e.key}: ${e.value}')
+              .join('；');
+          buffer.writeln('  - 自定义属性：$kv');
+        }
+        if (item.note.trim().isNotEmpty) {
+          final clipped = item.note.trim().replaceAll('\n', ' ');
+          buffer.writeln('  - 备注：$clipped');
+        }
+        if (item.attachments.isNotEmpty) {
+          final names = item.attachments.map((a) => a.name).join('、');
+          buffer.writeln('  - 交付证据：$names');
+        }
+      }
+      buffer.writeln();
+    }
+    return buffer.toString().trim();
+  }
+
+  /// 调用内置 AI，将选中的跨项目核心交付物提炼为结构化 STAR 复盘或简历亮点。
+  Future<String> generateDeliverablesStarSummary({
+    required List<DeliverableSummaryItem> items,
+    required String styleLabel,
+    String? customFocus,
+  }) async {
+    final digest = buildDeliverablesMarkdownDigest(items);
+    if (digest.isEmpty) {
+      throw const AiServiceException('请至少选择 1 个核心交付物');
+    }
+    return _aiService.generateStarSummary(
+      _aiConfig,
+      deliverablesContext: digest,
+      styleLabel: styleLabel,
+      customFocus: customFocus,
+    );
   }
 }

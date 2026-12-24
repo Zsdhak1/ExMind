@@ -181,3 +181,269 @@ class InspectorAetherSwitchRow extends StatelessWidget {
     );
   }
 }
+
+/// 节点与项目共用的自定义键值属性编辑器（支持预设快捷字段、新增、行内点击编辑与删除）。
+class InspectorCustomPropsSection extends StatelessWidget {
+  const InspectorCustomPropsSection({
+    super.key,
+    required this.title,
+    required this.props,
+    required this.presetKeys,
+    required this.emptyHint,
+    required this.onUpsert,
+    required this.onRemove,
+  });
+
+  final String title;
+  final Map<String, String> props;
+  final List<String> presetKeys;
+  final String emptyHint;
+  final void Function(String key, String value, {String? previousKey}) onUpsert;
+  final ValueChanged<String> onRemove;
+
+  Future<void> _openEditorDialog(
+    BuildContext context, {
+    String? initialKey,
+    String? initialValue,
+  }) async {
+    final result = await showDialog<({String key, String value})>(
+      context: context,
+      builder: (_) => _CustomPropEditorDialog(
+        initialKey: initialKey,
+        initialValue: initialValue,
+      ),
+    );
+    if (result != null && result.key.trim().isNotEmpty) {
+      onUpsert(result.key, result.value, previousKey: initialKey);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final availablePresets =
+        presetKeys.where((k) => !props.containsKey(k)).toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            InspectorSectionLabel(
+              props.isEmpty ? title : '$title (${props.length})',
+            ),
+            const Spacer(),
+            AetherButton(
+              label: '添加属性',
+              leadingIcon: AetherIcons.add,
+              variant: AetherButtonVariant.outlined,
+              tone: AetherTone.neutral,
+              size: AetherControlSize.small,
+              onPressed: () => _openEditorDialog(context),
+            ),
+          ],
+        ),
+        if (availablePresets.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 5,
+            runSpacing: 5,
+            children: [
+              for (final preset in availablePresets)
+                InkWell(
+                  borderRadius: BorderRadius.circular(6),
+                  onTap: () => _openEditorDialog(context, initialKey: preset),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 2.5,
+                    ),
+                    decoration: BoxDecoration(
+                      color:
+                          scheme.surfaceContainerHighest.withValues(alpha: 0.4),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: scheme.outlineVariant.withValues(alpha: 0.55),
+                      ),
+                    ),
+                    child: Text(
+                      '+ $preset',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 6),
+        if (props.isEmpty)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerHighest.withValues(alpha: 0.28),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: scheme.outlineVariant.withValues(alpha: 0.4),
+              ),
+            ),
+            child: Text(
+              emptyHint,
+              style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
+            ),
+          )
+        else
+          Column(
+            spacing: 5,
+            children: [
+              for (final entry in props.entries)
+                InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => _openEditorDialog(
+                    context,
+                    initialKey: entry.key,
+                    initialValue: entry.value,
+                  ),
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(9, 6, 4, 6),
+                    decoration: BoxDecoration(
+                      color: scheme.surfaceContainerHighest
+                          .withValues(alpha: 0.36),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: scheme.outlineVariant.withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        AetherIcon(
+                          AetherIcons.tag,
+                          size: 13.5,
+                          color: scheme.primary,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          entry.key,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: scheme.onSurface,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            entry.value.isEmpty ? '（待填写）' : entry.value,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.right,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                        Tooltip(
+                          message: '删除属性',
+                          child: AetherIconButton(
+                            icon: AetherIcons.close,
+                            semanticLabel: '删除属性 ${entry.key}',
+                            size: AetherControlSize.small,
+                            onPressed: () => onRemove(entry.key),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+      ],
+    );
+  }
+}
+
+
+class _CustomPropEditorDialog extends StatefulWidget {
+  const _CustomPropEditorDialog({
+    this.initialKey,
+    this.initialValue,
+  });
+
+  final String? initialKey;
+  final String? initialValue;
+
+  @override
+  State<_CustomPropEditorDialog> createState() =>
+      _CustomPropEditorDialogState();
+}
+
+class _CustomPropEditorDialogState extends State<_CustomPropEditorDialog> {
+  late final TextEditingController _keyCtrl;
+  late final TextEditingController _valueCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _keyCtrl = TextEditingController(text: widget.initialKey ?? '');
+    _valueCtrl = TextEditingController(text: widget.initialValue ?? '');
+  }
+
+  @override
+  void dispose() {
+    _keyCtrl.dispose();
+    _valueCtrl.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    Navigator.of(context).pop((key: _keyCtrl.text, value: _valueCtrl.text));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isEdit = widget.initialKey != null;
+    return AlertDialog(
+      title: Text(isEdit ? '编辑属性「${widget.initialKey}」' : '添加自定义属性'),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 360),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _keyCtrl,
+              autofocus: !isEdit,
+              decoration: const InputDecoration(
+                labelText: '属性名（Key）',
+                hintText: '例如：指标、负责人、技术栈、优先级',
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: _valueCtrl,
+              autofocus: isEdit,
+              decoration: const InputDecoration(
+                labelText: '属性值（Value）',
+                hintText: '例如：首屏提速 3x / Flutter + Rust',
+              ),
+              onSubmitted: (_) => _submit(),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: _submit,
+          child: const Text('保存'),
+        ),
+      ],
+    );
+  }
+}

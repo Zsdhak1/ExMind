@@ -121,6 +121,16 @@ class _FakeAiService implements AiService {
   }
 
   @override
+  Future<String> generateStarSummary(
+    AiConfig config, {
+    required String deliverablesContext,
+    required String styleLabel,
+    String? customFocus,
+  }) async {
+    return '# $styleLabel\n- **S/T**：主导 ExMind 跨端导图研发\n- **R**：核心指标达成提速 100x';
+  }
+
+  @override
   void close() {}
 }
 
@@ -1449,6 +1459,83 @@ void main() {
 
     await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('支持星级核心交付物、自定义键值属性、跨项目成果汇总页与 AI STAR 总结', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      ExMindApp(
+        storage: _FakeStorage(),
+        aiService: _FakeAiService(),
+        initialAiConfig: const AiConfig(
+          baseUrl: 'https://api.deepseek.com/v1',
+          apiKey: 'sk-test-demo',
+          model: 'deepseek-chat',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 1. 选中“阶段二”，打开右侧详情页标星为“核心交付物 ★”并添加自定义属性（指标 = 提速 100x）
+    final stage2Finder = find.descendant(
+      of: find.byType(MindMapCanvas),
+      matching: find.text('阶段二：AI 差异化闭环'),
+    );
+    await tester.tap(stage2Finder);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('展开右侧样式与详情面板'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('详情'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('deliverable_switch')));
+    await tester.pumpAndSettle();
+
+    // 点击快捷预设属性「+ 指标」弹出键值编辑弹窗并保存
+    await tester.tap(find.text('+ 指标'));
+    await tester.pumpAndSettle();
+    final propFields = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.byType(EditableText),
+    );
+    await tester.enterText(propFields.last, '提速 100x');
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+
+    // 验证节点模型已标星并带上自定义属性
+    final stage2Card = tester.widget<NodeCard>(
+      find.ancestor(of: stage2Finder, matching: find.byType(NodeCard)).first,
+    );
+    expect(stage2Card.node.isDeliverable, true);
+    expect(stage2Card.node.customProps['指标'], '提速 100x');
+
+    // 2. 点击右上角星标按钮进入「跨项目核心交付物汇总 & AI STAR 总结」页
+    await tester.tap(find.byKey(const ValueKey('open_deliverables_hub_btn')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('跨项目核心交付物汇总 & AI STAR 总结'), findsOneWidget);
+    expect(find.text('阶段二：AI 差异化闭环'), findsOneWidget);
+    expect(find.text('指标: 提速 100x'), findsOneWidget);
+
+    // 3. 测试离线导出 Markdown 与 AI 一键生成 STAR 总结
+    await tester.tap(find.byKey(const ValueKey('export_offline_digest_btn')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('跨项目核心交付物汇总'), findsWidgets);
+
+    await tester.tap(find.byKey(const ValueKey('generate_star_summary_btn')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('核心指标达成提速 100x'), findsOneWidget);
+
+    // 4. 点击「定位」按钮返回工作台并定位回对应节点
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('定位'));
+    await tester.pumpAndSettle();
+    expect(find.byType(MindMapCanvas), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

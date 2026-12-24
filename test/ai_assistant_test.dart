@@ -134,6 +134,17 @@ class _StubAiService implements AiService {
   }
 
   @override
+  Future<String> generateStarSummary(
+    AiConfig config, {
+    required String deliverablesContext,
+    required String styleLabel,
+    String? customFocus,
+  }) async {
+    lastContextSummary = deliverablesContext;
+    return '# $styleLabel\n- **S/T**：跨项目核心成果复盘\n- **R**：成功提炼核心交付物亮点';
+  }
+
+  @override
   void close() {
     closed = true;
   }
@@ -353,6 +364,67 @@ void main() {
       // 控制器销毁时自动关闭 HttpAiService 连接
       controller.dispose();
       expect(ai.closed, true);
+    });
+
+    test('支持核心交付物标星、节点与项目自定义属性、跨项目成果汇总及 AI STAR 总结', () async {
+      final storage = _MemoryStorage();
+      final ai = _StubAiService();
+      final controller = MindMapController(
+        storage: storage,
+        aiService: ai,
+        initialAiConfig: const AiConfig(
+          baseUrl: 'https://api.deepseek.com/v1',
+          apiKey: 'sk-test-key',
+          model: 'deepseek-chat',
+        ),
+        persistAppearance: false,
+      );
+      addTearDown(controller.dispose);
+      await controller.initialize();
+
+      // 1. 项目 A：标星核心交付物 + 添加节点/项目自定义属性（支持撤销）
+      controller.toggleDeliverable('s1_t1');
+      controller.setNodeCustomProp('s1_t1', '指标', '零重叠渲染 120fps');
+      controller.setProjectCustomProp('技术栈', 'Flutter + AetherUI');
+      expect(controller.activeProject!.nodes['s1_t1']!.isDeliverable, true);
+      expect(
+        controller.activeProject!.nodes['s1_t1']!.customProps['指标'],
+        '零重叠渲染 120fps',
+      );
+      expect(controller.activeProject!.customProps['技术栈'], 'Flutter + AetherUI');
+
+      // 上下文摘要自动包含交付物标星与自定义属性
+      final ctxSummary = controller.buildNodeContextSummary('s1_t1');
+      expect(ctxSummary, contains('核心交付物：★'));
+      expect(ctxSummary, contains('指标=零重叠渲染 120fps'));
+
+      // 2. 新建项目 B 并也标星一个核心交付物
+      await controller.createProject('后端引擎项目');
+      final childB = controller.addChildNode('root', startEdit: false)!;
+      controller.renameNode(childB, '本地 MCP 协议桥接');
+      controller.toggleDeliverable(childB);
+      controller.setNodeCustomProp(childB, '协议', 'Streamable HTTP');
+      await controller.flushSave();
+
+      // 3. 跨项目汇总：应同时查出项目 A 与项目 B 共 2 项核心交付物
+      final items = await controller.loadAllProjectsDeliverables();
+      expect(items.length, 2);
+      expect(items.map((e) => e.projectName).toSet().length, 2);
+
+      final digest = controller.buildDeliverablesMarkdownDigest(items);
+      expect(digest, contains('跨项目核心交付物汇总'));
+      expect(digest, contains('零重叠渲染 120fps'));
+      expect(digest, contains('Streamable HTTP'));
+      expect(digest, contains('Flutter + AetherUI'));
+
+      // 4. 调用 AI STAR 总结
+      final star = await controller.generateDeliverablesStarSummary(
+        items: items,
+        styleLabel: '简历 STAR 亮点',
+        customFocus: '突出架构设计',
+      );
+      expect(star, contains('简历 STAR 亮点'));
+      expect(ai.lastContextSummary, contains('本地 MCP 协议桥接'));
     });
   });
 }

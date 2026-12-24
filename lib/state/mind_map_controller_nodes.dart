@@ -236,6 +236,8 @@ extension MindMapControllerNodes on MindMapController {
         isDone: n.isDone,
         dueDate: n.dueDate,
         style: n.style,
+        isDeliverable: n.isDeliverable,
+        customProps: n.customProps,
         attachments: n.attachments,
         children: children,
       );
@@ -329,6 +331,8 @@ extension MindMapControllerNodes on MindMapController {
         dueDate: tree.dueDate,
         freePosition: freePos,
         style: nextStyle,
+        isDeliverable: tree.isDeliverable,
+        customProps: tree.customProps,
         attachments: tree.attachments,
         createdAt: now,
         updatedAt: now,
@@ -941,6 +945,119 @@ extension MindMapControllerNodes on MindMapController {
     _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
   }
 
+  /// 切换节点“核心交付物 ★”标星状态（支持多选批量标星/取消，一步可撤销）。
+  void toggleDeliverable(String nodeId) {
+    final project = _activeProject;
+    if (project == null) return;
+    final targetIds = _resolveBatchTargetIds(nodeId);
+    if (targetIds.isEmpty) return;
+
+    final targetNodes = targetIds
+        .map((id) => project.nodes[id])
+        .whereType<MindNode>()
+        .toList();
+    if (targetNodes.isEmpty) return;
+
+    final nextValue = targetNodes.any((n) => !n.isDeliverable);
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    for (final node in targetNodes) {
+      nodes[node.id] = node.copyWith(
+        isDeliverable: nextValue,
+        updatedAt: now,
+      );
+    }
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+  }
+
+  /// 新增或更新节点的自定义键值属性（支持撤销重做）。
+  void setNodeCustomProp(
+    String nodeId,
+    String rawKey,
+    String rawValue, {
+    String? previousKey,
+  }) {
+    final project = _activeProject;
+    if (project == null) return;
+    final node = project.nodes[nodeId];
+    if (node == null) return;
+    final key = rawKey.trim();
+    final value = rawValue.trim();
+    if (key.isEmpty) return;
+
+    final nextProps = Map<String, String>.from(node.customProps);
+    if (previousKey != null && previousKey != key) {
+      nextProps.remove(previousKey);
+    }
+    if (nextProps[key] == value &&
+        (previousKey == null || previousKey == key)) {
+      return;
+    }
+    nextProps[key] = value;
+
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    nodes[nodeId] = node.copyWith(customProps: nextProps, updatedAt: now);
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+  }
+
+  /// 移除节点的某条自定义键值属性。
+  void removeNodeCustomProp(String nodeId, String key) {
+    final project = _activeProject;
+    if (project == null) return;
+    final node = project.nodes[nodeId];
+    if (node == null || !node.customProps.containsKey(key)) return;
+
+    final nextProps = Map<String, String>.from(node.customProps)..remove(key);
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    nodes[nodeId] = node.copyWith(customProps: nextProps, updatedAt: now);
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+  }
+
+  /// 新增或更新项目级自定义属性（如周期、角色、技术栈、核心目标，一步可撤销）。
+  void setProjectCustomProp(
+    String rawKey,
+    String rawValue, {
+    String? previousKey,
+  }) {
+    final project = _activeProject;
+    if (project == null) return;
+    final key = rawKey.trim();
+    final value = rawValue.trim();
+    if (key.isEmpty) return;
+
+    final nextProps = Map<String, String>.from(project.customProps);
+    if (previousKey != null && previousKey != key) {
+      nextProps.remove(previousKey);
+    }
+    if (nextProps[key] == value &&
+        (previousKey == null || previousKey == key)) {
+      return;
+    }
+    nextProps[key] = value;
+    _commitMutation(
+      project.copyWith(
+        customProps: nextProps,
+        updatedAt: DateTime.now().toUtc(),
+      ),
+    );
+  }
+
+  /// 移除项目级自定义属性。
+  void removeProjectCustomProp(String key) {
+    final project = _activeProject;
+    if (project == null || !project.customProps.containsKey(key)) return;
+    final nextProps = Map<String, String>.from(project.customProps)
+      ..remove(key);
+    _commitMutation(
+      project.copyWith(
+        customProps: nextProps,
+        updatedAt: DateTime.now().toUtc(),
+      ),
+    );
+  }
+
   void toggleCollapse(String nodeId) {
     final project = _activeProject;
     if (project == null) return;
@@ -1393,6 +1510,8 @@ class _CopiedNodeTree {
     required this.isDone,
     required this.dueDate,
     required this.style,
+    required this.isDeliverable,
+    required this.customProps,
     required this.attachments,
     required this.children,
   });
@@ -1403,6 +1522,8 @@ class _CopiedNodeTree {
   final bool isDone;
   final String? dueDate;
   final NodeStyle style;
+  final bool isDeliverable;
+  final Map<String, String> customProps;
   final List<AttachmentRef> attachments;
   final List<_CopiedNodeTree> children;
 }

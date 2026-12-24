@@ -311,19 +311,21 @@ class WorkbenchCenterToolbarPill extends StatelessWidget {
   }
 }
 
-/// 顶部右侧专注模式、主题、设置与检视面板开关胶囊。
+/// 顶部右侧成果汇总、专注模式、主题、设置与检视面板开关胶囊。
 class WorkbenchRightHeaderPill extends StatelessWidget {
   const WorkbenchRightHeaderPill({
     super.key,
     required this.controller,
     required this.showInspector,
     required this.onToggleInspector,
+    required this.onOpenDeliverablesHub,
     required this.onOpenSettings,
   });
 
   final MindMapController controller;
   final bool showInspector;
   final VoidCallback onToggleInspector;
+  final VoidCallback onOpenDeliverablesHub;
   final VoidCallback onOpenSettings;
 
   @override
@@ -336,6 +338,13 @@ class WorkbenchRightHeaderPill extends StatelessWidget {
       spacing: 2,
       padding: const EdgeInsets.symmetric(horizontal: 4),
       children: [
+        WorkbenchToolbarIconButton(
+          key: const ValueKey('open_deliverables_hub_btn'),
+          icon: AetherIcons.star,
+          semanticLabel: '跨项目成果汇总与 AI STAR 总结',
+          tooltip: '跨项目核心交付物汇总 ★ & AI STAR 总结',
+          onPressed: onOpenDeliverablesHub,
+        ),
         WorkbenchToolbarIconButton(
           icon: AetherIcons.centerFocusStrong,
           semanticLabel: '分支专注模式',

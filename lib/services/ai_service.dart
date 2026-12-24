@@ -33,6 +33,14 @@ abstract class AiService {
     required String userMessage,
   });
 
+  /// 基于跨项目核心交付物清单生成结构化 STAR 总结或复盘汇报（Markdown）。
+  Future<String> generateStarSummary(
+    AiConfig config, {
+    required String deliverablesContext,
+    required String styleLabel,
+    String? customFocus,
+  });
+
   /// 释放底层网络客户端等资源。
   void close();
 }
@@ -295,6 +303,45 @@ class HttpAiService implements AiService {
       messages: messages,
       temperature: config.temperature,
       maxTokens: 1500,
+    );
+  }
+
+  @override
+  Future<String> generateStarSummary(
+    AiConfig config, {
+    required String deliverablesContext,
+    required String styleLabel,
+    String? customFocus,
+  }) async {
+    final cleaned = deliverablesContext.trim();
+    if (cleaned.isEmpty) {
+      throw const AiServiceException('请至少选择 1 个核心交付物后再生成总结');
+    }
+    final focus = (customFocus ?? '').trim();
+
+    final messages = <Map<String, String>>[
+      const <String, String>{
+        'role': 'system',
+        'content': '你是资深技术项目管理与职业复盘顾问。请根据用户提供的跨项目核心交付物清单（含节点标题、自定义键值指标、备注与附件证据），'
+            '输出逻辑清晰、事实忠实、避免空话的中文 Markdown 总结。\n'
+            '要求：\n'
+            '1. 按「核心亮点总览」+ 逐条 STAR 结构（**S 背景 / T 目标 / A 关键行动 / R 量化结果与交付物**）组织；\n'
+            '2. 充分保留用户自定义属性里的真实数据、技术栈与指标，绝不捏造不存在的数字；\n'
+            '3. 如果提供了多个项目，按项目或主题归类，适合直接粘贴到简历、周/月报或结项文档。',
+      },
+      <String, String>{
+        'role': 'user',
+        'content': '【目标风格】$styleLabel'
+            '${focus.isEmpty ? '' : '\n【额外侧重点】$focus'}\n\n'
+            '【选中的核心交付物清单】\n$cleaned',
+      },
+    ];
+
+    return _requestChatCompletion(
+      config,
+      messages: messages,
+      temperature: config.temperature,
+      maxTokens: 2200,
     );
   }
 }
