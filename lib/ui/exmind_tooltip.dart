@@ -2,12 +2,13 @@ import 'package:aether_ui/aether_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// ExMind 统一悬停提示包装组件：
-/// - 在存在 [AetherOverlayHost] 且为常规简短提示时，直接使用 AetherUI 原生 [AetherTooltip]
-///   （自带 AetherSurfaceBox 材质、弹簧显隐、触控态自动抑制、默认优先在组件正上方弹出，以及独立快捷键键帽）。
+/// - 全面使用 AetherUI 原生 [AetherTooltip]（AetherSurfaceBox 表面材质、实测尺寸精准居中、
+///   弹簧显隐、触控态自动抑制、默认优先在组件正上方弹出，以及独立快捷键键帽）。
 /// - 自动识别文末标准快捷键（如 `撤销 (Ctrl+Z)` / `添加子节点 (Tab)`），将其拆分为提示文案与
 ///   [AetherTooltip.shortcut] 键帽徽章；不会误拆 Markdown 语法说明或中文括号补充说明。
-/// - 当提示包含显式换行（多行详情摘要）或处于未挂载 [AetherOverlayHost] 的独立弹窗路由中时，
-///   安全回退到已对齐 Aether 配色且 `preferBelow: false` 的原生 [Tooltip]，避免截断或空宿主异常。
+/// - 多行长详情（包含 `\n`，例如节点下方 AI Harness 状态胶囊）同样直接交由 [AetherTooltip]
+///   以 `maxLines: null`、`maxWidth: 360` 渲染，不再回退到原生 Material [Tooltip]；
+///   独立弹窗路由（无 `AetherOverlayHost`）也可直接由 `AetherTooltip` 安全承载。
 class ExMindTooltip extends StatelessWidget {
   const ExMindTooltip({
     super.key,
@@ -15,6 +16,9 @@ class ExMindTooltip extends StatelessWidget {
     required this.child,
     this.shortcut,
     this.preferAbove = true,
+    this.placement,
+    this.maxWidth,
+    this.maxLines,
     this.delay = const Duration(milliseconds: 280),
   });
 
@@ -22,6 +26,9 @@ class ExMindTooltip extends StatelessWidget {
   final Widget child;
   final String? shortcut;
   final bool preferAbove;
+  final AetherTooltipPlacement? placement;
+  final double? maxWidth;
+  final int? maxLines;
   final Duration delay;
 
   static final RegExp _trailingShortcutPattern = RegExp(
@@ -56,16 +63,18 @@ class ExMindTooltip extends StatelessWidget {
     final trimmed = message.trim();
     if (trimmed.isEmpty) return child;
 
-    final isMultiline = trimmed.contains('\n');
-    final hasAetherHost =
-        context.findAncestorWidgetOfExactType<AetherOverlayHost>() != null;
-
-    if (!isMultiline && hasAetherHost) {
+    final hasAetherTheme =
+        context.findAncestorWidgetOfExactType<AetherTheme>() != null;
+    if (hasAetherTheme) {
+      final isMultiline = trimmed.contains('\n');
       final parsed = splitShortcut(trimmed, explicitShortcut: shortcut);
       return AetherTooltip(
         message: parsed.label,
         shortcut: parsed.shortcut,
         preferAbove: preferAbove,
+        placement: placement,
+        maxWidth: maxWidth ?? (isMultiline ? 360 : 280),
+        maxLines: maxLines ?? (isMultiline ? null : 2),
         delay: delay,
         child: child,
       );

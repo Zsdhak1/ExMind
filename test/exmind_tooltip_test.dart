@@ -138,23 +138,50 @@ void main() {
     );
   });
 
-  testWidgets('ExMindTooltip 在多行文本或无 AetherOverlayHost 时安全回退为向上原生 Tooltip',
+  testWidgets('ExMindTooltip 多行文本且无 AetherOverlayHost 时也能直接使用原生 AetherTooltip',
       (tester) async {
     await tester.pumpWidget(
-      const MaterialApp(
-        home: Scaffold(
-          body: Center(
-            child: ExMindTooltip(
-              message: '第一行摘要\n第二行详情',
-              child: Text('多行目标'),
+      MaterialApp(
+        home: AetherTheme(
+          data: AetherThemeData(
+            seedColor: const Color(0xFF3B6EF5),
+            brightness: Brightness.dark,
+          ),
+          child: const Scaffold(
+            body: Center(
+              child: ExMindTooltip(
+                message: 'Antigravity · 运行中\n对话：路线图同步\n点击跳转回原现场',
+                child: SizedBox(
+                  key: ValueKey('multiline_target'),
+                  width: 80,
+                  height: 24,
+                  child: Center(child: Text('多行目标')),
+                ),
+              ),
             ),
           ),
         ),
       ),
     );
-    final tooltip = tester.widget<Tooltip>(find.byType(Tooltip));
-    expect(tooltip.preferBelow, isFalse);
-    expect(tooltip.message, '第一行摘要\n第二行详情');
+    await tester.pump();
+
+    final aetherTooltip =
+        tester.widget<AetherTooltip>(find.byType(AetherTooltip));
+    expect(aetherTooltip.maxLines, isNull);
+    expect(aetherTooltip.maxWidth, 360);
+    expect(aetherTooltip.preferAbove, isTrue);
+
+    final targetRect = tester.getRect(find.byKey(const ValueKey('multiline_target')));
+    final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await gesture.addPointer(location: Offset.zero);
+    addTearDown(gesture.removePointer);
+    await gesture.moveTo(targetRect.center);
+    await tester.pump(const Duration(milliseconds: 320));
+    await tester.pump(const Duration(milliseconds: 120));
+
+    final tipFinder = find.text('Antigravity · 运行中\n对话：路线图同步\n点击跳转回原现场');
+    expect(tipFinder, findsOneWidget);
+    expect(tester.getRect(tipFinder).bottom, lessThan(targetRect.top));
   });
 
   testWidgets('工作台工具栏按钮均采用 AetherTooltip 风格且默认优先上方弹出', (tester) async {
