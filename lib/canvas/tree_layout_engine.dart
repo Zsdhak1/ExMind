@@ -1,0 +1,843 @@
+import 'dart:math' as math;
+import 'dart:ui';
+
+import '../models/mind_map_project.dart';
+import '../models/mind_node.dart';
+import '../theme/node_palette.dart';
+import 'markdown_node_content.dart';
+
+/// 单条连接父子节点的世界坐标连线。
+class LayoutEdge {
+  const LayoutEdge({
+    required this.parentId,
+    required this.childId,
+    required this.start,
+    required this.end,
+    required this.style,
+    required this.depth,
+    this.color,
+    this.endpoint = BranchEndpointStyle.none,
+    this.strokeWidth = 1.8,
+    this.isVertical = false,
+    this.isLeftward = false,
+  });
+
+  final String parentId;
+  final String childId;
+  final Offset start;
+  final Offset end;
+  final EdgeStyle style;
+  final int depth;
+  final Color? color;
+  final BranchEndpointStyle endpoint;
+  final double strokeWidth;
+  final bool isVertical;
+  final bool isLeftward;
+}
+
+/// 括号图 `{` 的单组花括号几何信息。
+class BraceGroup {
+  const BraceGroup({
+    required this.parentId,
+    required this.childIds,
+    required this.parentAnchor,
+    required this.bracketX,
+    required this.childAnchors,
+    required this.color,
+    required this.strokeWidth,
+  });
+
+  final String parentId;
+  final List<String> childIds;
+  final Offset parentAnchor;
+  final double bracketX;
+  final List<Offset> childAnchors;
+  final Color color;
+  final double strokeWidth;
+}
+
+/// 树排引擎的完整计算结果（纯世界坐标，与视口缩放无关）。
+class LayoutResult {
+  const LayoutResult({
+    required this.nodeRects,
+    required this.edges,
+    required this.braceGroups,
+    required this.bounds,
+    required this.depths,
+    required this.taskProgressMap,
+    required this.numberLabels,
+  });
+
+  final Map<String, Rect> nodeRects;
+  final List<LayoutEdge> edges;
+  final List<BraceGroup> braceGroups;
+  final Rect bounds;
+  final Map<String, int> depths;
+  final Map<String, TaskProgress> taskProgressMap;
+  final Map<String, String> numberLabels;
+
+  static const LayoutResult empty = LayoutResult(
+    nodeRects: <String, Rect>{},
+    edges: <LayoutEdge>[],
+    braceGroups: <BraceGroup>[],
+    bounds: Rect.zero,
+    depths: <String, int>{},
+    taskProgressMap: <String, TaskProgress>{},
+    numberLabels: <String, String>{},
+  );
+}
+
+class _SubtreeLayout {
+  const _SubtreeLayout({
+    required this.allRects,
+    required this.autoBounds,
+    required this.allBounds,
+    required this.freeSubtreeRects,
+  });
+
+  final Map<String, Rect> allRects;
+  final Rect autoBounds;
+  final Rect allBounds;
+  final List<Rect> freeSubtreeRects;
+}
+
+/// 纯 Dart 多结构相对排版引擎：
+/// - 支持 5 种结构：双向思维导图、向右逻辑图、向左逻辑图、括号图、组织结构图；
+/// - 所有子节点（含自由子节点）相对于父节点定位，拖动多层父节点绝不散架；
+/// - 支持紧凑布局、统一同级宽度、自动编号、显示所有笔记、分支渐细与终点箭头。
+class TreeLayoutEngine {
+  const TreeLayoutEngine({
+    this.horizontalGap = 76.0,
+    this.verticalGap = 18.0,
+  });
+
+  final double horizontalGap;
+  final double verticalGap;
+
+  static const double _freePadX = 18.0;
+  static const double _freePadY = 14.0;
+  static const double _autoPadX = 14.0;
+  static const double _autoPadY = 14.0;
+  static const int _maxSolverIterations = 28;
+  static const int _escapeIterationThreshold = 14;
+
+  /// 节点下方独立悬浮 Harness 胶囊预留的垂直空间（6px 间距 + 22px 胶囊高度）。
+  static const double harnessCapsuleReserve = 28.0;
+
+  LayoutResult compute(
+    MindMapProject project, {
+    Color rootPrimary = const Color(0xFF2563EB),
+  }) {
+    final root = project.nodes[project.rootNodeId];
+    if (root == null) return LayoutResult.empty;
+
+    final cs = project.canvasStyle;
+    final structure = cs.structure;
+    final isOrgChart = structure == MapStructure.orgChart;
+    final hGap = structure == MapStructure.brace
+        ? (cs.compactLayout ? 44.0 : 62.0)
+        : (cs.compactLayout ? 48.0 : horizontalGap);
+    final vGap = cs.compactLayout ? 10.0 : verticalGap;
+    final orgVGap = cs.compactLayout ? 44.0 : 62.0;
+    final orgHGap = cs.compactLayout ? 14.0 : 24.0;
+
+    final progressMap = project.computeAllTaskProgress();
+    final sizes = <String, Size>{};
+    final depths = <String, int>{};
+    final visibleChildrenMap = <String, List<String>>{};
+    final numberLabels = <String, String>{};
+    final branchSide = <String, int>{root.id: 0}; // 1=右, -1=左, 0=垂直/根
+    final visited = <String>{};
+
+    void measure(String nodeId, int depth, int side) {
+      if (!visited.add(nodeId)) return;
+      final node = project.nodes[nodeId];
+      if (node == null) return;
+
+      depths[nodeId] = depth;
+      branchSide[nodeId] = side;
+      final visibleChildren = node.isCollapsed
+          ? const <String>[]
+          : node.childrenIds.where(project.nodes.containsKey).toList();
+      visibleChildrenMap[nodeId] = visibleChildren;
+
+      // 先计算直接子节点编号标签（按 1-based 同级顺序）
+      for (var i = 0; i < visibleChildren.length; i++) {
+        final cid = visibleChildren[i];
+        final child = project.nodes[cid]!;
+        final style = child.style.numberingStyle ?? NodeNumberingStyle.none;
+        if (style != NodeNumberingStyle.none) {
+          numberLabels[cid] = NodePalette.formatNumber(style, i + 1);
+        }
+      }
+
+      final progress = progressMap[nodeId] ?? TaskProgress.empty;
+      sizes[nodeId] = computeNodeSize(
+        node,
+        progress,
+        isRoot: depth == 0,
+        canvasStyle: cs,
+        numberLabel: numberLabels[nodeId],
+      );
+
+      if (visibleChildren.isEmpty) return;
+      if (depth == 0 && structure == MapStructure.mindMap) {
+        final autoChildren = visibleChildren
+            .where((id) => !project.nodes[id]!.isFreePositioned)
+            .toList();
+        final splitIdx = (autoChildren.length + 1) ~/ 2;
+        final rightSet = autoChildren.take(splitIdx).toSet();
+        for (final cid in visibleChildren) {
+          final nextSide = rightSet.contains(cid)
+              ? 1
+              : (project.nodes[cid]!.isFreePositioned ? 1 : -1);
+          measure(cid, depth + 1, nextSide);
+        }
+      } else {
+        final nextSide = switch (structure) {
+          MapStructure.logicLeft => -1,
+          MapStructure.orgChart => 0,
+          MapStructure.mindMap => side == 0 ? 1 : side,
+          _ => 1,
+        };
+        for (final cid in visibleChildren) {
+          measure(cid, depth + 1, nextSide);
+        }
+      }
+    }
+
+    measure(root.id, 0, structure == MapStructure.logicLeft ? -1 : 1);
+
+    // 统一同级主题长度（忽略已显式指定 fixedWidth 的节点）
+    if (cs.uniformSiblingWidth) {
+      for (final children in visibleChildrenMap.values) {
+        if (children.length < 2) continue;
+        var maxW = 0.0;
+        for (final cid in children) {
+          final w = sizes[cid]?.width ?? 0;
+          if (w > maxW) maxW = w;
+        }
+        for (final cid in children) {
+          final node = project.nodes[cid];
+          final current = sizes[cid];
+          if (node == null || current == null || node.style.fixedWidth != null) {
+            continue;
+          }
+          sizes[cid] = Size(maxW, current.height);
+        }
+      }
+    }
+
+    _SubtreeLayout layoutSubtree(String nodeId) {
+      final node = project.nodes[nodeId]!;
+      final size = sizes[nodeId]!;
+      final ownRect = Rect.fromLTWH(0, 0, size.width, size.height);
+      final visibleChildren = visibleChildrenMap[nodeId] ?? const <String>[];
+
+      final localRects = <String, Rect>{nodeId: ownRect};
+      if (visibleChildren.isEmpty) {
+        return _SubtreeLayout(
+          allRects: localRects,
+          autoBounds: ownRect,
+          allBounds: ownRect,
+          freeSubtreeRects:
+              node.isFreePositioned ? <Rect>[ownRect] : const <Rect>[],
+        );
+      }
+
+      final childLayouts = <String, _SubtreeLayout>{};
+      final freeChildren = <String>[];
+      final autoChildren = <String>[];
+
+      for (final childId in visibleChildren) {
+        childLayouts[childId] = layoutSubtree(childId);
+        if (project.nodes[childId]!.isFreePositioned) {
+          freeChildren.add(childId);
+        } else {
+          autoChildren.add(childId);
+        }
+      }
+
+      // 1. 自由子节点严格钉在相对于父节点左上角的 freePosition
+      final directFreeObstacles = <Rect>[];
+      for (final freeId in freeChildren) {
+        final freePos = project.nodes[freeId]!.freePosition!;
+        final childLayout = childLayouts[freeId]!;
+        for (final entry in childLayout.allRects.entries) {
+          final shifted = entry.value.shift(freePos);
+          localRects[entry.key] = shifted;
+          directFreeObstacles.add(shifted);
+        }
+      }
+
+      final autoAnchor = <String, Offset>{};
+      var baseAutoBounds = ownRect;
+
+      void stackHorizontalGroup(List<String> group, {required int side}) {
+        if (group.isEmpty) return;
+        var totalHeight = 0.0;
+        for (var i = 0; i < group.length; i++) {
+          totalHeight += childLayouts[group[i]]!.autoBounds.height;
+          if (i < group.length - 1) totalHeight += vGap;
+        }
+        var cursorY = size.height / 2 - totalHeight / 2;
+        for (final cid in group) {
+          final childAutoBounds = childLayouts[cid]!.autoBounds;
+          final x = side >= 0
+              ? size.width + hGap - childAutoBounds.left
+              : -hGap - childAutoBounds.right;
+          final anchor = Offset(x, cursorY - childAutoBounds.top);
+          autoAnchor[cid] = anchor;
+          baseAutoBounds =
+              baseAutoBounds.expandToInclude(childAutoBounds.shift(anchor));
+          cursorY += childAutoBounds.height + vGap;
+        }
+
+        final hasAnyObstacle = directFreeObstacles.isNotEmpty ||
+            group.any((id) => childLayouts[id]!.freeSubtreeRects.isNotEmpty);
+        if (hasAnyObstacle) {
+          _resolveSiblingSubtrees(
+            autoChildren: group,
+            childLayouts: childLayouts,
+            autoAnchor: autoAnchor,
+            directFreeObstacles: directFreeObstacles,
+            verticalStack: true,
+          );
+        }
+      }
+
+      void stackOrgChartGroup(List<String> group) {
+        if (group.isEmpty) return;
+        var totalWidth = 0.0;
+        for (var i = 0; i < group.length; i++) {
+          totalWidth += childLayouts[group[i]]!.autoBounds.width;
+          if (i < group.length - 1) totalWidth += orgHGap;
+        }
+        var cursorX = size.width / 2 - totalWidth / 2;
+        final childY = size.height + orgVGap;
+        for (final cid in group) {
+          final childAutoBounds = childLayouts[cid]!.autoBounds;
+          final anchor = Offset(
+            cursorX - childAutoBounds.left,
+            childY - childAutoBounds.top,
+          );
+          autoAnchor[cid] = anchor;
+          baseAutoBounds =
+              baseAutoBounds.expandToInclude(childAutoBounds.shift(anchor));
+          cursorX += childAutoBounds.width + orgHGap;
+        }
+
+        final hasAnyObstacle = directFreeObstacles.isNotEmpty ||
+            group.any((id) => childLayouts[id]!.freeSubtreeRects.isNotEmpty);
+        if (hasAnyObstacle) {
+          _resolveSiblingSubtrees(
+            autoChildren: group,
+            childLayouts: childLayouts,
+            autoAnchor: autoAnchor,
+            directFreeObstacles: directFreeObstacles,
+            verticalStack: false,
+          );
+        }
+      }
+
+      if (autoChildren.isNotEmpty) {
+        if (isOrgChart) {
+          stackOrgChartGroup(autoChildren);
+        } else if (nodeId == root.id && structure == MapStructure.mindMap) {
+          final rightGroup =
+              autoChildren.where((id) => (branchSide[id] ?? 1) >= 0).toList();
+          final leftGroup =
+              autoChildren.where((id) => (branchSide[id] ?? 1) < 0).toList();
+          stackHorizontalGroup(rightGroup, side: 1);
+          stackHorizontalGroup(leftGroup, side: -1);
+        } else {
+          final side = (branchSide[nodeId] ?? 1) < 0 ? -1 : 1;
+          stackHorizontalGroup(autoChildren, side: side);
+        }
+      }
+
+      final freeSubtreeRects = <Rect>[...directFreeObstacles];
+      for (final autoId in autoChildren) {
+        final anchor = autoAnchor[autoId]!;
+        final childLayout = childLayouts[autoId]!;
+        for (final entry in childLayout.allRects.entries) {
+          localRects[entry.key] = entry.value.shift(anchor);
+        }
+        for (final obs in childLayout.freeSubtreeRects) {
+          freeSubtreeRects.add(obs.shift(anchor));
+        }
+      }
+
+      var allBounds = ownRect;
+      for (final rect in localRects.values) {
+        allBounds = allBounds.expandToInclude(rect);
+      }
+
+      return _SubtreeLayout(
+        allRects: localRects,
+        autoBounds: baseAutoBounds,
+        allBounds: allBounds,
+        freeSubtreeRects: node.isFreePositioned
+            ? localRects.values.toList()
+            : freeSubtreeRects,
+      );
+    }
+
+    final rootLayout = layoutSubtree(root.id);
+    final rootSize = sizes[root.id]!;
+    final rootWorldOffset = root.isFreePositioned
+        ? root.freePosition!
+        : (isOrgChart
+            ? Offset(-rootSize.width / 2, 0)
+            : Offset(0, -rootSize.height / 2));
+
+    final finalRects = <String, Rect>{
+      for (final entry in rootLayout.allRects.entries)
+        entry.key: entry.value.shift(rootWorldOffset),
+    };
+
+    // 生成连线或括号组
+    final edges = <LayoutEdge>[];
+    final braceGroups = <BraceGroup>[];
+
+    double cardBottom(Rect r, MindNode n) =>
+        r.bottom - (n.harness != null ? harnessCapsuleReserve : 0.0);
+    double cardCenterY(Rect r, MindNode n) => (r.top + cardBottom(r, n)) / 2;
+
+    for (final entry in finalRects.entries) {
+      final node = project.nodes[entry.key];
+      if (node == null || node.isCollapsed) continue;
+      final parentRect = entry.value;
+      final parentDepth = depths[node.id] ?? 0;
+      final parentShape = NodePalette.resolveShape(node, parentDepth);
+      final isParentUnderline = parentShape == NodeShape.underline ||
+          parentShape == NodeShape.doubleUnderline;
+
+      final visibleChildren = node.childrenIds
+          .where((cid) => finalRects.containsKey(cid) && project.nodes.containsKey(cid))
+          .toList();
+      if (visibleChildren.isEmpty) continue;
+
+      if (structure == MapStructure.brace) {
+        final parentAnchorY = isParentUnderline
+            ? cardBottom(parentRect, node) - 1.5
+            : cardCenterY(parentRect, node);
+        final anchors = <Offset>[];
+        for (final cid in visibleChildren) {
+          final cRect = finalRects[cid]!;
+          final cNode = project.nodes[cid]!;
+          final cDepth = depths[cid] ?? (parentDepth + 1);
+          final cShape = NodePalette.resolveShape(cNode, cDepth);
+          final cUnderline =
+              cShape == NodeShape.underline || cShape == NodeShape.doubleUnderline;
+          anchors.add(
+            Offset(
+              cRect.left,
+              cUnderline
+                  ? cardBottom(cRect, cNode) - 1.5
+                  : cardCenterY(cRect, cNode),
+            ),
+          );
+        }
+        anchors.sort((a, b) => a.dy.compareTo(b.dy));
+        final firstChild = project.nodes[visibleChildren.first]!;
+        final strokeW = _computeBranchStrokeWidth(
+          firstChild,
+          cs,
+          parentDepth,
+        );
+        braceGroups.add(
+          BraceGroup(
+            parentId: node.id,
+            childIds: visibleChildren,
+            parentAnchor: Offset(parentRect.right, parentAnchorY),
+            bracketX: parentRect.right + hGap * 0.42,
+            childAnchors: anchors,
+            color: NodePalette.resolveBranchColor(project, node.id, rootPrimary),
+            strokeWidth: strokeW,
+          ),
+        );
+        continue;
+      }
+
+      for (final cid in visibleChildren) {
+        final childRect = finalRects[cid]!;
+        final childNode = project.nodes[cid]!;
+        final childDepth = depths[cid] ?? (parentDepth + 1);
+        final childShape = NodePalette.resolveShape(childNode, childDepth);
+        final isChildUnderline = childShape == NodeShape.underline ||
+            childShape == NodeShape.doubleUnderline;
+
+        final isLeftward = !isOrgChart &&
+            (structure == MapStructure.logicLeft ||
+                (structure == MapStructure.mindMap &&
+                    (branchSide[cid] ?? 1) < 0));
+
+        final Offset start;
+        final Offset end;
+        if (isOrgChart) {
+          start = Offset(parentRect.center.dx, parentRect.bottom);
+          end = Offset(childRect.center.dx, childRect.top);
+        } else if (isLeftward) {
+          start = Offset(
+            parentRect.left,
+            isParentUnderline
+                ? cardBottom(parentRect, node) - 1.5
+                : cardCenterY(parentRect, node),
+          );
+          end = Offset(
+            childRect.right,
+            isChildUnderline
+                ? cardBottom(childRect, childNode) - 1.5
+                : cardCenterY(childRect, childNode),
+          );
+        } else {
+          start = Offset(
+            parentRect.right,
+            isParentUnderline
+                ? cardBottom(parentRect, node) - 1.5
+                : cardCenterY(parentRect, node),
+          );
+          end = Offset(
+            childRect.left,
+            isChildUnderline
+                ? cardBottom(childRect, childNode) - 1.5
+                : cardCenterY(childRect, childNode),
+          );
+        }
+
+        final edgeColor =
+            NodePalette.parseHex(childNode.style.branchColorHex) ??
+                NodePalette.resolveBranchColor(project, cid, rootPrimary);
+
+        edges.add(
+          LayoutEdge(
+            parentId: node.id,
+            childId: cid,
+            start: start,
+            end: end,
+            style: childNode.style.edgeStyle ??
+                (isOrgChart ? EdgeStyle.orthogonal : EdgeStyle.bezier),
+            depth: parentDepth,
+            color: edgeColor,
+            endpoint:
+                childNode.style.branchEndpoint ?? BranchEndpointStyle.none,
+            strokeWidth: _computeBranchStrokeWidth(childNode, cs, parentDepth),
+            isVertical: isOrgChart,
+            isLeftward: isLeftward,
+          ),
+        );
+      }
+    }
+
+    Rect? bounds;
+    for (final rect in finalRects.values) {
+      bounds = bounds == null ? rect : bounds.expandToInclude(rect);
+    }
+
+    return LayoutResult(
+      nodeRects: finalRects,
+      edges: edges,
+      braceGroups: braceGroups,
+      bounds: bounds ?? Rect.zero,
+      depths: depths,
+      taskProgressMap: progressMap,
+      numberLabels: numberLabels,
+    );
+  }
+
+  double _computeBranchStrokeWidth(
+    MindNode childNode,
+    CanvasStyle cs,
+    int parentDepth,
+  ) {
+    final weight = childNode.style.branchLineWeight ?? cs.globalBranchWeight;
+    final tapered = childNode.style.branchTapered ?? cs.globalBranchTapered;
+    var w = weight.strokeWidth;
+    if (tapered) {
+      w += switch (parentDepth) {
+        0 => 0.85,
+        1 => 0.2,
+        _ => -0.3,
+      };
+    }
+    return w.clamp(0.8, 5.2);
+  }
+
+  /// 整棵子树刚体避让（水平结构沿垂直方向避让；组织结构图沿水平方向避让）。
+  void _resolveSiblingSubtrees({
+    required List<String> autoChildren,
+    required Map<String, _SubtreeLayout> childLayouts,
+    required Map<String, Offset> autoAnchor,
+    required List<Rect> directFreeObstacles,
+    required bool verticalStack,
+  }) {
+    final baseAnchorPrimary = <String, double>{
+      for (final id in autoChildren)
+        id: verticalStack ? autoAnchor[id]!.dy : autoAnchor[id]!.dx,
+    };
+    final dodgeDir = <String, int>{
+      for (final id in autoChildren) id: 0,
+    };
+
+    Iterable<Rect> shiftedRectsOf(String id) {
+      final anchor = autoAnchor[id]!;
+      return childLayouts[id]!.allRects.values.map((r) => r.shift(anchor));
+    }
+
+    Rect shiftedAllBoundsOf(String id) {
+      return childLayouts[id]!.allBounds.shift(autoAnchor[id]!);
+    }
+
+    List<Rect> obstaclesFor(String id) {
+      final list = <Rect>[...directFreeObstacles];
+      for (final other in autoChildren) {
+        if (other == id) continue;
+        final otherAnchor = autoAnchor[other]!;
+        for (final obs in childLayouts[other]!.freeSubtreeRects) {
+          list.add(obs.shift(otherAnchor));
+        }
+      }
+      return list;
+    }
+
+    for (var iteration = 0; iteration < _maxSolverIterations; iteration++) {
+      var anyMoved = false;
+
+      // 步骤 A：自动子树整体避让不可移动的自由障碍
+      for (final autoId in autoChildren) {
+        final obstacles = obstaclesFor(autoId);
+        if (obstacles.isEmpty) continue;
+
+        final rects = shiftedRectsOf(autoId).toList();
+        final bounds = shiftedAllBoundsOf(autoId);
+
+        for (final rawObs in obstacles) {
+          final obs = Rect.fromLTRB(
+            rawObs.left - _freePadX,
+            rawObs.top - _freePadY,
+            rawObs.right + _freePadX,
+            rawObs.bottom + _freePadY,
+          );
+          final overlapping = rects.where((r) => r.overlaps(obs)).toList();
+          if (overlapping.isEmpty) continue;
+
+          if (iteration >= _escapeIterationThreshold) {
+            var maxEscape = 0.0;
+            for (final r in overlapping) {
+              final esc = verticalStack
+                  ? (obs.right - r.left + 2.0)
+                  : (obs.bottom - r.top + 2.0);
+              if (esc > maxEscape) maxEscape = esc;
+            }
+            if (maxEscape > 0.1) {
+              autoAnchor[autoId] = autoAnchor[autoId]! +
+                  (verticalStack ? Offset(maxEscape, 0) : Offset(0, maxEscape));
+              dodgeDir[autoId] = 0;
+              anyMoved = true;
+            }
+            break;
+          }
+
+          var dir = dodgeDir[autoId] ?? 0;
+          if (dir == 0) {
+            dir = verticalStack
+                ? (bounds.center.dy < obs.center.dy ? -1 : 1)
+                : (bounds.center.dx < obs.center.dx ? -1 : 1);
+          }
+
+          var extremeShift = 0.0;
+          for (final r in overlapping) {
+            final shift = verticalStack
+                ? (dir < 0 ? (obs.top - r.bottom) : (obs.bottom - r.top))
+                : (dir < 0 ? (obs.left - r.right) : (obs.right - r.left));
+            if (dir < 0 ? shift < extremeShift : shift > extremeShift) {
+              extremeShift = shift;
+            }
+          }
+          if (extremeShift.abs() > 0.1) {
+            autoAnchor[autoId] = autoAnchor[autoId]! +
+                (verticalStack
+                    ? Offset(0, extremeShift)
+                    : Offset(extremeShift, 0));
+            dodgeDir[autoId] = dir;
+            anyMoved = true;
+            break;
+          }
+        }
+      }
+
+      // 步骤 B：相邻自动子树避让碰撞（优先保护含自由子节点的兄弟不跳动）
+      for (var i = 0; i < autoChildren.length; i++) {
+        for (var j = i + 1; j < autoChildren.length; j++) {
+          final idA = autoChildren[i];
+          final idB = autoChildren[j];
+          final ba = shiftedAllBoundsOf(idA);
+          final bb = shiftedAllBoundsOf(idB);
+
+          final boundsOverlapX =
+              ba.left < bb.right + _autoPadX && bb.left < ba.right + _autoPadX;
+          final boundsOverlapY =
+              ba.top < bb.bottom + _autoPadY && bb.top < ba.bottom + _autoPadY;
+          if (!boundsOverlapX || !boundsOverlapY) continue;
+
+          String firstId;
+          String secondId;
+          final centerDiff = verticalStack
+              ? (ba.center.dy - bb.center.dy)
+              : (ba.center.dx - bb.center.dx);
+          if (centerDiff.abs() > 0.1) {
+            firstId = centerDiff < 0 ? idA : idB;
+            secondId = centerDiff < 0 ? idB : idA;
+          } else {
+            final baseDiff =
+                (baseAnchorPrimary[idA] ?? 0) - (baseAnchorPrimary[idB] ?? 0);
+            if (baseDiff.abs() > 0.1) {
+              firstId = baseDiff < 0 ? idA : idB;
+              secondId = baseDiff < 0 ? idB : idA;
+            } else {
+              firstId = i <= j ? idA : idB;
+              secondId = i <= j ? idB : idA;
+            }
+          }
+
+          final firstRects = shiftedRectsOf(firstId).toList();
+          final secondRects = shiftedRectsOf(secondId).toList();
+          var needed = 0.0;
+          for (final rf in firstRects) {
+            for (final rs in secondRects) {
+              final ox = rf.left < rs.right + _autoPadX &&
+                  rs.left < rf.right + _autoPadX;
+              final oy = rf.top < rs.bottom + _autoPadY &&
+                  rs.top < rf.bottom + _autoPadY;
+              if (!ox || !oy) continue;
+              final sep = verticalStack
+                  ? (rf.bottom + _autoPadY) - rs.top
+                  : (rf.right + _autoPadX) - rs.left;
+              if (sep > needed) needed = sep;
+            }
+          }
+
+          if (needed <= 0.5) continue;
+
+          Offset delta(double amount) =>
+              verticalStack ? Offset(0, amount) : Offset(amount, 0);
+
+          final firstHasFree = childLayouts[firstId]!.freeSubtreeRects.isNotEmpty;
+          final secondHasFree =
+              childLayouts[secondId]!.freeSubtreeRects.isNotEmpty;
+
+          if (firstHasFree && !secondHasFree) {
+            autoAnchor[secondId] = autoAnchor[secondId]! + delta(needed);
+            dodgeDir[secondId] = 1;
+          } else if (secondHasFree && !firstHasFree) {
+            autoAnchor[firstId] = autoAnchor[firstId]! + delta(-needed);
+            dodgeDir[firstId] = -1;
+          } else if (dodgeDir[firstId] == 1 && dodgeDir[secondId] != -1) {
+            autoAnchor[secondId] = autoAnchor[secondId]! + delta(needed);
+            dodgeDir[secondId] = 1;
+          } else if (dodgeDir[secondId] == -1 && dodgeDir[firstId] != 1) {
+            autoAnchor[firstId] = autoAnchor[firstId]! + delta(-needed);
+            dodgeDir[firstId] = -1;
+          } else {
+            autoAnchor[firstId] = autoAnchor[firstId]! + delta(-needed / 2);
+            autoAnchor[secondId] = autoAnchor[secondId]! + delta(needed / 2);
+          }
+          anyMoved = true;
+        }
+      }
+
+      if (!anyMoved) break;
+    }
+  }
+
+  Size computeNodeSize(
+    MindNode node,
+    TaskProgress progress, {
+    required bool isRoot,
+    CanvasStyle canvasStyle = const CanvasStyle(),
+    String? numberLabel,
+  }) {
+    final fontSize = node.style.fontSize ?? (isRoot ? 15.5 : 13.5);
+    final shape = NodePalette.resolveShape(node, isRoot ? 0 : 1);
+    final variant = NodePalette.resolveVariant(node, isRoot ? 0 : 1);
+    final textAlign = NodePalette.resolveTextAlign(node.style.textAlign);
+    final fontWeight =
+        NodePalette.resolveFontWeight(node.style.fontWeightName, isRoot: isRoot);
+    final fontFallback =
+        NodePalette.resolveFontFallback(canvasStyle.globalFontFamily);
+
+    final (shapePadX, shapePadY) = switch (shape) {
+      NodeShape.diamond => (32.0, 20.0),
+      NodeShape.hexagon => (24.0, 4.0),
+      NodeShape.parallelogram => (24.0, 2.0),
+      NodeShape.ellipse => (18.0, 6.0),
+      NodeShape.capsule => (12.0, 2.0),
+      _ => (0.0, 0.0),
+    };
+
+    var horizontalChrome = (isRoot ? 28.0 : 22.0) +
+        4.4 +
+        shapePadX +
+        (variant == NodeCardVariant.accentBar && shape == NodeShape.roundedRect
+            ? 4.5
+            : 0.0);
+    if (node.isTask) horizontalChrome += 25.0;
+    if (node.style.emoji != null && node.style.emoji!.isNotEmpty) {
+      horizontalChrome += fontSize + 9.0;
+    }
+    if (numberLabel != null && numberLabel.isNotEmpty) {
+      horizontalChrome += numberLabel.length * (fontSize * 0.62) + 8.0;
+    }
+
+    final widthTier = node.style.widthTier ?? NodeWidthTier.standard;
+    final minWidth = switch (widthTier) {
+      NodeWidthTier.compact => isRoot ? 156.0 : 128.0,
+      NodeWidthTier.standard => isRoot ? 188.0 : 156.0,
+      NodeWidthTier.wide => isRoot ? 236.0 : 210.0,
+    };
+    final maxWidth = node.style.fixedWidth ??
+        switch (widthTier) {
+          NodeWidthTier.compact => isRoot ? 230.0 : 210.0,
+          NodeWidthTier.standard => isRoot ? 310.0 : 276.0,
+          NodeWidthTier.wide => isRoot ? 400.0 : 370.0,
+        };
+
+    const widthSafety = 10.0;
+    final effectiveMaxTextW = math.max(50.0, maxWidth - horizontalChrome - widthSafety);
+    final measured = measureNodeMarkdown(
+      node.title,
+      maxTextWidth: effectiveMaxTextW,
+      baseFontSize: fontSize,
+      baseWeight: fontWeight,
+      fontFamilyFallback: fontFallback,
+      textAlign: textAlign,
+    );
+
+    final hasHarness = node.harness != null;
+    final effectiveMinWidth = hasHarness ? math.max(minWidth, 176.0) : minWidth;
+    final width = node.style.fixedWidth ??
+        (measured.width + horizontalChrome + widthSafety)
+            .clamp(effectiveMinWidth, maxWidth);
+
+    final hasFooterMeta = progress.hasTasks ||
+        node.hasNote ||
+        node.dueDate != null ||
+        node.attachments.isNotEmpty;
+    final showInlineNote = canvasStyle.showAllNotes && node.hasNote;
+    final noteExtraHeight = showInlineNote ? 34.0 : 0.0;
+    final verticalChrome =
+        (hasFooterMeta ? 12.0 + 4.4 + 24.0 : 16.0 + 4.4) +
+            shapePadY +
+            noteExtraHeight;
+    final minCardHeight = (isRoot ? 52.0 : 44.0) +
+        (hasFooterMeta ? 22.0 : 0.0) +
+        shapePadY +
+        noteExtraHeight;
+    final cardHeight = math.max(minCardHeight, measured.height + verticalChrome);
+    final totalHeight =
+        cardHeight + (hasHarness ? harnessCapsuleReserve : 0.0);
+
+    return Size(width, totalHeight);
+  }
+}

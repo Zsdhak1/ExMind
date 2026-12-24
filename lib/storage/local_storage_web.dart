@@ -1,0 +1,89 @@
+import 'dart:convert';
+
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../models/mind_map_project.dart';
+import '../models/node_chat.dart';
+import '../models/project_index.dart';
+import 'storage_repository.dart';
+
+ProjectStorageRepository createPlatformStorageRepository() =>
+    WebProjectStorageRepository();
+
+/// 网页端本地存储实现：使用浏览器 LocalStorage（SharedPreferences）。
+class WebProjectStorageRepository implements ProjectStorageRepository {
+  static const String _indexKey = 'exmind:index';
+  static const String _projectPrefix = 'exmind:project:';
+  static const String _chatPrefix = 'exmind:chat:';
+
+  Future<SharedPreferences> _prefs() => SharedPreferences.getInstance();
+
+  Map<String, dynamic>? _decodeMap(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      return decoded is Map<String, dynamic> ? decoded : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<ProjectIndex> loadIndex() async {
+    final prefs = await _prefs();
+    final json = _decodeMap(prefs.getString(_indexKey));
+    if (json == null) return ProjectIndex();
+    return ProjectIndex.fromJson(json);
+  }
+
+  @override
+  Future<void> saveIndex(ProjectIndex index) async {
+    final prefs = await _prefs();
+    await prefs.setString(_indexKey, jsonEncode(index.toJson()));
+  }
+
+  @override
+  Future<MindMapProject?> loadProject(String projectId) async {
+    final prefs = await _prefs();
+    final json = _decodeMap(prefs.getString('$_projectPrefix$projectId'));
+    if (json == null) return null;
+    return MindMapProject.fromJson(json);
+  }
+
+  @override
+  Future<void> saveProject(MindMapProject project) async {
+    final prefs = await _prefs();
+    await prefs.setString(
+      '$_projectPrefix${project.id}',
+      jsonEncode(project.toJson()),
+    );
+  }
+
+  @override
+  Future<void> deleteProject(String projectId) async {
+    final prefs = await _prefs();
+    await prefs.remove('$_projectPrefix$projectId');
+  }
+
+  @override
+  Future<NodeChatHistory?> loadNodeChat(String nodeId) async {
+    final prefs = await _prefs();
+    final json = _decodeMap(prefs.getString('$_chatPrefix$nodeId'));
+    if (json == null) return null;
+    return NodeChatHistory.fromJson(json);
+  }
+
+  @override
+  Future<void> saveNodeChat(NodeChatHistory history) async {
+    final prefs = await _prefs();
+    await prefs.setString(
+      '$_chatPrefix${history.nodeId}',
+      jsonEncode(history.toJson()),
+    );
+  }
+
+  @override
+  Future<String> getStorageDescription() async {
+    return '浏览器本地存储 (LocalStorage)';
+  }
+}

@@ -1,0 +1,263 @@
+import 'package:exmind/models/ai_config.dart';
+import 'package:exmind/models/mind_map_project.dart';
+import 'package:exmind/models/node_chat.dart';
+import 'package:exmind/models/project_index.dart';
+import 'package:exmind/services/ai_service.dart';
+import 'package:exmind/state/mind_map_controller.dart';
+import 'package:exmind/storage/storage_repository.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+class _MemoryStorage implements ProjectStorageRepository {
+  ProjectIndex _index = ProjectIndex();
+  final Map<String, MindMapProject> projects = <String, MindMapProject>{};
+  final Map<String, NodeChatHistory> chats = <String, NodeChatHistory>{};
+
+  @override
+  Future<void> deleteProject(String projectId) async =>
+      projects.remove(projectId);
+
+  @override
+  Future<String> getStorageDescription() async => '内存测试';
+
+  @override
+  Future<ProjectIndex> loadIndex() async => _index;
+
+  @override
+  Future<NodeChatHistory?> loadNodeChat(String nodeId) async => chats[nodeId];
+
+  @override
+  Future<MindMapProject?> loadProject(String projectId) async =>
+      projects[projectId];
+
+  @override
+  Future<void> saveIndex(ProjectIndex index) async => _index = index;
+
+  @override
+  Future<void> saveNodeChat(NodeChatHistory history) async =>
+      chats[history.nodeId] = history;
+
+  @override
+  Future<void> saveProject(MindMapProject project) async =>
+      projects[project.id] = project;
+}
+
+class _StubAiService implements AiService {
+  bool shouldFailChat = false;
+  String? lastContextSummary;
+
+  @override
+  Future<String> testConnection(AiConfig config) async {
+    return '连接成功（${config.model}）';
+  }
+
+  @override
+  Future<AiDraftNode> generateMindMap(
+    AiConfig config, {
+    required String prompt,
+  }) async {
+    return AiDraftNode(
+      title: '机器人竞赛冲刺',
+      note: prompt,
+      children: const <AiDraftNode>[
+        AiDraftNode(
+          title: '硬件与机械',
+          children: <AiDraftNode>[
+            AiDraftNode(title: '完成底盘与云台装配', isTask: true),
+            AiDraftNode(title: '整理电源与线束防护', isTask: true),
+          ],
+        ),
+        AiDraftNode(
+          title: '控制与视觉联调',
+          children: <AiDraftNode>[
+            AiDraftNode(title: '打通串口通信协议', isTask: true),
+            AiDraftNode(title: '完成靶场实测压测', isTask: true),
+          ],
+        ),
+      ],
+    );
+  }
+
+  @override
+  Future<List<AiDraftNode>> decomposeNode(
+    AiConfig config, {
+    required String contextSummary,
+    required String nodeTitle,
+    String? instruction,
+  }) async {
+    lastContextSummary = contextSummary;
+    return const <AiDraftNode>[
+      AiDraftNode(title: '明确接口字段清单', isTask: true, note: '确认前后端对齐'),
+      AiDraftNode(title: '补齐核心单测用例', isTask: true),
+      AiDraftNode(title: '完成真机联调验收', isTask: true),
+    ];
+  }
+
+  @override
+  Future<String> chatWithNode(
+    AiConfig config, {
+    required String contextSummary,
+    required List<ChatMessage> history,
+    required String userMessage,
+  }) async {
+    lastContextSummary = contextSummary;
+    if (shouldFailChat) {
+      throw const AiServiceException('模拟网络超时');
+    }
+    return '''建议按以下顺序落地：
+- 先做最小可行原型
+  - 验证核心数据流
+- 再补齐异常兜底与回归测试
+- 最后做真机压测''';
+  }
+}
+
+void main() {
+  group('AI 协议解析与大纲提取测试', () {
+    test('resolveCompletionsUri 自动规范化路径与尾部斜杠', () {
+      expect(
+        HttpAiService.resolveCompletionsUri('https://api.deepseek.com/v1/')
+            .toString(),
+        'https://api.deepseek.com/v1/chat/completions',
+      );
+      expect(
+        HttpAiService.resolveCompletionsUri(
+          'http://127.0.0.1:11434/v1/chat/completions',
+        ).toString(),
+        'http://127.0.0.1:11434/v1/chat/completions',
+      );
+      expect(
+        () => HttpAiService.resolveCompletionsUri('not-a-url'),
+        throwsA(isA<AiServiceException>()),
+      );
+    });
+
+    test('parseAiOutlineDraft 支持代码块 JSON 与 Markdown 缩进大纲降级', () {
+      const fencedJson = '''
+以下是为您生成的方案：
+```json
+{
+  "title": "个人知识库",
+  "children": [
+    {"title": "资料采集", "children": [{"title": "接入剪藏插件", "isTask": true}]},
+    {"title": "知识输出", "children": [{"title": "每周复盘归档", "isTask": true}]}
+  ]
+}
+```
+''';
+      final parsed = parseAiOutlineDraft(fencedJson, fallbackTitle: '兜底标题');
+      expect(parsed.title, '个人知识库');
+      expect(parsed.children.length, 2);
+      expect(parsed.children.first.children.first.title, '接入剪藏插件');
+      expect(parsed.children.first.children.first.isTask, true);
+
+      const markdownFallback = '''
+- 阶段一：需求梳理
+  - 访谈核心场景
+- 阶段二：开发上线
+''';
+      final fallback = parseAiOutlineDraft(
+        markdownFallback,
+        fallbackTitle: '兜底标题',
+      );
+      expect(fallback.title, '兜底标题');
+      expect(fallback.children.length, 2);
+      expect(fallback.children.first.children.first.title, '访谈核心场景');
+    });
+
+    test('parseAiDecomposeList 与 extractChildDraftsFromReply 保留缩进层级', () {
+      const jsonResp = '{"tasks":[{"title":"调研竞品","isTask":true},{"title":"画原型"}]}';
+      final tasks = parseAiDecomposeList(jsonResp);
+      expect(tasks.map((e) => e.title).toList(), <String>['调研竞品', '画原型']);
+      expect(tasks.every((e) => e.isTask), true);
+
+      const reply = '''
+你可以分三步推进：
+1. **搭建数据层**
+   - 定义模型结构
+   - 补齐本地存储
+2. 完成核心交互
+3. 编写自动化测试
+''';
+      final extracted = extractChildDraftsFromReply(reply, defaultIsTask: true);
+      expect(extracted.length, 3);
+      expect(extracted.first.title, '搭建数据层');
+      expect(extracted.first.children.length, 2);
+      expect(extracted.first.children.last.title, '补齐本地存储');
+    });
+  });
+
+  group('MindMapController 内置 AI 协作流程测试', () {
+    test('支持一句话生成项目、节点拆解（可撤销）及按节点独立持久化对话', () async {
+      final storage = _MemoryStorage();
+      final ai = _StubAiService();
+      final controller = MindMapController(
+        storage: storage,
+        aiService: ai,
+        initialAiConfig: const AiConfig(
+          baseUrl: 'https://api.deepseek.com/v1',
+          apiKey: 'sk-test-key',
+          model: 'deepseek-chat',
+        ),
+        persistAppearance: false,
+      );
+      addTearDown(controller.dispose);
+      await controller.initialize();
+
+      // 1. 一句话生成新项目并切换过去
+      final generated = await controller.generateProjectFromAi(
+        prompt: '准备电赛机器人项目',
+      );
+      expect(controller.activeProject?.id, generated.id);
+      expect(generated.name, '机器人竞赛冲刺');
+      expect(generated.nodes.length, 7);
+
+      // 验证树形结构与叶子节点默认标记为可执行任务
+      final root = generated.rootNode!;
+      final firstBranch = generated.nodes[root.childrenIds.first]!;
+      expect(firstBranch.title, '硬件与机械');
+      expect(firstBranch.childrenIds.length, 2);
+      expect(generated.nodes[firstBranch.childrenIds.first]!.isTask, true);
+
+      // 2. 拆解第一个一级分支，并验证一步撤销/重做
+      final beforeCount = controller.activeProject!.nodes.length;
+      final addedTasks = await controller.decomposeNodeWithAi(firstBranch.id);
+      expect(addedTasks, 3);
+      expect(ai.lastContextSummary, contains('机器人竞赛冲刺'));
+      expect(controller.activeProject!.nodes.length, beforeCount + 3);
+
+      controller.undo();
+      expect(controller.activeProject!.nodes.length, beforeCount);
+      controller.redo();
+      expect(controller.activeProject!.nodes.length, beforeCount + 3);
+
+      // 3. 节点级 AI 对话：发送、独立文件持久化、失败回滚、一键转为子节点
+      final reply = await controller.sendNodeChatMessage(
+        firstBranch.id,
+        '这部分怎么推进最稳妥？',
+      );
+      expect(controller.nodeChatMessages(firstBranch.id).length, 2);
+      expect(storage.chats[firstBranch.id]?.messages.length, 2);
+
+      // 失败时不污染对话历史
+      ai.shouldFailChat = true;
+      await expectLater(
+        () => controller.sendNodeChatMessage(firstBranch.id, '失败测试消息'),
+        throwsA(isA<AiServiceException>()),
+      );
+      expect(controller.nodeChatMessages(firstBranch.id).length, 2);
+
+      // 将 AI 回复一键转为子节点（支持缩进层级与一步撤销）
+      final beforeConvert = controller.activeProject!.nodes.length;
+      final converted = controller.convertAiReplyToChildNodes(
+        firstBranch.id,
+        reply.content,
+        asTasks: true,
+      );
+      expect(converted, 3);
+      expect(controller.activeProject!.nodes.length, beforeConvert + 4);
+
+      controller.undo();
+      expect(controller.activeProject!.nodes.length, beforeConvert);
+    });
+  });
+}

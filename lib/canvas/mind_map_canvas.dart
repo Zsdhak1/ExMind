@@ -1,0 +1,829 @@
+import 'dart:math' as math;
+
+import 'package:flutter/gestures.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../models/mind_map_project.dart';
+import '../models/mind_node.dart';
+import '../state/mind_map_controller.dart';
+import '../theme/node_palette.dart';
+import 'edge_painter.dart';
+import 'node_card.dart';
+import 'tree_layout_engine.dart';
+
+/// 供外层工具栏与搜索弹窗调用的画布视口控制句柄。
+class CanvasViewportController extends ChangeNotifier {
+  double _scale = 1.0;
+  double get scale => _scale;
+
+  VoidCallback? _onFitToScreen;
+  VoidCallback? _onResetZoom;
+  VoidCallback? _onZoomIn;
+  VoidCallback? _onZoomOut;
+  ValueChanged<String>? _onCenterOnNode;
+
+  void _attach({
+    required VoidCallback onFitToScreen,
+    required VoidCallback onResetZoom,
+    required VoidCallback onZoomIn,
+    required VoidCallback onZoomOut,
+    required ValueChanged<String> onCenterOnNode,
+  }) {
+    _onFitToScreen = onFitToScreen;
+    _onResetZoom = onResetZoom;
+    _onZoomIn = onZoomIn;
+    _onZoomOut = onZoomOut;
+    _onCenterOnNode = onCenterOnNode;
+  }
+
+  void _detach() {
+    _onFitToScreen = null;
+    _onResetZoom = null;
+    _onZoomIn = null;
+    _onZoomOut = null;
+    _onCenterOnNode = null;
+  }
+
+  void _updateScale(double value) {
+    if ((_scale - value).abs() < 0.001) return;
+    _scale = value;
+    notifyListeners();
+  }
+
+  void fitToScreen() => _onFitToScreen?.call();
+  void resetZoom() => _onResetZoom?.call();
+  void zoomIn() => _onZoomIn?.call();
+  void zoomOut() => _onZoomOut?.call();
+  void centerOnNode(String nodeId) => _onCenterOnNode?.call(nodeId);
+}
+
+/// 无限画布：采用视口坐标定位所有节点，避免负坐标点击裁切，并支持双模式拖拽。
+class MindMapCanvas extends StatefulWidget {
+  const MindMapCanvas({
+    super.key,
+    required this.controller,
+    required this.viewportController,
+    required this.onEditNote,
+    required this.onEditStyle,
+    this.onAiDecompose,
+    this.onAiChat,
+    this.onOpenHarness,
+    this.onTapHarnessChip,
+    this.onCopyNodeId,
+  });
+
+  final MindMapController controller;
+  final CanvasViewportController viewportController;
+  final ValueChanged<String> onEditNote;
+  final ValueChanged<String> onEditStyle;
+  final ValueChanged<String>? onAiDecompose;
+  final ValueChanged<String>? onAiChat;
+  final ValueChanged<String>? onOpenHarness;
+  final ValueChanged<String>? onTapHarnessChip;
+  final ValueChanged<String>? onCopyNodeId;
+
+  @override
+  State<MindMapCanvas> createState() => _MindMapCanvasState();
+}
+
+class _MindMapCanvasState extends State<MindMapCanvas> {
+  static const double _minScale = 0.25;
+  static const double _maxScale = 2.5;
+  static const TreeLayoutEngine _layoutEngine = TreeLayoutEngine();
+
+  final GlobalKey _stackKey = GlobalKey();
+  final CanvasCameraNotifier _camera = CanvasCameraNotifier();
+
+  Size _viewportSize = Size.zero;
+  String? _fittedProjectId;
+  MindMapProject? _cachedLayoutProject;
+  Color? _cachedRootPrimary;
+  LayoutResult _latestLayout = LayoutResult.empty;
+
+  Offset get _panOffset => _camera.pan;
+  double get _scale => _camera.scale;
+
+  LayoutResult _layoutFor(MindMapProject project, Color rootPrimary) {
+    if (identical(_cachedLayoutProject, project) &&
+        _cachedRootPrimary == rootPrimary) {
+      return _latestLayout;
+    }
+    final computed = _layoutEngine.compute(project, rootPrimary: rootPrimary);
+    _cachedLayoutProject = project;
+    _cachedRootPrimary = rootPrimary;
+    _latestLayout = computed;
+    return computed;
+  }
+
+  // 平移状态
+  bool _isPanningWithMiddleButton = false;
+  Offset? _lastMiddlePointer;
+
+  // 节点拖拽状态
+  String? _draggingNodeId;
+  Offset? _dragPointerLocal;
+  Offset? _lastFreeGlobalPos;
+  DropPreviewTarget? _dropTarget;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.viewportController._attach(
+      onFitToScreen: _fitToScreen,
+      onResetZoom: _resetZoom,
+      onZoomIn: () => _zoomAtViewportCenter(1.18),
+      onZoomOut: () => _zoomAtViewportCenter(1 / 1.18),
+      onCenterOnNode: _centerOnNode,
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant MindMapCanvas oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.viewportController != widget.viewportController) {
+      oldWidget.viewportController._detach();
+      widget.viewportController._attach(
+        onFitToScreen: _fitToScreen,
+        onResetZoom: _resetZoom,
+        onZoomIn: () => _zoomAtViewportCenter(1.18),
+        onZoomOut: () => _zoomAtViewportCenter(1 / 1.18),
+        onCenterOnNode: _centerOnNode,
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.viewportController._detach();
+    _camera.dispose();
+    super.dispose();
+  }
+
+  Offset _globalToViewport(Offset globalPos) {
+    final renderBox =
+        _stackKey.currentContext?.findRenderObject() as RenderBox?;
+    if (renderBox == null) return globalPos;
+    return renderBox.globalToLocal(globalPos);
+  }
+
+  void _setScale(double newScale, Offset anchorLocal) {
+    final clamped = newScale.clamp(_minScale, _maxScale);
+    if ((clamped - _scale).abs() < 0.0005) return;
+    final focalWorld = (anchorLocal - _panOffset) / _scale;
+    final nextPan = anchorLocal - focalWorld * clamped;
+    _camera.setTransform(nextPan, clamped);
+    widget.viewportController._updateScale(clamped);
+  }
+
+  void _zoomAtViewportCenter(double factor) {
+    final center = _viewportSize == Size.zero
+        ? Offset.zero
+        : Offset(_viewportSize.width / 2, _viewportSize.height / 2);
+    _setScale(_scale * factor, center);
+  }
+
+  void _resetZoom() {
+    final center = _viewportSize == Size.zero
+        ? Offset.zero
+        : Offset(_viewportSize.width / 2, _viewportSize.height / 2);
+    _setScale(1.0, center);
+  }
+
+  void _fitToScreen() {
+    if (_viewportSize.isEmpty || _latestLayout.nodeRects.isEmpty) return;
+    final bounds = _latestLayout.bounds.inflate(64);
+    if (bounds.width <= 0 || bounds.height <= 0) return;
+
+    final scaleX = _viewportSize.width / bounds.width;
+    final scaleY = _viewportSize.height / bounds.height;
+    final targetScale = math.min(scaleX, scaleY).clamp(_minScale, 1.15);
+
+    final viewportCenter =
+        Offset(_viewportSize.width / 2, _viewportSize.height / 2);
+    final nextPan = viewportCenter - bounds.center * targetScale;
+
+    _camera.setTransform(nextPan, targetScale);
+    widget.viewportController._updateScale(targetScale);
+  }
+
+  void _centerOnNode(String nodeId) {
+    widget.controller.expandAncestorsOf(nodeId);
+    final project = widget.controller.activeProject;
+    if (project == null || _viewportSize.isEmpty) return;
+
+    final rootPrimary = _cachedRootPrimary ?? const Color(0xFF2563EB);
+    final layout = _layoutFor(project, rootPrimary);
+    final rect = layout.nodeRects[nodeId];
+    if (rect == null) return;
+
+    final targetScale = _scale < 0.7 ? 1.0 : _scale;
+    final viewportCenter =
+        Offset(_viewportSize.width / 2, _viewportSize.height / 2);
+    _camera.setTransform(
+      viewportCenter - rect.center * targetScale,
+      targetScale,
+    );
+    widget.viewportController._updateScale(targetScale);
+    widget.controller.selectNode(nodeId);
+  }
+
+  DropPreviewTarget? _hitTestDropTarget(String draggedId, Offset localPos) {
+    final project = widget.controller.activeProject;
+    if (project == null) return null;
+    final worldPos = (localPos - _panOffset) / _scale;
+
+    for (final entry in _latestLayout.nodeRects.entries) {
+      final candidateId = entry.key;
+      if (candidateId == draggedId) continue;
+      if (widget.controller.isDescendant(draggedId, candidateId)) continue;
+
+      final rect = entry.value;
+      final hitRect = rect.inflate(10);
+      if (!hitRect.contains(worldPos)) continue;
+
+      if (candidateId == project.rootNodeId) {
+        return DropPreviewTarget(
+          targetId: candidateId,
+          targetRect: rect,
+          zone: DropZone.inside,
+        );
+      }
+
+      final relativeY =
+          ((worldPos.dy - rect.top) / rect.height).clamp(0.0, 1.0);
+      final zone = relativeY < 0.25
+          ? DropZone.above
+          : (relativeY > 0.75 ? DropZone.below : DropZone.inside);
+
+      return DropPreviewTarget(
+        targetId: candidateId,
+        targetRect: rect,
+        zone: zone,
+      );
+    }
+    return null;
+  }
+
+  void _handleNodeDragStart(String nodeId, Offset globalPos) {
+    final project = widget.controller.activeProject;
+    if (project == null) return;
+
+    widget.controller.selectNode(nodeId);
+    if (project.layoutMode == LayoutMode.free) {
+      final node = project.nodes[nodeId];
+      final nodeTopLeft =
+          _latestLayout.nodeRects[nodeId]?.topLeft ?? Offset.zero;
+      final parentId = node?.parentId;
+      final parentTopLeft = parentId == null
+          ? Offset.zero
+          : (_latestLayout.nodeRects[parentId]?.topLeft ?? Offset.zero);
+      widget.controller.beginFreeDrag(nodeId, nodeTopLeft - parentTopLeft);
+      setState(() {
+        _draggingNodeId = nodeId;
+        _lastFreeGlobalPos = _globalToViewport(globalPos);
+      });
+      return;
+    }
+
+    // 自动排版模式不允许拖拽根节点
+    if (nodeId == project.rootNodeId) return;
+    setState(() {
+      _draggingNodeId = nodeId;
+      _dragPointerLocal = _globalToViewport(globalPos);
+      _dropTarget = null;
+    });
+  }
+
+  void _handleNodeDragUpdate(String nodeId, DragUpdateDetails details) {
+    final project = widget.controller.activeProject;
+    if (project == null || _draggingNodeId != nodeId) return;
+
+    if (project.layoutMode == LayoutMode.free) {
+      final currentLocal = _globalToViewport(details.globalPosition);
+      final prev = _lastFreeGlobalPos ?? currentLocal;
+      final viewportDelta = currentLocal - prev;
+      _lastFreeGlobalPos = currentLocal;
+      widget.controller.updateFreePositionLive(nodeId, viewportDelta / _scale);
+      return;
+    }
+
+    final localPos = _globalToViewport(details.globalPosition);
+    final hit = _hitTestDropTarget(nodeId, localPos);
+    setState(() {
+      _dragPointerLocal = localPos;
+      _dropTarget = hit;
+    });
+  }
+
+  void _handleNodeDragEnd(String nodeId) {
+    final project = widget.controller.activeProject;
+    if (project == null || _draggingNodeId != nodeId) return;
+
+    if (project.layoutMode == LayoutMode.free) {
+      widget.controller.endFreeDrag();
+      setState(() {
+        _draggingNodeId = null;
+        _lastFreeGlobalPos = null;
+      });
+      return;
+    }
+
+    final drop = _dropTarget;
+    setState(() {
+      _draggingNodeId = null;
+      _dragPointerLocal = null;
+      _dropTarget = null;
+    });
+    if (drop != null) {
+      widget.controller.moveNode(nodeId, drop.targetId, drop.zone);
+    }
+  }
+
+  void _handleNodeDragCancel() {
+    final project = widget.controller.activeProject;
+    if (project?.layoutMode == LayoutMode.free) {
+      widget.controller.endFreeDrag();
+    }
+    setState(() {
+      _draggingNodeId = null;
+      _dragPointerLocal = null;
+      _lastFreeGlobalPos = null;
+      _dropTarget = null;
+    });
+  }
+
+  void _handleContextAction(String nodeId, NodeContextAction action) {
+    final ctrl = widget.controller;
+    switch (action) {
+      case NodeContextAction.addChild:
+        ctrl.addChildNode(nodeId);
+      case NodeContextAction.addSibling:
+        ctrl.addSiblingNode(nodeId);
+      case NodeContextAction.rename:
+        ctrl.startEditing(nodeId);
+      case NodeContextAction.toggleTask:
+        ctrl.toggleTask(nodeId);
+      case NodeContextAction.editStyle:
+        widget.onEditStyle(nodeId);
+      case NodeContextAction.editNote:
+        widget.onEditNote(nodeId);
+      case NodeContextAction.aiDecompose:
+        widget.onAiDecompose?.call(nodeId);
+      case NodeContextAction.aiChat:
+        widget.onAiChat?.call(nodeId);
+      case NodeContextAction.harnessLink:
+        widget.onOpenHarness?.call(nodeId);
+      case NodeContextAction.copyNodeId:
+        widget.onCopyNodeId?.call(nodeId);
+      case NodeContextAction.duplicateSubtree:
+        ctrl.duplicateSubtree(nodeId);
+      case NodeContextAction.toggleCollapse:
+        ctrl.toggleCollapse(nodeId);
+      case NodeContextAction.resetToAutoLayout:
+        ctrl.resetNodeToAutoLayout(nodeId);
+      case NodeContextAction.delete:
+        ctrl.deleteNode(nodeId);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final project = widget.controller.activeProject;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+
+    if (project == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    final layout = _layoutFor(project, scheme.primary);
+    final focusedIds = widget.controller.computeFocusedNodeIds();
+    final selectedPathIds = widget.controller.computeSelectedPathIds();
+    final hasFocusFilter = focusedIds.isNotEmpty;
+    final selectedId = widget.controller.selectedNodeId;
+    final selectedNode = selectedId == null ? null : project.nodes[selectedId];
+    final selectedRect =
+        selectedId == null ? null : layout.nodeRects[selectedId];
+    final rootRect = layout.nodeRects[project.rootNodeId];
+
+    final draggingAutoNode = project.layoutMode == LayoutMode.auto &&
+            _draggingNodeId != null
+        ? project.nodes[_draggingNodeId!]
+        : null;
+
+    final cs = project.canvasStyle;
+    final colorScheme = NodePalette.schemeById(cs.colorSchemeId);
+    final canvasBg = NodePalette.parseHex(cs.backgroundColorHex) ??
+        (isDark ? colorScheme.canvasBgDark : colorScheme.canvasBgLight);
+    final dpr = View.maybeOf(context)?.devicePixelRatio ?? 1.0;
+
+    // 预构建固定世界坐标场景：所有节点与连线均位于正坐标包围盒内，
+    // 窗口改尺寸、画布平移、滚轮缩放全程仅更新外层 GPU Transform，零节点重建零连线重绘。
+    final contentBounds = layout.bounds.inflate(160);
+    final worldOrigin = contentBounds.topLeft;
+    final worldScene = SizedBox(
+      width: math.max(1.0, contentBounds.width),
+      height: math.max(1.0, contentBounds.height),
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned.fill(
+            child: IgnorePointer(
+              child: RepaintBoundary(
+                child: CustomPaint(
+                  painter: MindMapEdgePainter(
+                    edges: layout.edges,
+                    braceGroups: layout.braceGroups,
+                    worldOrigin: worldOrigin,
+                    edgeColor: scheme.outline,
+                    activeEdgeColor: scheme.primary,
+                    dropAccentColor: scheme.primary,
+                    selectedPathIds: selectedPathIds,
+                    focusedIds: focusedIds,
+                    dropTarget: _dropTarget,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          for (final entry in layout.nodeRects.entries)
+            if (project.nodes.containsKey(entry.key))
+              Positioned(
+                key: ValueKey('node_${entry.key}'),
+                left: entry.value.left - worldOrigin.dx,
+                top: entry.value.top - worldOrigin.dy,
+                width: entry.value.width,
+                height: entry.value.height,
+                child: NodeCard(
+                  node: project.nodes[entry.key]!,
+                  depth: layout.depths[entry.key] ?? 0,
+                  accentColor: NodePalette.resolveBranchColor(
+                    project,
+                    entry.key,
+                    scheme.primary,
+                  ),
+                  canvasStyle: cs,
+                  numberLabel: layout.numberLabels[entry.key],
+                  progress:
+                      layout.taskProgressMap[entry.key] ?? TaskProgress.empty,
+                  hiddenDescendantCount: project.nodes[entry.key]!.isCollapsed
+                      ? widget.controller.countDescendants(entry.key)
+                      : 0,
+                  isSelected: widget.controller.selectedNodeId == entry.key,
+                  isEditing: widget.controller.editingNodeId == entry.key,
+                  isDimmed: hasFocusFilter && !focusedIds.contains(entry.key),
+                  isBeingDragged: project.layoutMode == LayoutMode.auto &&
+                      _draggingNodeId == entry.key,
+                  onTap: () {
+                    if (widget.controller.editingNodeId != null &&
+                        widget.controller.editingNodeId != entry.key) {
+                      FocusManager.instance.primaryFocus?.unfocus();
+                    }
+                    widget.controller.selectNode(entry.key);
+                  },
+                  onDoubleTap: () => widget.controller.startEditing(entry.key),
+                  onToggleDone: () => widget.controller.toggleDone(entry.key),
+                  onToggleCollapse: () =>
+                      widget.controller.toggleCollapse(entry.key),
+                  onCommitEdit: (value) =>
+                      widget.controller.renameNode(entry.key, value),
+                  onCancelEdit: widget.controller.stopEditing,
+                  onContextAction: (action) =>
+                      _handleContextAction(entry.key, action),
+                  onTapHarness: widget.onTapHarnessChip == null
+                      ? null
+                      : () => widget.onTapHarnessChip!(entry.key),
+                  onDragStart: (globalPos) =>
+                      _handleNodeDragStart(entry.key, globalPos),
+                  onDragUpdate: (details) =>
+                      _handleNodeDragUpdate(entry.key, details),
+                  onDragEnd: () => _handleNodeDragEnd(entry.key),
+                  onDragCancel: _handleNodeDragCancel,
+                ),
+              ),
+        ],
+      ),
+    );
+
+    final gridLayer = cs.showGrid
+        ? RepaintBoundary(
+            child: CustomPaint(
+              painter: CanvasGridPainter(
+                camera: _camera,
+                dotColor: (canvasBg.computeLuminance() < 0.45
+                        ? Colors.white
+                        : Colors.black)
+                    .withValues(alpha: isDark ? 0.09 : 0.085),
+                devicePixelRatio: dpr,
+              ),
+            ),
+          )
+        : const SizedBox.expand();
+
+    final canvasContent = Listener(
+      onPointerSignal: (event) {
+        if (event is PointerScrollEvent) {
+          final factor = event.scrollDelta.dy < 0 ? 1.1 : 1 / 1.1;
+          _setScale(_scale * factor, event.localPosition);
+        }
+      },
+      onPointerDown: (event) {
+        if (event.buttons == kMiddleMouseButton) {
+          _isPanningWithMiddleButton = true;
+          _lastMiddlePointer = event.localPosition;
+        }
+      },
+      onPointerMove: (event) {
+        if (_isPanningWithMiddleButton && _lastMiddlePointer != null) {
+          final delta = event.localPosition - _lastMiddlePointer!;
+          _lastMiddlePointer = event.localPosition;
+          _camera.panBy(delta);
+        }
+      },
+      onPointerUp: (_) {
+        _isPanningWithMiddleButton = false;
+        _lastMiddlePointer = null;
+      },
+      onPointerCancel: (_) {
+        _isPanningWithMiddleButton = false;
+        _lastMiddlePointer = null;
+      },
+      child: ColoredBox(
+        color: canvasBg,
+        child: Stack(
+          key: _stackKey,
+          clipBehavior: Clip.hardEdge,
+          children: [
+            // 空白画布背景手势（拖拽平移、点击取消编辑）+ O(1) 平铺点阵
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () {
+                  if (widget.controller.isEditing) {
+                    FocusManager.instance.primaryFocus?.unfocus();
+                  }
+                },
+                onPanUpdate: (details) => _camera.panBy(details.delta),
+                child: gridLayer,
+              ),
+            ),
+            // 纯 GPU 变换的世界场景层（连线 + 全部节点卡片）
+            Positioned.fill(
+              child: ListenableBuilder(
+                listenable: _camera,
+                child: worldScene,
+                builder: (context, scene) {
+                  final pan = _camera.pan;
+                  final scale = _camera.scale;
+                  return OverflowBox(
+                    alignment: Alignment.topLeft,
+                    minWidth: 0,
+                    maxWidth: double.infinity,
+                    minHeight: 0,
+                    maxHeight: double.infinity,
+                    child: Transform(
+                      alignment: Alignment.topLeft,
+                      transform: Matrix4.identity()
+                        ..translateByDouble(
+                          pan.dx + worldOrigin.dx * scale,
+                          pan.dy + worldOrigin.dy * scale,
+                          0.0,
+                          1.0,
+                        )
+                        ..scaleByDouble(scale, scale, 1.0, 1.0),
+                      child: scene,
+                    ),
+                  );
+                },
+              ),
+            ),
+            // 选中节点旁边的 XMind 风格悬浮“+”快捷新增按钮（随相机同步平移，不触碰节点树）
+            if (selectedNode != null &&
+                selectedRect != null &&
+                !widget.controller.isEditing &&
+                _draggingNodeId == null)
+              Positioned.fill(
+                child: ListenableBuilder(
+                  listenable: _camera,
+                  builder: (context, _) => Stack(
+                    clipBehavior: Clip.none,
+                    children: _buildQuickAddButtons(
+                      structure: cs.structure,
+                      node: selectedNode,
+                      rect: selectedRect,
+                      rootRect: rootRect,
+                      accentColor: scheme.primary,
+                      surfaceColor: canvasBg,
+                    ),
+                  ),
+                ),
+              ),
+            // 自动排版模式下的悬浮拖拽幽灵卡片
+            if (draggingAutoNode != null && _dragPointerLocal != null)
+              Positioned(
+                left: _dragPointerLocal!.dx + 12,
+                top: _dragPointerLocal!.dy - 18,
+                child: IgnorePointer(
+                  child: Material(
+                    elevation: 8,
+                    borderRadius: BorderRadius.circular(10),
+                    color: scheme.primaryContainer.withValues(alpha: 0.94),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            _dropTarget == null
+                                ? Icons.drag_indicator
+                                : (_dropTarget!.zone == DropZone.inside
+                                    ? Icons.subdirectory_arrow_right
+                                    : Icons.swap_vert_rounded),
+                            size: 16,
+                            color: scheme.onPrimaryContainer,
+                          ),
+                          const SizedBox(width: 6),
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 180),
+                            child: Text(
+                              draggingAutoNode.title,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: scheme.onPrimaryContainer,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final nextSize = constraints.biggest;
+        if (nextSize != _viewportSize) {
+          // 窗口拉动改尺寸时保持画布以左上角锚定（像 XMind/Figma 一样纹丝不动，彻底消除居中抢拉导致的抽搐）；
+          // 右侧面板展开/收起时的居中左移由 WorkbenchPage 外层的弹簧 Transform.translate 独立驱动。
+          _viewportSize = nextSize;
+        }
+
+        // 首次加载或切换项目时自动居中适配屏幕
+        if (_fittedProjectId != project.id && !_viewportSize.isEmpty) {
+          _fittedProjectId = project.id;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _fitToScreen();
+          });
+        }
+
+        return canvasContent;
+      },
+    );
+  }
+
+  List<Widget> _buildQuickAddButtons({
+    required MapStructure structure,
+    required MindNode node,
+    required Rect rect,
+    required Rect? rootRect,
+    required Color accentColor,
+    required Color surfaceColor,
+  }) {
+    const double btnSize = 18;
+    const double gap = 6;
+    final capsuleReserve =
+        node.harness != null ? TreeLayoutEngine.harnessCapsuleReserve : 0.0;
+    final cardBottom = rect.bottom - capsuleReserve;
+    final left = rect.left * _scale + _panOffset.dx;
+    final right = rect.right * _scale + _panOffset.dx;
+    final bottom = rect.bottom * _scale + _panOffset.dy;
+    final centerX = rect.center.dx * _scale + _panOffset.dx;
+    final cardCenterY = ((rect.top + cardBottom) / 2) * _scale + _panOffset.dy;
+
+    final bool expandLeft = structure == MapStructure.logicLeft ||
+        (structure == MapStructure.mindMap &&
+            !node.isRoot &&
+            rootRect != null &&
+            rect.center.dx < rootRect.center.dx);
+
+    late final Offset childPos;
+    late final Offset siblingPos;
+    if (structure == MapStructure.orgChart) {
+      childPos = Offset(centerX - btnSize / 2, bottom + gap);
+      siblingPos = Offset(right + gap, cardCenterY - btnSize / 2);
+    } else if (expandLeft) {
+      childPos = Offset(left - btnSize - gap, cardCenterY - btnSize / 2);
+      // 贴近下边缘居中；有下方悬浮胶囊时放在胶囊下方避免遮挡
+      siblingPos = Offset(
+        centerX - btnSize / 2,
+        node.harness != null ? bottom + 2 : bottom - 5,
+      );
+    } else {
+      childPos = Offset(right + gap, cardCenterY - btnSize / 2);
+      siblingPos = Offset(
+        centerX - btnSize / 2,
+        node.harness != null ? bottom + 2 : bottom - 5,
+      );
+    }
+
+    return <Widget>[
+      Positioned(
+        left: childPos.dx,
+        top: childPos.dy,
+        child: _QuickAddDotButton(
+          key: const ValueKey('quick_add_child'),
+          tooltip: '添加子节点 (Tab)',
+          accentColor: accentColor,
+          haloColor: surfaceColor,
+          onTap: () => widget.controller.addChildNode(node.id),
+        ),
+      ),
+      if (!node.isRoot)
+        Positioned(
+          left: siblingPos.dx,
+          top: siblingPos.dy,
+          child: _QuickAddDotButton(
+            key: const ValueKey('quick_add_sibling'),
+            tooltip: '添加同级主题 (Enter)',
+            accentColor: accentColor,
+            haloColor: surfaceColor,
+            onTap: () => widget.controller.addSiblingNode(node.id),
+          ),
+        ),
+    ];
+  }
+}
+
+class _QuickAddDotButton extends StatefulWidget {
+  const _QuickAddDotButton({
+    super.key,
+    required this.tooltip,
+    required this.accentColor,
+    required this.haloColor,
+    required this.onTap,
+  });
+
+  final String tooltip;
+  final Color accentColor;
+  final Color haloColor;
+  final VoidCallback onTap;
+
+  @override
+  State<_QuickAddDotButton> createState() => _QuickAddDotButtonState();
+}
+
+class _QuickAddDotButtonState extends State<_QuickAddDotButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: widget.tooltip,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: AnimatedScale(
+            scale: _hovered ? 1.15 : 1.0,
+            duration: const Duration(milliseconds: 110),
+            child: Container(
+              width: 18,
+              height: 18,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: widget.accentColor,
+                border: Border.all(color: widget.haloColor, width: 1.6),
+                boxShadow: [
+                  BoxShadow(
+                    color: widget.accentColor.withValues(alpha: 0.28),
+                    blurRadius: 5,
+                    offset: const Offset(0, 1.5),
+                  ),
+                ],
+              ),
+              child: const Icon(
+                Icons.add_rounded,
+                size: 12,
+                color: Colors.white,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

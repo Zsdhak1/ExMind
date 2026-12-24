@@ -1,0 +1,527 @@
+import 'mind_node.dart';
+
+const Object _canvasUnset = Object();
+
+/// 节点拖动排布模式。
+enum LayoutMode {
+  /// 自动树排（默认）：拖动到目标上下边缘排序，拖到中间变更父节点。
+  auto,
+
+  /// 自由拖动：直接微调节点自由坐标，连线实时跟随，可一键归位。
+  free,
+}
+
+/// 导图整体结构（对齐 XMind 4 种高频核心结构 + 逻辑图向左）。
+enum MapStructure {
+  /// 双向平衡思维导图（左右自动均衡展开）。
+  mindMap,
+
+  /// 逻辑图（向右展开，默认）。
+  logicRight,
+
+  /// 逻辑图（向左展开）。
+  logicLeft,
+
+  /// 括号图（花括号收束展开）。
+  brace,
+
+  /// 组织结构图（自上而下展开）。
+  orgChart,
+}
+
+/// 画布全局样式与布局设置（对应右侧「画布」标签页）。
+class CanvasStyle {
+  const CanvasStyle({
+    this.structure = MapStructure.logicRight,
+    this.colorSchemeId = 'colorful',
+    this.backgroundColorHex,
+    this.showGrid = true,
+    this.rainbowBranch = true,
+    this.rainbowPaletteId = 'classic',
+    this.globalBranchWeight = NodeLineWeight.medium,
+    this.globalBranchTapered = true,
+    this.compactLayout = false,
+    this.uniformSiblingWidth = false,
+    this.showAllNotes = false,
+    this.globalFontFamily = 'default',
+  });
+
+  final MapStructure structure;
+  final String colorSchemeId;
+  final String? backgroundColorHex;
+  final bool showGrid;
+  final bool rainbowBranch;
+  final String rainbowPaletteId;
+  final NodeLineWeight globalBranchWeight;
+  final bool globalBranchTapered;
+  final bool compactLayout;
+  final bool uniformSiblingWidth;
+  final bool showAllNotes;
+  final String globalFontFamily; // default / serif / mono
+
+  CanvasStyle copyWith({
+    MapStructure? structure,
+    String? colorSchemeId,
+    Object? backgroundColorHex = _canvasUnset,
+    bool? showGrid,
+    bool? rainbowBranch,
+    String? rainbowPaletteId,
+    NodeLineWeight? globalBranchWeight,
+    bool? globalBranchTapered,
+    bool? compactLayout,
+    bool? uniformSiblingWidth,
+    bool? showAllNotes,
+    String? globalFontFamily,
+  }) {
+    return CanvasStyle(
+      structure: structure ?? this.structure,
+      colorSchemeId: colorSchemeId ?? this.colorSchemeId,
+      backgroundColorHex: identical(backgroundColorHex, _canvasUnset)
+          ? this.backgroundColorHex
+          : backgroundColorHex as String?,
+      showGrid: showGrid ?? this.showGrid,
+      rainbowBranch: rainbowBranch ?? this.rainbowBranch,
+      rainbowPaletteId: rainbowPaletteId ?? this.rainbowPaletteId,
+      globalBranchWeight: globalBranchWeight ?? this.globalBranchWeight,
+      globalBranchTapered: globalBranchTapered ?? this.globalBranchTapered,
+      compactLayout: compactLayout ?? this.compactLayout,
+      uniformSiblingWidth: uniformSiblingWidth ?? this.uniformSiblingWidth,
+      showAllNotes: showAllNotes ?? this.showAllNotes,
+      globalFontFamily: globalFontFamily ?? this.globalFontFamily,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'structure': structure.name,
+      'colorSchemeId': colorSchemeId,
+      if (backgroundColorHex != null) 'backgroundColorHex': backgroundColorHex,
+      'showGrid': showGrid,
+      'rainbowBranch': rainbowBranch,
+      'rainbowPaletteId': rainbowPaletteId,
+      'globalBranchWeight': globalBranchWeight.name,
+      'globalBranchTapered': globalBranchTapered,
+      'compactLayout': compactLayout,
+      'uniformSiblingWidth': uniformSiblingWidth,
+      'showAllNotes': showAllNotes,
+      'globalFontFamily': globalFontFamily,
+    };
+  }
+
+  factory CanvasStyle.fromJson(Map<String, dynamic>? json) {
+    if (json == null || json.isEmpty) return const CanvasStyle();
+    final rawStructure = json['structure'] as String?;
+    final rawWeight = json['globalBranchWeight'] as String?;
+    return CanvasStyle(
+      structure: MapStructure.values.firstWhere(
+        (e) => e.name == rawStructure,
+        orElse: () => MapStructure.logicRight,
+      ),
+      colorSchemeId: json['colorSchemeId'] as String? ?? 'colorful',
+      backgroundColorHex: json['backgroundColorHex'] as String?,
+      showGrid: json['showGrid'] as bool? ?? true,
+      rainbowBranch: json['rainbowBranch'] as bool? ?? true,
+      rainbowPaletteId: json['rainbowPaletteId'] as String? ?? 'classic',
+      globalBranchWeight: NodeLineWeight.values.firstWhere(
+        (e) => e.name == rawWeight,
+        orElse: () => NodeLineWeight.medium,
+      ),
+      globalBranchTapered: json['globalBranchTapered'] as bool? ?? true,
+      compactLayout: json['compactLayout'] as bool? ?? false,
+      uniformSiblingWidth: json['uniformSiblingWidth'] as bool? ?? false,
+      showAllNotes: json['showAllNotes'] as bool? ?? false,
+      globalFontFamily: json['globalFontFamily'] as String? ?? 'default',
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CanvasStyle &&
+          structure == other.structure &&
+          colorSchemeId == other.colorSchemeId &&
+          backgroundColorHex == other.backgroundColorHex &&
+          showGrid == other.showGrid &&
+          rainbowBranch == other.rainbowBranch &&
+          rainbowPaletteId == other.rainbowPaletteId &&
+          globalBranchWeight == other.globalBranchWeight &&
+          globalBranchTapered == other.globalBranchTapered &&
+          compactLayout == other.compactLayout &&
+          uniformSiblingWidth == other.uniformSiblingWidth &&
+          showAllNotes == other.showAllNotes &&
+          globalFontFamily == other.globalFontFamily;
+
+  @override
+  int get hashCode => Object.hash(
+        structure,
+        colorSchemeId,
+        backgroundColorHex,
+        showGrid,
+        rainbowBranch,
+        rainbowPaletteId,
+        globalBranchWeight,
+        globalBranchTapered,
+        compactLayout,
+        uniformSiblingWidth,
+        showAllNotes,
+        globalFontFamily,
+      );
+}
+
+/// 单个思维导图项目的完整数据文件（对应 `projects/<id>.json`）。
+class MindMapProject {
+  MindMapProject({
+    this.schemaVersion = currentSchemaVersion,
+    required this.id,
+    required this.name,
+    required this.rootNodeId,
+    this.layoutMode = LayoutMode.auto,
+    this.canvasStyle = const CanvasStyle(),
+    required Map<String, MindNode> nodes,
+    Map<String, String> customProps = const <String, String>{},
+    DateTime? createdAt,
+    DateTime? updatedAt,
+  })  : nodes = Map<String, MindNode>.unmodifiable(nodes),
+        customProps = Map<String, String>.unmodifiable(customProps),
+        createdAt = (createdAt ?? DateTime.now()).toUtc(),
+        updatedAt = (updatedAt ?? createdAt ?? DateTime.now()).toUtc();
+
+  static const int currentSchemaVersion = 1;
+
+  final int schemaVersion;
+  final String id;
+  final String name;
+  final String rootNodeId;
+  final LayoutMode layoutMode;
+  final CanvasStyle canvasStyle;
+  final Map<String, MindNode> nodes;
+  final Map<String, String> customProps;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+
+  MindNode? get rootNode => nodes[rootNodeId];
+
+  /// 递归汇总全项目每个节点的子孙任务完成进度（供控制器与排版引擎共用）。
+  Map<String, TaskProgress> computeAllTaskProgress() {
+    final out = <String, TaskProgress>{};
+    final visiting = <String>{};
+
+    TaskProgress visit(String nodeId) {
+      final cached = out[nodeId];
+      if (cached != null) return cached;
+      if (!visiting.add(nodeId)) return TaskProgress.empty;
+
+      final node = nodes[nodeId];
+      if (node == null) return TaskProgress.empty;
+
+      var done = 0;
+      var total = 0;
+      for (final childId in node.childrenIds) {
+        final child = nodes[childId];
+        if (child == null) continue;
+        if (child.isTask) {
+          total += 1;
+          if (child.isDone) done += 1;
+        }
+        final sub = visit(childId);
+        done += sub.done;
+        total += sub.total;
+      }
+
+      visiting.remove(nodeId);
+      final progress = TaskProgress(done: done, total: total);
+      out[nodeId] = progress;
+      return progress;
+    }
+
+    for (final nodeId in nodes.keys) {
+      visit(nodeId);
+    }
+    return out;
+  }
+
+  /// 计算单个节点的子孙任务完成进度。
+  TaskProgress computeTaskProgress(String nodeId) {
+    if (!nodes.containsKey(nodeId)) return TaskProgress.empty;
+    final out = <String, TaskProgress>{};
+    final visiting = <String>{};
+
+    TaskProgress visit(String id) {
+      final cached = out[id];
+      if (cached != null) return cached;
+      if (!visiting.add(id)) return TaskProgress.empty;
+      final node = nodes[id];
+      if (node == null) return TaskProgress.empty;
+
+      var done = 0;
+      var total = 0;
+      for (final childId in node.childrenIds) {
+        final child = nodes[childId];
+        if (child == null) continue;
+        if (child.isTask) {
+          total += 1;
+          if (child.isDone) done += 1;
+        }
+        final sub = visit(childId);
+        done += sub.done;
+        total += sub.total;
+      }
+
+      visiting.remove(id);
+      final progress = TaskProgress(done: done, total: total);
+      out[id] = progress;
+      return progress;
+    }
+
+    return visit(nodeId);
+  }
+
+  MindMapProject copyWith({
+    int? schemaVersion,
+    String? id,
+    String? name,
+    String? rootNodeId,
+    LayoutMode? layoutMode,
+    CanvasStyle? canvasStyle,
+    Map<String, MindNode>? nodes,
+    Map<String, String>? customProps,
+    DateTime? createdAt,
+    DateTime? updatedAt,
+  }) {
+    return MindMapProject(
+      schemaVersion: schemaVersion ?? this.schemaVersion,
+      id: id ?? this.id,
+      name: name ?? this.name,
+      rootNodeId: rootNodeId ?? this.rootNodeId,
+      layoutMode: layoutMode ?? this.layoutMode,
+      canvasStyle: canvasStyle ?? this.canvasStyle,
+      nodes: nodes ?? this.nodes,
+      customProps: customProps ?? this.customProps,
+      createdAt: createdAt ?? this.createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'schemaVersion': schemaVersion,
+      'id': id,
+      'name': name,
+      'rootNodeId': rootNodeId,
+      'layoutMode': layoutMode.name,
+      'canvasStyle': canvasStyle.toJson(),
+      'customProps': customProps,
+      'createdAt': createdAt.toUtc().toIso8601String(),
+      'updatedAt': updatedAt.toUtc().toIso8601String(),
+      'nodes': nodes.map((key, value) => MapEntry(key, value.toJson())),
+    };
+  }
+
+  factory MindMapProject.fromJson(Map<String, dynamic> json) {
+    final rawNodes =
+        json['nodes'] as Map<String, dynamic>? ?? const <String, dynamic>{};
+    final nodes = <String, MindNode>{};
+    for (final entry in rawNodes.entries) {
+      if (entry.value is Map<String, dynamic>) {
+        nodes[entry.key] = MindNode.fromJson(entry.value as Map<String, dynamic>);
+      }
+    }
+    final rawMode = json['layoutMode'] as String?;
+    final layoutMode = LayoutMode.values.firstWhere(
+      (mode) => mode.name == rawMode,
+      orElse: () => LayoutMode.auto,
+    );
+    final rawProps =
+        json['customProps'] as Map<String, dynamic>? ?? const <String, dynamic>{};
+    final createdAt = DateTime.tryParse(json['createdAt'] as String? ?? '');
+    final updatedAt = DateTime.tryParse(json['updatedAt'] as String? ?? '');
+
+    return MindMapProject(
+      schemaVersion: (json['schemaVersion'] as num?)?.toInt() ?? 1,
+      id: json['id'] as String? ?? 'proj_default',
+      name: json['name'] as String? ?? '未命名项目',
+      rootNodeId: json['rootNodeId'] as String? ?? 'root',
+      layoutMode: layoutMode,
+      canvasStyle: CanvasStyle.fromJson(
+        json['canvasStyle'] as Map<String, dynamic>?,
+      ),
+      nodes: nodes,
+      customProps: rawProps.map(
+        (key, value) => MapEntry(key, value?.toString() ?? ''),
+      ),
+      createdAt: createdAt?.toUtc(),
+      updatedAt: updatedAt?.toUtc(),
+    );
+  }
+
+  /// 创建一份空白新项目（仅含根节点）。
+  factory MindMapProject.createEmpty({
+    required String id,
+    required String name,
+  }) {
+    final now = DateTime.now().toUtc();
+    const rootId = 'root';
+    final nodes = <String, MindNode>{
+      rootId: MindNode(
+        id: rootId,
+        title: name,
+        createdAt: now,
+        updatedAt: now,
+      ),
+    };
+    return MindMapProject(
+      id: id,
+      name: name,
+      rootNodeId: rootId,
+      nodes: nodes,
+      createdAt: now,
+      updatedAt: now,
+    );
+  }
+
+  /// 创建一份用于初次上手体验的中文示例项目，展示阶段一核心玩法。
+  factory MindMapProject.createStarter({
+    String id = 'proj_exmind_roadmap',
+  }) {
+    final now = DateTime.now().toUtc();
+    final nodes = <String, MindNode>{
+      'root': MindNode(
+        id: 'root',
+        title: 'ExMind 开发路线图',
+        childrenIds: const ['stage_1', 'stage_2', 'stage_3'],
+        note: '双击任意节点可直接改名；按 Tab 新建子节点，按 Enter 新建同级节点，按 Ctrl+K 快捷搜索。',
+        createdAt: now,
+        updatedAt: now,
+      ),
+      'stage_1': MindNode(
+        id: 'stage_1',
+        parentId: 'root',
+        title: '阶段一：核心骨架',
+        childrenIds: const ['s1_t1', 's1_t2', 's1_t3', 's1_t4'],
+        note: '先打磨好画布手感、双模式拖拽和本地自动存盘，尽早用它管理自己。',
+        createdAt: now,
+        updatedAt: now,
+      ),
+      's1_t1': MindNode(
+        id: 's1_t1',
+        parentId: 'stage_1',
+        title: '搭建工程与卡片式存档',
+        isTask: true,
+        isDone: true,
+        note: '已完成 4 层目录划分与兼容后续阶段的 JSON 结构。',
+        createdAt: now,
+        updatedAt: now,
+      ),
+      's1_t2': MindNode(
+        id: 's1_t2',
+        parentId: 'stage_1',
+        title: '无限画布与滚轮缩放',
+        isTask: true,
+        isDone: true,
+        createdAt: now,
+        updatedAt: now,
+      ),
+      's1_t3': MindNode(
+        id: 's1_t3',
+        parentId: 'stage_1',
+        title: '体验双模式节点拖动',
+        isTask: true,
+        isDone: false,
+        note: '切换到顶部“自由拖动”可任意微调位置，点击“一键归位”恢复整齐树排。',
+        createdAt: now,
+        updatedAt: now,
+      ),
+      's1_t4': MindNode(
+        id: 's1_t4',
+        parentId: 'stage_1',
+        title: '试用快捷键与撤销重做',
+        isTask: true,
+        isDone: false,
+        dueDate: '2026-12-30',
+        note: '选中节点后试试 Tab / Enter / Space / Delete，以及 Ctrl+Z 撤销。',
+        createdAt: now,
+        updatedAt: now,
+      ),
+      'stage_2': MindNode(
+        id: 'stage_2',
+        parentId: 'root',
+        title: '阶段二：AI 差异化闭环',
+        childrenIds: const ['s2_t1', 's2_t2', 's2_t3'],
+        createdAt: now,
+        updatedAt: now,
+      ),
+      's2_t1': MindNode(
+        id: 's2_t1',
+        parentId: 'stage_2',
+        title: '本地文件挂载与预览',
+        isTask: true,
+        isDone: false,
+        createdAt: now,
+        updatedAt: now,
+      ),
+      's2_t2': MindNode(
+        id: 's2_t2',
+        parentId: 'stage_2',
+        title: '内置本地 MCP 与 Hook 服务',
+        isTask: true,
+        isDone: false,
+        note: '让 Antigravity / Codex / DeepSeek 实时回传 TodoList 并支持跳回现场。',
+        createdAt: now,
+        updatedAt: now,
+      ),
+      's2_t3': MindNode(
+        id: 's2_t3',
+        parentId: 'stage_2',
+        title: '内置 AI 拆解与节点对话',
+        isTask: true,
+        isDone: false,
+        createdAt: now,
+        updatedAt: now,
+      ),
+      'stage_3': MindNode(
+        id: 'stage_3',
+        parentId: 'root',
+        title: '阶段三：跨端与成果归档',
+        childrenIds: const ['s3_t1', 's3_t2', 's3_t3'],
+        createdAt: now,
+        updatedAt: now,
+      ),
+      's3_t1': MindNode(
+        id: 's3_t1',
+        parentId: 'stage_3',
+        title: '左右双边栏与样式编辑',
+        isTask: true,
+        isDone: false,
+        createdAt: now,
+        updatedAt: now,
+      ),
+      's3_t2': MindNode(
+        id: 's3_t2',
+        parentId: 'stage_3',
+        title: '核心交付物与跨项目汇总',
+        isTask: true,
+        isDone: false,
+        createdAt: now,
+        updatedAt: now,
+      ),
+      's3_t3': MindNode(
+        id: 's3_t3',
+        parentId: 'stage_3',
+        title: 'GitHub 私有库同步与网页降级',
+        isTask: true,
+        isDone: false,
+        createdAt: now,
+        updatedAt: now,
+      ),
+    };
+
+    return MindMapProject(
+      id: id,
+      name: 'ExMind 开发路线图',
+      rootNodeId: 'root',
+      nodes: nodes,
+      createdAt: now,
+      updatedAt: now,
+    );
+  }
+}

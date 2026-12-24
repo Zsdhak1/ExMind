@@ -1,0 +1,930 @@
+import 'dart:math' as math;
+
+import 'package:material_ui/material_ui.dart';
+
+/// 双向联动 Markdown 格式开关（对应右侧面板 `B / I / S / U` 按钮）。
+enum MdInlineFormat {
+  bold,
+  italic,
+  strikethrough,
+  underline,
+}
+
+/// 行内 Markdown 片段。
+class MdInlineSegment {
+  const MdInlineSegment({
+    required this.text,
+    this.bold = false,
+    this.italic = false,
+    this.strikethrough = false,
+    this.underline = false,
+    this.code = false,
+    this.highlight = false,
+    this.linkUrl,
+  });
+
+  final String text;
+  final bool bold;
+  final bool italic;
+  final bool strikethrough;
+  final bool underline;
+  final bool code;
+  final bool highlight;
+  final String? linkUrl;
+}
+
+enum MdBlockType {
+  heading,
+  paragraph,
+  bullet,
+  ordered,
+  task,
+  quote,
+  codeBlock,
+}
+
+/// 块级 Markdown 元素。
+class MdBlock {
+  const MdBlock({
+    required this.type,
+    this.level = 0,
+    this.marker,
+    this.checked,
+    this.segments = const <MdInlineSegment>[],
+    this.codeLines = const <String>[],
+    this.language,
+  });
+
+  final MdBlockType type;
+  final int level;
+  final String? marker;
+  final bool? checked;
+  final List<MdInlineSegment> segments;
+  final List<String> codeLines;
+  final String? language;
+}
+
+const double _kBlockGap = 4.0;
+const double _kCodePadH = 8.0;
+const double _kCodePadV = 6.0;
+const double _kQuoteIndent = 10.0;
+const double _kListIndent = 16.0;
+const double _kHeightSafetyBuffer = 2.5;
+const List<String> _kMonoFallback = <String>[
+  'Consolas',
+  'JetBrains Mono',
+  'Courier New',
+  'monospace',
+];
+
+final RegExp _kHeadingPattern = RegExp(r'^(#{1,3})\s+(.*)$');
+final RegExp _kTaskPattern = RegExp(r'^[-*+]\s+\[([ xX])\]\s*(.*)$');
+final RegExp _kBulletPattern = RegExp(r'^[-*+]\s+(.*)$');
+final RegExp _kOrderedPattern = RegExp(r'^(\d+\.)\s+(.*)$');
+final RegExp _kBlockPrefixPattern = RegExp(
+  r'^(#{1,3}\s+|>\s?|[-*+]\s+\[[ xX]\]\s*|[-*+]\s+|\d+\.\s+)',
+);
+
+/// 判断当前节点正文的非空文本行是否已统一应用指定 Markdown 格式。
+bool isMarkdownFormatActive(String source, MdInlineFormat format) {
+  final (open, close) = _markersFor(format);
+  final lines = source.replaceAll('\r\n', '\n').split('\n');
+  var sawContent = false;
+  var inFence = false;
+
+  for (final line in lines) {
+    if (line.trimLeft().startsWith('```')) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence || line.trim().isEmpty) continue;
+
+    final prefixMatch = _kBlockPrefixPattern.firstMatch(line);
+    final body = prefixMatch != null
+        ? line.substring(prefixMatch.end).trim()
+        : line.trim();
+    if (body.isEmpty) continue;
+
+    sawContent = true;
+    if (!_isWrappedWith(body, open, close, format)) {
+      return false;
+    }
+  }
+  return sawContent;
+}
+
+/// 切换节点正文的 Markdown 标记（保留 `# `、`- `、`> `、`- [ ] ` 等块前缀）。
+String toggleMarkdownFormat(String source, MdInlineFormat format) {
+  final (open, close) = _markersFor(format);
+  final shouldUnwrap = isMarkdownFormatActive(source, format);
+  final lines = source.replaceAll('\r\n', '\n').split('\n');
+  final result = <String>[];
+  var inFence = false;
+
+  for (final line in lines) {
+    if (line.trimLeft().startsWith('```')) {
+      inFence = !inFence;
+      result.add(line);
+      continue;
+    }
+    if (inFence || line.trim().isEmpty) {
+      result.add(line);
+      continue;
+    }
+
+    final prefixMatch = _kBlockPrefixPattern.firstMatch(line);
+    final prefix = prefixMatch != null ? line.substring(0, prefixMatch.end) : '';
+    final body =
+        prefixMatch != null ? line.substring(prefixMatch.end) : line;
+    final trimmedBody = body.trim();
+    if (trimmedBody.isEmpty) {
+      result.add(line);
+      continue;
+    }
+
+    if (shouldUnwrap && _isWrappedWith(trimmedBody, open, close, format)) {
+      result.add(
+        '$prefix${trimmedBody.substring(open.length, trimmedBody.length - close.length)}',
+      );
+    } else if (!shouldUnwrap &&
+        !_isWrappedWith(trimmedBody, open, close, format)) {
+      result.add('$prefix$open$trimmedBody$close');
+    } else {
+      result.add(line);
+    }
+  }
+  return result.join('\n');
+}
+
+(String, String) _markersFor(MdInlineFormat format) => switch (format) {
+      MdInlineFormat.bold => ('**', '**'),
+      MdInlineFormat.italic => ('*', '*'),
+      MdInlineFormat.strikethrough => ('~~', '~~'),
+      MdInlineFormat.underline => ('<u>', '</u>'),
+    };
+
+bool _isWrappedWith(
+  String body,
+  String open,
+  String close,
+  MdInlineFormat format,
+) {
+  if (body.length <= open.length + close.length) return false;
+  if (!body.startsWith(open) || !body.endsWith(close)) return false;
+
+  if (format == MdInlineFormat.italic) {
+    // 区分 `*斜体*` 与 `**粗体**`；允许 `***粗斜体***`
+    final startsBoldOnly = body.startsWith('**') && !body.startsWith('***');
+    final endsBoldOnly = body.endsWith('**') && !body.endsWith('***');
+    if (startsBoldOnly && endsBoldOnly) return false;
+  }
+  return true;
+}
+
+/// 将节点文本解析为轻量 Markdown 块列表，保留每一行有意换行。
+List<MdBlock> parseNodeMarkdown(String source) {
+  final normalized = source.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+  final lines = normalized.split('\n');
+  final blocks = <MdBlock>[];
+
+  var i = 0;
+  while (i < lines.length) {
+    final line = lines[i];
+
+    // 围栏代码块
+    final trimmed = line.trimLeft();
+    if (trimmed.startsWith('```')) {
+      final lang = trimmed.substring(3).trim();
+      final codeLines = <String>[];
+      i += 1;
+      while (i < lines.length && !lines[i].trimLeft().startsWith('```')) {
+        codeLines.add(lines[i]);
+        i += 1;
+      }
+      if (i < lines.length) i += 1;
+      blocks.add(
+        MdBlock(
+          type: MdBlockType.codeBlock,
+          codeLines: codeLines.isEmpty ? const <String>[''] : codeLines,
+          language: lang.isEmpty ? null : lang,
+        ),
+      );
+      continue;
+    }
+
+    if (line.trim().isEmpty) {
+      i += 1;
+      continue;
+    }
+
+    final headingMatch = _kHeadingPattern.firstMatch(line);
+    if (headingMatch != null) {
+      blocks.add(
+        MdBlock(
+          type: MdBlockType.heading,
+          level: headingMatch.group(1)!.length,
+          segments: parseInlineMarkdown(headingMatch.group(2)!),
+        ),
+      );
+      i += 1;
+      continue;
+    }
+
+    if (line.startsWith('>')) {
+      final content = line.length > 1 && line[1] == ' '
+          ? line.substring(2)
+          : line.substring(1);
+      blocks.add(
+        MdBlock(
+          type: MdBlockType.quote,
+          segments: parseInlineMarkdown(content),
+        ),
+      );
+      i += 1;
+      continue;
+    }
+
+    final taskMatch = _kTaskPattern.firstMatch(line);
+    if (taskMatch != null) {
+      blocks.add(
+        MdBlock(
+          type: MdBlockType.task,
+          checked: taskMatch.group(1)!.toLowerCase() == 'x',
+          segments: parseInlineMarkdown(taskMatch.group(2)!),
+        ),
+      );
+      i += 1;
+      continue;
+    }
+
+    final bulletMatch = _kBulletPattern.firstMatch(line);
+    if (bulletMatch != null) {
+      blocks.add(
+        MdBlock(
+          type: MdBlockType.bullet,
+          segments: parseInlineMarkdown(bulletMatch.group(1)!),
+        ),
+      );
+      i += 1;
+      continue;
+    }
+
+    final orderedMatch = _kOrderedPattern.firstMatch(line);
+    if (orderedMatch != null) {
+      blocks.add(
+        MdBlock(
+          type: MdBlockType.ordered,
+          marker: orderedMatch.group(1),
+          segments: parseInlineMarkdown(orderedMatch.group(2)!),
+        ),
+      );
+      i += 1;
+      continue;
+    }
+
+    blocks.add(
+      MdBlock(
+        type: MdBlockType.paragraph,
+        segments: parseInlineMarkdown(line),
+      ),
+    );
+    i += 1;
+  }
+
+  if (blocks.isEmpty) {
+    return const <MdBlock>[
+      MdBlock(
+        type: MdBlockType.paragraph,
+        segments: <MdInlineSegment>[MdInlineSegment(text: '')],
+      ),
+    ];
+  }
+  return blocks;
+}
+
+/// 单遍扫描行内 Markdown 语法：`code`、**粗体**、__粗体__、*斜体*、_斜体_、
+/// ~~删除线~~、<u>下划线</u>、==高亮==、[链接](url)。支持常见嵌套（如 ***粗斜*** 或 <u>**字**</u>）。
+List<MdInlineSegment> parseInlineMarkdown(String line) {
+  return _parseInlineWithFlags(line);
+}
+
+List<MdInlineSegment> _parseInlineWithFlags(
+  String line, {
+  bool bold = false,
+  bool italic = false,
+  bool strikethrough = false,
+  bool underline = false,
+}) {
+  final segments = <MdInlineSegment>[];
+  final buffer = StringBuffer();
+
+  void flushPlain() {
+    if (buffer.isNotEmpty) {
+      segments.add(
+        MdInlineSegment(
+          text: buffer.toString(),
+          bold: bold,
+          italic: italic,
+          strikethrough: strikethrough,
+          underline: underline,
+        ),
+      );
+      buffer.clear();
+    }
+  }
+
+  var i = 0;
+  while (i < line.length) {
+    // <u>...</u> 下划线
+    if (line.startsWith('<u>', i)) {
+      final end = line.indexOf('</u>', i + 3);
+      if (end > i + 3) {
+        flushPlain();
+        segments.addAll(
+          _parseInlineWithFlags(
+            line.substring(i + 3, end),
+            bold: bold,
+            italic: italic,
+            strikethrough: strikethrough,
+            underline: true,
+          ),
+        );
+        i = end + 4;
+        continue;
+      }
+    }
+
+    // 行内代码 `...`
+    if (line[i] == '`') {
+      final end = line.indexOf('`', i + 1);
+      if (end > i + 1) {
+        flushPlain();
+        segments.add(
+          MdInlineSegment(
+            text: line.substring(i + 1, end),
+            bold: bold,
+            italic: italic,
+            strikethrough: strikethrough,
+            underline: underline,
+            code: true,
+          ),
+        );
+        i = end + 1;
+        continue;
+      }
+    }
+
+    // 链接 [label](url)
+    if (line[i] == '[') {
+      final closeBracket = line.indexOf(']', i + 1);
+      if (closeBracket > i + 1 &&
+          closeBracket + 1 < line.length &&
+          line[closeBracket + 1] == '(') {
+        final closeParen = line.indexOf(')', closeBracket + 2);
+        if (closeParen > closeBracket + 2) {
+          flushPlain();
+          segments.add(
+            MdInlineSegment(
+              text: line.substring(i + 1, closeBracket),
+              bold: bold,
+              italic: italic,
+              strikethrough: strikethrough,
+              underline: underline,
+              linkUrl: line.substring(closeBracket + 2, closeParen),
+            ),
+          );
+          i = closeParen + 1;
+          continue;
+        }
+      }
+    }
+
+    // 三字符 ***粗斜体***
+    if (line.startsWith('***', i)) {
+      final end = line.indexOf('***', i + 3);
+      if (end > i + 3) {
+        flushPlain();
+        segments.addAll(
+          _parseInlineWithFlags(
+            line.substring(i + 3, end),
+            bold: true,
+            italic: true,
+            strikethrough: strikethrough,
+            underline: underline,
+          ),
+        );
+        i = end + 3;
+        continue;
+      }
+    }
+
+    // 双字符标记：**粗体** / __粗体__ / ~~删除线~~ / ==高亮==
+    if (i + 1 < line.length) {
+      final pair = line.substring(i, i + 2);
+      if (pair == '**' || pair == '__' || pair == '~~' || pair == '==') {
+        final end = line.indexOf(pair, i + 2);
+        if (end > i + 2) {
+          flushPlain();
+          final inner = line.substring(i + 2, end);
+          if (pair == '==') {
+            segments.add(
+              MdInlineSegment(
+                text: inner,
+                bold: bold,
+                italic: italic,
+                strikethrough: strikethrough,
+                underline: underline,
+                highlight: true,
+              ),
+            );
+          } else {
+            segments.addAll(
+              _parseInlineWithFlags(
+                inner,
+                bold: bold || pair == '**' || pair == '__',
+                italic: italic,
+                strikethrough: strikethrough || pair == '~~',
+                underline: underline,
+              ),
+            );
+          }
+          i = end + 2;
+          continue;
+        }
+      }
+    }
+
+    // 单字符斜体：*斜体* / _斜体_
+    if (line[i] == '*' || line[i] == '_') {
+      final delim = line[i];
+      final end = line.indexOf(delim, i + 1);
+      if (end > i + 1) {
+        final inner = line.substring(i + 1, end);
+        if (inner.trim().isNotEmpty && !inner.startsWith(' ')) {
+          flushPlain();
+          segments.addAll(
+            _parseInlineWithFlags(
+              inner,
+              bold: bold,
+              italic: true,
+              strikethrough: strikethrough,
+              underline: underline,
+            ),
+          );
+          i = end + 1;
+          continue;
+        }
+      }
+    }
+
+    buffer.write(line[i]);
+    i += 1;
+  }
+
+  flushPlain();
+  if (segments.isEmpty) {
+    return <MdInlineSegment>[
+      MdInlineSegment(
+        text: line,
+        bold: bold,
+        italic: italic,
+        strikethrough: strikethrough,
+        underline: underline,
+      ),
+    ];
+  }
+  return segments;
+}
+
+/// 从节点正文中提取首行纯文本（去掉标题 `#` 与多余换行），用于项目名称展示。
+String extractPlainFirstLine(String source) {
+  final lines = source.replaceAll('\r\n', '\n').split('\n');
+  for (final line in lines) {
+    final trimmed = line.trim();
+    if (trimmed.isEmpty) continue;
+    final heading = _kHeadingPattern.firstMatch(trimmed);
+    final cleaned = heading != null ? heading.group(2)!.trim() : trimmed;
+    if (cleaned.isNotEmpty) return cleaned;
+  }
+  return source.trim();
+}
+
+TextStyle _headingStyleFor(TextStyle base, int level) {
+  final factor = switch (level) {
+    1 => 1.28,
+    2 => 1.15,
+    _ => 1.06,
+  };
+  return base.copyWith(
+    fontSize: (base.fontSize ?? 13.5) * factor,
+    fontWeight: FontWeight.w700,
+    height: 1.28,
+  );
+}
+
+TextSpan _buildInlineSpan(
+  List<MdInlineSegment> segments, {
+  required TextStyle baseStyle,
+  required Color accentColor,
+  required bool isInverted,
+  bool forceStrikethrough = false,
+}) {
+  final baseFontSize = baseStyle.fontSize ?? 13.5;
+  final codeBg = isInverted
+      ? Colors.white.withValues(alpha: 0.22)
+      : accentColor.withValues(alpha: 0.11);
+  final highlightBg = isInverted
+      ? const Color(0xFFFDE047).withValues(alpha: 0.42)
+      : const Color(0xFFFEF08A).withValues(alpha: 0.78);
+  final linkColor = isInverted ? Colors.white : accentColor;
+
+  return TextSpan(
+    style: baseStyle,
+    children: [
+      for (final seg in segments)
+        TextSpan(
+          text: seg.text,
+          style: baseStyle.copyWith(
+            fontWeight: seg.bold ? FontWeight.w700 : baseStyle.fontWeight,
+            fontStyle: seg.italic ? FontStyle.italic : baseStyle.fontStyle,
+            fontFamilyFallback:
+                seg.code ? _kMonoFallback : baseStyle.fontFamilyFallback,
+            fontSize: seg.code
+                ? math.max(10.5, baseFontSize - 1.2)
+                : baseStyle.fontSize,
+            color: seg.linkUrl != null ? linkColor : baseStyle.color,
+            backgroundColor:
+                seg.code ? codeBg : (seg.highlight ? highlightBg : null),
+            decoration: _combineDecorations(
+              strikethrough: seg.strikethrough ||
+                  forceStrikethrough ||
+                  baseStyle.decoration == TextDecoration.lineThrough,
+              underline: seg.underline || seg.linkUrl != null,
+            ),
+          ),
+        ),
+    ],
+  );
+}
+
+TextDecoration? _combineDecorations({
+  required bool strikethrough,
+  required bool underline,
+}) {
+  if (strikethrough && underline) {
+    return TextDecoration.combine(
+      const <TextDecoration>[
+        TextDecoration.lineThrough,
+        TextDecoration.underline,
+      ],
+    );
+  }
+  if (strikethrough) return TextDecoration.lineThrough;
+  if (underline) return TextDecoration.underline;
+  return null;
+}
+
+/// 精确测量 Markdown 节点正文在给定最大宽度下的宽高（与 `MarkdownNodeContent` 严格同源）。
+Size measureNodeMarkdown(
+  String source, {
+  required double maxTextWidth,
+  required double baseFontSize,
+  required FontWeight baseWeight,
+  List<String>? fontFamilyFallback,
+  TextAlign textAlign = TextAlign.left,
+}) {
+  final blocks = parseNodeMarkdown(source);
+  final baseStyle = TextStyle(
+    fontSize: baseFontSize,
+    fontWeight: baseWeight,
+    height: 1.35,
+    fontFamilyFallback: fontFamilyFallback,
+  );
+  final codeStyle = TextStyle(
+    fontSize: math.max(10.5, baseFontSize - 1.5),
+    fontWeight: FontWeight.w400,
+    height: 1.35,
+    fontFamilyFallback: _kMonoFallback,
+  );
+
+  final safeMaxW = math.max(24.0, maxTextWidth);
+  var maxWidth = 0.0;
+  var totalHeight = 0.0;
+
+  for (var i = 0; i < blocks.length; i++) {
+    final block = blocks[i];
+    if (i > 0) totalHeight += _kBlockGap;
+
+    if (block.type == MdBlockType.codeBlock) {
+      final availW = math.max(20.0, safeMaxW - _kCodePadH * 2);
+      final tp = TextPainter(
+        text: TextSpan(text: block.codeLines.join('\n'), style: codeStyle),
+        textDirection: TextDirection.ltr,
+        textAlign: textAlign,
+      )..layout(maxWidth: availW);
+      maxWidth = math.max(maxWidth, tp.width + _kCodePadH * 2);
+      totalHeight += tp.height + _kCodePadV * 2;
+      tp.dispose();
+      continue;
+    }
+
+    final indent = switch (block.type) {
+      MdBlockType.quote => _kQuoteIndent,
+      MdBlockType.bullet || MdBlockType.ordered || MdBlockType.task =>
+        _kListIndent,
+      _ => 0.0,
+    };
+    final style = block.type == MdBlockType.heading
+        ? _headingStyleFor(baseStyle, block.level)
+        : (block.type == MdBlockType.quote
+            ? baseStyle.copyWith(fontStyle: FontStyle.italic)
+            : baseStyle);
+
+    final availW = math.max(20.0, safeMaxW - indent);
+    final span = _buildInlineSpan(
+      block.segments,
+      baseStyle: style,
+      accentColor: Colors.blue,
+      isInverted: false,
+      forceStrikethrough: block.type == MdBlockType.task && block.checked == true,
+    );
+    final tp = TextPainter(
+      text: span,
+      textDirection: TextDirection.ltr,
+      textAlign: textAlign,
+    )..layout(maxWidth: availW);
+
+    maxWidth = math.max(maxWidth, tp.width + indent);
+    totalHeight += math.max(
+      tp.height,
+      block.type == MdBlockType.task ? 16.0 : 0.0,
+    );
+    tp.dispose();
+  }
+
+  return Size(
+    math.min(safeMaxW, math.max(32.0, maxWidth.ceilToDouble())),
+    totalHeight.ceilToDouble() + _kHeightSafetyBuffer,
+  );
+}
+
+/// 节点内嵌 Markdown 富文本渲染组件。
+class MarkdownNodeContent extends StatelessWidget {
+  const MarkdownNodeContent({
+    super.key,
+    required this.source,
+    required this.baseStyle,
+    required this.accentColor,
+    this.isInverted = false,
+    this.textAlign = TextAlign.left,
+  });
+
+  final String source;
+  final TextStyle baseStyle;
+  final Color accentColor;
+  final bool isInverted;
+  final TextAlign textAlign;
+
+  @override
+  Widget build(BuildContext context) {
+    final blocks = parseNodeMarkdown(source);
+    final effectiveBase = baseStyle.copyWith(height: 1.35);
+
+    // 单行纯文本快速路径，保持最佳渲染性能与 find.text() 兼容
+    if (blocks.length == 1 &&
+        blocks.first.type == MdBlockType.paragraph &&
+        blocks.first.segments.length == 1) {
+      final seg = blocks.first.segments.first;
+      if (!seg.bold &&
+          !seg.italic &&
+          !seg.strikethrough &&
+          !seg.underline &&
+          !seg.code &&
+          !seg.highlight &&
+          seg.linkUrl == null) {
+        return SizedBox(
+          width: textAlign == TextAlign.left ? null : double.infinity,
+          child: Text(
+            seg.text,
+            style: effectiveBase,
+            textAlign: textAlign,
+          ),
+        );
+      }
+    }
+
+    final scheme = Theme.of(context).colorScheme;
+    final muted = isInverted
+        ? Colors.white.withValues(alpha: 0.85)
+        : scheme.onSurfaceVariant;
+    final codeBg = isInverted
+        ? Colors.black.withValues(alpha: 0.24)
+        : scheme.surfaceContainerHighest.withValues(alpha: 0.72);
+    final quoteBarColor = isInverted
+        ? Colors.white.withValues(alpha: 0.72)
+        : accentColor.withValues(alpha: 0.85);
+
+    final crossAlign = switch (textAlign) {
+      TextAlign.center => CrossAxisAlignment.center,
+      TextAlign.right => CrossAxisAlignment.end,
+      _ => CrossAxisAlignment.start,
+    };
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: crossAlign,
+      children: [
+        for (var i = 0; i < blocks.length; i++) ...[
+          if (i > 0) const SizedBox(height: _kBlockGap),
+          _buildBlock(
+            blocks[i],
+            effectiveBase: effectiveBase,
+            muted: muted,
+            codeBg: codeBg,
+            quoteBarColor: quoteBarColor,
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildBlock(
+    MdBlock block, {
+    required TextStyle effectiveBase,
+    required Color muted,
+    required Color codeBg,
+    required Color quoteBarColor,
+  }) {
+    switch (block.type) {
+      case MdBlockType.heading:
+        return Text.rich(
+          _buildInlineSpan(
+            block.segments,
+            baseStyle: _headingStyleFor(effectiveBase, block.level),
+            accentColor: accentColor,
+            isInverted: isInverted,
+          ),
+          textAlign: textAlign,
+        );
+
+      case MdBlockType.paragraph:
+        return Text.rich(
+          _buildInlineSpan(
+            block.segments,
+            baseStyle: effectiveBase,
+            accentColor: accentColor,
+            isInverted: isInverted,
+          ),
+          textAlign: textAlign,
+        );
+
+      case MdBlockType.quote:
+        return IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                width: 3,
+                margin: const EdgeInsets.only(right: 7),
+                decoration: BoxDecoration(
+                  color: quoteBarColor,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              Expanded(
+                child: Text.rich(
+                  _buildInlineSpan(
+                    block.segments,
+                    baseStyle: effectiveBase.copyWith(
+                      color: muted,
+                      fontStyle: FontStyle.italic,
+                    ),
+                    accentColor: accentColor,
+                    isInverted: isInverted,
+                  ),
+                  textAlign: textAlign,
+                ),
+              ),
+            ],
+          ),
+        );
+
+      case MdBlockType.bullet:
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: _kListIndent,
+              child: Text(
+                '•',
+                style: effectiveBase.copyWith(
+                  color: isInverted ? Colors.white : accentColor,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+            Expanded(
+              child: Text.rich(
+                _buildInlineSpan(
+                  block.segments,
+                  baseStyle: effectiveBase,
+                  accentColor: accentColor,
+                  isInverted: isInverted,
+                ),
+                textAlign: textAlign,
+              ),
+            ),
+          ],
+        );
+
+      case MdBlockType.ordered:
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: _kListIndent,
+              child: Text(
+                block.marker ?? '1.',
+                style: effectiveBase.copyWith(
+                  color: muted,
+                  fontWeight: FontWeight.w600,
+                  fontSize: math.max(10.5, (effectiveBase.fontSize ?? 13.5) - 1),
+                ),
+              ),
+            ),
+            Expanded(
+              child: Text.rich(
+                _buildInlineSpan(
+                  block.segments,
+                  baseStyle: effectiveBase,
+                  accentColor: accentColor,
+                  isInverted: isInverted,
+                ),
+                textAlign: textAlign,
+              ),
+            ),
+          ],
+        );
+
+      case MdBlockType.task:
+        final isChecked = block.checked == true;
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: _kListIndent,
+              height: 16,
+              child: Center(
+                child: Icon(
+                  isChecked
+                      ? Icons.check_box_rounded
+                      : Icons.check_box_outline_blank_rounded,
+                  size: 13.5,
+                  color: isInverted
+                      ? Colors.white
+                      : (isChecked ? accentColor : muted),
+                ),
+              ),
+            ),
+            Expanded(
+              child: Text.rich(
+                _buildInlineSpan(
+                  block.segments,
+                  baseStyle: effectiveBase.copyWith(
+                    color: isChecked ? muted : effectiveBase.color,
+                  ),
+                  accentColor: accentColor,
+                  isInverted: isInverted,
+                  forceStrikethrough: isChecked,
+                ),
+                textAlign: textAlign,
+              ),
+            ),
+          ],
+        );
+
+      case MdBlockType.codeBlock:
+        final codeStyle = effectiveBase.copyWith(
+          fontSize: math.max(10.5, (effectiveBase.fontSize ?? 13.5) - 1.5),
+          fontWeight: FontWeight.w400,
+          fontFamilyFallback: _kMonoFallback,
+        );
+        return Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(
+            horizontal: _kCodePadH,
+            vertical: _kCodePadV,
+          ),
+          decoration: BoxDecoration(
+            color: codeBg,
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Text(
+            block.codeLines.join('\n'),
+            style: codeStyle,
+            textAlign: textAlign,
+          ),
+        );
+    }
+  }
+}

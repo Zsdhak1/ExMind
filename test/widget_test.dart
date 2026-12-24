@@ -1,0 +1,854 @@
+import 'package:aether_ui/aether_ui.dart';
+import 'package:aether_ui/surface_lab.dart';
+import 'package:exmind/canvas/mind_map_canvas.dart';
+import 'package:exmind/canvas/node_card.dart';
+import 'package:exmind/main.dart';
+import 'package:exmind/models/ai_config.dart';
+import 'package:exmind/models/mind_map_project.dart';
+import 'package:exmind/models/node_chat.dart';
+import 'package:exmind/models/project_index.dart';
+import 'package:exmind/services/ai_service.dart';
+import 'package:exmind/storage/storage_repository.dart';
+import 'package:exmind/ui/node_inspector.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+class _FakeStorage implements ProjectStorageRepository {
+  ProjectIndex _index = ProjectIndex();
+  final Map<String, MindMapProject> _projects = <String, MindMapProject>{};
+  final Map<String, NodeChatHistory> _chats = <String, NodeChatHistory>{};
+
+  @override
+  Future<void> deleteProject(String projectId) async =>
+      _projects.remove(projectId);
+
+  @override
+  Future<String> getStorageDescription() async => '测试内存';
+
+  @override
+  Future<ProjectIndex> loadIndex() async => _index;
+
+  @override
+  Future<NodeChatHistory?> loadNodeChat(String nodeId) async => _chats[nodeId];
+
+  @override
+  Future<MindMapProject?> loadProject(String projectId) async =>
+      _projects[projectId];
+
+  @override
+  Future<void> saveIndex(ProjectIndex index) async => _index = index;
+
+  @override
+  Future<void> saveNodeChat(NodeChatHistory history) async =>
+      _chats[history.nodeId] = history;
+
+  @override
+  Future<void> saveProject(MindMapProject project) async =>
+      _projects[project.id] = project;
+}
+
+class _FakeAiService implements AiService {
+  @override
+  Future<String> testConnection(AiConfig config) async =>
+      '连接成功（${config.model}，耗时 12ms）';
+
+  @override
+  Future<AiDraftNode> generateMindMap(
+    AiConfig config, {
+    required String prompt,
+  }) async {
+    return const AiDraftNode(
+      title: '独立 App 上线计划',
+      children: <AiDraftNode>[
+        AiDraftNode(
+          title: '产品与原型',
+          children: <AiDraftNode>[
+            AiDraftNode(title: '确定 MVP 核心场景', isTask: true),
+          ],
+        ),
+        AiDraftNode(
+          title: '研发与发布',
+          children: <AiDraftNode>[
+            AiDraftNode(title: '完成打包与商店上架', isTask: true),
+          ],
+        ),
+      ],
+    );
+  }
+
+  @override
+  Future<List<AiDraftNode>> decomposeNode(
+    AiConfig config, {
+    required String contextSummary,
+    required String nodeTitle,
+    String? instruction,
+  }) async {
+    return const <AiDraftNode>[
+      AiDraftNode(title: 'AI拆解子任务A', isTask: true),
+      AiDraftNode(title: 'AI拆解子任务B', isTask: true),
+    ];
+  }
+
+  @override
+  Future<String> chatWithNode(
+    AiConfig config, {
+    required String contextSummary,
+    required List<ChatMessage> history,
+    required String userMessage,
+  }) async {
+    return '- 回复转化节点一\n- 回复转化节点二';
+  }
+}
+
+void main() {
+  testWidgets('单击零延迟立即选中节点，快速双击进入行内编辑', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(ExMindApp(storage: _FakeStorage()));
+    await tester.pumpAndSettle();
+
+    final stage2Finder = find.descendant(
+      of: find.byType(MindMapCanvas),
+      matching: find.text('阶段二：AI 差异化闭环'),
+    );
+    expect(stage2Finder, findsOneWidget);
+
+    // 单击后仅推进一帧（不等待 300ms 双击超时），确认节点立即处于选中态
+    await tester.tap(stage2Finder);
+    await tester.pump();
+
+    final stage2Card = tester.widget<NodeCard>(
+      find.ancestor(of: stage2Finder, matching: find.byType(NodeCard)).first,
+    );
+    expect(stage2Card.isSelected, true);
+    final canvasEditorFinder = find.descendant(
+      of: find.byType(MindMapCanvas),
+      matching: find.byType(TextField),
+    );
+    // 确认单击没有直接进入编辑模式
+    expect(canvasEditorFinder, findsNothing);
+
+    // 快速双击进入行内编辑
+    await tester.tap(stage2Finder);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(stage2Finder);
+    await tester.pumpAndSettle();
+    expect(canvasEditorFinder, findsOneWidget);
+  });
+
+  testWidgets('ExMind 工作台启动渲染示例导图并支持切换模式与新建子节点', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(ExMindApp(storage: _FakeStorage()));
+    await tester.pumpAndSettle();
+
+    expect(find.text('ExMind'), findsOneWidget);
+    expect(find.text('ExMind 开发路线图'), findsWidgets);
+    expect(find.text('阶段一：核心骨架'), findsOneWidget);
+    expect(find.text('2/4'), findsOneWidget);
+
+    // 切换到自由拖动模式（左下角极简双图标胶囊）
+    final freeModeBtn = find.byKey(const ValueKey('layout_free_btn'));
+    await tester.tap(freeModeBtn);
+    await tester.pumpAndSettle();
+    final freeSemantics = tester.widget<Semantics>(
+      find.descendant(
+        of: freeModeBtn,
+        matching: find.byWidgetPredicate(
+          (w) => w is Semantics && w.properties.label == '自由拖动',
+        ),
+      ),
+    );
+    expect(freeSemantics.properties.selected, true);
+
+    // 点击顶部悬浮工具栏“新建子节点”
+    await tester.tap(find.byTooltip('新建子节点 (Tab)'));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byType(MindMapCanvas),
+        matching: find.byType(TextField),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('三标签检查器可切换形状/B联动Markdown/画布结构与配色方案，且零溢出',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(ExMindApp(storage: _FakeStorage()));
+    await tester.pumpAndSettle();
+
+    // 默认收起右侧面板，点击右上角按钮弹簧滑入展开
+    expect(find.byType(NodeInspector), findsNothing);
+    await tester.tap(find.byTooltip('展开右侧样式与详情面板'));
+    await tester.pumpAndSettle();
+
+    // 1. 样式页：切换形状为“菱形”，再点击“B”直接包裹 Markdown 粗体
+    expect(find.text('样式'), findsOneWidget);
+    expect(find.text('画布'), findsOneWidget);
+    expect(find.text('详情'), findsOneWidget);
+    await tester.tap(find.text('菱形'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('B'));
+    await tester.pumpAndSettle();
+
+    // 2. 画布页：切换配色方案为“晨曦”，结构依次切换“括号图”与“组织结构图”
+    await tester.tap(find.text('画布'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('晨曦'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('括号图'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('组织结构图'));
+    await tester.pumpAndSettle();
+
+    // 3. 详情页：写入多行 Markdown 正文并验证无异常溢出
+    await tester.tap(find.text('详情'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(AetherTextField).first,
+        matching: find.byType(EditableText),
+      ),
+      '## 多行主标题\n- **要点一**\n- <u>下划线项</u>',
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.descendant(
+        of: find.byType(MindMapCanvas),
+        matching: find.text('多行主标题'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(MindMapCanvas),
+        matching: find.text('要点一'),
+      ),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('双击改名后点击空白画布会保存内容，且编辑与菜单打开时 Delete 不会误删节点',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(ExMindApp(storage: _FakeStorage()));
+    await tester.pumpAndSettle();
+
+    final stage2Finder = find.descendant(
+      of: find.byType(MindMapCanvas),
+      matching: find.text('阶段二：AI 差异化闭环'),
+    );
+    final canvasEditorFinder = find.descendant(
+      of: find.byType(MindMapCanvas),
+      matching: find.byType(TextField),
+    );
+    // 双击进入行内编辑
+    await tester.tap(stage2Finder);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(stage2Finder);
+    await tester.pumpAndSettle();
+    expect(canvasEditorFinder, findsOneWidget);
+
+    await tester.enterText(canvasEditorFinder, '已保存的新标题');
+    // 编辑中按 Delete 不应删除节点
+    await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+    await tester.pump();
+    expect(canvasEditorFinder, findsOneWidget);
+
+    // 点击空白画布应提交并保存修改后的标题
+    await tester.tapAt(const Offset(100, 120));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byType(MindMapCanvas),
+        matching: find.text('已保存的新标题'),
+      ),
+      findsOneWidget,
+    );
+    expect(canvasEditorFinder, findsNothing);
+
+    // 打开顶部项目下拉菜单，按 Delete 不应删除背后选中的节点
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AetherButton),
+        matching: find.text('ExMind 开发路线图'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('新建项目'), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+    await tester.pump();
+    expect(
+      find.descendant(
+        of: find.byType(MindMapCanvas),
+        matching: find.text('已保存的新标题'),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('AetherUI 弹簧滑入侧栏、分段切换、开关与 Toast 提示可正常工作', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(ExMindApp(storage: _FakeStorage()));
+    await tester.pumpAndSettle();
+
+    // 记录展开前根节点在屏幕上的横向位置，展开侧栏后画布应整体左移而不是被侧栏侵入
+    final rootCardFinder = find
+        .ancestor(
+          of: find.descendant(
+            of: find.byType(MindMapCanvas),
+            matching: find.text('ExMind 开发路线图'),
+          ),
+          matching: find.byType(NodeCard),
+        )
+        .first;
+    final rootLeftBefore = tester.getRect(rootCardFinder).left;
+
+    // 默认收起，展开后呈现 AetherSidePanel 弹簧滑入侧栏且画布同步左移
+    expect(find.byType(NodeInspector), findsNothing);
+    await tester.tap(find.byTooltip('展开右侧样式与详情面板'));
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(find.byType(NodeInspector), findsOneWidget);
+    await tester.pumpAndSettle();
+
+    final rootLeftAfter = tester.getRect(rootCardFinder).left;
+    expect(rootLeftAfter, lessThan(rootLeftBefore - 60));
+
+    // 顶部右侧浮岛必须留在画布区域内（在右侧边栏左侧，不叠在侧栏上）
+    final rightPillRect = tester.getRect(
+      find.ancestor(
+        of: find.byTooltip('外观与光影设置'),
+        matching: find.byType(AetherFloatingBar),
+      ).first,
+    );
+    final inspectorRect = tester.getRect(find.byType(NodeInspector));
+    expect(rightPillRect.right, lessThanOrEqualTo(inspectorRect.left));
+
+    expect(find.byType(AetherSegmentedControl<int>), findsOneWidget);
+
+    // 切到“画布”页验证 AetherSwitch，再切回“样式”页测试重设 Toast
+    await tester.tap(find.text('画布'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AetherSwitch), findsWidgets);
+    await tester.tap(find.text('样式'));
+    await tester.pumpAndSettle();
+
+    // 修改节点形状启用“重设样式”，滚到底部点击后应弹出 Aether Toast
+    await tester.tap(find.text('菱形'));
+    await tester.pumpAndSettle();
+    final inspectorScroll = find
+        .descendant(
+          of: find.byType(NodeInspector),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      find.text('重设样式'),
+      250,
+      scrollable: inspectorScroll,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('重设样式'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('已恢复默认样式'), findsOneWidget);
+
+    // 推进超过 4 秒让 Toast 自动收起，避免测试结束残留 Timer
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(find.text('已恢复默认样式'), findsNothing);
+
+    // 点击收起按钮后弹簧滑出并卸除侧栏
+    await tester.tap(find.byTooltip('收起右侧面板'));
+    await tester.pumpAndSettle();
+    expect(find.byType(NodeInspector), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('默认开启 AetherSurfaceLab 光影，设置页可切换开关且命令面板可用',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(ExMindApp(storage: _FakeStorage()));
+    await tester.pumpAndSettle();
+
+    // 默认开启立体光影质感
+    expect(
+      AetherSurfaceLab.maybeOf(tester.element(find.byType(MindMapCanvas))),
+      isNotNull,
+    );
+
+    // 点击顶部搜索按钮打开 AetherCommandPalette
+    await tester.tap(find.byTooltip('快捷搜索定位 (Ctrl+K)'));
+    await tester.pumpAndSettle();
+    expect(find.text('外观与光影设置'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+
+    // 打开设置页并切换“开启立体光影质感”开关
+    await tester.tap(find.byTooltip('外观与光影设置'));
+    await tester.pumpAndSettle();
+    expect(find.text('开启立体光影质感'), findsOneWidget);
+
+    final lightingSwitch = find.descendant(
+      of: find.ancestor(
+        of: find.text('开启立体光影质感'),
+        matching: find.byType(AetherSettingRow),
+      ),
+      matching: find.byType(AetherSwitch),
+    );
+    await tester.tap(lightingSwitch);
+    await tester.pumpAndSettle();
+    expect(
+      AetherSurfaceLab.maybeOf(tester.element(find.text('开启立体光影质感'))),
+      isNull,
+    );
+
+    await tester.tap(lightingSwitch);
+    await tester.pumpAndSettle();
+    expect(
+      AetherSurfaceLab.maybeOf(tester.element(find.text('开启立体光影质感'))),
+      isNotNull,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('XMind 悬浮布局、选中节点加号按钮与右下计数缩放胶囊正常且无溢出',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(ExMindApp(storage: _FakeStorage()));
+    await tester.pumpAndSettle();
+
+    // 右下角主题计数与缩放百分比
+    expect(find.textContaining('主题:'), findsOneWidget);
+    expect(find.textContaining('%'), findsOneWidget);
+
+    // 顶部三块浮岛必须按内容紧凑包裹，保留大片空白标题栏区域供 Windows 拖拽窗口
+    final leftPillBox = tester.getRect(
+      find.ancestor(
+        of: find.text('ExMind'),
+        matching: find.byType(AetherFloatingBar),
+      ).first,
+    );
+    final centerPillBox = tester.getRect(
+      find.ancestor(
+        of: find.byTooltip('撤销 (Ctrl+Z)'),
+        matching: find.byType(AetherFloatingBar),
+      ).first,
+    );
+    final rightPillBox = tester.getRect(
+      find.ancestor(
+        of: find.byTooltip('外观与光影设置'),
+        matching: find.byType(AetherFloatingBar),
+      ).first,
+    );
+    expect(centerPillBox.left - leftPillBox.right, greaterThan(120));
+    expect(rightPillBox.left - centerPillBox.right, greaterThan(120));
+
+    // 选中根节点旁边出现子节点“+”悬浮按钮，点击可直接新建并进入编辑
+    final addChildBtn = find.byKey(const ValueKey('quick_add_child'));
+    expect(addChildBtn, findsOneWidget);
+    await tester.tap(addChildBtn);
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byType(MindMapCanvas),
+        matching: find.byType(TextField),
+      ),
+      findsOneWidget,
+    );
+    // 退出编辑后验证窄窗口无溢出
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    await tester.binding.setSurfaceSize(const Size(1024, 700));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('节点文件附件支持添加、卡片徽章展示、移除与撤销恢复', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(ExMindApp(storage: _FakeStorage()));
+    await tester.pumpAndSettle();
+
+    // 点击顶部“节点备注与文件附件”直接滑入详情页
+    await tester.tap(find.byTooltip('节点备注与文件附件'));
+    await tester.pumpAndSettle();
+    expect(find.text('文件附件'), findsOneWidget);
+
+    // 点击“添加链接或路径”弹窗并添加一个参考文档附件
+    await tester.tap(find.byTooltip('添加在线链接或手动粘贴路径'));
+    await tester.pumpAndSettle();
+    final dialogFields = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.byType(EditableText),
+    );
+    await tester.enterText(dialogFields.at(0), 'https://docs.flutter.dev/ui');
+    await tester.enterText(dialogFields.at(1), 'Flutter 设计文档');
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('添加'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('文件附件 (1)'), findsOneWidget);
+    expect(find.text('Flutter 设计文档'), findsOneWidget);
+
+    // 移除附件后可通过顶部撤销恢复
+    await tester.tap(find.byTooltip('移除附件'));
+    await tester.pumpAndSettle();
+    expect(find.text('Flutter 设计文档'), findsNothing);
+
+    await tester.tap(find.byTooltip('撤销 (Ctrl+Z)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Flutter 设计文档'), findsOneWidget);
+
+    // 推进超过 4 秒让 Toast 自动收起，避免残留 Timer
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('右侧面板展开/收起动画中途仍可随时点击反转且多次开关稳定', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(ExMindApp(storage: _FakeStorage()));
+    await tester.pumpAndSettle();
+
+    // 1. 展开中途（仅推进 48ms）立即再次点击顶部切换按钮，应顺滑反转回关闭态
+    await tester.tap(find.byTooltip('展开右侧样式与详情面板'));
+    await tester.pump(const Duration(milliseconds: 48));
+    expect(find.byType(NodeInspector), findsOneWidget);
+
+    await tester.tap(find.byTooltip('收起右侧样式与详情面板'));
+    await tester.pumpAndSettle();
+    expect(find.byType(NodeInspector), findsNothing);
+
+    // 2. 再次展开并完全展开后，再收起、再展开，验证不会卡死
+    await tester.tap(find.byTooltip('展开右侧样式与详情面板'));
+    await tester.pumpAndSettle();
+    expect(find.byType(NodeInspector), findsOneWidget);
+
+    await tester.tap(find.byTooltip('收起右侧样式与详情面板'));
+    await tester.pump(const Duration(milliseconds: 48));
+    // 收起中途立刻再点展开
+    await tester.tap(find.byTooltip('展开右侧样式与详情面板'));
+    await tester.pumpAndSettle();
+    expect(find.byType(NodeInspector), findsOneWidget);
+
+    // 3. 模拟 Windows 窗口最小化瞬间高度塌缩，确认面板零溢出报错
+    await tester.binding.setSurfaceSize(const Size(320, 28));
+    await tester.pumpAndSettle();
+    await tester.binding.setSurfaceSize(const Size(1440, 900));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('支持界面整体缩放调节（设置页滑块与快捷命令）且可一键恢复 100%',
+      (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(ExMindApp(storage: _FakeStorage()));
+    await tester.pumpAndSettle();
+
+    // 默认 100% 时逻辑视口等于窗口尺寸 1440x900
+    final defaultMedia = MediaQuery.of(
+      tester.element(find.byType(MindMapCanvas)),
+    );
+    expect(defaultMedia.size.width, closeTo(1440, 0.5));
+
+    // 通过命令面板搜索并放大界面整体缩放 (+10%)
+    await tester.tap(find.byTooltip('快捷搜索定位 (Ctrl+K)'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(EditableText).last, '缩放');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('放大界面整体缩放 (+10%)'));
+    await tester.pumpAndSettle();
+
+    final scaledMedia = MediaQuery.of(
+      tester.element(find.byType(MindMapCanvas)),
+    );
+    expect(scaledMedia.size.width, closeTo(1440 / 1.1, 1.0));
+
+    // 打开设置页确认显示“界面整体缩放”与当前百分比 110%，点击 110% 恢复 100%
+    await tester.tap(find.byTooltip('外观与光影设置'));
+    await tester.pumpAndSettle();
+    expect(find.text('界面整体缩放'), findsOneWidget);
+    expect(find.text('110%'), findsOneWidget);
+
+    await tester.tap(find.text('110%'));
+    await tester.pumpAndSettle();
+    expect(find.text('100%'), findsOneWidget);
+
+    // 返回工作台确认缩放已恢复 100% 且无异常
+    await tester.tap(find.bySemanticsLabel('返回工作台'));
+    await tester.pumpAndSettle();
+    final restoredMedia = MediaQuery.of(
+      tester.element(find.byType(MindMapCanvas)),
+    );
+    expect(restoredMedia.size.width, closeTo(1440, 0.5));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('内置 AI 助手支持设置页连接测试、一句话生成导图、节点拆解与回复转子节点',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      ExMindApp(
+        storage: _FakeStorage(),
+        aiService: _FakeAiService(),
+        initialAiConfig: const AiConfig(
+          baseUrl: 'https://api.deepseek.com/v1',
+          apiKey: 'sk-test-demo',
+          model: 'deepseek-chat',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 1. 打开设置页测试 AI 模型连通性
+    await tester.tap(find.byTooltip('外观与光影设置'));
+    await tester.pumpAndSettle();
+    final settingsScroll = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(
+      find.text('测试连接'),
+      260,
+      scrollable: settingsScroll,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('测试连接'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('连接成功'), findsWidgets);
+    // 推进 Toast 计时避免残留 Timer
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('返回工作台'));
+    await tester.pumpAndSettle();
+
+    // 2. 通过项目菜单打开“AI 一句话生成导图”并生成新项目
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AetherButton),
+        matching: find.text('ExMind 开发路线图'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('AI 一句话生成导图'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(EditableText),
+      ),
+      '三个月做出独立效率应用并上线',
+    );
+    await tester.tap(find.text('生成导图'));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byType(MindMapCanvas),
+        matching: find.text('独立 App 上线计划'),
+      ),
+      findsOneWidget,
+    );
+
+    // 3. 点击顶部 AI 按钮打开右侧 AI 对话页，测试“一键拆解为子任务”和“回复转为子节点”
+    await tester.tap(find.byTooltip('AI 助手：拆解子任务与节点上下文对话'));
+    await tester.pumpAndSettle();
+    expect(find.text('一键拆解为子任务'), findsOneWidget);
+
+    await tester.tap(find.text('一键拆解为子任务'));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byType(MindMapCanvas),
+        matching: find.text('AI拆解子任务A'),
+      ),
+      findsOneWidget,
+    );
+
+    // 发送快捷提问并将回复一键转为子节点
+    await tester.tap(find.text('帮我拆解具体执行步骤'));
+    await tester.pumpAndSettle();
+    expect(find.text('转为子节点'), findsOneWidget);
+
+    await tester.tap(find.text('转为子节点'));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byType(MindMapCanvas),
+        matching: find.text('回复转化节点一'),
+      ),
+      findsOneWidget,
+    );
+
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('连续高频调节窗口尺寸与跨越 100% 缩放时保持画布状态不卸载且点击命中准确',
+      (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    await tester.pumpWidget(ExMindApp(storage: _FakeStorage()));
+    await tester.pumpAndSettle();
+
+    final initialCanvasState = tester.state(find.byType(MindMapCanvas));
+
+    // 模拟连续拖动窗口边缘高频改变尺寸
+    const sizes = <Size>[
+      Size(1380, 860),
+      Size(1260, 800),
+      Size(1120, 740),
+      Size(980, 660),
+      Size(1180, 760),
+      Size(1440, 900),
+    ];
+    for (final size in sizes) {
+      tester.view.physicalSize = size;
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await tester.pumpAndSettle();
+
+    // 画布状态实例保持原样未重建，且负坐标/平移后的节点点击仍精确命中
+    expect(
+      identical(tester.state(find.byType(MindMapCanvas)), initialCanvasState),
+      true,
+    );
+    final stage2Finder = find.descendant(
+      of: find.byType(MindMapCanvas),
+      matching: find.text('阶段二：AI 差异化闭环'),
+    );
+    await tester.tap(stage2Finder);
+    await tester.pump();
+    final stage2Card = tester.widget<NodeCard>(
+      find.ancestor(of: stage2Finder, matching: find.byType(NodeCard)).first,
+    );
+    expect(stage2Card.isSelected, true);
+
+    // 跨越 100% 调节整体缩放（100% -> 110% -> 100%），画布 State 永不卸载重建
+    await tester.tap(find.byTooltip('快捷搜索定位 (Ctrl+K)'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(EditableText).last, '缩放');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('放大界面整体缩放 (+10%)'));
+    await tester.pumpAndSettle();
+    expect(
+      identical(tester.state(find.byType(MindMapCanvas)), initialCanvasState),
+      true,
+    );
+
+    await tester.tap(find.byTooltip('快捷搜索定位 (Ctrl+K)'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(EditableText).last, '缩放');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('恢复界面整体缩放为 100%'));
+    await tester.pumpAndSettle();
+    expect(
+      identical(tester.state(find.byType(MindMapCanvas)), initialCanvasState),
+      true,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('外部 AI Harness 联动支持设置页模拟推送、节点克制状态徽条、详情页 TodoList 与解绑撤销',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(ExMindApp(storage: _FakeStorage()));
+    await tester.pumpAndSettle();
+
+    // 1. 进入设置页，找到“本地 MCP 与 Hook 服务”并点击“模拟上报到当前节点”
+    await tester.tap(find.byTooltip('外观与光影设置'));
+    await tester.pumpAndSettle();
+    final settingsScroll = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(
+      find.text('模拟上报到当前节点'),
+      280,
+      scrollable: settingsScroll,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('复制接入配置'), findsOneWidget);
+
+    await tester.tap(find.text('模拟上报到当前节点'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+
+    // 2. 返回画布，根节点上出现克制 Harness 状态徽条（Antigravity + 1/3）
+    await tester.tap(find.bySemanticsLabel('返回工作台'));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byType(MindMapCanvas),
+        matching: find.text('Antigravity'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(MindMapCanvas),
+        matching: find.text('1/3'),
+      ),
+      findsOneWidget,
+    );
+
+    // 3. 点击节点上的 Harness 徽条展开详情页，验证 TodoList 与解绑/撤销
+    await tester.tap(
+      find.descendant(
+        of: find.byType(MindMapCanvas),
+        matching: find.text('Antigravity'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('执行清单 (TodoList)'), findsOneWidget);
+    expect(find.text('实时推送当前执行 TodoList'), findsOneWidget);
+
+    await tester.tap(find.text('解绑'));
+    await tester.pumpAndSettle();
+    expect(find.text('执行清单 (TodoList)'), findsNothing);
+
+    await tester.tap(find.byTooltip('撤销 (Ctrl+Z)'));
+    await tester.pumpAndSettle();
+    expect(find.text('执行清单 (TodoList)'), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+}

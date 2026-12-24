@@ -1,0 +1,1112 @@
+import 'dart:math' as math;
+
+import 'package:aether_ui/aether_ui.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../models/mind_map_project.dart';
+import '../models/mind_node.dart';
+import '../theme/node_palette.dart';
+import 'markdown_node_content.dart';
+
+enum NodeContextAction {
+  addChild,
+  addSibling,
+  rename,
+  toggleTask,
+  editStyle,
+  editNote,
+  aiDecompose,
+  aiChat,
+  harnessLink,
+  copyNodeId,
+  duplicateSubtree,
+  toggleCollapse,
+  resetToAutoLayout,
+  delete,
+}
+
+/// 单个思维导图节点卡片：支持 9 种 XMind 形状、独立填充/边框、编号、对齐、
+/// Markdown 富文本渲染与多行 IME 安全行内编辑。
+class NodeCard extends StatefulWidget {
+  const NodeCard({
+    super.key,
+    required this.node,
+    required this.depth,
+    required this.accentColor,
+    required this.canvasStyle,
+    required this.progress,
+    required this.hiddenDescendantCount,
+    this.numberLabel,
+    required this.isSelected,
+    required this.isEditing,
+    required this.isDimmed,
+    required this.isBeingDragged,
+    required this.onTap,
+    required this.onDoubleTap,
+    required this.onToggleDone,
+    required this.onToggleCollapse,
+    required this.onCommitEdit,
+    required this.onCancelEdit,
+    required this.onContextAction,
+    this.onTapHarness,
+    required this.onDragStart,
+    required this.onDragUpdate,
+    required this.onDragEnd,
+    required this.onDragCancel,
+  });
+
+  final MindNode node;
+  final int depth;
+  final Color accentColor;
+  final CanvasStyle canvasStyle;
+  final TaskProgress progress;
+  final int hiddenDescendantCount;
+  final String? numberLabel;
+  final bool isSelected;
+  final bool isEditing;
+  final bool isDimmed;
+  final bool isBeingDragged;
+
+  final VoidCallback onTap;
+  final VoidCallback onDoubleTap;
+  final VoidCallback onToggleDone;
+  final VoidCallback onToggleCollapse;
+  final ValueChanged<String> onCommitEdit;
+  final VoidCallback onCancelEdit;
+  final ValueChanged<NodeContextAction> onContextAction;
+  final VoidCallback? onTapHarness;
+
+  final ValueChanged<Offset> onDragStart;
+  final ValueChanged<DragUpdateDetails> onDragUpdate;
+  final VoidCallback onDragEnd;
+  final VoidCallback onDragCancel;
+
+  @override
+  State<NodeCard> createState() => _NodeCardState();
+}
+
+class _NodeCardState extends State<NodeCard> {
+  static const Duration _doubleTapThreshold = Duration(milliseconds: 360);
+
+  TextEditingController? _textController;
+  FocusNode? _focusNode;
+  final AetherOverlayController _menuController = AetherOverlayController();
+  bool _editFinalized = false;
+  DateTime? _lastTapAt;
+
+  void _handleTap() {
+    final now = DateTime.now();
+    if (_lastTapAt != null &&
+        now.difference(_lastTapAt!) <= _doubleTapThreshold) {
+      _lastTapAt = null;
+      widget.onDoubleTap();
+      return;
+    }
+    _lastTapAt = now;
+    widget.onTap();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.isEditing) {
+      _setupEditor();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant NodeCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isEditing && !oldWidget.isEditing) {
+      _setupEditor();
+    } else if (!widget.isEditing && oldWidget.isEditing) {
+      _teardownEditor();
+    }
+  }
+
+  void _setupEditor() {
+    _teardownEditor();
+    _editFinalized = false;
+    final controller = TextEditingController(text: widget.node.title);
+    controller.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: widget.node.title.length,
+    );
+    final focusNode = FocusNode(
+      onKeyEvent: (_, event) {
+        if (event is! KeyDownEvent) return KeyEventResult.ignored;
+        if (event.logicalKey == LogicalKeyboardKey.escape) {
+          _cancel();
+          return KeyEventResult.handled;
+        }
+        final isEnter = event.logicalKey == LogicalKeyboardKey.enter ||
+            event.logicalKey == LogicalKeyboardKey.numpadEnter;
+        if (isEnter && !HardwareKeyboard.instance.isShiftPressed) {
+          final composing = controller.value.composing;
+          final isComposing = composing.isValid && !composing.isCollapsed;
+          if (isComposing) return KeyEventResult.ignored;
+          _commit();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+    );
+    focusNode.addListener(() {
+      if (!focusNode.hasFocus && widget.isEditing && !_editFinalized) {
+        _commit();
+      }
+    });
+    _textController = controller;
+    _focusNode = focusNode;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _focusNode != null && !_focusNode!.hasFocus) {
+        _focusNode!.requestFocus();
+      }
+    });
+  }
+
+  void _teardownEditor() {
+    _textController?.dispose();
+    _focusNode?.dispose();
+    _textController = null;
+    _focusNode = null;
+  }
+
+  void _commit() {
+    if (_editFinalized) return;
+    _editFinalized = true;
+    final text = _textController?.text ?? widget.node.title;
+    widget.onCommitEdit(text);
+  }
+
+  void _cancel() {
+    if (_editFinalized) return;
+    _editFinalized = true;
+    widget.onCancelEdit();
+  }
+
+  @override
+  void dispose() {
+    _teardownEditor();
+    super.dispose();
+  }
+
+  List<AetherMenuEntry> _buildContextMenuItems() {
+    final isRoot = widget.node.isRoot;
+    return <AetherMenuEntry>[
+      AetherMenuItem(
+        '新建子节点',
+        icon: AetherIcons.subdirectoryArrowRight,
+        shortcut: 'Tab',
+        onPressed: () => widget.onContextAction(NodeContextAction.addChild),
+      ),
+      if (!isRoot)
+        AetherMenuItem(
+          '新建同级节点',
+          icon: AetherIcons.addBox,
+          shortcut: 'Enter',
+          onPressed: () => widget.onContextAction(NodeContextAction.addSibling),
+        ),
+      AetherMenuItem(
+        '编辑正文 (Markdown)',
+        icon: AetherIcons.edit,
+        shortcut: 'F2',
+        onPressed: () => widget.onContextAction(NodeContextAction.rename),
+      ),
+      const AetherMenuSeparator(),
+      AetherMenuItem(
+        '节点样式',
+        icon: AetherIcons.palette,
+        onPressed: () => widget.onContextAction(NodeContextAction.editStyle),
+      ),
+      AetherMenuItem(
+        widget.node.isTask ? '改为普通主题' : '改为可勾选任务',
+        icon: widget.node.isTask
+            ? AetherIcons.radioButtonUnchecked
+            : AetherIcons.taskAlt,
+        onPressed: () => widget.onContextAction(NodeContextAction.toggleTask),
+      ),
+      AetherMenuItem(
+        '备注与文件附件',
+        icon: AetherIcons.stickyNote2,
+        onPressed: () => widget.onContextAction(NodeContextAction.editNote),
+      ),
+      const AetherMenuSeparator(),
+      AetherMenuItem(
+        'AI 拆解为子任务',
+        icon: AetherIcons.accountTree,
+        onPressed: () => widget.onContextAction(NodeContextAction.aiDecompose),
+      ),
+      AetherMenuItem(
+        '围绕节点 AI 对话',
+        icon: AetherIcons.autoAwesome,
+        onPressed: () => widget.onContextAction(NodeContextAction.aiChat),
+      ),
+      AetherMenuItem(
+        widget.node.harness != null ? '查看 Harness 执行进度' : '关联外部 AI Harness',
+        icon: AetherIcons.hub,
+        onPressed: () => widget.onContextAction(NodeContextAction.harnessLink),
+      ),
+      AetherMenuItem(
+        '复制节点 ID (MCP 联动)',
+        icon: AetherIcons.link,
+        onPressed: () => widget.onContextAction(NodeContextAction.copyNodeId),
+      ),
+      if (widget.node.hasChildren)
+        AetherMenuItem(
+          widget.node.isCollapsed ? '展开分支' : '折叠分支',
+          icon: widget.node.isCollapsed
+              ? AetherIcons.unfoldMore
+              : AetherIcons.unfoldLess,
+          onPressed: () =>
+              widget.onContextAction(NodeContextAction.toggleCollapse),
+        ),
+      if (widget.node.isFreePositioned)
+        AetherMenuItem(
+          '恢复自动排版',
+          icon: AetherIcons.restartAlt,
+          onPressed: () =>
+              widget.onContextAction(NodeContextAction.resetToAutoLayout),
+        ),
+      if (!isRoot) ...[
+        const AetherMenuSeparator(),
+        AetherMenuItem(
+          '复制整棵子树',
+          icon: AetherIcons.contentCopy,
+          onPressed: () =>
+              widget.onContextAction(NodeContextAction.duplicateSubtree),
+        ),
+        AetherMenuItem(
+          '删除节点及分支',
+          icon: AetherIcons.delete,
+          shortcut: 'Del',
+          destructive: true,
+          onPressed: () => widget.onContextAction(NodeContextAction.delete),
+        ),
+      ],
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final isRoot = widget.depth == 0;
+    final style = widget.node.style;
+    final accent = widget.accentColor;
+    final shape = NodePalette.resolveShape(widget.node, widget.depth);
+    final fillMode = NodePalette.resolveFillMode(widget.node, widget.depth);
+    final borderStyle = NodePalette.resolveBorderStyle(widget.node, widget.depth);
+    final variant = NodePalette.resolveVariant(widget.node, widget.depth);
+    final isUnderline =
+        shape == NodeShape.underline || shape == NodeShape.doubleUnderline;
+    final isSolid = fillMode == NodeFillMode.solid && !isUnderline;
+
+    final surfaceBase = isDark ? const Color(0xFF1A2230) : Colors.white;
+    final rawFillColor = NodePalette.parseHex(style.fillColorHex) ?? accent;
+    final Color fillColor = switch (fillMode) {
+      NodeFillMode.solid => rawFillColor,
+      NodeFillMode.soft => Color.alphaBlend(
+          rawFillColor.withValues(alpha: isDark ? 0.2 : 0.095),
+          surfaceBase,
+        ),
+      NodeFillMode.none => (isUnderline && widget.isSelected)
+          ? accent.withValues(alpha: isDark ? 0.14 : 0.08)
+          : (isUnderline ? Colors.transparent : surfaceBase),
+    };
+
+    final rawBorderColor = NodePalette.parseHex(style.borderColorHex) ??
+        (isUnderline
+            ? accent
+            : (variant == NodeCardVariant.accentBar
+                ? scheme.outlineVariant.withValues(alpha: isDark ? 0.55 : 0.72)
+                : accent.withValues(alpha: isDark ? 0.45 : 0.34)));
+    final effectiveBorderColor = widget.isSelected
+        ? (isSolid && fillColor.computeLuminance() < 0.45
+            ? scheme.primary
+            : accent)
+        : rawBorderColor;
+    final effectiveBorderWidth = widget.isSelected
+        ? math.max(2.0, (style.borderWidth?.strokeWidth ?? 1.2) + 0.5)
+        : (style.borderWidth?.strokeWidth ?? (isUnderline ? 1.8 : 1.15));
+
+    final fontSize = style.fontSize ?? (isRoot ? 15.5 : 13.5);
+    final fontWeight =
+        NodePalette.resolveFontWeight(style.fontWeightName, isRoot: isRoot);
+    final textAlign = NodePalette.resolveTextAlign(style.textAlign);
+    final fontFallback =
+        NodePalette.resolveFontFallback(widget.canvasStyle.globalFontFamily);
+    final cardRadius = style.borderRadius ?? (isRoot ? 16.0 : 10.0);
+
+    final autoTextColor = isSolid
+        ? (fillColor.computeLuminance() > 0.62
+            ? const Color(0xFF0F172A)
+            : Colors.white)
+        : (widget.node.isDone
+            ? scheme.onSurface.withValues(alpha: 0.48)
+            : scheme.onSurface);
+    final textColor = NodePalette.parseHex(style.textColorHex) ?? autoTextColor;
+
+    final hasFooterMeta = widget.progress.hasTasks ||
+        widget.node.hasNote ||
+        widget.node.dueDate != null ||
+        widget.node.attachments.isNotEmpty;
+    final showInlineNote =
+        widget.canvasStyle.showAllNotes && widget.node.hasNote;
+
+    final (shapePadX, shapePadY) = switch (shape) {
+      NodeShape.diamond => (16.0, 10.0),
+      NodeShape.hexagon => (12.0, 2.0),
+      NodeShape.parallelogram => (12.0, 1.0),
+      NodeShape.ellipse => (9.0, 3.0),
+      NodeShape.capsule => (6.0, 1.0),
+      _ => (0.0, 0.0),
+    };
+
+    final baseTextStyle = TextStyle(
+      fontSize: fontSize,
+      fontWeight: fontWeight,
+      color: textColor,
+      decoration: widget.node.isDone ? TextDecoration.lineThrough : null,
+      fontFamilyFallback: fontFallback,
+    );
+
+    final contentChild = Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (widget.node.isTask) ...[
+          Padding(
+            padding: const EdgeInsets.only(top: 1.5),
+            child: _TaskCheckbox(
+              checked: widget.node.isDone,
+              accentColor: isSolid ? textColor : accent,
+              onTap: widget.onToggleDone,
+            ),
+          ),
+          const SizedBox(width: 7),
+        ],
+        if (widget.numberLabel != null && widget.numberLabel!.isNotEmpty) ...[
+          Text(
+            widget.numberLabel!,
+            style: baseTextStyle.copyWith(
+              color: isSolid ? textColor.withValues(alpha: 0.9) : accent,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(width: 5),
+        ],
+        if (style.emoji != null && style.emoji!.isNotEmpty) ...[
+          Text(
+            style.emoji!,
+            style: TextStyle(fontSize: fontSize, height: 1.25),
+          ),
+          const SizedBox(width: 5),
+        ],
+        Expanded(
+          child: widget.isEditing
+              ? SingleChildScrollView(
+                  child: TextField(
+                    controller: _textController,
+                    focusNode: _focusNode,
+                    autofocus: true,
+                    maxLines: null,
+                    keyboardType: TextInputType.multiline,
+                    textInputAction: TextInputAction.newline,
+                    textAlign: textAlign,
+                    style: baseTextStyle.copyWith(height: 1.35),
+                    cursorColor: isSolid ? textColor : scheme.primary,
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      border: InputBorder.none,
+                      contentPadding: EdgeInsets.zero,
+                    ),
+                  ),
+                )
+              : MarkdownNodeContent(
+                  source: widget.node.title,
+                  baseStyle: baseTextStyle,
+                  accentColor: isSolid ? textColor : accent,
+                  isInverted: isSolid,
+                  textAlign: textAlign,
+                ),
+        ),
+      ],
+    );
+
+    final innerBody = Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: (isRoot ? 14.0 : 11.0) + shapePadX + 2.2,
+        vertical: (hasFooterMeta ? 6.0 : 8.0) + shapePadY + 2.2,
+      ),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          contentChild,
+          if (showInlineNote) ...[
+            const SizedBox(height: 4),
+            Text(
+              widget.node.note.replaceAll('\n', ' '),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 10.5,
+                height: 1.3,
+                color: isSolid
+                    ? textColor.withValues(alpha: 0.82)
+                    : scheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+          if (hasFooterMeta) ...[
+            const SizedBox(height: 5),
+            _NodeMetaRow(
+              progress: widget.progress,
+              hasNote: widget.node.hasNote,
+              attachmentCount: widget.node.attachments.length,
+              dueDate: widget.node.dueDate,
+              isInverted: isSolid,
+              invertedFg: textColor,
+              accentColor: accent,
+            ),
+          ],
+        ],
+      ),
+    );
+
+    final cardStack = AetherMenu(
+      controller: _menuController,
+      width: 220,
+      items: _buildContextMenuItems(),
+      trigger: (_, _) => Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Listener(
+            behavior: HitTestBehavior.translucent,
+            onPointerDown: (event) {
+              if (!widget.isEditing && event.buttons == kPrimaryButton) {
+                widget.onTap();
+              }
+            },
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: widget.isEditing ? null : _handleTap,
+              onSecondaryTapDown: (details) =>
+                  _menuController.openAt(details.globalPosition),
+              onPanStart: widget.isEditing
+                  ? null
+                  : (details) => widget.onDragStart(details.globalPosition),
+              onPanUpdate: widget.isEditing ? null : widget.onDragUpdate,
+              onPanEnd: widget.isEditing ? null : (_) => widget.onDragEnd(),
+              onPanCancel: widget.isEditing ? null : widget.onDragCancel,
+              child: CustomPaint(
+                painter: _NodeShapePainter(
+                  shape: shape,
+                  fillColor: fillColor,
+                  borderColor: effectiveBorderColor,
+                  borderStyle:
+                      widget.isSelected && borderStyle == NodeBorderStyle.none
+                          ? NodeBorderStyle.solid
+                          : borderStyle,
+                  borderWidth: effectiveBorderWidth,
+                  radius: cardRadius,
+                  drawShadow: !isUnderline &&
+                      (fillMode != NodeFillMode.none ||
+                          borderStyle != NodeBorderStyle.none),
+                  shadowColor: (isSolid ? fillColor : Colors.black).withValues(
+                    alpha: isDark
+                        ? 0.30
+                        : (widget.isSelected ? 0.16 : 0.06),
+                  ),
+                ),
+                child: variant == NodeCardVariant.accentBar &&
+                        shape == NodeShape.roundedRect
+                    ? ClipRRect(
+                        borderRadius: BorderRadius.circular(
+                          math.max(0.0, cardRadius - 1),
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 4.5,
+                              color: widget.node.isDone
+                                  ? accent.withValues(alpha: 0.38)
+                                  : accent,
+                            ),
+                            Expanded(child: innerBody),
+                          ],
+                        ),
+                      )
+                    : innerBody,
+              ),
+            ),
+          ),
+          if (widget.node.isFreePositioned)
+            Positioned(
+              right: -5,
+              top: -6,
+              child: IgnorePointer(
+                child: Container(
+                  padding: const EdgeInsets.all(2.5),
+                  decoration: BoxDecoration(
+                    color: isDark ? const Color(0xFF1E293B) : Colors.white,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: accent.withValues(alpha: 0.65),
+                      width: 1,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.14),
+                        blurRadius: 3,
+                      ),
+                    ],
+                  ),
+                  child: AetherIcon(AetherIcons.pushPin, size: 10, color: accent),
+                ),
+              ),
+            ),
+          if (widget.node.hasChildren)
+            Positioned(
+              right: widget.canvasStyle.structure == MapStructure.orgChart
+                  ? 0
+                  : -13,
+              left: widget.canvasStyle.structure == MapStructure.orgChart
+                  ? 0
+                  : null,
+              top: widget.canvasStyle.structure == MapStructure.orgChart
+                  ? null
+                  : 0,
+              bottom: widget.canvasStyle.structure == MapStructure.orgChart
+                  ? -12
+                  : 0,
+              child: Center(
+                child: Tooltip(
+                  message: widget.node.isCollapsed ? '展开分支' : '折叠分支',
+                  child: InkWell(
+                    onTap: widget.onToggleCollapse,
+                    borderRadius: BorderRadius.circular(99),
+                    child: Container(
+                      height: 22,
+                      constraints: const BoxConstraints(minWidth: 22),
+                      padding: const EdgeInsets.symmetric(horizontal: 5),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: widget.node.isCollapsed
+                            ? accent
+                            : (isDark
+                                ? scheme.surfaceContainerHighest
+                                : Colors.white),
+                        borderRadius: BorderRadius.circular(99),
+                        border: Border.all(
+                          color: widget.node.isCollapsed
+                              ? accent
+                              : scheme.outlineVariant,
+                          width: 1.2,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.08),
+                            blurRadius: 4,
+                          ),
+                        ],
+                      ),
+                      child: Text(
+                        widget.node.isCollapsed
+                            ? '+${widget.hiddenDescendantCount}'
+                            : '−',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: widget.node.isCollapsed
+                              ? Colors.white
+                              : scheme.onSurfaceVariant,
+                          height: 1.0,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+
+    final harness = widget.node.harness;
+    return AnimatedOpacity(
+      duration: const Duration(milliseconds: 140),
+      opacity: widget.isBeingDragged ? 0.32 : (widget.isDimmed ? 0.22 : 1.0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(child: cardStack),
+          if (harness != null) ...[
+            const SizedBox(height: 6),
+            SizedBox(
+              height: 22,
+              child: Center(
+                child: _NodeHarnessCapsule(
+                  binding: harness,
+                  onTap: widget.onTapHarness,
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// 统一绘制全部 9 种 XMind 节点形状及实线/虚线边框。
+class _NodeShapePainter extends CustomPainter {
+  const _NodeShapePainter({
+    required this.shape,
+    required this.fillColor,
+    required this.borderColor,
+    required this.borderStyle,
+    required this.borderWidth,
+    required this.radius,
+    required this.drawShadow,
+    required this.shadowColor,
+  });
+
+  final NodeShape shape;
+  final Color fillColor;
+  final Color borderColor;
+  final NodeBorderStyle borderStyle;
+  final double borderWidth;
+  final double radius;
+  final bool drawShadow;
+  final Color shadowColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    final inset = borderWidth / 2;
+    final innerRect = rect.deflate(inset);
+
+    if (shape == NodeShape.underline || shape == NodeShape.doubleUnderline) {
+      if (fillColor.a > 0) {
+        canvas.drawRRect(
+          RRect.fromRectAndCorners(
+            rect,
+            topLeft: const Radius.circular(6),
+            topRight: const Radius.circular(6),
+          ),
+          Paint()..color = fillColor,
+        );
+      }
+      if (borderStyle != NodeBorderStyle.none) {
+        final linePaint = Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = borderWidth
+          ..strokeCap = StrokeCap.round
+          ..color = borderColor;
+        final y1 = size.height - inset;
+        final p1 = Path()
+          ..moveTo(0, y1)
+          ..lineTo(size.width, y1);
+        _strokeWithStyle(canvas, p1, linePaint);
+        if (shape == NodeShape.doubleUnderline) {
+          final y2 = y1 - math.max(3.5, borderWidth + 1.5);
+          final p2 = Path()
+            ..moveTo(0, y2)
+            ..lineTo(size.width, y2);
+          _strokeWithStyle(canvas, p2, linePaint);
+        }
+      }
+      return;
+    }
+
+    final path = _buildPath(innerRect);
+    if (drawShadow) {
+      canvas.drawShadow(path, shadowColor, 6, false);
+    }
+    if (fillColor.a > 0) {
+      canvas.drawPath(
+        path,
+        Paint()
+          ..style = PaintingStyle.fill
+          ..color = fillColor,
+      );
+    }
+    if (borderStyle != NodeBorderStyle.none) {
+      final strokePaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = borderWidth
+        ..strokeJoin = StrokeJoin.round
+        ..strokeCap = StrokeCap.round
+        ..color = borderColor;
+      _strokeWithStyle(canvas, path, strokePaint);
+    }
+  }
+
+  Path _buildPath(Rect r) {
+    switch (shape) {
+      case NodeShape.rect:
+        return Path()
+          ..addRRect(RRect.fromRectAndRadius(r, const Radius.circular(2.5)));
+      case NodeShape.roundedRect:
+        return Path()
+          ..addRRect(RRect.fromRectAndRadius(r, Radius.circular(radius)));
+      case NodeShape.capsule:
+        return Path()
+          ..addRRect(
+            RRect.fromRectAndRadius(r, Radius.circular(r.height / 2)),
+          );
+      case NodeShape.ellipse:
+        return Path()..addOval(r);
+      case NodeShape.diamond:
+        return Path()
+          ..moveTo(r.center.dx, r.top)
+          ..lineTo(r.right, r.center.dy)
+          ..lineTo(r.center.dx, r.bottom)
+          ..lineTo(r.left, r.center.dy)
+          ..close();
+      case NodeShape.parallelogram:
+        final skew = math.min(13.0, r.width * 0.14);
+        return Path()
+          ..moveTo(r.left + skew, r.top)
+          ..lineTo(r.right, r.top)
+          ..lineTo(r.right - skew, r.bottom)
+          ..lineTo(r.left, r.bottom)
+          ..close();
+      case NodeShape.hexagon:
+        final inset = math.min(14.0, r.width * 0.16);
+        return Path()
+          ..moveTo(r.left + inset, r.top)
+          ..lineTo(r.right - inset, r.top)
+          ..lineTo(r.right, r.center.dy)
+          ..lineTo(r.right - inset, r.bottom)
+          ..lineTo(r.left + inset, r.bottom)
+          ..lineTo(r.left, r.center.dy)
+          ..close();
+      case NodeShape.underline:
+      case NodeShape.doubleUnderline:
+        return Path()..addRect(r);
+    }
+  }
+
+  void _strokeWithStyle(Canvas canvas, Path path, Paint paint) {
+    if (borderStyle == NodeBorderStyle.dashed) {
+      for (final metric in path.computeMetrics()) {
+        var distance = 0.0;
+        while (distance < metric.length) {
+          final next = math.min(distance + 5.5, metric.length);
+          canvas.drawPath(metric.extractPath(distance, next), paint);
+          distance += 9.5;
+        }
+      }
+      return;
+    }
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _NodeShapePainter oldDelegate) {
+    return oldDelegate.shape != shape ||
+        oldDelegate.fillColor != fillColor ||
+        oldDelegate.borderColor != borderColor ||
+        oldDelegate.borderStyle != borderStyle ||
+        oldDelegate.borderWidth != borderWidth ||
+        oldDelegate.radius != radius ||
+        oldDelegate.drawShadow != drawShadow ||
+        oldDelegate.shadowColor != shadowColor;
+  }
+}
+
+class _TaskCheckbox extends StatelessWidget {
+  const _TaskCheckbox({
+    required this.checked,
+    required this.accentColor,
+    required this.onTap,
+  });
+
+  final bool checked;
+  final Color accentColor;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 120),
+        width: 18,
+        height: 18,
+        decoration: BoxDecoration(
+          color: checked ? accentColor : Colors.transparent,
+          borderRadius: BorderRadius.circular(5),
+          border: Border.all(
+            color: checked ? accentColor : accentColor.withValues(alpha: 0.65),
+            width: 1.6,
+          ),
+        ),
+        child: checked
+            ? Icon(
+                Icons.check_rounded,
+                size: 13,
+                color: accentColor.computeLuminance() > 0.65
+                    ? Colors.black87
+                    : Colors.white,
+              )
+            : null,
+      ),
+    );
+  }
+}
+
+class _NodeMetaRow extends StatelessWidget {
+  const _NodeMetaRow({
+    required this.progress,
+    required this.hasNote,
+    required this.attachmentCount,
+    required this.dueDate,
+    required this.isInverted,
+    required this.invertedFg,
+    required this.accentColor,
+  });
+
+  final TaskProgress progress;
+  final bool hasNote;
+  final int attachmentCount;
+  final String? dueDate;
+  final bool isInverted;
+  final Color invertedFg;
+  final Color accentColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final fg = isInverted
+        ? invertedFg.withValues(alpha: 0.88)
+        : scheme.onSurfaceVariant;
+    final trackColor = isInverted
+        ? invertedFg.withValues(alpha: 0.25)
+        : scheme.outlineVariant.withValues(alpha: 0.45);
+    final fillColor = isInverted
+        ? invertedFg
+        : (progress.isComplete ? const Color(0xFF10B981) : accentColor);
+
+    return Row(
+      children: [
+        if (progress.hasTasks) ...[
+          Text(
+            '${progress.done}/${progress.total}',
+            style: TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w600,
+              color: fg,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(99),
+              child: Container(
+                height: 4,
+                color: trackColor,
+                alignment: Alignment.centerLeft,
+                child: FractionallySizedBox(
+                  widthFactor: progress.ratio.clamp(0.0, 1.0),
+                  child: Container(color: fillColor),
+                ),
+              ),
+            ),
+          ),
+        ] else
+          const Spacer(),
+        if (hasNote) ...[
+          const SizedBox(width: 6),
+          AetherIcon(AetherIcons.stickyNote2, size: 12, color: fg),
+        ],
+        if (attachmentCount > 0) ...[
+          const SizedBox(width: 5),
+          AetherIcon(AetherIcons.attachFile, size: 11.5, color: fg),
+          const SizedBox(width: 1.5),
+          Text(
+            '$attachmentCount',
+            style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: fg),
+          ),
+        ],
+        if (dueDate != null) ...[
+          const SizedBox(width: 5),
+          AetherIcon(AetherIcons.timer, size: 11.5, color: fg),
+          const SizedBox(width: 2),
+          Text(
+            dueDate!.length >= 10 ? dueDate!.substring(5, 10) : dueDate!,
+            style: TextStyle(fontSize: 10, color: fg),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// 悬浮在对应节点正下方的独立外部 AI Harness 状态胶囊：
+/// 展示状态灯、AI 来源、会话短标识与执行 Todo 进度，点击可查看 TodoList 或跳转现场。
+class _NodeHarnessCapsule extends StatefulWidget {
+  const _NodeHarnessCapsule({
+    required this.binding,
+    this.onTap,
+  });
+
+  final HarnessBinding binding;
+  final VoidCallback? onTap;
+
+  @override
+  State<_NodeHarnessCapsule> createState() => _NodeHarnessCapsuleState();
+}
+
+class _NodeHarnessCapsuleState extends State<_NodeHarnessCapsule> {
+  bool _hovered = false;
+
+  Color _statusDotColor() {
+    return switch (widget.binding.status) {
+      'running' => const Color(0xFF22C55E),
+      'waiting' => const Color(0xFFF59E0B),
+      'done' => const Color(0xFF10B981),
+      'error' => const Color(0xFFEF4444),
+      _ => const Color(0xFF94A3B8),
+    };
+  }
+
+  String _statusLabel() {
+    return switch (widget.binding.status) {
+      'running' => '执行中',
+      'waiting' => '等待确认',
+      'done' => '已完成',
+      'error' => '异常中断',
+      _ => '已关联',
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AetherTheme.colorsOf(context);
+    final isDark = colors.scheme.brightness == Brightness.dark;
+    final binding = widget.binding;
+    final dotColor = _statusDotColor();
+
+    final surface = isDark
+        ? colors.surfaceContainerHigh
+        : colors.surfaceContainerLowest;
+
+    final tooltipLines = <String>[
+      '${binding.harnessName} · ${_statusLabel()}',
+      if (binding.sessionId.isNotEmpty) '会话：${binding.sessionId}',
+      if ((binding.summary ?? '').trim().isNotEmpty)
+        '摘要：${binding.summary!.trim()}',
+      '点击查看执行清单或跳转回原工作现场',
+    ];
+
+    return Tooltip(
+      message: tooltipLines.join('\n'),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 110),
+            height: 22,
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            decoration: BoxDecoration(
+              color: surface,
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: _hovered
+                    ? dotColor.withValues(alpha: 0.78)
+                    : dotColor.withValues(alpha: isDark ? 0.42 : 0.34),
+                width: 1.0,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.08),
+                  blurRadius: _hovered ? 8 : 5,
+                  offset: const Offset(0, 1.5),
+                ),
+              ],
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 6.5,
+                  height: 6.5,
+                  decoration: BoxDecoration(
+                    color: dotColor,
+                    shape: BoxShape.circle,
+                    boxShadow: [
+                      BoxShadow(
+                        color: dotColor.withValues(alpha: 0.45),
+                        blurRadius: 4,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 5),
+                Flexible(
+                  child: Text(
+                    binding.harnessName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: colors.onSurface,
+                      height: 1.0,
+                    ),
+                  ),
+                ),
+                if (binding.shortSessionId.isNotEmpty) ...[
+                  const SizedBox(width: 4),
+                  Text(
+                    '#${binding.shortSessionId}',
+                    maxLines: 1,
+                    overflow: TextOverflow.clip,
+                    style: TextStyle(
+                      fontSize: 9.5,
+                      color: colors.onSurfaceVariant,
+                      height: 1.0,
+                    ),
+                  ),
+                ],
+                if (binding.totalTodoCount > 0) ...[
+                  const SizedBox(width: 5),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4.5,
+                      vertical: 1.5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: dotColor.withValues(alpha: isDark ? 0.20 : 0.12),
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                    child: Text(
+                      '${binding.doneTodoCount}/${binding.totalTodoCount}',
+                      style: TextStyle(
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w700,
+                        color: dotColor,
+                        height: 1.0,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -1,0 +1,560 @@
+import 'dart:async';
+
+import 'package:aether_ui/aether_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../models/mind_node.dart';
+import '../services/harness_bridge_service.dart';
+import '../state/mind_map_controller.dart';
+
+/// 详情页中的外部 AI Harness 联动区（克制展示：最多展开到当前任务 TodoList，不堆积冗长日志）。
+class NodeHarnessSection extends StatelessWidget {
+  const NodeHarnessSection({
+    super.key,
+    required this.controller,
+    required this.node,
+    required this.onOpenMcpSettings,
+  });
+
+  final MindMapController controller;
+  final MindNode node;
+  final VoidCallback onOpenMcpSettings;
+
+  Future<void> _copyNodeId(BuildContext context) async {
+    await Clipboard.setData(ClipboardData(text: node.id));
+    if (!context.mounted) return;
+    AetherToastManager.of(context).show(
+      '已复制节点 ID：${node.id}',
+      tone: AetherFeedbackTone.info,
+    );
+  }
+
+  Future<void> _openBindDialog(BuildContext context) async {
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (_) => HarnessBindDialog(controller: controller, node: node),
+    );
+    if (saved == true && context.mounted) {
+      AetherToastManager.of(context).show(
+        '已更新外部 AI Harness 会话绑定',
+        tone: AetherFeedbackTone.success,
+      );
+    }
+  }
+
+  Future<void> _jumpBack(BuildContext context) async {
+    final result = await controller.jumpBackToNodeHarness(node.id);
+    if (!context.mounted) return;
+    AetherToastManager.of(context).show(
+      result.message,
+      tone: result.success
+          ? AetherFeedbackTone.success
+          : AetherFeedbackTone.warning,
+    );
+  }
+
+  Color _statusColor(String status) {
+    return switch (status) {
+      'running' => const Color(0xFF22C55E),
+      'waiting' => const Color(0xFFF59E0B),
+      'done' => const Color(0xFF10B981),
+      'error' => const Color(0xFFEF4444),
+      _ => const Color(0xFF94A3B8),
+    };
+  }
+
+  String _statusText(String status) {
+    return switch (status) {
+      'running' => '执行中',
+      'waiting' => '等待确认',
+      'done' => '已完成',
+      'error' => '异常中断',
+      _ => '已关联',
+    };
+  }
+
+  String _formatUpdatedAt(DateTime dt) {
+    final local = dt.toLocal();
+    final mm = local.month.toString().padLeft(2, '0');
+    final dd = local.day.toString().padLeft(2, '0');
+    final hh = local.hour.toString().padLeft(2, '0');
+    final mi = local.minute.toString().padLeft(2, '0');
+    return '$mm-$dd $hh:$mi';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AetherTheme.colorsOf(context);
+    final scheme = colors.scheme;
+    final binding = node.harness;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Text(
+              '外部 AI Harness',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: scheme.onSurface,
+              ),
+            ),
+            const Spacer(),
+            Tooltip(
+              message: '复制节点 ID（告诉 Antigravity / Codex 绑定到本节点）',
+              child: AetherIconButton(
+                icon: AetherIcons.link,
+                semanticLabel: '复制节点 ID',
+                size: AetherControlSize.small,
+                onPressed: () => unawaited(_copyNodeId(context)),
+              ),
+            ),
+            Tooltip(
+              message: '本地 MCP 与 Hook 服务设置',
+              child: AetherIconButton(
+                icon: AetherIcons.settings,
+                semanticLabel: '本地 MCP 与 Hook 服务设置',
+                size: AetherControlSize.small,
+                onPressed: onOpenMcpSettings,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        if (binding == null)
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerHighest.withValues(alpha: 0.32),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: scheme.outlineVariant.withValues(alpha: 0.45),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 8,
+              children: [
+                Text(
+                  controller.supportsLocalMcpServer
+                      ? (controller.mcpServerState == HarnessServerState.running
+                          ? '本地 MCP 已就绪（:${controller.mcpActivePort}），支持 Antigravity / Codex CLI / DeepSeek Harness 自动回传进度。'
+                          : '本地 MCP 服务未启动，可在设置页开启或先手动绑定会话。')
+                      : '网页端以只读快照展示桌面端同步来的外部 AI 进度。',
+                  style: TextStyle(
+                    fontSize: 11,
+                    height: 1.45,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    AetherButton(
+                      label: '关联会话',
+                      leadingIcon: AetherIcons.hub,
+                      variant: AetherButtonVariant.tonal,
+                      size: AetherControlSize.small,
+                      onPressed: () => unawaited(_openBindDialog(context)),
+                    ),
+                    AetherButton(
+                      label: '复制节点 ID',
+                      leadingIcon: AetherIcons.contentCopy,
+                      variant: AetherButtonVariant.outlined,
+                      tone: AetherTone.neutral,
+                      size: AetherControlSize.small,
+                      onPressed: () => unawaited(_copyNodeId(context)),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          )
+        else
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerHighest.withValues(alpha: 0.38),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: _statusColor(binding.status).withValues(alpha: 0.45),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 8,
+              children: [
+                // 头部：状态点 + Harness 来源 + 状态文字 + 更新时间
+                Row(
+                  children: [
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        color: _statusColor(binding.status),
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        binding.harnessName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: colors.onSurface,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      _statusText(binding.status),
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: _statusColor(binding.status),
+                      ),
+                    ),
+                  ],
+                ),
+                // 会话标识与快照时间
+                Row(
+                  children: [
+                    if (binding.sessionId.isNotEmpty)
+                      Expanded(
+                        child: Text(
+                          '会话：${binding.sessionId}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    Text(
+                      _formatUpdatedAt(binding.updatedAt),
+                      style: TextStyle(
+                        fontSize: 10,
+                        color: colors.onSurfaceVariant.withValues(alpha: 0.8),
+                      ),
+                    ),
+                  ],
+                ),
+                if ((binding.summary ?? '').trim().isNotEmpty)
+                  Text(
+                    binding.summary!.trim(),
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      height: 1.4,
+                      color: colors.onSurface,
+                    ),
+                  ),
+                // 克制展示：最多展开到当前任务执行 TodoList
+                if (binding.todos.isNotEmpty) ...[
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: colors.surface.withValues(alpha: 0.65),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: colors.outlineVariant.withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 5,
+                      children: [
+                        Row(
+                          children: [
+                            Text(
+                              '执行清单 (TodoList)',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                color: colors.onSurfaceVariant,
+                              ),
+                            ),
+                            const Spacer(),
+                            Text(
+                              '${binding.doneTodoCount}/${binding.totalTodoCount}',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                color: _statusColor(binding.status),
+                              ),
+                            ),
+                          ],
+                        ),
+                        for (final todo in binding.todos)
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.only(top: 1.5),
+                                child: AetherIcon(
+                                  todo.isDone || todo.status == 'done'
+                                      ? AetherIcons.checkCircle
+                                      : (todo.status == 'in_progress'
+                                          ? AetherIcons.bolt
+                                          : AetherIcons.radioButtonUnchecked),
+                                  size: 13,
+                                  color: todo.isDone || todo.status == 'done'
+                                      ? const Color(0xFF10B981)
+                                      : (todo.status == 'in_progress'
+                                          ? colors.primary
+                                          : colors.onSurfaceVariant),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  todo.title,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    height: 1.35,
+                                    decoration:
+                                        todo.isDone || todo.status == 'done'
+                                            ? TextDecoration.lineThrough
+                                            : null,
+                                    color: todo.isDone || todo.status == 'done'
+                                        ? colors.onSurfaceVariant
+                                        : colors.onSurface,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+                // 反向跳转现场 + 编辑 + 解绑
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    AetherButton(
+                      label: controller.supportsHarnessJumpBack
+                          ? '跳转现场'
+                          : '只读快照',
+                      leadingIcon: AetherIcons.openInNew,
+                      variant: AetherButtonVariant.tonal,
+                      size: AetherControlSize.small,
+                      onPressed: () => unawaited(_jumpBack(context)),
+                    ),
+                    AetherButton(
+                      label: '编辑',
+                      leadingIcon: AetherIcons.edit,
+                      variant: AetherButtonVariant.outlined,
+                      tone: AetherTone.neutral,
+                      size: AetherControlSize.small,
+                      onPressed: () => unawaited(_openBindDialog(context)),
+                    ),
+                    AetherButton(
+                      label: '解绑',
+                      leadingIcon: AetherIcons.close,
+                      variant: AetherButtonVariant.text,
+                      tone: AetherTone.danger,
+                      size: AetherControlSize.small,
+                      onPressed: () {
+                        controller.unbindHarness(node.id);
+                        AetherToastManager.of(context).show(
+                          '已解除该节点的 Harness 关联（Ctrl+Z 可撤销）',
+                          tone: AetherFeedbackTone.info,
+                        );
+                      },
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// 手动绑定/编辑外部 AI Harness 会话弹窗。
+class HarnessBindDialog extends StatefulWidget {
+  const HarnessBindDialog({
+    super.key,
+    required this.controller,
+    required this.node,
+  });
+
+  final MindMapController controller;
+  final MindNode node;
+
+  @override
+  State<HarnessBindDialog> createState() => _HarnessBindDialogState();
+}
+
+class _HarnessBindDialogState extends State<HarnessBindDialog> {
+  static const List<String> _presetHarnesses = <String>[
+    'Antigravity',
+    'Codex CLI',
+    'DeepSeek Harness',
+  ];
+
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _sessionCtrl;
+  late final TextEditingController _workspaceCtrl;
+  late final TextEditingController _resumeCtrl;
+  late final TextEditingController _summaryCtrl;
+  late String _status;
+
+  @override
+  void initState() {
+    super.initState();
+    final existing = widget.node.harness;
+    _nameCtrl = TextEditingController(
+      text: existing?.harnessName ?? 'Antigravity',
+    );
+    _sessionCtrl = TextEditingController(
+      text: existing?.sessionId ?? '',
+    );
+    _workspaceCtrl = TextEditingController(
+      text: existing?.workspacePath ?? '',
+    );
+    _resumeCtrl = TextEditingController(
+      text: existing?.resumeCommand ?? '',
+    );
+    _summaryCtrl = TextEditingController(
+      text: existing?.summary ?? '',
+    );
+    _status = existing?.status ?? 'running';
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _sessionCtrl.dispose();
+    _workspaceCtrl.dispose();
+    _resumeCtrl.dispose();
+    _summaryCtrl.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    widget.controller.bindHarnessSession(
+      nodeId: widget.node.id,
+      harnessName: _nameCtrl.text,
+      sessionId: _sessionCtrl.text,
+      status: _status,
+      workspacePath:
+          _workspaceCtrl.text.trim().isEmpty ? null : _workspaceCtrl.text.trim(),
+      resumeCommand:
+          _resumeCtrl.text.trim().isEmpty ? null : _resumeCtrl.text.trim(),
+      summary:
+          _summaryCtrl.text.trim().isEmpty ? null : _summaryCtrl.text.trim(),
+      recordUndo: true,
+    );
+    Navigator.of(context).pop(true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AetherTheme.colorsOf(context);
+    return AlertDialog(
+      title: const Text('关联外部 AI Harness 会话'),
+      content: SizedBox(
+        width: 420,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 10,
+            children: [
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final preset in _presetHarnesses)
+                    AetherTag(
+                      label: preset,
+                      checked: _nameCtrl.text.trim() == preset,
+                      onPressed: () {
+                        setState(() {
+                          _nameCtrl.text = preset;
+                          if (preset == 'Codex CLI' &&
+                              _resumeCtrl.text.trim().isEmpty &&
+                              _sessionCtrl.text.trim().isNotEmpty) {
+                            _resumeCtrl.text =
+                                'codex resume ${_sessionCtrl.text.trim()}';
+                          }
+                        });
+                      },
+                    ),
+                ],
+              ),
+              AetherTextField(
+                controller: _nameCtrl,
+                hintText: 'Harness 名称（如 Antigravity / Codex CLI）',
+                size: AetherControlSize.small,
+                onChanged: (_) => setState(() {}),
+              ),
+              AetherTextField(
+                controller: _sessionCtrl,
+                hintText: '会话 ID（留空将自动生成）',
+                size: AetherControlSize.small,
+              ),
+              AetherSegmentedControl<String>(
+                size: AetherControlSize.small,
+                value: _status,
+                onChanged: (v) => setState(() => _status = v),
+                segments: const [
+                  AetherSegment(value: 'running', label: '执行中'),
+                  AetherSegment(value: 'waiting', label: '待确认'),
+                  AetherSegment(value: 'done', label: '已完成'),
+                  AetherSegment(value: 'error', label: '异常'),
+                ],
+              ),
+              AetherTextField(
+                controller: _workspaceCtrl,
+                hintText: '工作区目录（可选，如 G:\\Projects\\MyRepo）',
+                size: AetherControlSize.small,
+              ),
+              AetherTextField(
+                controller: _resumeCtrl,
+                hintText: '反向跳转命令或链接（可选，如 codex resume <id>）',
+                size: AetherControlSize.small,
+              ),
+              AetherTextField(
+                controller: _summaryCtrl,
+                hintText: '一句话当前进展摘要（可选）',
+                size: AetherControlSize.small,
+                minLines: 1,
+                maxLines: 2,
+              ),
+              Text(
+                '提示：正常使用无需手动填写，外部 AI 通过本地 MCP 工具 bind_harness_session 会自动绑定并刷新 TodoList。',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(false),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: _submit,
+          child: const Text('保存绑定'),
+        ),
+      ],
+    );
+  }
+}
