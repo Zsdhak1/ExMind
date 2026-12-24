@@ -38,6 +38,15 @@ class _MemStorage implements ProjectStorageRepository {
   Future<void> saveNodeChat(NodeChatHistory history) async {}
 
   @override
+  Future<void> deleteNodeChat(String chatKey) async {}
+
+  @override
+  Future<void> deleteProjectChats(
+    String projectId,
+    Iterable<String> nodeIds,
+  ) async {}
+
+  @override
   Future<void> saveProject(MindMapProject project) async =>
       _projects[project.id] = project;
 }

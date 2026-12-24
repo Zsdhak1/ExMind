@@ -1,0 +1,199 @@
+part of 'mind_map_controller.dart';
+
+/// 外观、光影、整体缩放与本机偏好设置持久化。
+extension MindMapControllerAppearance on MindMapController {
+  Future<void> _loadAppearancePrefs() async {
+    if (!persistAppearance) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final themeIdx = prefs.getInt(MindMapController._prefThemeMode);
+      if (themeIdx != null &&
+          themeIdx >= 0 &&
+          themeIdx < ThemeMode.values.length) {
+        themeMode = ThemeMode.values[themeIdx];
+      }
+      _surfaceLightingEnabled =
+          prefs.getBool(MindMapController._prefSurfaceLighting) ?? true;
+      final finishIdx = prefs.getInt(MindMapController._prefSurfaceFinish);
+      if (finishIdx != null &&
+          finishIdx >= 0 &&
+          finishIdx < AetherFinish.values.length) {
+        _surfaceFinish = AetherFinish.values[finishIdx];
+      }
+      _tactileMotionEnabled =
+          prefs.getBool(MindMapController._prefTactileMotion) ?? true;
+      final densityIdx = prefs.getInt(MindMapController._prefDensity);
+      if (densityIdx != null &&
+          densityIdx >= 0 &&
+          densityIdx < AetherDensity.values.length) {
+        _density = AetherDensity.values[densityIdx];
+      }
+      final seedVal = prefs.getInt(MindMapController._prefAccentSeed);
+      if (seedVal != null) {
+        _accentSeed = Color(seedVal);
+      }
+      final savedScale = prefs.getDouble(MindMapController._prefUiScale);
+      if (savedScale != null && savedScale.isFinite) {
+        _uiScale = savedScale.clamp(0.75, 1.50);
+        uiScaleListenable.value = _uiScale;
+      }
+      final savedBaseUrl = prefs.getString(MindMapController._prefAiBaseUrl);
+      final savedApiKey = prefs.getString(MindMapController._prefAiApiKey);
+      final savedModel = prefs.getString(MindMapController._prefAiModel);
+      final savedTemp = prefs.getDouble(MindMapController._prefAiTemperature);
+      if (savedBaseUrl != null ||
+          savedApiKey != null ||
+          savedModel != null ||
+          savedTemp != null) {
+        _aiConfig = _aiConfig.copyWith(
+          baseUrl: savedBaseUrl ?? _aiConfig.baseUrl,
+          apiKey: savedApiKey ?? _aiConfig.apiKey,
+          model: savedModel ?? _aiConfig.model,
+          temperature: savedTemp != null && savedTemp.isFinite
+              ? savedTemp.clamp(0.0, 1.5)
+              : _aiConfig.temperature,
+        );
+      }
+      _mcpEnabled = prefs.getBool(MindMapController._prefMcpEnabled) ?? true;
+      final savedMcpPort = prefs.getInt(MindMapController._prefMcpPort);
+      if (savedMcpPort != null &&
+          savedMcpPort >= 1024 &&
+          savedMcpPort <= 65535) {
+        _mcpPort = savedMcpPort;
+      }
+      _bumpAppearanceRevision();
+    } catch (_) {
+      // 忽略偏好读取异常，回退默认外观设置。
+    }
+  }
+
+  void _bumpAppearanceRevision() {
+    if (!_disposed) {
+      appearanceRevision.value++;
+    }
+  }
+
+  void _scheduleAppearanceSave() {
+    if (!persistAppearance) return;
+    _appearanceSaveTimer?.cancel();
+    _appearanceSaveTimer = Timer(const Duration(milliseconds: 260), () {
+      unawaited(_saveAppearancePrefs());
+    });
+  }
+
+  Future<void> _saveAppearancePrefs() async {
+    if (!persistAppearance) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(MindMapController._prefThemeMode, themeMode.index);
+      await prefs.setBool(
+        MindMapController._prefSurfaceLighting,
+        _surfaceLightingEnabled,
+      );
+      await prefs.setInt(
+        MindMapController._prefSurfaceFinish,
+        _surfaceFinish.index,
+      );
+      await prefs.setBool(
+        MindMapController._prefTactileMotion,
+        _tactileMotionEnabled,
+      );
+      await prefs.setInt(MindMapController._prefDensity, _density.index);
+      await prefs.setInt(
+        MindMapController._prefAccentSeed,
+        _accentSeed.toARGB32(),
+      );
+      await prefs.setDouble(MindMapController._prefUiScale, _uiScale);
+      await prefs.setString(
+        MindMapController._prefAiBaseUrl,
+        _aiConfig.baseUrl,
+      );
+      await prefs.setString(MindMapController._prefAiApiKey, _aiConfig.apiKey);
+      await prefs.setString(MindMapController._prefAiModel, _aiConfig.model);
+      await prefs.setDouble(
+        MindMapController._prefAiTemperature,
+        _aiConfig.temperature,
+      );
+      await prefs.setBool(MindMapController._prefMcpEnabled, _mcpEnabled);
+      await prefs.setInt(MindMapController._prefMcpPort, _mcpPort);
+    } catch (_) {
+      // 忽略偏好写入异常，不影响导图主流程。
+    }
+  }
+
+  void setThemeMode(ThemeMode mode) {
+    if (themeMode == mode) return;
+    themeMode = mode;
+    _bumpAppearanceRevision();
+    _safeNotify();
+    _scheduleAppearanceSave();
+  }
+
+  void toggleThemeMode() {
+    setThemeMode(
+      themeMode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark,
+    );
+  }
+
+  void setSurfaceLightingEnabled(bool enabled) {
+    if (_surfaceLightingEnabled == enabled) return;
+    _surfaceLightingEnabled = enabled;
+    _bumpAppearanceRevision();
+    _safeNotify();
+    _scheduleAppearanceSave();
+  }
+
+  void setSurfaceFinish(AetherFinish finish) {
+    if (_surfaceFinish == finish) return;
+    _surfaceFinish = finish;
+    _bumpAppearanceRevision();
+    _safeNotify();
+    _scheduleAppearanceSave();
+  }
+
+  void setTactileMotionEnabled(bool enabled) {
+    if (_tactileMotionEnabled == enabled) return;
+    _tactileMotionEnabled = enabled;
+    _bumpAppearanceRevision();
+    _safeNotify();
+    _scheduleAppearanceSave();
+  }
+
+  void setDensity(AetherDensity value) {
+    if (_density == value) return;
+    _density = value;
+    _bumpAppearanceRevision();
+    _safeNotify();
+    _scheduleAppearanceSave();
+  }
+
+  void setAccentSeed(Color color) {
+    if (_accentSeed.toARGB32() == color.toARGB32()) return;
+    _accentSeed = color;
+    _bumpAppearanceRevision();
+    _safeNotify();
+    _scheduleAppearanceSave();
+  }
+
+  void setUiScale(double scale) {
+    final clamped = (scale.clamp(0.75, 1.50) * 100).round() / 100.0;
+    if ((_uiScale - clamped).abs() < 0.001) return;
+    _uiScale = clamped;
+    uiScaleListenable.value = clamped;
+    _scheduleAppearanceSave();
+  }
+
+  void resetAppearanceSettings() {
+    themeMode = ThemeMode.light;
+    _surfaceLightingEnabled = true;
+    _surfaceFinish = AetherFinish.dynamic;
+    _tactileMotionEnabled = true;
+    _density = AetherDensity.standard;
+    _accentSeed = MindMapController._defaultAccentSeed;
+    _uiScale = 1.0;
+    uiScaleListenable.value = 1.0;
+    _bumpAppearanceRevision();
+    _safeNotify();
+    _scheduleAppearanceSave();
+  }
+}

@@ -53,6 +53,38 @@ class HarnessJumpResult {
 /// - 网页端：优雅降级为只读快照展示。
 abstract class HarnessBridgeService {
   static const int defaultPort = 47831;
+  static const Set<String> directJumpSchemes = <String>{
+    'http',
+    'https',
+    'antigravity',
+    'antigravity-ide',
+    'vscode',
+    'cursor',
+  };
+
+  static final RegExp _codexSessionIdPattern = RegExp(r'^[a-zA-Z0-9._:-]+$');
+
+  static bool isValidCodexSessionId(String sessionId) {
+    final trimmed = sessionId.trim();
+    return trimmed.isNotEmpty && _codexSessionIdPattern.hasMatch(trimmed);
+  }
+
+  static String? resolveTerminalCommandForConfirm(HarnessBinding binding) {
+    var command = binding.resumeCommand?.trim();
+    if (command == null || command.isEmpty) {
+      if (binding.harnessName.toLowerCase().contains('codex') &&
+          isValidCodexSessionId(binding.sessionId)) {
+        command = 'codex resume ${binding.sessionId.trim()}';
+      }
+    }
+    if (command == null || command.isEmpty) return null;
+    final uri = Uri.tryParse(command);
+    final scheme = uri?.scheme.toLowerCase() ?? '';
+    if (uri != null && directJumpSchemes.contains(scheme)) {
+      return null;
+    }
+    return command;
+  }
 
   bool get supportsLocalServer;
   bool get supportsJumpBack;

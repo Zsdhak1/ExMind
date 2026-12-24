@@ -1,0 +1,1408 @@
+part of 'mind_map_controller.dart';
+
+/// 节点树编辑、样式/附件、双模式拖拽与子树/Markdown 剪贴板。
+extension MindMapControllerNodes on MindMapController {
+  /// 仅切换当前的“拖动工具模式”，不会影响已有节点各自的自动/自由定位状态。
+  void setLayoutMode(LayoutMode mode) {
+    final project = _activeProject;
+    if (project == null || project.layoutMode == mode) return;
+    _activeProject = project.copyWith(layoutMode: mode);
+    _scheduleSave();
+    _safeNotify();
+  }
+
+  /// 新增子节点，返回新节点 ID。
+  String? addChildNode(String parentId, {bool startEdit = true}) {
+    final project = _activeProject;
+    if (project == null) return null;
+    final parent = project.nodes[parentId];
+    if (parent == null) return null;
+
+    final now = DateTime.now().toUtc();
+    final newId = 'node_${MindMapController._uuid.v4().substring(0, 8)}';
+    final newNode = MindNode(
+      id: newId,
+      parentId: parentId,
+      title: '新主题',
+      createdAt: now,
+      updatedAt: now,
+    );
+
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    nodes[newId] = newNode;
+    nodes[parentId] = parent.copyWith(
+      childrenIds: <String>[...parent.childrenIds, newId],
+      isCollapsed: false,
+      updatedAt: now,
+    );
+
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+    _setSingleSelectionInternal(newId);
+    if (startEdit) {
+      editingNodeId = newId;
+    }
+    _safeNotify();
+    return newId;
+  }
+
+  /// 展开整张导图所有被折叠的分支。
+  void expandAllNodes() {
+    final project = _activeProject;
+    if (project == null) return;
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    var changed = false;
+    for (final entry in project.nodes.entries) {
+      if (entry.value.isCollapsed) {
+        nodes[entry.key] = entry.value.copyWith(
+          isCollapsed: false,
+          updatedAt: now,
+        );
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+  }
+
+  /// 折叠到一级分支（保留根节点展开，折叠所有带子节点的一级主题）。
+  void collapseToLevelOne() {
+    final project = _activeProject;
+    if (project == null) return;
+    final root = project.rootNode;
+    if (root == null) return;
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    var changed = false;
+    if (root.isCollapsed) {
+      nodes[root.id] = root.copyWith(isCollapsed: false, updatedAt: now);
+      changed = true;
+    }
+    for (final childId in root.childrenIds) {
+      final child = project.nodes[childId];
+      if (child != null && child.hasChildren && !child.isCollapsed) {
+        nodes[childId] = child.copyWith(isCollapsed: true, updatedAt: now);
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+  }
+
+  /// 在空白画布双击或右键指定坐标处创建独立「自由主题」（不连线到根节点，可自由生发独立分支）。
+  String? addFloatingNodeAt(
+    Offset relativeToRoot, {
+    String title = '自由主题',
+    bool startEdit = true,
+  }) {
+    final project = _activeProject;
+    final root = project?.rootNode;
+    if (project == null || root == null) return null;
+
+    final now = DateTime.now().toUtc();
+    final newId = 'node_${MindMapController._uuid.v4().substring(0, 8)}';
+    final newNode = MindNode(
+      id: newId,
+      parentId: root.id,
+      title: title.trim().isEmpty ? '自由主题' : title.trim(),
+      freePosition: relativeToRoot,
+      style: const NodeStyle(edgeStyle: EdgeStyle.none),
+      createdAt: now,
+      updatedAt: now,
+    );
+
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    nodes[newId] = newNode;
+    nodes[root.id] = root.copyWith(
+      childrenIds: <String>[...root.childrenIds, newId],
+      isCollapsed: false,
+      updatedAt: now,
+    );
+
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+    _setSingleSelectionInternal(newId);
+    if (startEdit) {
+      editingNodeId = newId;
+    }
+    _safeNotify();
+    return newId;
+  }
+
+  /// 在选中节点（或多选的同级节点）外侧包裹一层新父节点（Shift+Tab）。
+  String? insertParentNode(String nodeId, {bool startEdit = true}) {
+    final project = _activeProject;
+    if (project == null) return null;
+    final primary = project.nodes[nodeId];
+    if (primary == null || primary.parentId == null) return null;
+    final oldParent = project.nodes[primary.parentId!];
+    if (oldParent == null) return null;
+
+    final selectedTargets = (selectedCount > 1 && isNodeSelected(nodeId))
+        ? oldParent.childrenIds
+            .where((cid) => _selectedNodeIds.contains(cid))
+            .toList()
+        : <String>[nodeId];
+    if (selectedTargets.isEmpty) return null;
+
+    final now = DateTime.now().toUtc();
+    final newParentId = 'node_${MindMapController._uuid.v4().substring(0, 8)}';
+    final firstIdx = oldParent.childrenIds.indexOf(selectedTargets.first);
+    final updatedParentChildren = List<String>.from(oldParent.childrenIds)
+      ..removeWhere(selectedTargets.contains);
+    final insertAt = firstIdx.clamp(0, updatedParentChildren.length);
+    updatedParentChildren.insert(insertAt, newParentId);
+
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    nodes[newParentId] = MindNode(
+      id: newParentId,
+      parentId: oldParent.id,
+      childrenIds: selectedTargets,
+      title: '新主题',
+      freePosition: selectedTargets.length == 1 ? primary.freePosition : null,
+      createdAt: now,
+      updatedAt: now,
+    );
+    for (final childId in selectedTargets) {
+      final child = project.nodes[childId];
+      if (child == null) continue;
+      nodes[childId] = child.copyWith(
+        parentId: newParentId,
+        freePosition: null,
+        style: child.style.edgeStyle == EdgeStyle.none
+            ? child.style.copyWith(edgeStyle: null)
+            : child.style,
+        updatedAt: now,
+      );
+    }
+    nodes[oldParent.id] = oldParent.copyWith(
+      childrenIds: updatedParentChildren,
+      updatedAt: now,
+    );
+
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+    _setSingleSelectionInternal(newParentId);
+    if (startEdit) {
+      editingNodeId = newParentId;
+    }
+    _safeNotify();
+    return newParentId;
+  }
+
+  /// 同级顺序上移/下移（Alt+↑ / Alt+↓）。
+  bool reorderNode(String nodeId, int delta) {
+    final project = _activeProject;
+    if (project == null || delta == 0) return false;
+    final node = project.nodes[nodeId];
+    if (node == null || node.parentId == null) return false;
+    final parent = project.nodes[node.parentId!];
+    if (parent == null) return false;
+
+    final siblings = List<String>.from(parent.childrenIds);
+    final oldIdx = siblings.indexOf(nodeId);
+    if (oldIdx < 0) return false;
+    final nextIdx = (oldIdx + delta).clamp(0, siblings.length - 1);
+    if (nextIdx == oldIdx) return false;
+
+    siblings.removeAt(oldIdx);
+    siblings.insert(nextIdx, nodeId);
+
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    nodes[parent.id] = parent.copyWith(childrenIds: siblings, updatedAt: now);
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+    return true;
+  }
+
+  /// 复制当前选中的节点/子树到内部剪贴板，并返回可同步写入系统剪贴板的 Markdown 文本。
+  String? copySelectedNodes() {
+    final project = _activeProject;
+    if (project == null) return null;
+    final roots = topLevelSelectedNodeIds();
+    if (roots.isEmpty) return null;
+
+    _CopiedNodeTree capture(String id, Set<String> visited) {
+      visited.add(id);
+      final n = project.nodes[id]!;
+      final children = <_CopiedNodeTree>[];
+      for (final cid in n.childrenIds) {
+        if (project.nodes.containsKey(cid) && !visited.contains(cid)) {
+          children.add(capture(cid, visited));
+        }
+      }
+      return _CopiedNodeTree(
+        title: n.title,
+        note: n.note,
+        isTask: n.isTask,
+        isDone: n.isDone,
+        dueDate: n.dueDate,
+        style: n.style,
+        attachments: n.attachments,
+        children: children,
+      );
+    }
+
+    final captured = <_CopiedNodeTree>[];
+    for (final id in roots) {
+      if (project.nodes.containsKey(id)) {
+        captured.add(capture(id, <String>{}));
+      }
+    }
+    if (captured.isEmpty) return null;
+
+    _copiedSubtrees = captured;
+    final md = _exportCopiedToMarkdown(captured);
+    _lastCopiedPlainText = md;
+    return md;
+  }
+
+  /// 剪切选中的非根节点/子树：先复制再一步删除。
+  String? cutSelectedNodes() {
+    final project = _activeProject;
+    if (project == null) return null;
+    final nonRoot = topLevelSelectedNodeIds(excludeRoot: true);
+    if (nonRoot.isEmpty) return null;
+    final md = copySelectedNodes();
+    if (md == null) return null;
+    deleteSelectedNodes();
+    return md;
+  }
+
+  String _exportCopiedToMarkdown(List<_CopiedNodeTree> trees) {
+    final lines = <String>[];
+    void writeTree(_CopiedNodeTree tree, int depth) {
+      final indent = '  ' * depth;
+      final prefix = tree.isTask ? (tree.isDone ? '- [x] ' : '- [ ] ') : '- ';
+      final firstLine = tree.title.replaceAll('\r\n', '\n').split('\n').first;
+      lines.add('$indent$prefix$firstLine');
+      for (final child in tree.children) {
+        writeTree(child, depth + 1);
+      }
+    }
+
+    for (final t in trees) {
+      writeTree(t, 0);
+    }
+    return lines.join('\n');
+  }
+
+  /// 将内部剪贴板的完整子树粘贴到指定父节点下（或在空白坐标生成独立自由主题），一步可撤销。
+  int pasteInternalSubtrees({
+    String? targetParentId,
+    Offset? floatingRelativeToRoot,
+  }) {
+    final project = _activeProject;
+    if (project == null || _copiedSubtrees.isEmpty) return 0;
+
+    final isFloating = targetParentId == null && floatingRelativeToRoot != null;
+    final parentId = targetParentId ?? project.rootNodeId;
+    final parent = project.nodes[parentId];
+    if (parent == null) return 0;
+
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    final pastedRootIds = <String>[];
+
+    String materialize(
+      _CopiedNodeTree tree,
+      String pid, {
+      Offset? freePos,
+      bool detached = false,
+    }) {
+      final id = 'node_${MindMapController._uuid.v4().substring(0, 8)}';
+      final childIds = <String>[];
+      for (final c in tree.children) {
+        childIds.add(materialize(c, id));
+      }
+      final nextStyle = detached
+          ? tree.style.copyWith(edgeStyle: EdgeStyle.none)
+          : (tree.style.edgeStyle == EdgeStyle.none
+              ? tree.style.copyWith(edgeStyle: null)
+              : tree.style);
+      nodes[id] = MindNode(
+        id: id,
+        parentId: pid,
+        childrenIds: childIds,
+        title: tree.title,
+        note: tree.note,
+        isTask: tree.isTask,
+        isDone: tree.isDone,
+        dueDate: tree.dueDate,
+        freePosition: freePos,
+        style: nextStyle,
+        attachments: tree.attachments,
+        createdAt: now,
+        updatedAt: now,
+      );
+      return id;
+    }
+
+    for (var i = 0; i < _copiedSubtrees.length; i++) {
+      final pos = isFloating
+          ? floatingRelativeToRoot + Offset(0, i * 64.0)
+          : null;
+      pastedRootIds.add(
+        materialize(
+          _copiedSubtrees[i],
+          parentId,
+          freePos: pos,
+          detached: isFloating,
+        ),
+      );
+    }
+
+    nodes[parentId] = parent.copyWith(
+      isCollapsed: false,
+      childrenIds: <String>[...parent.childrenIds, ...pastedRootIds],
+      updatedAt: now,
+    );
+
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+    setSelectedNodes(pastedRootIds.toSet(), primaryId: pastedRootIds.first);
+    return pastedRootIds.length;
+  }
+
+  /// 按原文将外部 Markdown/文本粘贴为单个节点（支持保留多行 Markdown 原样渲染）。
+  String? pasteRawTextAsNode(
+    String rawText, {
+    String? targetParentId,
+    Offset? floatingRelativeToRoot,
+  }) {
+    final trimmed = rawText.trim();
+    if (trimmed.isEmpty) return null;
+    if (targetParentId == null && floatingRelativeToRoot != null) {
+      return addFloatingNodeAt(
+        floatingRelativeToRoot,
+        title: trimmed,
+        startEdit: false,
+      );
+    }
+    final project = _activeProject;
+    if (project == null) return null;
+    final parentId = targetParentId ?? selectedNodeId ?? project.rootNodeId;
+    final parent = project.nodes[parentId];
+    if (parent == null) return null;
+
+    final now = DateTime.now().toUtc();
+    final newId = 'node_${MindMapController._uuid.v4().substring(0, 8)}';
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    nodes[newId] = MindNode(
+      id: newId,
+      parentId: parentId,
+      title: trimmed,
+      createdAt: now,
+      updatedAt: now,
+    );
+    nodes[parentId] = parent.copyWith(
+      isCollapsed: false,
+      childrenIds: <String>[...parent.childrenIds, newId],
+      updatedAt: now,
+    );
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+    _setSingleSelectionInternal(newId);
+    _safeNotify();
+    return newId;
+  }
+
+  /// 自动分段将外部 Markdown/多行文本拆成多级子节点（支持一步撤销）。
+  int pasteMarkdownSplitAsNodes(
+    String rawText, {
+    String? targetParentId,
+    Offset? floatingRelativeToRoot,
+  }) {
+    final trimmed = rawText.trim();
+    if (trimmed.isEmpty) return 0;
+    final drafts = parseMarkdownOutlineForPaste(trimmed);
+    if (drafts.isEmpty) return 0;
+
+    final project = _activeProject;
+    if (project == null) return 0;
+    final isFloating = targetParentId == null && floatingRelativeToRoot != null;
+    final parentId = targetParentId ?? selectedNodeId ?? project.rootNodeId;
+    if (!isFloating) {
+      final topAdded = _appendDraftSubtrees(
+        parentId,
+        drafts,
+        selectInserted: true,
+      );
+      return topAdded > 0 ? countDraftNodes(drafts) : 0;
+    }
+
+    final root = project.rootNode;
+    if (root == null) return 0;
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    final newTopIds = <String>[];
+
+    String insertDraft(
+      AiDraftNode draft,
+      String pid, {
+      Offset? freePos,
+      bool detached = false,
+    }) {
+      final id = 'node_${MindMapController._uuid.v4().substring(0, 8)}';
+      final childIds = <String>[];
+      for (final c in draft.children) {
+        childIds.add(insertDraft(c, id));
+      }
+      nodes[id] = MindNode(
+        id: id,
+        parentId: pid,
+        title: draft.title.isEmpty ? '新主题' : draft.title,
+        note: draft.note,
+        isTask: draft.isTask,
+        freePosition: freePos,
+        style: detached
+            ? const NodeStyle(edgeStyle: EdgeStyle.none)
+            : const NodeStyle(),
+        childrenIds: childIds,
+        createdAt: now,
+        updatedAt: now,
+      );
+      return id;
+    }
+
+    for (var i = 0; i < drafts.length; i++) {
+      newTopIds.add(
+        insertDraft(
+          drafts[i],
+          root.id,
+          freePos: floatingRelativeToRoot + Offset(0, i * 64.0),
+          detached: true,
+        ),
+      );
+    }
+    nodes[root.id] = root.copyWith(
+      isCollapsed: false,
+      childrenIds: <String>[...root.childrenIds, ...newTopIds],
+      updatedAt: now,
+    );
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+    setSelectedNodes(newTopIds.toSet(), primaryId: newTopIds.first);
+    return countDraftNodes(drafts);
+  }
+
+  /// 新增同级节点（支持 `insertBefore: true` 在上方插入；若选中根节点则转为新增子节点）。
+  String? addSiblingNode(
+    String nodeId, {
+    bool startEdit = true,
+    bool insertBefore = false,
+  }) {
+    final project = _activeProject;
+    if (project == null) return null;
+    final node = project.nodes[nodeId];
+    if (node == null) return null;
+    if (node.parentId == null) {
+      return addChildNode(nodeId, startEdit: startEdit);
+    }
+
+    final parent = project.nodes[node.parentId!];
+    if (parent == null) return null;
+
+    final now = DateTime.now().toUtc();
+    final newId = 'node_${MindMapController._uuid.v4().substring(0, 8)}';
+    final newNode = MindNode(
+      id: newId,
+      parentId: parent.id,
+      title: '新主题',
+      createdAt: now,
+      updatedAt: now,
+    );
+
+    final siblings = List<String>.from(parent.childrenIds);
+    final idx = siblings.indexOf(nodeId);
+    if (idx >= 0) {
+      siblings.insert(insertBefore ? idx : idx + 1, newId);
+    } else {
+      siblings.add(newId);
+    }
+
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    nodes[newId] = newNode;
+    nodes[parent.id] = parent.copyWith(childrenIds: siblings, updatedAt: now);
+
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+    _setSingleSelectionInternal(newId);
+    if (startEdit) {
+      editingNodeId = newId;
+    }
+    _safeNotify();
+    return newId;
+  }
+
+  void renameNode(String nodeId, String rawTitle) {
+    final project = _activeProject;
+    if (project == null) return;
+    final node = project.nodes[nodeId];
+    if (node == null) return;
+
+    final trimmed = rawTitle.trim();
+    final nextTitle = trimmed.isEmpty ? node.title : trimmed;
+    editingNodeId = null;
+
+    if (nextTitle == node.title) {
+      _safeNotify();
+      return;
+    }
+
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    nodes[nodeId] = node.copyWith(title: nextTitle, updatedAt: now);
+
+    final nextProjectName = nodeId == project.rootNodeId
+        ? extractPlainFirstLine(nextTitle)
+        : project.name;
+    _commitMutation(
+      project.copyWith(name: nextProjectName, nodes: nodes, updatedAt: now),
+    );
+  }
+
+  /// 更新节点样式（单选或框选多选均一步可撤销）。
+  void updateNodeStyle(
+    String nodeId,
+    NodeStyle Function(NodeStyle current) updater,
+  ) {
+    final project = _activeProject;
+    if (project == null) return;
+    final targetIds = _resolveBatchTargetIds(nodeId);
+    if (targetIds.isEmpty) return;
+
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    var changed = false;
+    for (final id in targetIds) {
+      final node = project.nodes[id];
+      if (node == null) continue;
+      final nextStyle = updater(node.style);
+      if (nextStyle != node.style) {
+        nodes[id] = node.copyWith(style: nextStyle, updatedAt: now);
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+  }
+
+  /// 将当前节点的视觉样式（保留各子节点自身 Emoji）同步到子分支（支持多选批量同步）。
+  void applyStyleToSubtree(String nodeId) {
+    final project = _activeProject;
+    if (project == null) return;
+    final targetIds = _resolveBatchTargetIds(nodeId);
+    if (targetIds.isEmpty) return;
+
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    var changed = false;
+
+    for (final rootId in targetIds) {
+      final rootNode = project.nodes[rootId];
+      if (rootNode == null || rootNode.childrenIds.isEmpty) continue;
+      final sourceStyle = rootNode.style;
+      final stack = List<String>.from(rootNode.childrenIds);
+      final visited = <String>{rootId};
+
+      while (stack.isNotEmpty) {
+        final childId = stack.removeLast();
+        if (!visited.add(childId)) continue;
+        final child = nodes[childId];
+        if (child == null) continue;
+
+        final nextStyle = sourceStyle.copyWith(emoji: child.style.emoji);
+        if (nextStyle != child.style) {
+          nodes[childId] = child.copyWith(style: nextStyle, updatedAt: now);
+          changed = true;
+        }
+        stack.addAll(child.childrenIds);
+      }
+    }
+
+    if (changed) {
+      _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+    }
+  }
+
+  /// 将选中节点样式恢复为默认（支持多选一步批量重设）。
+  void resetNodeStyle(String nodeId) {
+    final project = _activeProject;
+    if (project == null) return;
+    final targetIds = _resolveBatchTargetIds(nodeId);
+    if (targetIds.isEmpty) return;
+
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    var changed = false;
+    for (final id in targetIds) {
+      final node = project.nodes[id];
+      if (node == null || node.style.isEmpty) continue;
+      nodes[id] = node.copyWith(style: const NodeStyle(), updatedAt: now);
+      changed = true;
+    }
+    if (!changed) return;
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+  }
+
+  /// 记录最近使用过的颜色（去重，最多保留 8 个）。
+  void recordRecentColor(String hex) {
+    final normalized = hex.trim().toUpperCase();
+    if (normalized.isEmpty || !normalized.startsWith('#')) return;
+    recentColors.remove(normalized);
+    recentColors.insert(0, normalized);
+    if (recentColors.length > 8) {
+      recentColors.removeRange(8, recentColors.length);
+    }
+    _safeNotify();
+  }
+
+  /// 更新整张画布的全局样式/结构/排版开关。
+  void updateCanvasStyle(CanvasStyle Function(CanvasStyle current) updater) {
+    final project = _activeProject;
+    if (project == null) return;
+    final next = updater(project.canvasStyle);
+    if (next == project.canvasStyle) return;
+    _commitMutation(
+      project.copyWith(canvasStyle: next, updatedAt: DateTime.now().toUtc()),
+    );
+  }
+
+  /// 切换整图配色方案，同时恢复为方案默认画布背景色。
+  void applyColorScheme(String schemeId) {
+    updateCanvasStyle(
+      (cs) => cs.copyWith(colorSchemeId: schemeId, backgroundColorHex: null),
+    );
+  }
+
+  /// 应用次级节点顶部语义预设（支持多选批量应用，一步可撤销）。
+  void applyTopicQuickPreset(String nodeId, TopicQuickPreset preset) {
+    final project = _activeProject;
+    if (project == null) return;
+    final targetIds = _resolveBatchTargetIds(nodeId);
+    if (targetIds.isEmpty) return;
+
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    var changed = false;
+
+    for (final id in targetIds) {
+      final node = project.nodes[id];
+      if (node == null) continue;
+      changed = true;
+      switch (preset) {
+        case TopicQuickPreset.extremelyImportant:
+          nodes[id] = node.copyWith(
+            style: node.style.copyWith(
+              shape: NodeShape.roundedRect,
+              fillMode: NodeFillMode.solid,
+              fillColorHex: '#7C3AED',
+              borderStyle: NodeBorderStyle.solid,
+              borderColorHex: '#5B21B6',
+              borderWidth: NodeLineWeight.medium,
+              textColorHex: '#FFFFFF',
+              fontWeightName: 'bold',
+            ),
+            updatedAt: now,
+          );
+        case TopicQuickPreset.important:
+          nodes[id] = node.copyWith(
+            style: node.style.copyWith(
+              shape: NodeShape.roundedRect,
+              fillMode: NodeFillMode.solid,
+              fillColorHex: '#9D174D',
+              borderStyle: NodeBorderStyle.solid,
+              borderColorHex: '#831843',
+              borderWidth: NodeLineWeight.thin,
+              textColorHex: '#FFFFFF',
+              fontWeightName: 'medium',
+            ),
+            updatedAt: now,
+          );
+        case TopicQuickPreset.crossedOut:
+          final nextTitle = isMarkdownFormatActive(
+            node.title,
+            MdInlineFormat.strikethrough,
+          )
+              ? node.title
+              : toggleMarkdownFormat(node.title, MdInlineFormat.strikethrough);
+          nodes[id] = node.copyWith(
+            title: nextTitle,
+            style: node.style.copyWith(
+              fillMode: NodeFillMode.none,
+              borderStyle: NodeBorderStyle.dashed,
+              borderColorHex: '#9CA3AF',
+              borderWidth: NodeLineWeight.thin,
+              textColorHex: '#6B7280',
+            ),
+            updatedAt: now,
+          );
+        case TopicQuickPreset.defaultStyle:
+          final nextTitle = isMarkdownFormatActive(
+            node.title,
+            MdInlineFormat.strikethrough,
+          )
+              ? toggleMarkdownFormat(node.title, MdInlineFormat.strikethrough)
+              : node.title;
+          nodes[id] = node.copyWith(
+            title: nextTitle,
+            style: const NodeStyle(),
+            updatedAt: now,
+          );
+      }
+    }
+
+    if (!changed) return;
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+  }
+
+  /// 双向联动：通过面板 `B/I/S/U` 按钮切换节点正文的 Markdown 标记（多选时统一批量开启/关闭）。
+  void toggleNodeMarkdownFormat(String nodeId, MdInlineFormat format) {
+    final project = _activeProject;
+    if (project == null) return;
+    final targetIds = _resolveBatchTargetIds(nodeId);
+    if (targetIds.isEmpty) return;
+
+    final targetNodes = targetIds
+        .map((id) => project.nodes[id])
+        .whereType<MindNode>()
+        .toList();
+    if (targetNodes.isEmpty) return;
+
+    final allActive = targetNodes.every(
+      (n) => isMarkdownFormatActive(n.title, format),
+    );
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    var nextProjectName = project.name;
+    var changed = false;
+
+    for (final node in targetNodes) {
+      final active = isMarkdownFormatActive(node.title, format);
+      final shouldToggle = allActive ? active : !active;
+      if (!shouldToggle) continue;
+      final nextTitle = toggleMarkdownFormat(node.title, format);
+      if (nextTitle == node.title) continue;
+      nodes[node.id] = node.copyWith(title: nextTitle, updatedAt: now);
+      if (node.id == project.rootNodeId) {
+        nextProjectName = extractPlainFirstLine(nextTitle);
+      }
+      changed = true;
+    }
+
+    if (!changed) return;
+    _commitMutation(
+      project.copyWith(name: nextProjectName, nodes: nodes, updatedAt: now),
+    );
+  }
+
+  /// 将当前节点的编号格式批量应用到同一父节点下的所有并列主题。
+  void applyNumberingToSiblings(String nodeId) {
+    final project = _activeProject;
+    if (project == null) return;
+    final node = project.nodes[nodeId];
+    if (node == null || node.parentId == null) return;
+    final parent = project.nodes[node.parentId!];
+    if (parent == null) return;
+
+    final numbering = node.style.numberingStyle ?? NodeNumberingStyle.none;
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    var changed = false;
+
+    for (final siblingId in parent.childrenIds) {
+      final sibling = project.nodes[siblingId];
+      if (sibling == null) continue;
+      if (sibling.style.numberingStyle != numbering) {
+        nodes[siblingId] = sibling.copyWith(
+          style: sibling.style.copyWith(numberingStyle: numbering),
+          updatedAt: now,
+        );
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+    }
+  }
+
+  void updateNodeDetails({
+    required String nodeId,
+    required String note,
+    required String? dueDate,
+  }) {
+    final project = _activeProject;
+    if (project == null) return;
+    final node = project.nodes[nodeId];
+    if (node == null) return;
+    final normalizedDate = (dueDate == null || dueDate.trim().isEmpty)
+        ? null
+        : dueDate.trim();
+    if (node.note == note && node.dueDate == normalizedDate) return;
+
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    nodes[nodeId] = node.copyWith(
+      note: note,
+      dueDate: normalizedDate,
+      updatedAt: now,
+    );
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+  }
+
+  /// 为节点挂载本地文件或在线链接附件（支持撤销重做与自动防抖存盘）。
+  void addNodeAttachment(
+    String nodeId, {
+    required String name,
+    String? localPath,
+    String? webFallbackUrl,
+    String? mimeType,
+  }) {
+    final project = _activeProject;
+    if (project == null) return;
+    final node = project.nodes[nodeId];
+    if (node == null) return;
+    final trimmedName = name.trim();
+    final trimmedPath = localPath?.trim();
+    final trimmedUrl = webFallbackUrl?.trim();
+    if (trimmedName.isEmpty) return;
+
+    if (trimmedPath != null &&
+        trimmedPath.isNotEmpty &&
+        node.attachments.any((a) => a.localPath == trimmedPath)) {
+      return;
+    }
+
+    final ref = AttachmentRef(
+      id: 'att_${MindMapController._uuid.v4().substring(0, 8)}',
+      name: trimmedName,
+      localPath:
+          (trimmedPath == null || trimmedPath.isEmpty) ? null : trimmedPath,
+      webFallbackUrl:
+          (trimmedUrl == null || trimmedUrl.isEmpty) ? null : trimmedUrl,
+      mimeType: mimeType,
+    );
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    nodes[nodeId] = node.copyWith(
+      attachments: <AttachmentRef>[...node.attachments, ref],
+      updatedAt: now,
+    );
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+  }
+
+  void removeNodeAttachment(String nodeId, String attachmentId) {
+    final project = _activeProject;
+    if (project == null) return;
+    final node = project.nodes[nodeId];
+    if (node == null) return;
+    final next = node.attachments.where((a) => a.id != attachmentId).toList();
+    if (next.length == node.attachments.length) return;
+
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    nodes[nodeId] = node.copyWith(
+      attachments: next,
+      updatedAt: now,
+    );
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+  }
+
+  void toggleTask(String nodeId) {
+    final project = _activeProject;
+    if (project == null) return;
+    final targetIds = _resolveBatchTargetIds(nodeId);
+    if (targetIds.isEmpty) return;
+
+    final targetNodes = targetIds
+        .map((id) => project.nodes[id])
+        .whereType<MindNode>()
+        .toList();
+    if (targetNodes.isEmpty) return;
+
+    final nextIsTask = targetNodes.any((n) => !n.isTask);
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    for (final node in targetNodes) {
+      nodes[node.id] = node.copyWith(
+        isTask: nextIsTask,
+        isDone: nextIsTask ? node.isDone : false,
+        updatedAt: now,
+      );
+    }
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+  }
+
+  void toggleDone(String nodeId) {
+    final project = _activeProject;
+    if (project == null) return;
+    final node = project.nodes[nodeId];
+    if (node == null || !node.isTask) return;
+
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    nodes[nodeId] = node.copyWith(isDone: !node.isDone, updatedAt: now);
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+  }
+
+  void toggleCollapse(String nodeId) {
+    final project = _activeProject;
+    if (project == null) return;
+    final targetIds = _resolveBatchTargetIds(nodeId);
+    final expandable = targetIds
+        .map((id) => project.nodes[id])
+        .whereType<MindNode>()
+        .where((n) => n.childrenIds.isNotEmpty)
+        .toList();
+    if (expandable.isEmpty) return;
+
+    final nextCollapsed = expandable.any((n) => !n.isCollapsed);
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    for (final node in expandable) {
+      nodes[node.id] = node.copyWith(
+        isCollapsed: nextCollapsed,
+        updatedAt: now,
+      );
+    }
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+  }
+
+  /// 复制整棵子树到当前节点正下方。
+  String? duplicateSubtree(String nodeId) {
+    final project = _activeProject;
+    if (project == null) return null;
+    final node = project.nodes[nodeId];
+    if (node == null || node.parentId == null) return null;
+    final parent = project.nodes[node.parentId!];
+    if (parent == null) return null;
+
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+
+    String cloneBranch(String sourceId, String newParentId, bool isTopClone) {
+      final src = project.nodes[sourceId]!;
+      final cloneId = 'node_${MindMapController._uuid.v4().substring(0, 8)}';
+      final clonedChildren = <String>[];
+      for (final childId in src.childrenIds) {
+        if (project.nodes.containsKey(childId)) {
+          clonedChildren.add(cloneBranch(childId, cloneId, false));
+        }
+      }
+      nodes[cloneId] = src.copyWith(
+        id: cloneId,
+        parentId: newParentId,
+        childrenIds: clonedChildren,
+        title: isTopClone ? '${src.title} (副本)' : src.title,
+        freePosition: null,
+        createdAt: now,
+        updatedAt: now,
+      );
+      return cloneId;
+    }
+
+    final newRootId = cloneBranch(nodeId, parent.id, true);
+    final siblings = List<String>.from(parent.childrenIds);
+    final idx = siblings.indexOf(nodeId);
+    if (idx >= 0) {
+      siblings.insert(idx + 1, newRootId);
+    } else {
+      siblings.add(newRootId);
+    }
+    nodes[parent.id] = parent.copyWith(childrenIds: siblings, updatedAt: now);
+
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+    _setSingleSelectionInternal(newRootId);
+    _safeNotify();
+    return newRootId;
+  }
+
+  /// 批量删除当前框选的所有非根节点（支持一步 Ctrl+Z 撤销）。
+  bool deleteSelectedNodes() {
+    final project = _activeProject;
+    if (project == null) return false;
+    final candidates = <String>{
+      ..._selectedNodeIds,
+      ?selectedNodeId,
+    }.where((id) {
+      final n = project.nodes[id];
+      return n != null && n.parentId != null;
+    }).toList();
+
+    if (candidates.isEmpty) return false;
+    if (candidates.length == 1) return deleteNode(candidates.first);
+
+    final toRemove = <String>{};
+    void collect(String id) {
+      if (!toRemove.add(id)) return;
+      final n = project.nodes[id];
+      if (n == null) return;
+      for (final childId in n.childrenIds) {
+        collect(childId);
+      }
+    }
+
+    for (final id in candidates) {
+      collect(id);
+    }
+
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes)
+      ..removeWhere((key, _) => toRemove.contains(key));
+
+    for (final entry in nodes.entries.toList()) {
+      final remainingChildren = entry.value.childrenIds
+          .where((cid) => !toRemove.contains(cid))
+          .toList();
+      if (remainingChildren.length != entry.value.childrenIds.length) {
+        nodes[entry.key] = entry.value.copyWith(
+          childrenIds: remainingChildren,
+          updatedAt: now,
+        );
+      }
+    }
+
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+    if (editingNodeId != null && toRemove.contains(editingNodeId)) {
+      editingNodeId = null;
+    }
+    _setSingleSelectionInternal(null);
+    _safeNotify();
+    return true;
+  }
+
+  /// 删除节点及其所有子孙节点（根节点受保护不可删除）。
+  bool deleteNode(String nodeId) {
+    final project = _activeProject;
+    if (project == null) return false;
+    final node = project.nodes[nodeId];
+    if (node == null || node.parentId == null) return false;
+    final parent = project.nodes[node.parentId!];
+    if (parent == null) return false;
+
+    final toRemove = <String>{};
+    void collect(String id) {
+      if (!toRemove.add(id)) return;
+      final n = project.nodes[id];
+      if (n == null) return;
+      for (final childId in n.childrenIds) {
+        collect(childId);
+      }
+    }
+
+    collect(nodeId);
+
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    for (final id in toRemove) {
+      nodes.remove(id);
+    }
+
+    final siblings = List<String>.from(parent.childrenIds);
+    final oldIndex = siblings.indexOf(nodeId);
+    siblings.remove(nodeId);
+
+    final now = DateTime.now().toUtc();
+    nodes[parent.id] = parent.copyWith(childrenIds: siblings, updatedAt: now);
+
+    String nextSelected = parent.id;
+    if (siblings.isNotEmpty && oldIndex >= 0) {
+      nextSelected = siblings[oldIndex.clamp(0, siblings.length - 1)];
+    }
+
+    if (editingNodeId != null && toRemove.contains(editingNodeId)) {
+      editingNodeId = null;
+    }
+    _setSingleSelectionInternal(nextSelected);
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+    return true;
+  }
+
+  /// 防循环检查：判断 [candidateId] 是否位于 [ancestorId] 的子树中。
+  bool isDescendant(String ancestorId, String candidateId) {
+    final project = _activeProject;
+    if (project == null) return false;
+    final stack = <String>[ancestorId];
+    final visited = <String>{};
+    while (stack.isNotEmpty) {
+      final currentId = stack.removeLast();
+      if (!visited.add(currentId)) continue;
+      final current = project.nodes[currentId];
+      if (current == null) continue;
+      for (final childId in current.childrenIds) {
+        if (childId == candidateId) return true;
+        stack.add(childId);
+      }
+    }
+    return false;
+  }
+
+  /// 自动排版模式下移动节点：支持拖至目标上下边缘排序，或拖至中间变更父节点。
+  bool moveNode(String draggedId, String targetId, DropZone zone) {
+    final project = _activeProject;
+    if (project == null) return false;
+    if (draggedId == project.rootNodeId || draggedId == targetId) return false;
+    if (isDescendant(draggedId, targetId)) return false;
+
+    final dragged = project.nodes[draggedId];
+    final target = project.nodes[targetId];
+    if (dragged == null || target == null || dragged.parentId == null) {
+      return false;
+    }
+
+    final effectiveZone =
+        targetId == project.rootNodeId ? DropZone.inside : zone;
+
+    final oldParent = project.nodes[dragged.parentId!];
+    if (oldParent == null) return false;
+
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    final now = DateTime.now().toUtc();
+
+    final oldChildren = List<String>.from(oldParent.childrenIds)
+      ..remove(draggedId);
+    nodes[oldParent.id] = oldParent.copyWith(
+      childrenIds: oldChildren,
+      updatedAt: now,
+    );
+
+    if (effectiveZone == DropZone.inside) {
+      final freshTarget = nodes[targetId]!;
+      final targetChildren = List<String>.from(freshTarget.childrenIds)
+        ..remove(draggedId)
+        ..add(draggedId);
+      if (!dragged.isFreePositioned &&
+          targetId == oldParent.id &&
+          _sameStringList(targetChildren, oldParent.childrenIds)) {
+        return false;
+      }
+      nodes[targetId] = freshTarget.copyWith(
+        childrenIds: targetChildren,
+        isCollapsed: false,
+        updatedAt: now,
+      );
+      nodes[draggedId] = dragged.copyWith(
+        parentId: targetId,
+        freePosition: null,
+        style: dragged.style.edgeStyle == EdgeStyle.none
+            ? dragged.style.copyWith(edgeStyle: null)
+            : dragged.style,
+        updatedAt: now,
+      );
+    } else {
+      final newParentId = target.parentId!;
+      final newParent = nodes[newParentId]!;
+      final newChildren = List<String>.from(newParent.childrenIds);
+      var targetIdx = newChildren.indexOf(targetId);
+      if (targetIdx < 0) {
+        newChildren.add(draggedId);
+      } else {
+        if (effectiveZone == DropZone.below) {
+          targetIdx += 1;
+        }
+        newChildren.insert(targetIdx, draggedId);
+      }
+      if (!dragged.isFreePositioned &&
+          newParentId == oldParent.id &&
+          _sameStringList(newChildren, oldParent.childrenIds)) {
+        return false;
+      }
+      nodes[newParentId] = newParent.copyWith(
+        childrenIds: newChildren,
+        updatedAt: now,
+      );
+      nodes[draggedId] = dragged.copyWith(
+        parentId: newParentId,
+        freePosition: null,
+        style: dragged.style.edgeStyle == EdgeStyle.none
+            ? dragged.style.copyWith(edgeStyle: null)
+            : dragged.style,
+        updatedAt: now,
+      );
+    }
+
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+    return true;
+  }
+
+  /// 自动排版模式下批量移动多个选中节点到目标落点（一步可撤销，自动防循环嵌套）。
+  bool moveNodes(List<String> draggedIds, String targetId, DropZone zone) {
+    final project = _activeProject;
+    if (project == null || draggedIds.isEmpty) return false;
+    final valid = draggedIds.where((id) {
+      if (id == project.rootNodeId || id == targetId) return false;
+      if (isDescendant(id, targetId)) return false;
+      final n = project.nodes[id];
+      return n != null && n.parentId != null;
+    }).toList();
+    if (valid.isEmpty) return false;
+    if (valid.length == 1) return moveNode(valid.first, targetId, zone);
+
+    final target = project.nodes[targetId];
+    if (target == null) return false;
+    final effectiveZone =
+        targetId == project.rootNodeId ? DropZone.inside : zone;
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    final validSet = valid.toSet();
+
+    for (final id in valid) {
+      final pid = nodes[id]!.parentId!;
+      final oldParent = nodes[pid];
+      if (oldParent == null) continue;
+      nodes[pid] = oldParent.copyWith(
+        childrenIds: oldParent.childrenIds
+            .where((cid) => !validSet.contains(cid))
+            .toList(),
+        updatedAt: now,
+      );
+    }
+
+    final newParentId =
+        effectiveZone == DropZone.inside ? targetId : target.parentId!;
+    final newParent = nodes[newParentId]!;
+    final nextChildren = List<String>.from(newParent.childrenIds);
+    if (effectiveZone == DropZone.inside) {
+      nextChildren.addAll(valid);
+    } else {
+      var idx = nextChildren.indexOf(targetId);
+      if (idx < 0) {
+        nextChildren.addAll(valid);
+      } else {
+        if (effectiveZone == DropZone.below) idx += 1;
+        nextChildren.insertAll(idx, valid);
+      }
+    }
+    nodes[newParentId] = newParent.copyWith(
+      childrenIds: nextChildren,
+      isCollapsed:
+          effectiveZone == DropZone.inside ? false : newParent.isCollapsed,
+      updatedAt: now,
+    );
+
+    for (final id in valid) {
+      final n = nodes[id]!;
+      nodes[id] = n.copyWith(
+        parentId: newParentId,
+        freePosition: null,
+        style: n.style.edgeStyle == EdgeStyle.none
+            ? n.style.copyWith(edgeStyle: null)
+            : n.style,
+        updatedAt: now,
+      );
+    }
+
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+    return true;
+  }
+
+  /// 开始自由拖动：支持单节点或多选节点同步拖动，只有移动超过阈值才锁定自由定位。
+  void beginFreeDrag(
+    String nodeId,
+    Offset initialRelativePosition, {
+    Map<String, Offset>? multiOrigins,
+  }) {
+    _freeDragStartSnapshot = _activeProject;
+    _freeDragNodeId = nodeId;
+    _freeDragOrigins = multiOrigins != null && multiOrigins.length > 1
+        ? Map<String, Offset>.from(multiOrigins)
+        : <String, Offset>{nodeId: initialRelativePosition};
+    _freeDragAccumulatedDelta = Offset.zero;
+    _freeDragActivated = false;
+  }
+
+  /// 自由拖动过程中实时更新该节点（或多选顶层节点）相对于各自父节点的坐标偏移。
+  void updateFreePositionLive(String nodeId, Offset worldDelta) {
+    final project = _activeProject;
+    if (project == null || _freeDragNodeId != nodeId) return;
+    if (worldDelta == Offset.zero) return;
+
+    _freeDragAccumulatedDelta += worldDelta;
+    if (!_freeDragActivated &&
+        _freeDragAccumulatedDelta.distance <
+            MindMapController._freeDragActivationThreshold) {
+      return;
+    }
+
+    _freeDragActivated = true;
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    var changed = false;
+    for (final entry in _freeDragOrigins.entries) {
+      final target = project.nodes[entry.key];
+      if (target == null) continue;
+      nodes[entry.key] = target.copyWith(
+        freePosition: entry.value + _freeDragAccumulatedDelta,
+      );
+      changed = true;
+    }
+    if (!changed) return;
+    _activeProject = project.copyWith(nodes: nodes);
+    _safeNotify();
+  }
+
+  /// 结束自由拖动：若确实发生拖动，合并为一条撤销记录并触发防抖保存。
+  void endFreeDrag() {
+    final snapshot = _freeDragStartSnapshot;
+    final project = _activeProject;
+    final activated = _freeDragActivated;
+    _freeDragStartSnapshot = null;
+    _freeDragNodeId = null;
+    _freeDragOrigins = const <String, Offset>{};
+    _freeDragAccumulatedDelta = Offset.zero;
+    _freeDragActivated = false;
+    if (!activated || snapshot == null || project == null) return;
+
+    final stamped = project.copyWith(updatedAt: DateTime.now().toUtc());
+    _activeProject = stamped;
+    _pushUndo(snapshot);
+    _redoStack.clear();
+    _updateIndexSummaryFor(stamped);
+    _scheduleSave();
+    _safeNotify();
+  }
+
+  /// 将单个自由定位节点恢复为自动排版。
+  void resetNodeToAutoLayout(String nodeId) {
+    final project = _activeProject;
+    if (project == null) return;
+    final node = project.nodes[nodeId];
+    if (node == null || !node.isFreePositioned) return;
+
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    nodes[nodeId] = node.copyWith(freePosition: null, updatedAt: now);
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+  }
+
+  /// 全部归位：清除所有节点的自由坐标锁定，恢复整齐自动树排。
+  void resetFreePositions() {
+    final project = _activeProject;
+    if (project == null || !hasAnyFreePositionedNodes) return;
+
+    final now = DateTime.now().toUtc();
+    final nodes = <String, MindNode>{};
+    for (final entry in project.nodes.entries) {
+      nodes[entry.key] = !entry.value.isFreePositioned
+          ? entry.value
+          : entry.value.copyWith(freePosition: null, updatedAt: now);
+    }
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+  }
+}
+
+class _CopiedNodeTree {
+  const _CopiedNodeTree({
+    required this.title,
+    required this.note,
+    required this.isTask,
+    required this.isDone,
+    required this.dueDate,
+    required this.style,
+    required this.attachments,
+    required this.children,
+  });
+
+  final String title;
+  final String note;
+  final bool isTask;
+  final bool isDone;
+  final String? dueDate;
+  final NodeStyle style;
+  final List<AttachmentRef> attachments;
+  final List<_CopiedNodeTree> children;
+}

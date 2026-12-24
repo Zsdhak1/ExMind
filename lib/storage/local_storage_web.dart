@@ -83,6 +83,30 @@ class WebProjectStorageRepository implements ProjectStorageRepository {
   }
 
   @override
+  Future<void> deleteNodeChat(String chatKey) async {
+    final prefs = await _prefs();
+    await prefs.remove('$_chatPrefix$chatKey');
+  }
+
+  @override
+  Future<void> deleteProjectChats(
+    String projectId,
+    Iterable<String> nodeIds,
+  ) async {
+    final prefs = await _prefs();
+    final scopedPrefix = '$_chatPrefix${projectId}__';
+    final keysToRemove = <String>{
+      for (final key in prefs.getKeys())
+        if (key.startsWith(scopedPrefix)) key,
+      for (final id in nodeIds)
+        if (id != 'root' && id.isNotEmpty) '$_chatPrefix$id',
+    };
+    for (final key in keysToRemove) {
+      await prefs.remove(key);
+    }
+  }
+
+  @override
   Future<String> getStorageDescription() async {
     return '浏览器本地存储 (LocalStorage)';
   }

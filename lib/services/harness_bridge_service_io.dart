@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import '../models/mind_node.dart';
 import 'harness_bridge_service.dart';
@@ -8,8 +9,14 @@ import 'harness_bridge_service.dart';
 HarnessBridgeService createPlatformHarnessBridgeService() =>
     IoHarnessBridgeService();
 
+class _PayloadTooLargeException implements Exception {
+  const _PayloadTooLargeException();
+}
+
 /// 桌面端（Windows / macOS / Linux）本地回环 MCP (Streamable HTTP) + 轻量 Hook 服务。
 class IoHarnessBridgeService implements HarnessBridgeService {
+  static const int _maxRequestBodyBytes = 2 * 1024 * 1024;
+
   HttpServer? _server;
   HarnessBridgeCallbacks? _callbacks;
   HarnessServerState _state = HarnessServerState.stopped;
@@ -85,6 +92,16 @@ class IoHarnessBridgeService implements HarnessBridgeService {
     await for (final request in server) {
       try {
         await _handleRequest(request);
+      } on _PayloadTooLargeException {
+        request.response.persistentConnection = false;
+        await _writeJson(
+          request.response,
+          HttpStatus.requestEntityTooLarge,
+          const <String, dynamic>{
+            'ok': false,
+            'error': 'Request body exceeds 2 MB limit',
+          },
+        );
       } catch (error) {
         await _writeJson(
           request.response,
@@ -189,91 +206,28 @@ class IoHarnessBridgeService implements HarnessBridgeService {
       return;
     }
 
-    if (method == 'POST' && path == '/api/hook/bind') {
-      final body = await _readJsonBody(request);
-      if (body == null) {
-        await _writeJson(
-          response,
-          HttpStatus.badRequest,
-          <String, dynamic>{'ok': false, 'error': 'Invalid JSON body'},
-        );
-        return;
+    if (method == 'POST') {
+      switch (path) {
+        case '/api/hook/bind':
+          await _handleHookPost(request, callbacks.bindSession);
+          return;
+        case '/api/hook/todos':
+          await _handleHookPost(request, callbacks.updateTodos);
+          return;
+        case '/api/hook/report':
+          await _handleHookPost(request, callbacks.reportResult);
+          return;
+        case '/api/hook/nodes':
+          await _handleHookPost(request, callbacks.addChildNodes);
+          return;
+        case '/api/hook/unbind':
+          await _handleHookPost(
+            request,
+            callbacks.unbindSession,
+            allowEmptyBody: true,
+          );
+          return;
       }
-      final result = callbacks.bindSession(body);
-      await _writeJson(
-        response,
-        result['ok'] == true ? HttpStatus.ok : HttpStatus.badRequest,
-        result,
-      );
-      return;
-    }
-
-    if (method == 'POST' && path == '/api/hook/todos') {
-      final body = await _readJsonBody(request);
-      if (body == null) {
-        await _writeJson(
-          response,
-          HttpStatus.badRequest,
-          <String, dynamic>{'ok': false, 'error': 'Invalid JSON body'},
-        );
-        return;
-      }
-      final result = callbacks.updateTodos(body);
-      await _writeJson(
-        response,
-        result['ok'] == true ? HttpStatus.ok : HttpStatus.badRequest,
-        result,
-      );
-      return;
-    }
-
-    if (method == 'POST' && path == '/api/hook/report') {
-      final body = await _readJsonBody(request);
-      if (body == null) {
-        await _writeJson(
-          response,
-          HttpStatus.badRequest,
-          <String, dynamic>{'ok': false, 'error': 'Invalid JSON body'},
-        );
-        return;
-      }
-      final result = callbacks.reportResult(body);
-      await _writeJson(
-        response,
-        result['ok'] == true ? HttpStatus.ok : HttpStatus.badRequest,
-        result,
-      );
-      return;
-    }
-
-    if (method == 'POST' && path == '/api/hook/nodes') {
-      final body = await _readJsonBody(request);
-      if (body == null) {
-        await _writeJson(
-          response,
-          HttpStatus.badRequest,
-          <String, dynamic>{'ok': false, 'error': 'Invalid JSON body'},
-        );
-        return;
-      }
-      final result = callbacks.addChildNodes(body);
-      await _writeJson(
-        response,
-        result['ok'] == true ? HttpStatus.ok : HttpStatus.badRequest,
-        result,
-      );
-      return;
-    }
-
-    if (method == 'POST' && path == '/api/hook/unbind') {
-      final body = await _readJsonBody(request) ?? const <String, dynamic>{};
-      final result = callbacks.unbindSession(body);
-      await _writeJson(
-        response,
-        result['ok'] == true ? HttpStatus.ok : HttpStatus.badRequest,
-        result,
-      );
-      return;
     }
 
     await _writeJson(
@@ -283,11 +237,33 @@ class IoHarnessBridgeService implements HarnessBridgeService {
     );
   }
 
+  Future<void> _handleHookPost(
+    HttpRequest request,
+    Map<String, dynamic> Function(Map<String, dynamic>) handler, {
+    bool allowEmptyBody = false,
+  }) async {
+    final body = await _readJsonBody(request, allowEmpty: allowEmptyBody);
+    if (body == null) {
+      await _writeJson(
+        request.response,
+        HttpStatus.badRequest,
+        const <String, dynamic>{'ok': false, 'error': 'Invalid JSON body'},
+      );
+      return;
+    }
+    final result = handler(body);
+    await _writeJson(
+      request.response,
+      result['ok'] == true ? HttpStatus.ok : HttpStatus.badRequest,
+      result,
+    );
+  }
+
   Future<void> _handleMcpPost(
     HttpRequest request,
     HarnessBridgeCallbacks callbacks,
   ) async {
-    final raw = await utf8.decoder.bind(request).join();
+    final raw = await _readBodyUtf8(request);
     if (raw.trim().isEmpty) {
       await _writeJson(
         request.response,
@@ -359,11 +335,35 @@ class IoHarnessBridgeService implements HarnessBridgeService {
     await _writeJson(request.response, HttpStatus.ok, reply);
   }
 
-  Future<Map<String, dynamic>?> _readJsonBody(HttpRequest request) async {
+  Future<String> _readBodyUtf8(HttpRequest request) async {
+    if (request.contentLength > _maxRequestBodyBytes) {
+      throw const _PayloadTooLargeException();
+    }
+    final builder = BytesBuilder(copy: false);
+    var totalBytes = 0;
+    await for (final chunk in request) {
+      totalBytes += chunk.length;
+      if (totalBytes > _maxRequestBodyBytes) {
+        throw const _PayloadTooLargeException();
+      }
+      builder.add(chunk);
+    }
+    return utf8.decode(builder.takeBytes());
+  }
+
+  Future<Map<String, dynamic>?> _readJsonBody(
+    HttpRequest request, {
+    bool allowEmpty = false,
+  }) async {
     try {
-      final raw = await utf8.decoder.bind(request).join();
+      final raw = await _readBodyUtf8(request);
+      if (raw.trim().isEmpty) {
+        return allowEmpty ? const <String, dynamic>{} : null;
+      }
       final decoded = jsonDecode(raw);
       return decoded is Map<String, dynamic> ? decoded : null;
+    } on _PayloadTooLargeException {
+      rethrow;
     } catch (_) {
       return null;
     }
@@ -391,6 +391,12 @@ class IoHarnessBridgeService implements HarnessBridgeService {
     if ((command == null || command.isEmpty) &&
         binding.harnessName.toLowerCase().contains('codex') &&
         binding.sessionId.trim().isNotEmpty) {
+      if (!HarnessBridgeService.isValidCodexSessionId(binding.sessionId)) {
+        return const HarnessJumpResult(
+          success: false,
+          message: 'Codex 会话 ID 包含非法字符，已拒绝在终端中执行',
+        );
+      }
       command = 'codex resume ${binding.sessionId.trim()}';
     }
 
@@ -399,15 +405,8 @@ class IoHarnessBridgeService implements HarnessBridgeService {
       if (command != null && command.isNotEmpty) {
         final uri = Uri.tryParse(command);
         final scheme = uri?.scheme.toLowerCase() ?? '';
-        const directSchemes = <String>{
-          'http',
-          'https',
-          'antigravity',
-          'antigravity-ide',
-          'vscode',
-          'cursor',
-        };
-        if (uri != null && directSchemes.contains(scheme)) {
+        if (uri != null &&
+            HarnessBridgeService.directJumpSchemes.contains(scheme)) {
           await _launchUri(command);
           return HarnessJumpResult(
             success: true,
@@ -567,12 +566,15 @@ if ($proc) {
   Future<void> _launchUri(String uri) async {
     if (Platform.isWindows) {
       final escaped = uri.replaceAll("'", "''");
+      final encoded = _encodePowerShellCommand(
+        "Start-Process -FilePath '$escaped'",
+      );
       await Process.start(
         'powershell',
         <String>[
           '-NoProfile',
-          '-Command',
-          "Start-Process '$escaped'",
+          '-EncodedCommand',
+          encoded,
         ],
         mode: ProcessStartMode.detached,
       );

@@ -201,41 +201,47 @@ class MindMapProject {
 
   MindNode? get rootNode => nodes[rootNodeId];
 
+  TaskProgress _visitTaskProgress(
+    String nodeId,
+    Map<String, TaskProgress> out,
+    Set<String> visiting,
+  ) {
+    final cached = out[nodeId];
+    if (cached != null) return cached;
+    if (!visiting.add(nodeId)) return TaskProgress.empty;
+
+    final node = nodes[nodeId];
+    if (node == null) {
+      visiting.remove(nodeId);
+      return TaskProgress.empty;
+    }
+
+    var done = 0;
+    var total = 0;
+    for (final childId in node.childrenIds) {
+      final child = nodes[childId];
+      if (child == null) continue;
+      if (child.isTask) {
+        total += 1;
+        if (child.isDone) done += 1;
+      }
+      final sub = _visitTaskProgress(childId, out, visiting);
+      done += sub.done;
+      total += sub.total;
+    }
+
+    visiting.remove(nodeId);
+    final progress = TaskProgress(done: done, total: total);
+    out[nodeId] = progress;
+    return progress;
+  }
+
   /// 递归汇总全项目每个节点的子孙任务完成进度（供控制器与排版引擎共用）。
   Map<String, TaskProgress> computeAllTaskProgress() {
     final out = <String, TaskProgress>{};
     final visiting = <String>{};
-
-    TaskProgress visit(String nodeId) {
-      final cached = out[nodeId];
-      if (cached != null) return cached;
-      if (!visiting.add(nodeId)) return TaskProgress.empty;
-
-      final node = nodes[nodeId];
-      if (node == null) return TaskProgress.empty;
-
-      var done = 0;
-      var total = 0;
-      for (final childId in node.childrenIds) {
-        final child = nodes[childId];
-        if (child == null) continue;
-        if (child.isTask) {
-          total += 1;
-          if (child.isDone) done += 1;
-        }
-        final sub = visit(childId);
-        done += sub.done;
-        total += sub.total;
-      }
-
-      visiting.remove(nodeId);
-      final progress = TaskProgress(done: done, total: total);
-      out[nodeId] = progress;
-      return progress;
-    }
-
     for (final nodeId in nodes.keys) {
-      visit(nodeId);
+      _visitTaskProgress(nodeId, out, visiting);
     }
     return out;
   }
@@ -243,37 +249,7 @@ class MindMapProject {
   /// 计算单个节点的子孙任务完成进度。
   TaskProgress computeTaskProgress(String nodeId) {
     if (!nodes.containsKey(nodeId)) return TaskProgress.empty;
-    final out = <String, TaskProgress>{};
-    final visiting = <String>{};
-
-    TaskProgress visit(String id) {
-      final cached = out[id];
-      if (cached != null) return cached;
-      if (!visiting.add(id)) return TaskProgress.empty;
-      final node = nodes[id];
-      if (node == null) return TaskProgress.empty;
-
-      var done = 0;
-      var total = 0;
-      for (final childId in node.childrenIds) {
-        final child = nodes[childId];
-        if (child == null) continue;
-        if (child.isTask) {
-          total += 1;
-          if (child.isDone) done += 1;
-        }
-        final sub = visit(childId);
-        done += sub.done;
-        total += sub.total;
-      }
-
-      visiting.remove(id);
-      final progress = TaskProgress(done: done, total: total);
-      out[id] = progress;
-      return progress;
-    }
-
-    return visit(nodeId);
+    return _visitTaskProgress(nodeId, <String, TaskProgress>{}, <String>{});
   }
 
   MindMapProject copyWith({

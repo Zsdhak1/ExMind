@@ -47,6 +47,22 @@ class _FakeStorage implements ProjectStorageRepository {
       _chats[history.nodeId] = history;
 
   @override
+  Future<void> deleteNodeChat(String chatKey) async => _chats.remove(chatKey);
+
+  @override
+  Future<void> deleteProjectChats(
+    String projectId,
+    Iterable<String> nodeIds,
+  ) async {
+    final prefix = '${projectId}__';
+    _chats.removeWhere(
+      (key, _) =>
+          key.startsWith(prefix) ||
+          (key != 'root' && nodeIds.contains(key)),
+    );
+  }
+
+  @override
   Future<void> saveProject(MindMapProject project) async =>
       _projects[project.id] = project;
 }
@@ -102,6 +118,9 @@ class _FakeAiService implements AiService {
   }) async {
     return '- 回复转化节点一\n- 回复转化节点二';
   }
+
+  @override
+  void close() {}
 }
 
 void main() {
@@ -1264,6 +1283,81 @@ void main() {
 
     await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('详情页写备注后直接点画布切换节点或关闭面板不会丢失未保存内容', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(ExMindApp(storage: _FakeStorage()));
+    await tester.pumpAndSettle();
+
+    Finder cardFor(String text) => find
+        .ancestor(
+          of: find.descendant(
+            of: find.byType(MindMapCanvas),
+            matching: find.text(text),
+          ),
+          matching: find.byType(NodeCard),
+        )
+        .first;
+
+    // 1. 选中“阶段一”，打开右侧详情页
+    await tester.tap(cardFor('阶段一：核心骨架'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('展开右侧样式与详情面板'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('详情'));
+    await tester.pumpAndSettle();
+
+    // 2. 滚动到上下文备注框并直接输入新内容，不失焦直接点击画布上的“阶段二”切换节点
+    final detailsScroll = find
+        .descendant(
+          of: find.byType(NodeInspector),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    final noteField = find.byWidgetPredicate(
+      (w) =>
+          w is AetherTextField &&
+          (w.hintText?.contains('写下想法') ?? false),
+    );
+    await tester.scrollUntilVisible(
+      noteField,
+      240,
+      scrollable: detailsScroll,
+    );
+    await tester.pumpAndSettle();
+    expect(noteField, findsOneWidget);
+    await tester.tap(noteField);
+    await tester.pump();
+    await tester.enterText(noteField, '未失焦直接切换节点也要保留的备注');
+    await tester.pump();
+
+    await tester.tap(cardFor('阶段二：AI 差异化闭环'));
+    await tester.pumpAndSettle();
+
+    // 3. 验证“阶段一”的备注已被可靠保存（未静默丢失）
+    final stage1Card = tester.widget<NodeCard>(cardFor('阶段一：核心骨架'));
+    expect(stage1Card.node.note, '未失焦直接切换节点也要保留的备注');
+
+    // 4. 在“阶段二”输入备注后直接点击关闭右侧面板，同样应可靠保存
+    await tester.scrollUntilVisible(
+      noteField,
+      240,
+      scrollable: detailsScroll,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(noteField);
+    await tester.pump();
+    await tester.enterText(noteField, '直接关闭面板也保留的备注');
+    await tester.pump();
+
+    await tester.tap(find.byTooltip('收起右侧面板'));
+    await tester.pumpAndSettle();
+    final stage2Card = tester.widget<NodeCard>(cardFor('阶段二：AI 差异化闭环'));
+    expect(stage2Card.node.note, '直接关闭面板也保留的备注');
     expect(tester.takeException(), isNull);
   });
 }

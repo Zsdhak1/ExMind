@@ -8,6 +8,83 @@ import '../models/mind_node.dart';
 import '../services/harness_bridge_service.dart';
 import '../state/mind_map_controller.dart';
 
+/// 执行本机终端恢复命令前的二次确认弹窗。
+/// 非终端命令（URI 深链、Antigravity 窗口唤起、目录打开等）直接返回 `true`。
+Future<bool> confirmHarnessTerminalCommand(
+  BuildContext context,
+  HarnessBinding binding,
+) async {
+  final cmd = HarnessBridgeService.resolveTerminalCommandForConfirm(binding);
+  if (cmd == null) return true;
+
+  final workspace = (binding.workspacePath ?? '').trim();
+  final result = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) {
+      final theme = Theme.of(dialogContext);
+      final scheme = theme.colorScheme;
+      return AlertDialog(
+        title: const Text('确认执行终端恢复命令'),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 440),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '点击后将在本机终端执行以下外部会话恢复命令，请确认命令安全可信：',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: scheme.outlineVariant.withValues(alpha: 0.5),
+                  ),
+                ),
+                child: SelectableText(
+                  cmd,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    fontFamily: 'monospace',
+                    height: 1.45,
+                  ),
+                ),
+              ),
+              if (workspace.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Text(
+                  '工作目录：$workspace',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            key: const ValueKey('confirm_harness_cmd_btn'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('确认执行'),
+          ),
+        ],
+      );
+    },
+  );
+  return result == true;
+}
+
 /// 详情页中的外部 AI Harness 联动区（克制展示：最多展开到当前任务 TodoList，不堆积冗长日志）。
 class NodeHarnessSection extends StatelessWidget {
   const NodeHarnessSection({
@@ -44,6 +121,11 @@ class NodeHarnessSection extends StatelessWidget {
   }
 
   Future<void> _jumpBack(BuildContext context) async {
+    final binding = node.harness;
+    if (binding != null && controller.supportsHarnessJumpBack) {
+      if (!await confirmHarnessTerminalCommand(context, binding)) return;
+      if (!context.mounted) return;
+    }
     final result = await controller.jumpBackToNodeHarness(node.id);
     if (result.copiedText != null && result.copiedText!.isNotEmpty) {
       await Clipboard.setData(ClipboardData(text: result.copiedText!));

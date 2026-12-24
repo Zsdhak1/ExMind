@@ -76,7 +76,7 @@ class CanvasGridPainter extends CustomPainter {
 
     final entry = (image: image, invScale: spacing / tilePx);
     if (_tileCache.length >= _maxTileCacheEntries) {
-      _tileCache.remove(_tileCache.keys.first);
+      _tileCache.remove(_tileCache.keys.first)?.image.dispose();
     }
     _tileCache[key] = entry;
     return entry;

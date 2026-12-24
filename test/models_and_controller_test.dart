@@ -52,6 +52,24 @@ class InMemoryStorageRepository implements ProjectStorageRepository {
   }
 
   @override
+  Future<void> deleteNodeChat(String chatKey) async {
+    _chats.remove(chatKey);
+  }
+
+  @override
+  Future<void> deleteProjectChats(
+    String projectId,
+    Iterable<String> nodeIds,
+  ) async {
+    final prefix = '${projectId}__';
+    _chats.removeWhere(
+      (key, _) =>
+          key.startsWith(prefix) ||
+          (key != 'root' && nodeIds.contains(key)),
+    );
+  }
+
+  @override
   Future<String> getStorageDescription() async => '内存测试存储';
 }
 

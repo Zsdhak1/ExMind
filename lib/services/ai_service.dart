@@ -32,13 +32,26 @@ abstract class AiService {
     required List<ChatMessage> history,
     required String userMessage,
   });
+
+  /// 释放底层网络客户端等资源。
+  void close();
 }
 
 /// 基于 OpenAI 兼容协议（Chat Completions）的跨平台 HTTP 实现（Windows 与 Web 通用）。
 class HttpAiService implements AiService {
-  HttpAiService({http.Client? client}) : _client = client ?? http.Client();
+  HttpAiService({http.Client? client})
+      : _client = client ?? http.Client(),
+        _ownsClient = client == null;
 
   final http.Client _client;
+  final bool _ownsClient;
+
+  @override
+  void close() {
+    if (_ownsClient) {
+      _client.close();
+    }
+  }
 
   static Uri resolveCompletionsUri(String rawBaseUrl) {
     var trimmed = rawBaseUrl.trim();

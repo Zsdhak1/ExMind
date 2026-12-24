@@ -57,6 +57,26 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
     }
   }
 
+  static String encodePowerShellUtf16Base64(String script) {
+    final units = script.codeUnits;
+    final bytes = List<int>.filled(units.length * 2, 0);
+    for (var i = 0; i < units.length; i++) {
+      bytes[i * 2] = units[i] & 0xFF;
+      bytes[i * 2 + 1] = (units[i] >> 8) & 0xFF;
+    }
+    return base64Encode(bytes);
+  }
+
+  static String buildWindowsOpenFileScript(String localPath) {
+    final escaped = localPath.replaceAll("'", "''");
+    return "Start-Process -LiteralPath '$escaped'";
+  }
+
+  static String buildWindowsOpenUrlScript(Uri uri) {
+    final escaped = uri.toString().replaceAll("'", "''");
+    return "Start-Process -FilePath '$escaped'";
+  }
+
   @override
   Future<AttachmentActionResult> openAttachment(AttachmentRef attachment) async {
     final localPath = attachment.localPath?.trim();
@@ -68,15 +88,16 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
       }
       try {
         if (Platform.isWindows) {
+          final encoded = encodePowerShellUtf16Base64(
+            buildWindowsOpenFileScript(localPath),
+          );
           final res = await Process.run(
             'powershell',
             <String>[
               '-NoProfile',
               '-NonInteractive',
-              '-Command',
-              r'Start-Process -LiteralPath $args[0]',
-              '--',
-              localPath,
+              '-EncodedCommand',
+              encoded,
             ],
           );
           if (res.exitCode != 0) {
@@ -105,17 +126,21 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
       }
       try {
         if (Platform.isWindows) {
-          await Process.run(
+          final encoded = encodePowerShellUtf16Base64(
+            buildWindowsOpenUrlScript(uri),
+          );
+          final res = await Process.run(
             'powershell',
             <String>[
               '-NoProfile',
               '-NonInteractive',
-              '-Command',
-              r'Start-Process $args[0]',
-              '--',
-              uri.toString(),
+              '-EncodedCommand',
+              encoded,
             ],
           );
+          if (res.exitCode != 0) {
+            return AttachmentActionResult.fail('打开链接失败：${res.stderr}');
+          }
         } else if (Platform.isMacOS) {
           await Process.run('open', <String>[uri.toString()]);
         } else {

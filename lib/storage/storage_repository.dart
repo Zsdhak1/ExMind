@@ -18,6 +18,10 @@ abstract class ProjectStorageRepository {
 
   Future<void> saveNodeChat(NodeChatHistory history);
 
+  Future<void> deleteNodeChat(String chatKey);
+
+  Future<void> deleteProjectChats(String projectId, Iterable<String> nodeIds);
+
   /// 给界面提示用的人话说明（例如本机保存路径或浏览器本地存储）。
   Future<String> getStorageDescription();
 }

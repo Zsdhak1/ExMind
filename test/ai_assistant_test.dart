@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:exmind/models/ai_config.dart';
 import 'package:exmind/models/mind_map_project.dart';
 import 'package:exmind/models/node_chat.dart';
@@ -37,12 +39,30 @@ class _MemoryStorage implements ProjectStorageRepository {
       chats[history.nodeId] = history;
 
   @override
+  Future<void> deleteNodeChat(String chatKey) async => chats.remove(chatKey);
+
+  @override
+  Future<void> deleteProjectChats(
+    String projectId,
+    Iterable<String> nodeIds,
+  ) async {
+    final prefix = '${projectId}__';
+    chats.removeWhere(
+      (key, _) =>
+          key.startsWith(prefix) ||
+          (key != 'root' && nodeIds.contains(key)),
+    );
+  }
+
+  @override
   Future<void> saveProject(MindMapProject project) async =>
       projects[project.id] = project;
 }
 
 class _StubAiService implements AiService {
   bool shouldFailChat = false;
+  bool closed = false;
+  Completer<void>? decomposeGate;
   String? lastContextSummary;
 
   @override
@@ -85,6 +105,9 @@ class _StubAiService implements AiService {
     String? instruction,
   }) async {
     lastContextSummary = contextSummary;
+    if (decomposeGate != null) {
+      await decomposeGate!.future;
+    }
     return const <AiDraftNode>[
       AiDraftNode(title: '明确接口字段清单', isTask: true, note: '确认前后端对齐'),
       AiDraftNode(title: '补齐核心单测用例', isTask: true),
@@ -108,6 +131,11 @@ class _StubAiService implements AiService {
   - 验证核心数据流
 - 再补齐异常兜底与回归测试
 - 最后做真机压测''';
+  }
+
+  @override
+  void close() {
+    closed = true;
   }
 }
 
@@ -236,7 +264,12 @@ void main() {
         '这部分怎么推进最稳妥？',
       );
       expect(controller.nodeChatMessages(firstBranch.id).length, 2);
-      expect(storage.chats[firstBranch.id]?.messages.length, 2);
+      expect(
+        storage.chats[MindMapController.chatStorageKey(generated.id, firstBranch.id)]
+            ?.messages
+            .length,
+        2,
+      );
 
       // 失败时不污染对话历史
       ai.shouldFailChat = true;
@@ -258,6 +291,68 @@ void main() {
 
       controller.undo();
       expect(controller.activeProject!.nodes.length, beforeConvert);
+    });
+
+    test('跨项目根节点 AI 对话完全隔离、删项目同步清理聊天、且异步拆解切项目防串写', () async {
+      final storage = _MemoryStorage();
+      final ai = _StubAiService();
+      final controller = MindMapController(
+        storage: storage,
+        aiService: ai,
+        initialAiConfig: const AiConfig(
+          baseUrl: 'https://api.deepseek.com/v1',
+          apiKey: 'sk-test-key',
+          model: 'deepseek-chat',
+        ),
+        persistAppearance: false,
+      );
+      await controller.initialize();
+
+      final projAId = controller.activeProject!.id;
+      expect(controller.activeProject!.rootNodeId, 'root');
+      await controller.sendNodeChatMessage('root', '项目 A 的根节点对话');
+      expect(controller.nodeChatMessages('root').length, 2);
+
+      // 新建项目 B（其根节点 ID 同样是 'root'），验证项目 B 看不到项目 A 的聊天记录
+      await controller.createProject('项目 B');
+      final projBId = controller.activeProject!.id;
+      expect(controller.activeProject!.rootNodeId, 'root');
+      await controller.ensureNodeChatLoaded('root');
+      expect(controller.nodeChatMessages('root'), isEmpty);
+
+      await controller.sendNodeChatMessage('root', '项目 B 的根节点对话');
+      expect(controller.nodeChatMessages('root').first.content, '项目 B 的根节点对话');
+
+      // 切回项目 A，原对话完好无损
+      await controller.switchProject(projAId);
+      await controller.ensureNodeChatLoaded('root');
+      expect(controller.nodeChatMessages('root').first.content, '项目 A 的根节点对话');
+
+      // 异步拆解等待期间切换到项目 B，返回后绝不把任务误插到项目 B
+      final gate = Completer<void>();
+      ai.decomposeGate = gate;
+      final decomposeFuture = controller.decomposeNodeWithAi('root');
+      final beforeBCount = storage.projects[projBId]!.nodes.length;
+      await controller.switchProject(projBId);
+      gate.complete();
+      await expectLater(decomposeFuture, throwsA(isA<AiServiceException>()));
+      expect(controller.activeProject!.id, projBId);
+      expect(controller.activeProject!.nodes.length, beforeBCount);
+
+      // 删除项目 A 后，项目 A 专属聊天文件被一并清理，项目 B 聊天不受影响
+      await controller.deleteProject(projAId);
+      expect(
+        storage.chats.containsKey(MindMapController.chatStorageKey(projAId, 'root')),
+        false,
+      );
+      expect(
+        storage.chats.containsKey(MindMapController.chatStorageKey(projBId, 'root')),
+        true,
+      );
+
+      // 控制器销毁时自动关闭 HttpAiService 连接
+      controller.dispose();
+      expect(ai.closed, true);
     });
   });
 }
