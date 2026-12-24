@@ -23,6 +23,7 @@ enum NodeContextAction {
   addRelationship,
   addBoundary,
   addSummary,
+  drillDownBranch,
   insertFromTemplate,
   insertImageChild,
   insertFileChild,
@@ -532,6 +533,14 @@ class _NodeCardState extends State<NodeCard> {
         icon: AetherIcons.link,
         onPressed: () => widget.onContextAction(NodeContextAction.copyNodeId),
       ),
+      if (!isRoot)
+        AetherMenuItem(
+          '专注当前分支',
+          icon: AetherIcons.fullscreen,
+          shortcut: 'Ctrl+Shift+F',
+          onPressed: () =>
+              widget.onContextAction(NodeContextAction.drillDownBranch),
+        ),
       if (widget.node.hasChildren)
         AetherMenuItem(
           widget.node.isCollapsed ? '展开分支' : '折叠分支',

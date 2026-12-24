@@ -30,6 +30,15 @@ enum DropZone {
   below,
 }
 
+/// 画布内查找过滤条件（支持与关键字组合筛选）。
+enum CanvasNodeFilter {
+  all,
+  undoneTasks,
+  deliverables,
+  media,
+  floating,
+}
+
 /// 导图大管家（核心壳）：管理项目生命周期、选区、撤销重做与串行防抖存盘；
 /// 外观偏好、内置 AI 协作、本地 MCP/Hook 与节点/剪贴板编辑分别拆分在对应 part 模块中。
 class MindMapController extends ChangeNotifier {
@@ -82,6 +91,25 @@ class MindMapController extends ChangeNotifier {
   final Set<String> _selectedNodeIds = <String>{};
   String? editingNodeId;
   bool isFocusBranchMode = false;
+  String? _drillDownRootId;
+  Set<String> _searchHighlightedNodeIds = const <String>{};
+  String? _searchActiveMatchId;
+
+  String? get drillDownRootId {
+    final id = _drillDownRootId;
+    if (id == null) return null;
+    final project = _activeProject;
+    if (project == null ||
+        id == project.rootNodeId ||
+        !project.nodes.containsKey(id)) {
+      return null;
+    }
+    return id;
+  }
+
+  bool get isDrilledDown => drillDownRootId != null;
+  Set<String> get searchHighlightedNodeIds => _searchHighlightedNodeIds;
+  String? get searchActiveMatchId => _searchActiveMatchId;
   ThemeMode themeMode = ThemeMode.light;
   bool _surfaceLightingEnabled = true;
   AetherFinish _surfaceFinish = AetherFinish.dynamic;

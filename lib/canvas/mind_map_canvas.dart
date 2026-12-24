@@ -205,21 +205,30 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
 
   Size _viewportSize = Size.zero;
   String? _fittedProjectId;
+  String? _fittedDrillRootId;
   MindMapProject? _cachedLayoutProject;
   Color? _cachedRootPrimary;
+  String? _cachedDrillRootId;
   LayoutResult _latestLayout = LayoutResult.empty;
 
   Offset get _panOffset => _camera.pan;
   double get _scale => _camera.scale;
 
   LayoutResult _layoutFor(MindMapProject project, Color rootPrimary) {
+    final drillId = widget.controller.drillDownRootId;
     if (identical(_cachedLayoutProject, project) &&
-        _cachedRootPrimary == rootPrimary) {
+        _cachedRootPrimary == rootPrimary &&
+        _cachedDrillRootId == drillId) {
       return _latestLayout;
     }
-    final computed = _layoutEngine.compute(project, rootPrimary: rootPrimary);
+    final computed = _layoutEngine.compute(
+      project,
+      rootPrimary: rootPrimary,
+      overrideRootId: drillId,
+    );
     _cachedLayoutProject = project;
     _cachedRootPrimary = rootPrimary;
+    _cachedDrillRootId = drillId;
     _latestLayout = computed;
     return computed;
   }
@@ -1610,6 +1619,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
             ? ctrl.selectedNodeIds
             : <String>[nodeId];
         ctrl.addSummaryForNodes(targets);
+      case NodeContextAction.drillDownBranch:
+        ctrl.enterDrillDown(nodeId);
       case NodeContextAction.insertFromTemplate:
         widget.onInsertFromTemplate?.call(nodeId, null);
       case NodeContextAction.insertImageChild:
@@ -1704,8 +1715,12 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
 
     final layout = _layoutFor(project, scheme.primary);
     final focusedIds = widget.controller.computeFocusedNodeIds();
+    final searchHighlightIds = widget.controller.searchHighlightedNodeIds;
+    final searchActiveId = widget.controller.searchActiveMatchId;
     final selectedPathIds = widget.controller.computeSelectedPathIds();
-    final hasFocusFilter = focusedIds.isNotEmpty;
+    final effectiveFocusedIds =
+        searchHighlightIds.isNotEmpty ? searchHighlightIds : focusedIds;
+    final hasFocusFilter = effectiveFocusedIds.isNotEmpty;
     final selectedId = widget.controller.selectedNodeId;
     final selectedNode = selectedId == null ? null : project.nodes[selectedId];
     final selectedRect =
@@ -1797,7 +1812,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                     activeEdgeColor: scheme.primary,
                     dropAccentColor: scheme.primary,
                     selectedPathIds: selectedPathIds,
-                    focusedIds: focusedIds,
+                    focusedIds: effectiveFocusedIds,
                     dropTarget: _dropTarget,
                   ),
                 ),
@@ -1832,7 +1847,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                       : 0,
                   isSelected: widget.controller.isNodeSelected(entry.key),
                   isEditing: false,
-                  isDimmed: hasFocusFilter && !focusedIds.contains(entry.key),
+                  isDimmed:
+                      hasFocusFilter && !effectiveFocusedIds.contains(entry.key),
                   isBeingDragged: project.layoutMode == LayoutMode.auto &&
                       _draggingNodeIds.contains(entry.key),
                   hasCopiedStyle: widget.controller.hasCopiedNodeStyle,
@@ -1987,6 +2003,30 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                 ),
               );
             }(),
+          // 画布查找命中高亮框（普通命中柔和琥珀环，当前聚焦命中加强外圈）
+          if (searchHighlightIds.isNotEmpty)
+            for (final hitId in searchHighlightIds)
+              if (layout.nodeRects.containsKey(hitId))
+                Positioned(
+                  left: layout.nodeRects[hitId]!.left - worldOrigin.dx - 4,
+                  top: layout.nodeRects[hitId]!.top - worldOrigin.dy - 4,
+                  width: layout.nodeRects[hitId]!.width + 8,
+                  height: layout.nodeRects[hitId]!.height + 8,
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      key: ValueKey('search_hit_ring_$hitId'),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(13),
+                        border: Border.all(
+                          color: hitId == searchActiveId
+                              ? const Color(0xFFD97706)
+                              : const Color(0xFFF59E0B).withValues(alpha: 0.65),
+                          width: hitId == searchActiveId ? 2.6 : 1.6,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
           // 跨分支联系线（绘制于节点之上以便清晰穿行）
           if (resolvedRelationships.isNotEmpty)
             Positioned.fill(
@@ -2908,9 +2948,13 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
           _viewportSize = nextSize;
         }
 
-        // 首次加载或切换项目时自动居中适配屏幕
-        if (_fittedProjectId != project.id && !_viewportSize.isEmpty) {
+        // 首次加载、切换项目或切换专注分支时自动居中适配屏幕
+        final curDrillId = widget.controller.drillDownRootId;
+        if ((_fittedProjectId != project.id ||
+                _fittedDrillRootId != curDrillId) &&
+            !_viewportSize.isEmpty) {
           _fittedProjectId = project.id;
+          _fittedDrillRootId = curDrillId;
           if (_isConnectingToParent) {
             _connectingNodeIds = const <String>[];
             _isConnectDragging = false;

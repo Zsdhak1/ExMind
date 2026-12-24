@@ -47,6 +47,8 @@ class ShortcutsCheatsheetSheet extends StatelessWidget {
         (keys: 'Ctrl + Shift + T', desc: '展开 / 收起左侧独立项目 Todo 悬浮侧栏'),
         (keys: 'Ctrl + \\', desc: '展开 / 收起左侧全局导航栏（大纲 / AI / 资料）'),
         (keys: 'Ctrl + K', desc: '打开全局命令面板与搜索定位'),
+        (keys: 'Ctrl + F', desc: '打开画布内轻量查找、筛选与批量替换条'),
+        (keys: 'Ctrl + Shift + F', desc: '专注当前分支（Drill Down）/ 返回全图'),
         (keys: 'Ctrl + /', desc: '折叠 / 展开选中节点的子分支'),
         (keys: 'Ctrl + 0 / 1 / + / -', desc: '适应屏幕 / 100% 缩放 / 放大 / 缩小'),
         (keys: '右键拖动 / 左键框选', desc: '鼠标平移画布 / 框选多节点批量编辑'),

@@ -16,6 +16,7 @@ import '../services/attachment_service.dart';
 import '../services/media_preview_service.dart';
 import '../state/mind_map_controller.dart';
 import 'ai_assistant_widgets.dart';
+import 'canvas_find_bar.dart';
 import 'deliverables_hub_page.dart';
 import 'harness_widgets.dart';
 import 'left_global_sidebar.dart';
@@ -104,6 +105,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   double _leftSidebarWidth = _defaultLeftSidebarWidth;
   bool _hoverLeftResizeHandle = false;
   bool _showFloatingTodoSidebar = false;
+  bool _showFindBar = false;
   bool _reduceMotion = false;
 
   _CenterOverlayKind? _activeCenterOverlay;
@@ -434,6 +436,26 @@ class _WorkbenchPageState extends State<WorkbenchPage>
           return true;
         }
       }
+      if (key == LogicalKeyboardKey.keyF) {
+        if (isShift) {
+          if (ctrl.isDrilledDown &&
+              ctrl.selectedNodeId == ctrl.drillDownRootId) {
+            ctrl.exitDrillDown();
+            return true;
+          }
+          final targetId = ctrl.selectedNodeId;
+          if (targetId != null && ctrl.enterDrillDown(targetId)) {
+            return true;
+          }
+          if (ctrl.isDrilledDown) {
+            ctrl.exitDrillDown();
+            return true;
+          }
+          return false;
+        }
+        setState(() => _showFindBar = true);
+        return true;
+      }
       return false;
     }
 
@@ -494,10 +516,18 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     }
 
     if (key == LogicalKeyboardKey.escape) {
+      if (_showFindBar) {
+        setState(() => _showFindBar = false);
+        ctrl.clearSearchHighlights();
+        return true;
+      }
       if (_viewportController.cancelAddRelationship()) {
         return true;
       }
       if (_viewportController.cancelConnectToParent()) {
+        return true;
+      }
+      if (ctrl.exitDrillDown()) {
         return true;
       }
       if (ctrl.selectedCount > 0) {
@@ -2279,6 +2309,40 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                     onFocusNode: _focusAndRevealNode,
                                   ),
                                 ),
+                                // 4.6 专注当前分支（Drill Down）顶部居中面包屑导航条
+                                if (ctrl.isDrilledDown)
+                                  Positioned(
+                                    top: 56,
+                                    left: leftOffset + 16,
+                                    right: rightOffset + 16,
+                                    child: Center(
+                                      child: DrillDownBreadcrumbBar(
+                                        breadcrumb: ctrl.drillDownBreadcrumb(),
+                                        onSelectAncestor: (id) =>
+                                            ctrl.exitDrillDown(toAncestorId: id),
+                                        onExit: ctrl.exitDrillDown,
+                                      ),
+                                    ),
+                                  ),
+                                // 4.7 画布右上角轻量查找、筛选与批量替换条（Ctrl+F）
+                                if (_showFindBar)
+                                  Positioned(
+                                    top: 56,
+                                    right: rightOffset + 16,
+                                    child: CanvasFindBar(
+                                      controller: ctrl,
+                                      onJumpToNode: _focusAndRevealNode,
+                                      onClose: () {
+                                        setState(() => _showFindBar = false);
+                                        ctrl.clearSearchHighlights();
+                                      },
+                                      onReplacedToast: (msg) =>
+                                          AetherToastManager.of(context).show(
+                                        msg,
+                                        tone: AetherFeedbackTone.success,
+                                      ),
+                                    ),
+                                  ),
                                 // 5. 画布右下角主题计数 + 缩放胶囊（随右侧栏同步左移）
                                 Positioned(
                                   right: rightOffset + 16,

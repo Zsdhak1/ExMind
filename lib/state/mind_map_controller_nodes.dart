@@ -2007,6 +2007,164 @@ extension MindMapControllerNodes on MindMapController {
     );
   }
 
+  // ── M4：画布内查找替换与专注当前分支（Drill Down）─────────────────────────
+
+  /// 进入专注当前分支视图：画布仅排版与显示该节点及其全部子孙。
+  bool enterDrillDown(String nodeId) {
+    final project = _activeProject;
+    if (project == null) return false;
+    final node = project.nodes[nodeId];
+    if (node == null || node.isRoot) return false;
+
+    if (node.isCollapsed) {
+      final now = DateTime.now().toUtc();
+      final nodes = Map<String, MindNode>.from(project.nodes);
+      nodes[nodeId] = node.copyWith(isCollapsed: false, updatedAt: now);
+      _activeProject = project.copyWith(nodes: nodes, updatedAt: now);
+      _scheduleSave();
+    }
+    _drillDownRootId = nodeId;
+    _setSingleSelectionInternal(nodeId);
+    _safeNotify();
+    return true;
+  }
+
+  /// 退出专注分支视图（传 `toAncestorId` 可逐级跳回指定祖先节点；回到根节点则退出专注模式）。
+  bool exitDrillDown({String? toAncestorId}) {
+    final current = drillDownRootId;
+    if (current == null) return false;
+    final project = _activeProject;
+    if (toAncestorId != null &&
+        project != null &&
+        toAncestorId != project.rootNodeId &&
+        project.nodes.containsKey(toAncestorId)) {
+      _drillDownRootId = toAncestorId;
+      _setSingleSelectionInternal(toAncestorId);
+    } else {
+      _drillDownRootId = null;
+    }
+    _safeNotify();
+    return true;
+  }
+
+  /// 返回从项目根节点到当前专注分支节点的面包屑路径。
+  List<MindNode> drillDownBreadcrumb() {
+    final project = _activeProject;
+    final focusId = drillDownRootId;
+    if (project == null || focusId == null) return const <MindNode>[];
+    final path = <MindNode>[];
+    var cursor = project.nodes[focusId];
+    final seen = <String>{};
+    while (cursor != null && seen.add(cursor.id)) {
+      path.add(cursor);
+      cursor = cursor.parentId == null ? null : project.nodes[cursor.parentId!];
+    }
+    return path.reversed.toList();
+  }
+
+  /// 设置或清除画布查找高亮集合（不产生撤销记录）。
+  void setSearchHighlights(Set<String> ids, {String? activeId}) {
+    _searchHighlightedNodeIds = Set<String>.unmodifiable(ids);
+    _searchActiveMatchId = activeId;
+    _safeNotify();
+  }
+
+  void clearSearchHighlights() {
+    if (_searchHighlightedNodeIds.isEmpty && _searchActiveMatchId == null) {
+      return;
+    }
+    _searchHighlightedNodeIds = const <String>{};
+    _searchActiveMatchId = null;
+    _safeNotify();
+  }
+
+  /// 按关键字（匹配标题或备注）与状态类型筛选当前画布可见子树中的所有命中节点（前序遍历）。
+  List<String> findMatchingNodeIds(
+    String query, {
+    CanvasNodeFilter filter = CanvasNodeFilter.all,
+  }) {
+    final project = _activeProject;
+    if (project == null) return const <String>[];
+    final q = query.trim().toLowerCase();
+    final rootId = drillDownRootId ?? project.rootNodeId;
+
+    final out = <String>[];
+    final visited = <String>{};
+    void walk(String id) {
+      if (!visited.add(id)) return;
+      final node = project.nodes[id];
+      if (node == null) return;
+
+      final passesFilter = switch (filter) {
+        CanvasNodeFilter.all => true,
+        CanvasNodeFilter.undoneTasks => node.isTask && !node.isDone,
+        CanvasNodeFilter.deliverables => node.isDeliverable,
+        CanvasNodeFilter.media =>
+          node.kind == NodeKind.image || node.kind == NodeKind.file,
+        CanvasNodeFilter.floating => node.isFloating,
+      };
+      final passesQuery = q.isEmpty ||
+          node.title.toLowerCase().contains(q) ||
+          node.note.toLowerCase().contains(q);
+      if (passesFilter && passesQuery) {
+        out.add(id);
+      }
+      for (final cid in node.childrenIds) {
+        walk(cid);
+      }
+    }
+
+    walk(rootId);
+    return out;
+  }
+
+  /// 替换单个节点标题中的匹配文本（大小写不敏感，一步可撤销）。
+  bool replaceInNodeTitle(String nodeId, String query, String replacement) {
+    final project = _activeProject;
+    if (project == null || query.isEmpty) return false;
+    final node = project.nodes[nodeId];
+    if (node == null) return false;
+    final pattern = RegExp(RegExp.escape(query), caseSensitive: false);
+    if (!pattern.hasMatch(node.title)) return false;
+    final nextTitle = node.title.replaceAll(pattern, replacement);
+    if (nextTitle == node.title) return false;
+
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    nodes[nodeId] = node.copyWith(title: nextTitle, updatedAt: now);
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+    return true;
+  }
+
+  /// 批量替换当前命中节点标题中的匹配文本（合并为一次可撤销提交）。
+  int replaceAllInTitles(
+    String query,
+    String replacement, {
+    CanvasNodeFilter filter = CanvasNodeFilter.all,
+  }) {
+    final project = _activeProject;
+    if (project == null || query.isEmpty) return 0;
+    final ids = findMatchingNodeIds(query, filter: filter);
+    if (ids.isEmpty) return 0;
+
+    final pattern = RegExp(RegExp.escape(query), caseSensitive: false);
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    var count = 0;
+    for (final id in ids) {
+      final n = nodes[id];
+      if (n == null || !pattern.hasMatch(n.title)) continue;
+      final nextTitle = n.title.replaceAll(pattern, replacement);
+      if (nextTitle != n.title) {
+        nodes[id] = n.copyWith(title: nextTitle, updatedAt: now);
+        count++;
+      }
+    }
+    if (count == 0) return 0;
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+    return count;
+  }
+
   /// 插入富内容节点（图片 / 文件 / 清单 / 代码 / 书签 / 指标 / 标注）：
   /// - 传 `parentId` 时作为其子节点；
   /// - 传 `floatingRelativeToRoot`（且 `parentId == null`）时作为画布独立自由节点。

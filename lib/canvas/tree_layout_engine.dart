@@ -128,8 +128,13 @@ class TreeLayoutEngine {
   LayoutResult compute(
     MindMapProject project, {
     Color rootPrimary = const Color(0xFF2563EB),
+    String? overrideRootId,
   }) {
-    final root = project.nodes[project.rootNodeId];
+    final effectiveRootId =
+        (overrideRootId != null && project.nodes.containsKey(overrideRootId))
+            ? overrideRootId
+            : project.rootNodeId;
+    final root = project.nodes[effectiveRootId];
     if (root == null) return LayoutResult.empty;
 
     final cs = project.canvasStyle;
