@@ -1,5 +1,6 @@
 import 'package:aether_ui/aether_ui.dart';
 import 'package:aether_ui/surface_lab.dart';
+import 'package:aether_window/aether_window.dart';
 import 'package:exmind/canvas/mind_map_canvas.dart';
 import 'package:exmind/canvas/node_card.dart';
 import 'package:exmind/main.dart';
@@ -849,6 +850,56 @@ void main() {
 
     await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Windows 原生窗口首次启动加载完成后立刻上报顶部全部 6 处可点击热区（无需先调尺寸）',
+      (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    const channel = MethodChannel('exmind.test.aether_window');
+    final recordedHitRegions = <Map<Object?, Object?>>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      channel,
+      (call) async {
+        if (call.method == 'attach') return true;
+        if (call.method == 'setHitRegions') {
+          recordedHitRegions.add(call.arguments as Map<Object?, Object?>);
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null),
+    );
+
+    final windowController = AetherWindowController(channel: channel);
+    expect(await windowController.attach(), true);
+
+    await tester.pumpWidget(
+      ExMindApp(
+        storage: _FakeStorage(),
+        windowController: windowController,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(recordedHitRegions, isNotEmpty);
+    final latest = recordedHitRegions.last;
+    final rects = latest['interactiveRects'] as List<Object?>;
+    // 顶部左/中/右三组浮岛 + 右上角最小化/最大化/关闭 3 键 = 6 个热区必须全部上报
+    expect(rects.length, 6);
+    for (final raw in rects) {
+      final box = (raw as List<Object?>).cast<double>();
+      expect(box[2] - box[0], greaterThan(20));
+      expect(box[3] - box[1], greaterThan(20));
+    }
     expect(tester.takeException(), isNull);
   });
 }

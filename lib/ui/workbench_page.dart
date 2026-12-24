@@ -48,6 +48,8 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
   final GlobalKey _maxBtnKey = GlobalKey();
   final GlobalKey _closeBtnKey = GlobalKey();
   bool _hitReportPending = false;
+  bool _didReportLoadedHitRegions = false;
+  String? _lastReportedProjectName;
   Timer? _resizeHitReportTimer;
   bool _isProjectMenuOpen = false;
   bool _showInspector = false;
@@ -61,6 +63,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     HardwareKeyboard.instance.addHandler(_handleGlobalKeyEvent);
     _panelSpring.addListener(_onPanelSpringTick);
     widget.controller.uiScaleListenable.addListener(_onUiScaleChanged);
+    widget.windowController?.addListener(_onWindowStateChanged);
   }
 
   @override
@@ -74,6 +77,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_handleGlobalKeyEvent);
     widget.controller.uiScaleListenable.removeListener(_onUiScaleChanged);
+    widget.windowController?.removeListener(_onWindowStateChanged);
     _resizeHitReportTimer?.cancel();
     _panelSpring
       ..removeListener(_onPanelSpringTick)
@@ -81,6 +85,11 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     _viewportController.dispose();
     _shortcutFocusNode.dispose();
     super.dispose();
+  }
+
+  void _onWindowStateChanged() {
+    if (!mounted) return;
+    _scheduleDebouncedHitRegionsReport();
   }
 
   void _onUiScaleChanged() {
@@ -140,6 +149,9 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
         );
         if (key == _maxBtnKey) maxRect = rect;
         rects.add(rect);
+      }
+      if (rects.isNotEmpty) {
+        _didReportLoadedHitRegions = true;
       }
       unawaited(
         window.setHitRegions(
@@ -607,6 +619,13 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
             ? project.nodes.keys.toList().indexOf(ctrl.selectedNodeId!) + 1
             : 0;
         final window = widget.windowController;
+        if (window != null &&
+            !ctrl.isLoading &&
+            (!_didReportLoadedHitRegions ||
+                _lastReportedProjectName != project?.name)) {
+          _lastReportedProjectName = project?.name;
+          _scheduleHitRegionsReport();
+        }
 
         final leftPill = RepaintBoundary(
           child: KeyedSubtree(
