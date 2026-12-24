@@ -208,15 +208,15 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
           body: SafeArea(
             child: Column(
               children: [
-                // 顶部栏
+                // 顶部栏（8px 栅格 + 统一 AetherIcons 线性图标）
                 Container(
-                  height: 54,
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  height: 56,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
                   decoration: BoxDecoration(
                     color: colors.surfaceContainerLow,
                     border: Border(
                       bottom: BorderSide(
-                        color: colors.outlineVariant.withValues(alpha: 0.65),
+                        color: scheme.onSurface.withValues(alpha: 0.07),
                       ),
                     ),
                   ),
@@ -231,12 +231,12 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      const Icon(
-                        Icons.star_rounded,
-                        size: 20,
-                        color: Color(0xFFF59E0B),
+                      AetherIcon(
+                        AetherIcons.star,
+                        size: 18,
+                        color: scheme.primary,
                       ),
-                      const SizedBox(width: 6),
+                      const SizedBox(width: 8),
                       const Expanded(
                         child: Text(
                           '跨项目核心交付物汇总 & AI STAR 总结',
@@ -244,7 +244,8 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: 15,
-                            fontWeight: FontWeight.w700,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: -0.2,
                           ),
                         ),
                       ),
@@ -256,7 +257,7 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
                         size: AetherControlSize.small,
                         onPressed: _loading ? null : _reload,
                       ),
-                      const SizedBox(width: 6),
+                      const SizedBox(width: 8),
                       AetherButton(
                         key: const ValueKey('export_offline_digest_btn'),
                         label: '离线导出 Markdown',
@@ -270,46 +271,43 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
                     ],
                   ),
                 ),
-                // 顶部概览指标条
+                // 顶部等宽 KPI 概览条（纯中性表面 + 8px 栅格 + 等宽数字，去彩色竖条模板味）
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                  padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
                   child: Row(
                     children: [
                       Expanded(
                         child: _MetricTile(
-                          label: '核心交付物 ★',
+                          label: '核心交付物',
                           value: '${_items.length}',
-                          accent: const Color(0xFFF59E0B),
+                          emphasize: true,
                         ),
                       ),
-                      const SizedBox(width: 10),
+                      const SizedBox(width: 16),
                       Expanded(
                         child: _MetricTile(
                           label: '覆盖项目',
                           value: '${distinctProjects.length}',
-                          accent: scheme.primary,
                         ),
                       ),
-                      const SizedBox(width: 10),
+                      const SizedBox(width: 16),
                       Expanded(
                         child: _MetricTile(
                           label: '已完成',
                           value: '$completedCount',
-                          accent: const Color(0xFF10B981),
                         ),
                       ),
-                      const SizedBox(width: 10),
+                      const SizedBox(width: 16),
                       Expanded(
                         child: _MetricTile(
-                          label: '已选参与总结',
+                          label: '已选汇总',
                           value: '${_selectedItems.length}',
-                          accent: const Color(0xFF7C3AED),
                         ),
                       ),
                     ],
                   ),
                 ),
-                // 主体双栏区
+                // 主体双栏区（严格 16px 模块间距、24px 外边距）
                 Expanded(
                   child: _loading
                       ? const Center(child: CircularProgressIndicator())
@@ -328,17 +326,17 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
                             if (wide) {
                               return Padding(
                                 padding: const EdgeInsets.fromLTRB(
-                                  16,
-                                  4,
-                                  16,
-                                  16,
+                                  24,
+                                  8,
+                                  24,
+                                  24,
                                 ),
                                 child: Row(
                                   crossAxisAlignment:
                                       CrossAxisAlignment.stretch,
                                   children: [
                                     Expanded(flex: 6, child: listPane),
-                                    const SizedBox(width: 14),
+                                    const SizedBox(width: 16),
                                     Expanded(flex: 5, child: starPane),
                                   ],
                                 ),
@@ -346,14 +344,14 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
                             }
                             return ListView(
                               padding: const EdgeInsets.fromLTRB(
-                                16,
-                                4,
-                                16,
-                                16,
+                                24,
+                                8,
+                                24,
+                                24,
                               ),
                               children: [
                                 SizedBox(height: 360, child: listPane),
-                                const SizedBox(height: 14),
+                                const SizedBox(height: 16),
                                 SizedBox(height: 440, child: starPane),
                               ],
                             );
@@ -379,29 +377,29 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
     return Container(
       decoration: BoxDecoration(
         color: colors.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: colors.outlineVariant.withValues(alpha: 0.55),
+          color: scheme.onSurface.withValues(alpha: 0.07),
         ),
       ),
       child: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 AetherTextField(
                   controller: _searchController,
                   size: AetherControlSize.small,
-                  hintText: '搜索交付物标题、项目、自定义属性或备注...',
+                  hintText: '搜索交付物、项目、属性或备注...',
                   leadingIcon: AetherIcons.search,
                   onChanged: (v) => setState(() => _query = v),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 12),
                 Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
                     _HubFilterChip(
                       label: '全部项目',
@@ -417,7 +415,7 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
                       ),
                   ],
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 8),
                 Row(
                   children: [
                     _HubFilterChip(
@@ -425,13 +423,13 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
                       selected: _statusFilter == 'all',
                       onTap: () => setState(() => _statusFilter = 'all'),
                     ),
-                    const SizedBox(width: 6),
+                    const SizedBox(width: 8),
                     _HubFilterChip(
                       label: '已完成',
                       selected: _statusFilter == 'done',
                       onTap: () => setState(() => _statusFilter = 'done'),
                     ),
-                    const SizedBox(width: 6),
+                    const SizedBox(width: 8),
                     _HubFilterChip(
                       label: '进行中',
                       selected: _statusFilter == 'active',
@@ -465,7 +463,10 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
               ],
             ),
           ),
-          const Divider(height: 1),
+          Divider(
+            height: 1,
+            color: scheme.onSurface.withValues(alpha: 0.06),
+          ),
           Expanded(
             child: filtered.isEmpty
                 ? Center(
@@ -474,29 +475,28 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(
-                            Icons.star_border_rounded,
-                            size: 36,
-                            color: Color(0xFFF59E0B),
+                          AetherIcon(
+                            AetherIcons.star,
+                            size: 28,
+                            color: scheme.onSurfaceVariant
+                                .withValues(alpha: 0.45),
                           ),
-                          const SizedBox(height: 10),
+                          const SizedBox(height: 12),
                           Text(
-                            _items.isEmpty
-                                ? '还没有标记任何核心交付物 ★'
-                                : '当前筛选条件下没有交付物',
+                            _items.isEmpty ? '暂无核心交付物' : '当前筛选无结果',
                             style: const TextStyle(
                               fontSize: 13.5,
                               fontWeight: FontWeight.w600,
                             ),
                           ),
-                          const SizedBox(height: 6),
+                          const SizedBox(height: 8),
                           Text(
-                            '在导图中右键任意节点选择「标记为核心交付物 ★」，或在右侧「详情」面板开启标星开关，所有跨项目关键成果会自动汇总在这里。',
+                            '在节点右键菜单或右侧「详情」中开启核心交付物标记，跨项目成果将自动汇总至此。',
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               fontSize: 12,
                               color: scheme.onSurfaceVariant,
-                              height: 1.45,
+                              height: 1.5,
                             ),
                           ),
                         ],
@@ -504,7 +504,7 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
                     ),
                   )
                 : ListView.separated(
-                    padding: const EdgeInsets.all(12),
+                    padding: const EdgeInsets.all(16),
                     itemCount: filtered.length,
                     separatorBuilder: (_, _) => const SizedBox(height: 8),
                     itemBuilder: (context, index) {
@@ -547,37 +547,37 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
     return Container(
       decoration: BoxDecoration(
         color: colors.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: colors.outlineVariant.withValues(alpha: 0.55),
+          color: scheme.onSurface.withValues(alpha: 0.07),
         ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+            padding: const EdgeInsets.all(16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Row(
                   children: [
                     AetherIcon(
-                      AetherIcons.autoAwesome,
+                      AetherIcons.description,
                       size: 16,
-                      color: colors.primary,
+                      color: colors.onSurfaceVariant,
                     ),
-                    const SizedBox(width: 6),
+                    const SizedBox(width: 8),
                     const Text(
-                      'AI STAR 成果总结工作室',
+                      'STAR 总结',
                       style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 12),
                 AetherSegmentedControl<int>(
                   size: AetherControlSize.small,
                   value: _styleIndex,
@@ -592,17 +592,17 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
                 AetherTextField(
                   controller: _focusController,
                   size: AetherControlSize.small,
-                  hintText: '可选侧重点（如：突出性能优化、跨端架构与量化收益）...',
+                  hintText: '可选侧重点（如：性能优化、跨端架构与量化结果）',
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 12),
                 Row(
                   children: [
                     Expanded(
                       child: AetherButton(
                         key: const ValueKey('generate_star_summary_btn'),
                         label: _generating
-                            ? 'AI 正在提炼 STAR 总结...'
-                            : 'AI 生成 STAR 总结 (${_selectedItems.length} 项)',
+                            ? '正在生成 STAR 总结...'
+                            : '生成 STAR 总结 (${_selectedItems.length} 项)',
                         leadingIcon: AetherIcons.autoAwesome,
                         variant: AetherButtonVariant.filled,
                         size: AetherControlSize.small,
@@ -617,13 +617,16 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
               ],
             ),
           ),
-          const Divider(height: 1),
+          Divider(
+            height: 1,
+            color: scheme.onSurface.withValues(alpha: 0.06),
+          ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(14, 8, 10, 6),
+            padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
             child: Row(
               children: [
                 SizedBox(
-                  width: 146,
+                  width: 148,
                   child: AetherSegmentedControl<bool>(
                     size: AetherControlSize.small,
                     value: _previewMarkdown,
@@ -654,7 +657,7 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
                     child: Padding(
                       padding: const EdgeInsets.all(24),
                       child: Text(
-                        '勾选左侧的核心交付物后，点击「AI 生成 STAR 总结」自动提炼结构化亮点，或点击顶部「离线导出 Markdown」立即生成标准归档文本。',
+                        '勾选左侧交付物后点击「生成 STAR 总结」，或点击右上角「离线导出 Markdown」导出归档。',
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           fontSize: 12,
@@ -665,7 +668,7 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
                     ),
                   )
                 : SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(14, 6, 14, 16),
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
                     child: _previewMarkdown
                         ? MarkdownNodeContent(
                             source: _outputMarkdown,
@@ -697,59 +700,48 @@ class _MetricTile extends StatelessWidget {
   const _MetricTile({
     required this.label,
     required this.value,
-    required this.accent,
+    this.emphasize = false,
   });
 
   final String label;
   final String value;
-  final Color accent;
+  final bool emphasize;
 
   @override
   Widget build(BuildContext context) {
     final colors = AetherTheme.colorsOf(context);
     final scheme = colors.scheme;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
         color: colors.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(11),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(
-          color: colors.outlineVariant.withValues(alpha: 0.55),
+          color: scheme.onSurface.withValues(alpha: 0.06),
         ),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 3.5,
-            height: 26,
-            decoration: BoxDecoration(
-              color: accent,
-              borderRadius: BorderRadius.circular(99),
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w500,
+              color: scheme.onSurfaceVariant,
             ),
           ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-                Text(
-                  value,
-                  style: const TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w800,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ],
+          const SizedBox(height: 4),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 22,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.4,
+              color: emphasize ? scheme.primary : scheme.onSurface,
+              fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
         ],
@@ -774,18 +766,24 @@ class _DeliverableCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final isDark = scheme.brightness == Brightness.dark;
+    final doneColor =
+        isDark ? const Color(0xFF34D399) : const Color(0xFF047857);
+    final activeColor =
+        isDark ? const Color(0xFFFBBF24) : const Color(0xFFB45309);
+
     return Container(
-      padding: const EdgeInsets.all(11),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: checked
-            ? scheme.primary.withValues(alpha: 0.05)
-            : scheme.surfaceContainerHighest.withValues(alpha: 0.25),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: checked
-              ? scheme.primary.withValues(alpha: 0.35)
-              : scheme.outlineVariant.withValues(alpha: 0.45),
-        ),
+            ? scheme.primary.withValues(alpha: isDark ? 0.10 : 0.06)
+            : scheme.surfaceContainerHighest.withValues(alpha: 0.34),
+        borderRadius: BorderRadius.circular(12),
+        border: checked
+            ? Border.all(
+                color: scheme.primary.withValues(alpha: 0.28),
+              )
+            : null,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -801,16 +799,16 @@ class _DeliverableCard extends StatelessWidget {
                   onChanged: (_) => onToggleChecked(),
                 ),
               ),
-              const SizedBox(width: 6),
-              const Padding(
-                padding: EdgeInsets.only(top: 2),
-                child: Icon(
-                  Icons.star_rounded,
-                  size: 16,
-                  color: Color(0xFFF59E0B),
+              const SizedBox(width: 8),
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: AetherIcon(
+                  AetherIcons.star,
+                  size: 14,
+                  color: scheme.primary,
                 ),
               ),
-              const SizedBox(width: 5),
+              const SizedBox(width: 6),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -819,7 +817,7 @@ class _DeliverableCard extends StatelessWidget {
                       item.nodeTitle.isEmpty ? '未命名交付物' : item.nodeTitle,
                       style: const TextStyle(
                         fontSize: 13,
-                        fontWeight: FontWeight.w700,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                     const SizedBox(height: 2),
@@ -849,38 +847,44 @@ class _DeliverableCard extends StatelessWidget {
               item.isTask ||
               item.dueDate != null ||
               item.attachments.isNotEmpty) ...[
-            const SizedBox(height: 7),
+            const SizedBox(height: 8),
             Wrap(
               spacing: 6,
-              runSpacing: 5,
+              runSpacing: 6,
               children: [
                 if (item.isTask)
                   _MetaPill(
                     text: item.isDone ? '已完成' : '进行中',
-                    color: item.isDone
-                        ? const Color(0xFF10B981)
-                        : const Color(0xFFF59E0B),
+                    foreground: item.isDone ? doneColor : activeColor,
+                    background: (item.isDone ? doneColor : activeColor)
+                        .withValues(alpha: isDark ? 0.14 : 0.10),
                   ),
                 if (item.dueDate != null && item.dueDate!.isNotEmpty)
                   _MetaPill(
                     text: '截止 ${item.dueDate}',
-                    color: scheme.secondary,
+                    foreground: scheme.onSurfaceVariant,
+                    background:
+                        scheme.surfaceContainerHighest.withValues(alpha: 0.7),
                   ),
                 for (final entry in item.customProps.entries)
                   _MetaPill(
                     text: '${entry.key}: ${entry.value}',
-                    color: scheme.primary,
+                    foreground: scheme.onSurface,
+                    background:
+                        scheme.surfaceContainerHighest.withValues(alpha: 0.7),
                   ),
                 if (item.attachments.isNotEmpty)
                   _MetaPill(
                     text: '附件 ${item.attachments.length}',
-                    color: scheme.tertiary,
+                    foreground: scheme.onSurfaceVariant,
+                    background:
+                        scheme.surfaceContainerHighest.withValues(alpha: 0.7),
                   ),
               ],
             ),
           ],
           if (item.note.trim().isNotEmpty) ...[
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
             Text(
               item.note.trim(),
               maxLines: 2,
@@ -888,7 +892,7 @@ class _DeliverableCard extends StatelessWidget {
               style: TextStyle(
                 fontSize: 11.5,
                 color: scheme.onSurfaceVariant,
-                height: 1.4,
+                height: 1.45,
               ),
             ),
           ],
@@ -899,26 +903,31 @@ class _DeliverableCard extends StatelessWidget {
 }
 
 class _MetaPill extends StatelessWidget {
-  const _MetaPill({required this.text, required this.color});
+  const _MetaPill({
+    required this.text,
+    required this.foreground,
+    required this.background,
+  });
 
   final String text;
-  final Color color;
+  final Color foreground;
+  final Color background;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.11),
+        color: background,
         borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: color.withValues(alpha: 0.25)),
       ),
       child: Text(
         text,
         style: TextStyle(
-          fontSize: 10.5,
-          fontWeight: FontWeight.w600,
-          color: color,
+          fontSize: 11,
+          fontWeight: FontWeight.w500,
+          color: foreground,
+          fontFeatures: const [FontFeature.tabularFigures()],
         ),
       ),
     );
@@ -939,28 +948,21 @@ class _HubFilterChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final isDark = scheme.brightness == Brightness.dark;
     return Material(
       color: selected
-          ? scheme.primary.withValues(alpha: 0.14)
-          : Colors.transparent,
+          ? scheme.primary.withValues(alpha: isDark ? 0.18 : 0.12)
+          : scheme.surfaceContainerHighest.withValues(alpha: 0.45),
       borderRadius: BorderRadius.circular(6),
       child: InkWell(
         borderRadius: BorderRadius.circular(6),
         onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(6),
-            border: Border.all(
-              color: selected
-                  ? scheme.primary.withValues(alpha: 0.45)
-                  : scheme.outlineVariant.withValues(alpha: 0.5),
-            ),
-          ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
           child: Text(
             label,
             style: TextStyle(
-              fontSize: 11,
+              fontSize: 11.5,
               fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
               color: selected ? scheme.primary : scheme.onSurfaceVariant,
             ),

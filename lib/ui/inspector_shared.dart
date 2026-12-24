@@ -244,10 +244,10 @@ class InspectorCustomPropsSection extends StatelessWidget {
           ],
         ),
         if (availablePresets.isNotEmpty) ...[
-          const SizedBox(height: 6),
+          const SizedBox(height: 8),
           Wrap(
-            spacing: 5,
-            runSpacing: 5,
+            spacing: 6,
+            runSpacing: 6,
             children: [
               for (final preset in availablePresets)
                 InkWell(
@@ -255,21 +255,18 @@ class InspectorCustomPropsSection extends StatelessWidget {
                   onTap: () => _openEditorDialog(context, initialKey: preset),
                   child: Container(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 7,
-                      vertical: 2.5,
+                      horizontal: 8,
+                      vertical: 3,
                     ),
                     decoration: BoxDecoration(
                       color:
-                          scheme.surfaceContainerHighest.withValues(alpha: 0.4),
+                          scheme.surfaceContainerHighest.withValues(alpha: 0.5),
                       borderRadius: BorderRadius.circular(6),
-                      border: Border.all(
-                        color: scheme.outlineVariant.withValues(alpha: 0.55),
-                      ),
                     ),
                     child: Text(
                       '+ $preset',
                       style: TextStyle(
-                        fontSize: 10.5,
+                        fontSize: 11,
                         color: scheme.onSurfaceVariant,
                       ),
                     ),
@@ -278,17 +275,14 @@ class InspectorCustomPropsSection extends StatelessWidget {
             ],
           ),
         ],
-        const SizedBox(height: 6),
+        const SizedBox(height: 8),
         if (props.isEmpty)
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
-              color: scheme.surfaceContainerHighest.withValues(alpha: 0.28),
+              color: scheme.surfaceContainerHighest.withValues(alpha: 0.34),
               borderRadius: BorderRadius.circular(8),
-              border: Border.all(
-                color: scheme.outlineVariant.withValues(alpha: 0.4),
-              ),
             ),
             child: Text(
               emptyHint,
@@ -297,7 +291,7 @@ class InspectorCustomPropsSection extends StatelessWidget {
           )
         else
           Column(
-            spacing: 5,
+            spacing: 8,
             children: [
               for (final entry in props.entries)
                 InkWell(
@@ -308,14 +302,11 @@ class InspectorCustomPropsSection extends StatelessWidget {
                     initialValue: entry.value,
                   ),
                   child: Container(
-                    padding: const EdgeInsets.fromLTRB(9, 6, 4, 6),
+                    padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
                     decoration: BoxDecoration(
                       color: scheme.surfaceContainerHighest
-                          .withValues(alpha: 0.36),
+                          .withValues(alpha: 0.38),
                       borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: scheme.outlineVariant.withValues(alpha: 0.45),
-                      ),
                     ),
                     child: Row(
                       children: [

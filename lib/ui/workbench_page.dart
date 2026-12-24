@@ -689,9 +689,9 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
             },
           ),
       AetherCommandItem(
-        '跨项目核心交付物汇总 ★ & AI STAR 总结',
+        '跨项目核心交付物汇总与 STAR 总结',
         group: 'AI 助手',
-        subtitle: '汇总所有项目的标星成果与自定义属性，一键生成 STAR 复盘或离线 Markdown',
+        subtitle: '汇总所有项目的核心交付物与自定义属性，生成 STAR 复盘或离线 Markdown',
         keywords: 'deliverables star summary portfolio 交付物 成果 汇总 总结 简历',
         icon: AetherIcons.star,
         onPressed: () => unawaited(_openDeliverablesHub()),

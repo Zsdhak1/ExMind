@@ -284,7 +284,7 @@ class _NodeCardState extends State<NodeCard> {
         onPressed: () => widget.onContextAction(NodeContextAction.toggleTask),
       ),
       AetherMenuItem(
-        widget.node.isDeliverable ? '取消核心交付物 ★' : '标记为核心交付物 ★',
+        widget.node.isDeliverable ? '取消核心交付物' : '标记为核心交付物',
         icon: AetherIcons.star,
         onPressed: () =>
             widget.onContextAction(NodeContextAction.toggleDeliverable),
@@ -453,12 +453,12 @@ class _NodeCardState extends State<NodeCard> {
         if (widget.node.isDeliverable) ...[
           Padding(
             padding: const EdgeInsets.only(top: 2.0),
-            child: Icon(
-              Icons.star_rounded,
-              size: 14.5,
+            child: AetherIcon(
+              AetherIcons.star,
+              size: 13.5,
               color: isSolid && fillColor.computeLuminance() > 0.55
-                  ? const Color(0xFFD97706)
-                  : const Color(0xFFF59E0B),
+                  ? const Color(0xFFB45309)
+                  : const Color(0xFFD97706),
             ),
           ),
           const SizedBox(width: 4.5),
@@ -993,6 +993,7 @@ class _NodeMetaRow extends StatelessWidget {
               fontSize: 10.5,
               fontWeight: FontWeight.w600,
               color: fg,
+              fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
           const SizedBox(width: 6),
@@ -1022,7 +1023,12 @@ class _NodeMetaRow extends StatelessWidget {
           const SizedBox(width: 1.5),
           Text(
             '$attachmentCount',
-            style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: fg),
+            style: TextStyle(
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+              color: fg,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
           ),
         ],
         if (customPropCount > 0) ...[
@@ -1031,7 +1037,12 @@ class _NodeMetaRow extends StatelessWidget {
           const SizedBox(width: 1.5),
           Text(
             '$customPropCount',
-            style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: fg),
+            style: TextStyle(
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+              color: fg,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
           ),
         ],
         if (dueDate != null) ...[
@@ -1040,7 +1051,11 @@ class _NodeMetaRow extends StatelessWidget {
           const SizedBox(width: 2),
           Text(
             dueDate!.length >= 10 ? dueDate!.substring(5, 10) : dueDate!,
-            style: TextStyle(fontSize: 10, color: fg),
+            style: TextStyle(
+              fontSize: 10,
+              color: fg,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
           ),
         ],
       ],
@@ -1215,6 +1230,7 @@ class _NodeHarnessCapsuleState extends State<_NodeHarnessCapsule> {
                         fontWeight: FontWeight.w700,
                         color: dotColor,
                         height: 1.0,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
                   ),

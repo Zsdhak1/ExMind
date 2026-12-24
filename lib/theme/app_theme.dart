@@ -67,12 +67,29 @@ class AppTheme {
         density: density,
       );
 
-  /// 保留 Aether 配色、底色、字体与 ThemeExtension，同时补回 ExMind 的圆角弹窗与提示样式。
+  /// 现代无衬线中英文字体栈（优先清晰几何/新无衬线，杜绝系统默认粗糙字体）。
+  static const List<String> modernSansFallback = <String>[
+    'Plus Jakarta Sans',
+    'Inter',
+    'Segoe UI',
+    'MiSans',
+    'PingFang SC',
+    'Microsoft YaHei UI',
+    'HarmonyOS Sans SC',
+    'Noto Sans SC',
+    'sans-serif',
+  ];
+
+  /// 保留 Aether 配色、底色、字体与 ThemeExtension，同时统一现代字体栈与克制圆角阶梯。
   static ThemeData enhanceMaterialTheme(ThemeData base) {
     final isDark = base.brightness == Brightness.dark;
+    final refinedTextTheme = base.textTheme.apply(
+      fontFamilyFallback: modernSansFallback,
+    );
     return base.copyWith(
+      textTheme: refinedTextTheme,
       dialogTheme: DialogThemeData(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       ),
       popupMenuTheme: PopupMenuThemeData(
         elevation: isDark ? 8 : 6,
@@ -81,11 +98,15 @@ class AppTheme {
       tooltipTheme: TooltipThemeData(
         waitDuration: const Duration(milliseconds: 420),
         decoration: BoxDecoration(
-          color: (isDark ? const Color(0xFF334155) : const Color(0xFF1F2937))
-              .withValues(alpha: isDark ? 0.96 : 0.94),
+          color: (isDark ? const Color(0xFF262629) : const Color(0xFF18181B))
+              .withValues(alpha: 0.94),
           borderRadius: BorderRadius.circular(8),
         ),
-        textStyle: const TextStyle(color: Colors.white, fontSize: 12),
+        textStyle: const TextStyle(
+          color: Color(0xFFFAFAFA),
+          fontSize: 12,
+          fontFamilyFallback: modernSansFallback,
+        ),
       ),
     );
   }

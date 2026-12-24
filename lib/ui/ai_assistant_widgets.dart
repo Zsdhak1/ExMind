@@ -217,15 +217,12 @@ class _NodeAiChatTabState extends State<NodeAiChatTab> {
               if (!ctrl.isAiConfigured)
                 Container(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
+                    horizontal: 12,
                     vertical: 8,
                   ),
                   decoration: BoxDecoration(
                     color: colors.surfaceContainerHigh,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                      color: colors.outlineVariant.withValues(alpha: 0.6),
-                    ),
+                    borderRadius: BorderRadius.circular(8),
                   ),
                   child: Row(
                     children: [
@@ -408,13 +405,10 @@ class _ChatBubble extends StatelessWidget {
         alignment: Alignment.centerRight,
         child: Container(
           constraints: const BoxConstraints(maxWidth: 230),
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
-            color: colors.primary.withValues(alpha: isDark ? 0.24 : 0.14),
-            borderRadius: BorderRadius.circular(11),
-            border: Border.all(
-              color: colors.primary.withValues(alpha: isDark ? 0.35 : 0.24),
-            ),
+            color: colors.primary.withValues(alpha: isDark ? 0.22 : 0.12),
+            borderRadius: BorderRadius.circular(10),
           ),
           child: SelectableText(
             message.content,

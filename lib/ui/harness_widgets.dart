@@ -152,11 +152,11 @@ class NodeHarnessSection extends StatelessWidget {
 
   Color _statusColor(String status) {
     return switch (status) {
-      'running' => const Color(0xFF22C55E),
-      'waiting' => const Color(0xFFF59E0B),
-      'done' => const Color(0xFF10B981),
-      'error' => const Color(0xFFEF4444),
-      _ => const Color(0xFF94A3B8),
+      'running' => const Color(0xFF10B981),
+      'waiting' => const Color(0xFFD97706),
+      'done' => const Color(0xFF059669),
+      'error' => const Color(0xFFDC2626),
+      _ => const Color(0xFF64748B),
     };
   }
 
@@ -219,16 +219,13 @@ class NodeHarnessSection extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 8),
         if (binding == null)
           Container(
-            padding: const EdgeInsets.all(10),
+            padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: scheme.surfaceContainerHighest.withValues(alpha: 0.32),
+              color: scheme.surfaceContainerHighest.withValues(alpha: 0.36),
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: scheme.outlineVariant.withValues(alpha: 0.45),
-              ),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -247,8 +244,8 @@ class NodeHarnessSection extends StatelessWidget {
                   ),
                 ),
                 Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
                     AetherButton(
                       label: '关联会话',
@@ -272,12 +269,12 @@ class NodeHarnessSection extends StatelessWidget {
           )
         else
           Container(
-            padding: const EdgeInsets.all(10),
+            padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: scheme.surfaceContainerHighest.withValues(alpha: 0.38),
+              color: scheme.surfaceContainerHighest.withValues(alpha: 0.36),
               borderRadius: BorderRadius.circular(10),
               border: Border.all(
-                color: _statusColor(binding.status).withValues(alpha: 0.45),
+                color: scheme.onSurface.withValues(alpha: 0.06),
               ),
             ),
             child: Column(
@@ -349,6 +346,7 @@ class NodeHarnessSection extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 10,
                         color: colors.onSurfaceVariant.withValues(alpha: 0.8),
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
                   ],
@@ -371,13 +369,10 @@ class NodeHarnessSection extends StatelessWidget {
                     decoration: BoxDecoration(
                       color: colors.surface.withValues(alpha: 0.65),
                       borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: colors.outlineVariant.withValues(alpha: 0.45),
-                      ),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
-                      spacing: 5,
+                      spacing: 6,
                       children: [
                         Row(
                           children: [
@@ -385,7 +380,7 @@ class NodeHarnessSection extends StatelessWidget {
                               '执行清单 (TodoList)',
                               style: TextStyle(
                                 fontSize: 10.5,
-                                fontWeight: FontWeight.w700,
+                                fontWeight: FontWeight.w600,
                                 color: colors.onSurfaceVariant,
                               ),
                             ),
@@ -394,8 +389,11 @@ class NodeHarnessSection extends StatelessWidget {
                               '${binding.doneTodoCount}/${binding.totalTodoCount}',
                               style: TextStyle(
                                 fontSize: 10.5,
-                                fontWeight: FontWeight.w700,
+                                fontWeight: FontWeight.w600,
                                 color: _statusColor(binding.status),
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
                               ),
                             ),
                           ],

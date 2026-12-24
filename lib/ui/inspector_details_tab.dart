@@ -316,14 +316,16 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
           padding: const EdgeInsets.symmetric(vertical: 4),
           child: Row(
             children: [
-              const Icon(
-                Icons.star_rounded,
-                size: 16,
-                color: Color(0xFFF59E0B),
+              AetherIcon(
+                AetherIcons.star,
+                size: 15,
+                color: node.isDeliverable
+                    ? scheme.primary
+                    : scheme.onSurfaceVariant,
               ),
-              const SizedBox(width: 5),
+              const SizedBox(width: 6),
               const Expanded(
-                child: Text('核心交付物 ★', style: TextStyle(fontSize: 13)),
+                child: Text('核心交付物', style: TextStyle(fontSize: 13)),
               ),
               AetherSwitch(
                 key: const ValueKey('deliverable_switch'),
@@ -339,7 +341,11 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
             padding: const EdgeInsets.only(bottom: 8),
             child: Text(
               '子任务进度：${progress.done} / ${progress.total}',
-              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+              style: TextStyle(
+                fontSize: 12,
+                color: scheme.onSurfaceVariant,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
             ),
           ),
         Row(
@@ -424,41 +430,35 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
             ),
           ],
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 8),
         if (node.attachments.isEmpty)
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
-              color: scheme.surfaceContainerHighest.withValues(alpha: 0.32),
+              color: scheme.surfaceContainerHighest.withValues(alpha: 0.36),
               borderRadius: BorderRadius.circular(8),
-              border: Border.all(
-                color: scheme.outlineVariant.withValues(alpha: 0.4),
-              ),
             ),
             child: Text(
               _attachmentService.supportsLocalFiles
-                  ? '可挂载本机文档、代码或资料，点击直接用默认程序打开'
+                  ? '可挂载本机文档、代码或资料，点击用默认程序打开'
                   : '网页端支持挂载在线参考链接（本机文件需在桌面端打开）',
               style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
             ),
           )
         else
           Column(
-            spacing: 5,
+            spacing: 8,
             children: [
               for (final att in node.attachments)
                 InkWell(
                   onTap: () => _openAttachment(att),
                   borderRadius: BorderRadius.circular(8),
                   child: Container(
-                    padding: const EdgeInsets.fromLTRB(9, 6, 4, 6),
+                    padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
                     decoration: BoxDecoration(
                       color: scheme.surfaceContainerHighest
                           .withValues(alpha: 0.38),
                       borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: scheme.outlineVariant.withValues(alpha: 0.45),
-                      ),
                     ),
                     child: Row(
                       children: [

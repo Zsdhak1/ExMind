@@ -48,7 +48,7 @@ class LeftGlobalSidebar extends StatelessWidget {
       child: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
+            padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
             child: Row(
               children: [
                 Expanded(
@@ -78,7 +78,10 @@ class LeftGlobalSidebar extends StatelessWidget {
               ],
             ),
           ),
-          const Divider(height: 1),
+          Divider(
+            height: 1,
+            color: colors.onSurface.withValues(alpha: 0.06),
+          ),
           Expanded(
             child: project == null
                 ? const Center(child: CircularProgressIndicator())
@@ -104,13 +107,16 @@ class LeftGlobalSidebar extends StatelessWidget {
                       ),
                   },
           ),
-          const Divider(height: 1),
+          Divider(
+            height: 1,
+            color: colors.onSurface.withValues(alpha: 0.06),
+          ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
             child: SizedBox(
               width: double.infinity,
               child: AetherButton(
-                label: '跨项目核心交付物汇总 ★',
+                label: '跨项目交付物汇总',
                 leadingIcon: AetherIcons.star,
                 variant: AetherButtonVariant.tonal,
                 size: AetherControlSize.small,
@@ -233,7 +239,7 @@ class _OutlineTabState extends State<_OutlineTab> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(10, 10, 10, 6),
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
           child: AetherTextField(
             key: const ValueKey('outline_search_field'),
             controller: _queryController,
@@ -244,7 +250,7 @@ class _OutlineTabState extends State<_OutlineTab> {
           ),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(10, 0, 8, 8),
+          padding: const EdgeInsets.fromLTRB(12, 0, 8, 8),
           child: Row(
             children: [
               _MiniFilterChip(
@@ -266,7 +272,7 @@ class _OutlineTabState extends State<_OutlineTab> {
               ),
               const SizedBox(width: 4),
               _MiniFilterChip(
-                label: '★成果',
+                label: '交付物',
                 selected: _filter == _OutlineFilter.deliverables,
                 onTap: () =>
                     setState(() => _filter = _OutlineFilter.deliverables),
@@ -448,12 +454,12 @@ class _OutlineNodeTile extends StatelessWidget {
                     ),
                   ),
                 if (node.isDeliverable)
-                  const Padding(
-                    padding: EdgeInsets.only(right: 4),
-                    child: Icon(
-                      Icons.star_rounded,
-                      size: 13,
-                      color: Color(0xFFF59E0B),
+                  Padding(
+                    padding: const EdgeInsets.only(right: 4),
+                    child: AetherIcon(
+                      AetherIcons.star,
+                      size: 12.5,
+                      color: scheme.primary,
                     ),
                   ),
                 Expanded(
@@ -661,6 +667,7 @@ class _AiMonitorTabState extends State<_AiMonitorTab> {
                       style: TextStyle(
                         fontSize: 10.5,
                         color: scheme.onSurfaceVariant,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
                   ],
@@ -819,12 +826,12 @@ class _HarnessMonitorCard extends StatelessWidget {
     final previewTodos = binding.todos.take(3).toList();
 
     return Container(
-      padding: const EdgeInsets.all(10),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest.withValues(alpha: 0.34),
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.36),
         borderRadius: BorderRadius.circular(10),
         border: Border.all(
-          color: statusColor.withValues(alpha: 0.32),
+          color: scheme.onSurface.withValues(alpha: 0.06),
         ),
       ),
       child: Column(
@@ -945,25 +952,26 @@ class _HarnessMonitorCard extends StatelessWidget {
                     fontSize: 10,
                     fontWeight: FontWeight.w600,
                     color: scheme.onSurfaceVariant,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
               ],
             ),
-            const SizedBox(height: 5),
+            const SizedBox(height: 6),
             for (final todo in previewTodos)
               Padding(
-                padding: const EdgeInsets.only(bottom: 2),
+                padding: const EdgeInsets.only(bottom: 3),
                 child: Row(
                   children: [
-                    Icon(
+                    AetherIcon(
                       todo.isDone || todo.status == 'done'
-                          ? Icons.check_circle_rounded
+                          ? AetherIcons.checkCircle
                           : (todo.status == 'in_progress'
-                              ? Icons.play_circle_fill_rounded
-                              : Icons.radio_button_unchecked_rounded),
-                      size: 11,
+                              ? AetherIcons.playArrow
+                              : AetherIcons.radioButtonUnchecked),
+                      size: 11.5,
                       color: todo.isDone || todo.status == 'done'
-                          ? const Color(0xFF10B981)
+                          ? _harnessStatusColor('done')
                           : (todo.status == 'in_progress'
                               ? scheme.primary
                               : scheme.onSurfaceVariant),
@@ -1208,6 +1216,7 @@ class _MaterialsTabState extends State<_MaterialsTab> {
                 style: TextStyle(
                   fontSize: 10.5,
                   color: scheme.onSurfaceVariant,
+                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
             ],
@@ -1263,18 +1272,18 @@ class _MaterialsTabState extends State<_MaterialsTab> {
 
                     return Material(
                       color: scheme.surfaceContainerHighest
-                          .withValues(alpha: 0.34),
-                      borderRadius: BorderRadius.circular(9),
+                          .withValues(alpha: 0.36),
+                      borderRadius: BorderRadius.circular(10),
                       child: InkWell(
-                        borderRadius: BorderRadius.circular(9),
+                        borderRadius: BorderRadius.circular(10),
                         onTap: () => unawaited(_openAttachment(att)),
                         child: Container(
-                          padding: const EdgeInsets.fromLTRB(9, 8, 6, 8),
+                          padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
                           decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(9),
+                            borderRadius: BorderRadius.circular(10),
                             border: Border.all(
                               color:
-                                  scheme.outlineVariant.withValues(alpha: 0.45),
+                                  scheme.onSurface.withValues(alpha: 0.06),
                             ),
                           ),
                           child: Column(
@@ -1405,24 +1414,17 @@ class _MiniFilterChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final isDark = scheme.brightness == Brightness.dark;
     return Material(
       color: selected
-          ? scheme.primary.withValues(alpha: 0.14)
-          : Colors.transparent,
+          ? scheme.primary.withValues(alpha: isDark ? 0.18 : 0.12)
+          : scheme.surfaceContainerHighest.withValues(alpha: 0.45),
       borderRadius: BorderRadius.circular(6),
       child: InkWell(
         borderRadius: BorderRadius.circular(6),
         onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(6),
-            border: Border.all(
-              color: selected
-                  ? scheme.primary.withValues(alpha: 0.45)
-                  : scheme.outlineVariant.withValues(alpha: 0.5),
-            ),
-          ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
           child: Text(
             label,
             style: TextStyle(
@@ -1439,9 +1441,9 @@ class _MiniFilterChip extends StatelessWidget {
 
 Color _harnessStatusColor(String status) => switch (status.toLowerCase()) {
       'running' => const Color(0xFF10B981),
-      'waiting' => const Color(0xFFF59E0B),
-      'error' => const Color(0xFFEF4444),
-      'done' => const Color(0xFF3B82F6),
+      'waiting' => const Color(0xFFD97706),
+      'error' => const Color(0xFFDC2626),
+      'done' => const Color(0xFF2563EB),
       _ => const Color(0xFF64748B),
     };
 

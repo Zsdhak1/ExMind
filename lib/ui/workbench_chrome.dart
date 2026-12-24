@@ -342,7 +342,7 @@ class WorkbenchRightHeaderPill extends StatelessWidget {
           key: const ValueKey('open_deliverables_hub_btn'),
           icon: AetherIcons.star,
           semanticLabel: '跨项目成果汇总与 AI STAR 总结',
-          tooltip: '跨项目核心交付物汇总 ★ & AI STAR 总结',
+          tooltip: '跨项目核心交付物汇总与 STAR 总结',
           onPressed: onOpenDeliverablesHub,
         ),
         WorkbenchToolbarIconButton(
