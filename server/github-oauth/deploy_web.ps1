@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Build ExMind Web release bundle with matching version.json and optionally deploy atomically via SSH/SCP.
 
@@ -71,6 +71,26 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 Write-Host "[ExMind Web] Wrote manifest: $manifestPath" -ForegroundColor Green
 Write-Host $manifestJson.TrimEnd()
 
+# 清理 Web 端未使用的冗余大文件（pdfium.wasm 5.1MB、skwasm/wimp 与 .symbols 调试符号），加速打包与部署
+$pruneRelPaths = @(
+    'assets\packages\pdfrx\assets\pdfium.wasm',
+    'canvaskit\skwasm.js',
+    'canvaskit\skwasm.wasm',
+    'canvaskit\skwasm.js.symbols',
+    'canvaskit\skwasm_heavy.js',
+    'canvaskit\skwasm_heavy.wasm',
+    'canvaskit\skwasm_heavy.js.symbols',
+    'canvaskit\wimp.js',
+    'canvaskit\wimp.wasm',
+    'canvaskit\wimp.js.symbols'
+)
+foreach ($rel in $pruneRelPaths) {
+    $full = Join-Path $webOutDir $rel
+    if (Test-Path $full) {
+        Remove-Item -LiteralPath $full -Force -ErrorAction SilentlyContinue
+    }
+}
+
 if (-not $Upload) {
     Write-Host "[ExMind Web] Build complete (pass -Upload to deploy to $RemoteHost`:$RemoteDir)." -ForegroundColor Green
     exit 0
@@ -97,7 +117,7 @@ try {
     }
 
     Write-Host "[ExMind Web] Uploading bundle to $RemoteHost`:$remoteArchive" -ForegroundColor Cyan
-    & scp -i $SshKey -o StrictHostKeyChecking=accept-new $localArchive "$RemoteHost`:$remoteArchive"
+    & scp -C -i $SshKey -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=accept-new $localArchive "$RemoteHost`:$remoteArchive"
     if ($LASTEXITCODE -ne 0) {
         throw "scp upload failed with exit code $LASTEXITCODE"
     }
@@ -117,7 +137,7 @@ try {
     ) -join ' && '
 
     Write-Host "[ExMind Web] Performing atomic swap on $RemoteHost`:$RemoteDir" -ForegroundColor Cyan
-    & ssh -i $SshKey -o StrictHostKeyChecking=accept-new $RemoteHost $remoteCmd
+    & ssh -i $SshKey -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=accept-new $RemoteHost $remoteCmd
     if ($LASTEXITCODE -ne 0) {
         throw "Remote atomic swap failed with exit code $LASTEXITCODE"
     }

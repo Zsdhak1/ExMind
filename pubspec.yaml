@@ -72,34 +72,34 @@ flutter:
   fonts:
     - family: MiSans
       fonts:
-        - asset: assets/fonts/MiSans-Regular.ttf
+        - asset: assets/fonts/MiSans-Regular.subset.ttf
           weight: 400
-        - asset: assets/fonts/MiSans-Medium.ttf
+        - asset: assets/fonts/MiSans-Regular.subset.ttf
           weight: 500
-        - asset: assets/fonts/MiSans-Semibold.ttf
+        - asset: assets/fonts/MiSans-Semibold.subset.ttf
           weight: 600
-        - asset: assets/fonts/MiSans-Bold.ttf
+        - asset: assets/fonts/MiSans-Semibold.subset.ttf
           weight: 700
-    # 同步映射 AetherUI 默认桌面/网页字体族到同源 MiSans 静态字重（资产仅打包一份），确保全界面字体零割裂。
+    # 同步映射 AUI 默认桌面/网页字体族到同源 MiSans 常用字子集（仅 2 份精简资产，全库体积直降 90%）。
     - family: Segoe UI Variable Text
       fonts:
-        - asset: assets/fonts/MiSans-Regular.ttf
+        - asset: assets/fonts/MiSans-Regular.subset.ttf
           weight: 400
-        - asset: assets/fonts/MiSans-Medium.ttf
+        - asset: assets/fonts/MiSans-Regular.subset.ttf
           weight: 500
-        - asset: assets/fonts/MiSans-Semibold.ttf
+        - asset: assets/fonts/MiSans-Semibold.subset.ttf
           weight: 600
-        - asset: assets/fonts/MiSans-Bold.ttf
+        - asset: assets/fonts/MiSans-Semibold.subset.ttf
           weight: 700
     - family: Roboto
       fonts:
-        - asset: assets/fonts/MiSans-Regular.ttf
+        - asset: assets/fonts/MiSans-Regular.subset.ttf
           weight: 400
-        - asset: assets/fonts/MiSans-Medium.ttf
+        - asset: assets/fonts/MiSans-Regular.subset.ttf
           weight: 500
-        - asset: assets/fonts/MiSans-Semibold.ttf
+        - asset: assets/fonts/MiSans-Semibold.subset.ttf
           weight: 600
-        - asset: assets/fonts/MiSans-Bold.ttf
+        - asset: assets/fonts/MiSans-Semibold.subset.ttf
           weight: 700
 
   # To add assets to your application, add an assets section, like this:

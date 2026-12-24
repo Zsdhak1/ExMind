@@ -19,6 +19,7 @@ import '../services/export_file_service.dart';
 import '../services/media_preview_service.dart';
 import '../services/mind_map_io_codec.dart';
 import '../services/thumbnail_service.dart';
+import '../services/web_boot_signal.dart';
 import '../services/web_update_service.dart';
 import '../state/mind_map_controller.dart';
 import '../theme/node_palette.dart';
@@ -2582,6 +2583,12 @@ class _WorkbenchPageState extends State<WorkbenchPage>
           _lastReportedProjectName = project?.name;
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) _scheduleHitRegionsReport();
+          });
+        }
+
+        if (!ctrl.isLoading) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) notifyWebFirstFrameReady();
           });
         }
 

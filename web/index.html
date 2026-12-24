@@ -1,36 +1,11 @@
 <!DOCTYPE html>
-<html>
+<html lang="zh-CN">
 <head>
-  <!--
-    If you are serving your web app in a path other than the root, change the
-    href value below to reflect the base path you are serving from.
-
-    The path provided below has to start and end with a slash "/" in order for
-    it to work correctly.
-
-    For more details:
-    * https://developer.mozilla.org/en-US/docs/Web/HTML/Element/base
-
-    This is a placeholder for base href that will be replaced by the value of
-    the `--base-href` argument provided to `flutter build`.
-  -->
   <base href="$FLUTTER_BASE_HREF">
 
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
   <meta name="description" content="ExMind — Personal AI-collaborative mind map workspace.">
-
-  <!--
-    Uncomment the tag below to lay the app out underneath the parts of the
-    screen that the device obstructs, such as a display cutout, the rounded
-    corners of the screen, or a home indicator.
-
-    Without it, the browser keeps the app clear of them, and `SafeArea` and
-    `MediaQuery.paddingOf` report no padding. With it, the app covers the whole
-    screen, and it is up to the app to keep its own content out of the way,
-    which is what `SafeArea` is for.
-  -->
-  <!-- <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"> -->
 
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
@@ -43,16 +18,225 @@
 
   <title>ExMind</title>
   <link rel="manifest" href="manifest.json">
+
+  <!-- 提前并行预加载应用核心脚本，避免等 bootstrap 解析完才开始下载 -->
+  <link rel="preload" href="main.dart.js" as="script">
+
+  <style>
+    :root {
+      --boot-bg: #f6f7fb;
+      --boot-dot: rgba(24, 24, 27, 0.085);
+      --boot-card: rgba(255, 255, 255, 0.92);
+      --boot-border: rgba(24, 24, 27, 0.08);
+      --boot-fg: #18181b;
+      --boot-muted: #71717a;
+      --boot-track: rgba(24, 24, 27, 0.08);
+      --boot-accent: #3b6ef5;
+      --boot-accent-soft: rgba(59, 110, 245, 0.14);
+      --boot-shadow: 0 18px 48px rgba(15, 23, 42, 0.08);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --boot-bg: #111318;
+        --boot-dot: rgba(255, 255, 255, 0.075);
+        --boot-card: rgba(24, 27, 34, 0.92);
+        --boot-border: rgba(255, 255, 255, 0.08);
+        --boot-fg: #f4f4f5;
+        --boot-muted: #a1a1aa;
+        --boot-track: rgba(255, 255, 255, 0.1);
+        --boot-accent: #608dff;
+        --boot-accent-soft: rgba(96, 141, 255, 0.18);
+        --boot-shadow: 0 20px 56px rgba(0, 0, 0, 0.45);
+      }
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: var(--boot-bg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+    }
+    #exmind-boot-loader {
+      position: fixed;
+      inset: 0;
+      z-index: 99999;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background-color: var(--boot-bg);
+      background-image: radial-gradient(var(--boot-dot) 1.1px, transparent 1.1px);
+      background-size: 24px 24px;
+      transition: opacity 240ms cubic-bezier(0.22, 1, 0.36, 1), visibility 240ms ease;
+    }
+    #exmind-boot-loader.exmind-boot-done {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+    .exmind-boot-card {
+      width: min(360px, calc(100vw - 36px));
+      padding: 24px 24px 20px;
+      border-radius: 16px;
+      background: var(--boot-card);
+      border: 1px solid var(--boot-border);
+      box-shadow: var(--boot-shadow);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      box-sizing: border-box;
+    }
+    .exmind-boot-head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+    .exmind-boot-badge {
+      width: 30px;
+      height: 30px;
+      border-radius: 9px;
+      background: var(--boot-accent);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .exmind-boot-title {
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: -0.2px;
+      color: var(--boot-fg);
+      line-height: 1.2;
+    }
+    .exmind-boot-sub {
+      font-size: 11.5px;
+      color: var(--boot-muted);
+      margin-top: 2px;
+    }
+    .exmind-boot-meta {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    #exmind-boot-step {
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--boot-fg);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    #exmind-boot-pct {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--boot-accent);
+      font-variant-numeric: tabular-nums;
+      flex-shrink: 0;
+    }
+    .exmind-boot-track {
+      width: 100%;
+      height: 5px;
+      border-radius: 999px;
+      background: var(--boot-track);
+      overflow: hidden;
+    }
+    #exmind-boot-bar {
+      width: 6%;
+      height: 100%;
+      border-radius: 999px;
+      background: var(--boot-accent);
+      transition: width 180ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    #exmind-boot-detail {
+      margin-top: 9px;
+      font-size: 11px;
+      color: var(--boot-muted);
+      font-variant-numeric: tabular-nums;
+      min-height: 15px;
+    }
+    .exmind-boot-stages {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px solid var(--boot-border);
+    }
+    .exmind-stage {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      color: var(--boot-muted);
+      transition: color 180ms ease;
+    }
+    .exmind-stage-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--boot-track);
+      transition: background-color 180ms ease, transform 180ms ease;
+      flex-shrink: 0;
+    }
+    .exmind-stage.is-active {
+      color: var(--boot-fg);
+      font-weight: 600;
+    }
+    .exmind-stage.is-active .exmind-stage-dot {
+      background: var(--boot-accent);
+      transform: scale(1.25);
+      box-shadow: 0 0 0 3px var(--boot-accent-soft);
+    }
+    .exmind-stage.is-done {
+      color: var(--boot-muted);
+    }
+    .exmind-stage.is-done .exmind-stage-dot {
+      background: #10b981;
+    }
+  </style>
 </head>
 <body>
-  <!--
-    You can customize the "flutter_bootstrap.js" script.
-    This is useful to provide a custom configuration to the Flutter loader
-    or to give the user feedback during the initialization process.
+  <div id="exmind-boot-loader" role="status" aria-live="polite">
+    <div class="exmind-boot-card">
+      <div class="exmind-boot-head">
+        <span class="exmind-boot-badge" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"/>
+            <circle cx="5" cy="6" r="2"/>
+            <circle cx="19" cy="6" r="2"/>
+            <circle cx="5" cy="18" r="2"/>
+            <circle cx="19" cy="18" r="2"/>
+            <line x1="9.6" y1="10.2" x2="6.6" y2="7.4"/>
+            <line x1="14.4" y1="10.2" x2="17.4" y2="7.4"/>
+            <line x1="9.6" y1="13.8" x2="6.6" y2="16.6"/>
+            <line x1="14.4" y1="13.8" x2="17.4" y2="16.6"/>
+          </svg>
+        </span>
+        <div>
+          <div class="exmind-boot-title">ExMind</div>
+          <div class="exmind-boot-sub">思维导图与 AI 协作工作台</div>
+        </div>
+      </div>
+      <div class="exmind-boot-meta">
+        <span id="exmind-boot-step">正在连接服务并准备启动...</span>
+        <span id="exmind-boot-pct">6%</span>
+      </div>
+      <div class="exmind-boot-track">
+        <div id="exmind-boot-bar"></div>
+      </div>
+      <div id="exmind-boot-detail">正在初始化引导程序</div>
+      <div class="exmind-boot-stages">
+        <div class="exmind-stage is-active" data-stage="0"><span class="exmind-stage-dot"></span>引导</div>
+        <div class="exmind-stage" data-stage="1"><span class="exmind-stage-dot"></span>引擎</div>
+        <div class="exmind-stage" data-stage="2"><span class="exmind-stage-dot"></span>字体</div>
+        <div class="exmind-stage" data-stage="3"><span class="exmind-stage-dot"></span>工作台</div>
+      </div>
+    </div>
+  </div>
 
-    For more details:
-    * https://docs.flutter.dev/platform-integration/web/initialization
-  -->
   <script>
     // 屏蔽浏览器默认右键菜单，由 ExMind 应用内自定义上下文菜单接管（保留文本输入框原生菜单）
     window.addEventListener('contextmenu', function (e) {
@@ -62,6 +246,69 @@
       }
       e.preventDefault();
     }, { capture: true });
+
+    // 启动进度控制器：由 flutter_bootstrap.js 的真实网络流和 Flutter 首帧事件驱动
+    (function () {
+      var loader = document.getElementById('exmind-boot-loader');
+      var stepEl = document.getElementById('exmind-boot-step');
+      var pctEl = document.getElementById('exmind-boot-pct');
+      var barEl = document.getElementById('exmind-boot-bar');
+      var detailEl = document.getElementById('exmind-boot-detail');
+      var stageEls = document.querySelectorAll('#exmind-boot-loader .exmind-stage');
+      var currentPct = 6;
+      var dismissed = false;
+      var startAt = performance.now();
+
+      function update(pct, stepText, detailText, stageIdx) {
+        if (dismissed) return;
+        var clamped = Math.max(currentPct, Math.min(100, Math.round(pct)));
+        currentPct = clamped;
+        if (barEl) barEl.style.width = clamped + '%';
+        if (pctEl) pctEl.textContent = clamped + '%';
+        if (stepText && stepEl) stepEl.textContent = stepText;
+        if (typeof detailText === 'string' && detailEl) detailEl.textContent = detailText;
+        if (typeof stageIdx === 'number' && stageEls.length) {
+          for (var i = 0; i < stageEls.length; i++) {
+            stageEls[i].classList.toggle('is-done', i < stageIdx);
+            stageEls[i].classList.toggle('is-active', i === stageIdx);
+          }
+        }
+      }
+
+      function dismiss() {
+        if (dismissed) return;
+        dismissed = true;
+        var elapsed = ((performance.now() - startAt) / 1000).toFixed(2);
+        if (barEl) barEl.style.width = '100%';
+        if (pctEl) pctEl.textContent = '100%';
+        if (stepEl) stepEl.textContent = '工作台已就绪';
+        if (detailEl) detailEl.textContent = '启动完成（' + elapsed + 's）';
+        for (var i = 0; i < stageEls.length; i++) {
+          stageEls[i].classList.remove('is-active');
+          stageEls[i].classList.add('is-done');
+        }
+        window.__exmindBootElapsedMs = Math.round(performance.now() - startAt);
+        if (typeof window.__exmindRestoreFetch === 'function') {
+          window.__exmindRestoreFetch();
+        }
+        if (loader) {
+          setTimeout(function () {
+            loader.classList.add('exmind-boot-done');
+            setTimeout(function () {
+              if (loader && loader.parentNode) loader.parentNode.removeChild(loader);
+            }, 260);
+          }, 80);
+        }
+      }
+
+      window.__exmindBoot = {
+        update: update,
+        dismiss: dismiss,
+        isDismissed: function () { return dismissed; }
+      };
+
+      window.addEventListener('exmind-first-frame', dismiss, { once: true });
+    })();
   </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
