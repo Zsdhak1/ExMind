@@ -57,12 +57,21 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
+  static const List<String> _monoFontFallback = <String>[
+    'JetBrains Mono',
+    'Cascadia Mono',
+    'Geist Mono',
+    'Consolas',
+    'Roboto Mono',
+    'monospace',
+  ];
+
   static const List<_SettingsNavItem> _navItems = <_SettingsNavItem>[
     _SettingsNavItem(
       category: SettingsCategory.appearance,
       group: '界面',
       label: '外观与布局',
-      subtitle: '调整明暗主题、整体缩放、控件密度与全局强调色',
+      subtitle: '主题模式、窗口缩放、控件密度与强调色',
       icon: AetherIcons.palette,
       keyName: 'settings_nav_appearance',
     ),
@@ -70,15 +79,15 @@ class _SettingsPageState extends State<SettingsPage> {
       category: SettingsCategory.surface,
       group: '界面',
       label: '光影与手感',
-      subtitle: '配置立体光影材质、阻尼回弹并在下方实时试玩对比',
-      icon: AetherIcons.autoAwesome,
+      subtitle: '控件光影材质、阻尼回弹与交互预览',
+      icon: AetherIcons.layers,
       keyName: 'settings_nav_surface',
     ),
     _SettingsNavItem(
       category: SettingsCategory.aiModel,
       group: 'AI 与联动',
       label: 'AI 模型',
-      subtitle: '配置 OpenAI 兼容接口地址、密钥与模型参数（仅存本机）',
+      subtitle: 'OpenAI 兼容接口地址、本机密钥与采样参数',
       icon: AetherIcons.key,
       keyName: 'settings_nav_ai',
     ),
@@ -86,7 +95,7 @@ class _SettingsPageState extends State<SettingsPage> {
       category: SettingsCategory.localMcp,
       group: 'AI 与联动',
       label: '本地 MCP',
-      subtitle: '管理本机回环 MCP / Hook 服务，联动外部 AI Harness',
+      subtitle: '本机 127.0.0.1 回环 MCP / Hook 联动服务',
       icon: AetherIcons.hub,
       keyName: 'settings_nav_mcp',
     ),
@@ -224,7 +233,7 @@ class _SettingsPageState extends State<SettingsPage> {
       ],
     );
     AetherToastManager.of(toastCtx).show(
-      '已向当前选中节点模拟推送 Harness 进度，返回画布即可查看卡片效果',
+      '已向当前节点推送模拟进度，关闭设置即可查看卡片状态',
       tone: AetherFeedbackTone.success,
     );
   }
@@ -296,24 +305,46 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
+  Color _mutedPositiveColor(bool isDark) =>
+      isDark ? const Color(0xFF34D399) : const Color(0xFF047857);
+
+  Color _mutedDangerColor(bool isDark) =>
+      isDark ? const Color(0xFFF87171) : const Color(0xFFBE123C);
+
   Color? _navStatusDotColor(
     SettingsCategory category,
     MindMapController ctrl,
-    AetherColorPalette colors,
+    bool isDark,
   ) {
     switch (category) {
       case SettingsCategory.aiModel:
-        return ctrl.isAiConfigured ? const Color(0xFF10B981) : null;
+        return ctrl.isAiConfigured ? _mutedPositiveColor(isDark) : null;
       case SettingsCategory.localMcp:
         return switch (ctrl.mcpServerState) {
-          HarnessServerState.running => const Color(0xFF10B981),
-          HarnessServerState.error => colors.semantic.danger.base,
+          HarnessServerState.running => _mutedPositiveColor(isDark),
+          HarnessServerState.error => _mutedDangerColor(isDark),
           _ => null,
         };
       default:
         return null;
     }
   }
+
+  /// 纯中性灰阶：保留原深/浅主题极性，仅靠克制明度差拉开 L0 / L1 / L2 层级。
+  Color _canvasBg(AetherColorPalette colors, bool isDark) =>
+      isDark ? colors.surface : colors.surfaceContainerLow;
+
+  Color _chromeBg(AetherColorPalette colors, bool isDark) =>
+      isDark ? colors.surfaceContainerLow : colors.surface;
+
+  Color _cardBg(AetherColorPalette colors, bool isDark) =>
+      isDark ? colors.surfaceContainerLow : Colors.white;
+
+  Color _insetBg(AetherColorPalette colors, bool isDark) =>
+      isDark ? colors.surfaceContainerHigh : colors.surfaceContainerLow;
+
+  Color _hairlineColor(ColorScheme scheme, bool isDark) =>
+      scheme.onSurface.withValues(alpha: isDark ? 0.06 : 0.07);
 
   @override
   Widget build(BuildContext context) {
@@ -324,54 +355,55 @@ class _SettingsPageState extends State<SettingsPage> {
         final colors = AetherTheme.colorsOf(context);
         final scheme = colors.scheme;
         final isDark = scheme.brightness == Brightness.dark;
+        final hairline = _hairlineColor(scheme, isDark);
         final activeNav = _navItems.firstWhere(
           (item) => item.category == _selectedCategory,
         );
 
         return Material(
-          color: colors.surface,
+          color: _canvasBg(colors, isDark),
           child: Column(
             children: [
-              // 顶部浮层标题栏
+              // 顶部浮层标题栏（56px，统一 8px 栅格与极弱中性底线）
               Container(
                 height: 56,
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 decoration: BoxDecoration(
-                  color: colors.surfaceContainerLow,
-                  border: Border(
-                    bottom: BorderSide(
-                      color: scheme.onSurface.withValues(alpha: 0.07),
-                    ),
-                  ),
+                  color: _chromeBg(colors, isDark),
+                  border: Border(bottom: BorderSide(color: hairline)),
                 ),
                 child: Row(
                   children: [
                     AetherIcon(
                       AetherIcons.settings,
-                      size: 18,
+                      size: 16,
                       color: scheme.onSurfaceVariant,
                     ),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: AetherText(
+                      child: Text(
                         '外观与光影设置',
-                        role: AetherTypeRole.titleMedium,
-                        emphasized: true,
-                        color: colors.onSurface,
                         maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: -0.15,
+                          color: colors.onSurface,
+                        ),
                       ),
                     ),
                     Builder(
                       builder: (toastCtx) => AetherButton(
                         label: '恢复默认',
                         leadingIcon: AetherIcons.restartAlt,
-                        variant: AetherButtonVariant.outlined,
+                        variant: AetherButtonVariant.text,
                         tone: AetherTone.neutral,
                         size: AetherControlSize.small,
                         onPressed: () {
                           ctrl.resetAppearanceSettings();
                           AetherToastManager.of(toastCtx).show(
-                            '已恢复默认外观与光影设置',
+                            '已恢复默认外观设置',
                             tone: AetherFeedbackTone.info,
                           );
                         },
@@ -391,15 +423,15 @@ class _SettingsPageState extends State<SettingsPage> {
                   ],
                 ),
               ),
-              // 主体两栏结构：左侧分类导航 + 右侧当前分类内容
+              // 主体两栏结构：左侧分组分类导航 + 右侧对应分类内容区
               Expanded(
                 child: LayoutBuilder(
                   builder: (context, constraints) {
                     final navWidth = constraints.maxWidth >= 720
-                        ? 196.0
-                        : (constraints.maxWidth >= 560 ? 160.0 : 140.0);
+                        ? 200.0
+                        : (constraints.maxWidth >= 560 ? 168.0 : 144.0);
                     final contentWidth = constraints.maxWidth - navWidth;
-                    final compactContent = contentWidth < 470;
+                    final compactContent = contentWidth < 472;
 
                     return Row(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -409,18 +441,13 @@ class _SettingsPageState extends State<SettingsPage> {
                           key: const ValueKey('settings_category_sidebar'),
                           width: navWidth,
                           decoration: BoxDecoration(
-                            color: colors.surfaceContainerLow,
-                            border: Border(
-                              right: BorderSide(
-                                color: scheme.onSurface.withValues(alpha: 0.07),
-                              ),
-                            ),
+                            color: _chromeBg(colors, isDark),
+                            border: Border(right: BorderSide(color: hairline)),
                           ),
                           child: ListView(
-                            padding: const EdgeInsets.fromLTRB(8, 12, 8, 16),
+                            padding: const EdgeInsets.all(12),
                             children: _buildGroupedNavWidgets(
                               ctrl: ctrl,
-                              colors: colors,
                               scheme: scheme,
                               isDark: isDark,
                             ),
@@ -431,10 +458,7 @@ class _SettingsPageState extends State<SettingsPage> {
                           child: SingleChildScrollView(
                             key: const ValueKey('settings_content_scroll'),
                             controller: _contentScrollController,
-                            padding: EdgeInsets.symmetric(
-                              horizontal: compactContent ? 16 : 24,
-                              vertical: 20,
-                            ),
+                            padding: EdgeInsets.all(compactContent ? 16 : 24),
                             child: Center(
                               child: ConstrainedBox(
                                 constraints: const BoxConstraints(
@@ -457,6 +481,7 @@ class _SettingsPageState extends State<SettingsPage> {
                                           activeNav,
                                           ctrl,
                                           colors,
+                                          isDark,
                                         ),
                                         const SizedBox(height: 16),
                                         switch (_selectedCategory) {
@@ -464,23 +489,27 @@ class _SettingsPageState extends State<SettingsPage> {
                                             _buildAppearanceSection(
                                               ctrl,
                                               colors,
+                                              isDark: isDark,
                                               compact: compactContent,
                                             ),
                                           SettingsCategory.surface =>
                                             _buildSurfaceSection(
                                               ctrl,
                                               colors,
+                                              isDark: isDark,
                                               compact: compactContent,
                                             ),
                                           SettingsCategory.aiModel =>
                                             _buildAiModelSection(
                                               ctrl,
                                               colors,
+                                              isDark: isDark,
                                             ),
                                           SettingsCategory.localMcp =>
                                             _buildLocalMcpSection(
                                               ctrl,
                                               colors,
+                                              isDark: isDark,
                                             ),
                                         },
                                       ],
@@ -505,7 +534,6 @@ class _SettingsPageState extends State<SettingsPage> {
 
   List<Widget> _buildGroupedNavWidgets({
     required MindMapController ctrl,
-    required AetherColorPalette colors,
     required ColorScheme scheme,
     required bool isDark,
   }) {
@@ -519,15 +547,16 @@ class _SettingsPageState extends State<SettingsPage> {
         }
         widgets.add(
           Padding(
-            padding: const EdgeInsets.fromLTRB(10, 0, 8, 6),
+            padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
             child: Text(
               item.group,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 11,
-                fontWeight: FontWeight.w600,
-                color: scheme.onSurfaceVariant.withValues(alpha: 0.78),
+                fontWeight: FontWeight.w500,
+                letterSpacing: 0.3,
+                color: scheme.onSurfaceVariant.withValues(alpha: 0.72),
               ),
             ),
           ),
@@ -536,14 +565,16 @@ class _SettingsPageState extends State<SettingsPage> {
       }
 
       final selected = _selectedCategory == item.category;
-      final statusDot = _navStatusDotColor(item.category, ctrl, colors);
+      final statusDot = _navStatusDotColor(item.category, ctrl, isDark);
+      final activeBg = isDark
+          ? scheme.onSurface.withValues(alpha: 0.08)
+          : scheme.onSurface.withValues(alpha: 0.06);
+
       widgets.add(
         Padding(
           padding: const EdgeInsets.only(bottom: 4),
           child: Material(
-            color: selected
-                ? scheme.primary.withValues(alpha: isDark ? 0.16 : 0.10)
-                : Colors.transparent,
+            color: selected ? activeBg : Colors.transparent,
             borderRadius: BorderRadius.circular(8),
             child: InkWell(
               key: ValueKey(item.keyName),
@@ -556,21 +587,12 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
                 child: Row(
                   children: [
-                    AnimatedContainer(
-                      duration: const Duration(milliseconds: 140),
-                      width: 3,
-                      height: selected ? 16 : 0,
-                      margin: const EdgeInsets.only(right: 8),
-                      decoration: BoxDecoration(
-                        color: selected ? scheme.primary : Colors.transparent,
-                        borderRadius: BorderRadius.circular(99),
-                      ),
-                    ),
                     AetherIcon(
                       item.icon,
                       size: 16,
-                      color:
-                          selected ? scheme.primary : scheme.onSurfaceVariant,
+                      color: selected
+                          ? scheme.primary
+                          : scheme.onSurfaceVariant.withValues(alpha: 0.85),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
@@ -582,15 +604,15 @@ class _SettingsPageState extends State<SettingsPage> {
                           fontSize: 13,
                           fontWeight:
                               selected ? FontWeight.w600 : FontWeight.w400,
-                          color: selected ? scheme.primary : scheme.onSurface,
+                          color: selected ? scheme.onSurface : scheme.onSurfaceVariant,
                         ),
                       ),
                     ),
                     if (statusDot != null)
                       Container(
-                        width: 6.5,
-                        height: 6.5,
-                        margin: const EdgeInsets.only(left: 6),
+                        width: 6,
+                        height: 6,
+                        margin: const EdgeInsets.only(left: 8),
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
                           color: statusDot,
@@ -608,32 +630,90 @@ class _SettingsPageState extends State<SettingsPage> {
     return widgets;
   }
 
+  Widget _buildStatusPill({
+    required String label,
+    required Color dotColor,
+    required Color textColor,
+    required Color backgroundColor,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: backgroundColor,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: dotColor,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w500,
+              color: textColor,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildCategoryHeader(
     _SettingsNavItem item,
     MindMapController ctrl,
     AetherColorPalette colors,
+    bool isDark,
   ) {
+    final positive = _mutedPositiveColor(isDark);
+    final danger = _mutedDangerColor(isDark);
+    final neutralBg =
+        colors.scheme.onSurface.withValues(alpha: isDark ? 0.08 : 0.06);
+
     Widget? badge;
     if (item.category == SettingsCategory.aiModel) {
-      badge = AetherTag(
-        label: ctrl.isAiConfigured ? '已就绪' : '未配置密钥',
-        dot: true,
-        tone: ctrl.isAiConfigured ? AetherTone.success : AetherTone.neutral,
+      final ready = ctrl.isAiConfigured;
+      badge = _buildStatusPill(
+        label: ready ? '已配置' : '未配置密钥',
+        dotColor: ready ? positive : colors.onSurfaceVariant,
+        textColor: ready ? positive : colors.onSurfaceVariant,
+        backgroundColor:
+            ready ? positive.withValues(alpha: isDark ? 0.14 : 0.10) : neutralBg,
       );
     } else if (item.category == SettingsCategory.localMcp) {
-      badge = AetherTag(
-        label: switch (ctrl.mcpServerState) {
-          HarnessServerState.running => '运行中 :${ctrl.mcpActivePort}',
-          HarnessServerState.error => '端口启动异常',
-          HarnessServerState.unsupported => '网页端只读快照',
-          HarnessServerState.stopped => '已停止',
-        },
-        dot: true,
-        tone: switch (ctrl.mcpServerState) {
-          HarnessServerState.running => AetherTone.success,
-          HarnessServerState.error => AetherTone.danger,
-          _ => AetherTone.neutral,
-        },
+      final state = ctrl.mcpServerState;
+      final label = switch (state) {
+        HarnessServerState.running => '运行中 :${ctrl.mcpActivePort}',
+        HarnessServerState.error => '端口异常',
+        HarnessServerState.unsupported => '网页只读',
+        HarnessServerState.stopped => '已停止',
+      };
+      final toneColor = switch (state) {
+        HarnessServerState.running => positive,
+        HarnessServerState.error => danger,
+        _ => colors.onSurfaceVariant,
+      };
+      final bgColor = switch (state) {
+        HarnessServerState.running =>
+          positive.withValues(alpha: isDark ? 0.14 : 0.10),
+        HarnessServerState.error =>
+          danger.withValues(alpha: isDark ? 0.14 : 0.10),
+        _ => neutralBg,
+      };
+      badge = _buildStatusPill(
+        label: label,
+        dotColor: toneColor,
+        textColor: toneColor,
+        backgroundColor: bgColor,
       );
     }
 
@@ -650,34 +730,34 @@ class _SettingsPageState extends State<SettingsPage> {
             Text(
               '设置',
               style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w500,
-                color: colors.onSurfaceVariant.withValues(alpha: 0.78),
+                fontSize: 12,
+                fontWeight: FontWeight.w400,
+                color: colors.onSurfaceVariant.withValues(alpha: 0.72),
               ),
             ),
             AetherIcon(
               AetherIcons.chevronRight,
               size: 13,
-              color: colors.onSurfaceVariant.withValues(alpha: 0.48),
+              color: colors.onSurfaceVariant.withValues(alpha: 0.44),
             ),
             Text(
               item.group,
               style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w500,
-                color: colors.onSurfaceVariant.withValues(alpha: 0.78),
+                fontSize: 12,
+                fontWeight: FontWeight.w400,
+                color: colors.onSurfaceVariant.withValues(alpha: 0.72),
               ),
             ),
             AetherIcon(
               AetherIcons.chevronRight,
               size: 13,
-              color: colors.onSurfaceVariant.withValues(alpha: 0.48),
+              color: colors.onSurfaceVariant.withValues(alpha: 0.44),
             ),
             Text(
               item.label,
               style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w600,
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
                 color: colors.onSurface,
               ),
             ),
@@ -686,158 +766,270 @@ class _SettingsPageState extends State<SettingsPage> {
         const SizedBox(height: 8),
         Wrap(
           spacing: 8,
-          runSpacing: 6,
+          runSpacing: 8,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            AetherText(
+            Text(
               item.label,
-              role: AetherTypeRole.titleMedium,
-              emphasized: true,
-              color: colors.onSurface,
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w600,
+                letterSpacing: -0.25,
+                color: colors.onSurface,
+              ),
             ),
             ?badge,
           ],
         ),
         const SizedBox(height: 4),
-        AetherText(
+        Text(
           item.subtitle,
-          role: AetherTypeRole.bodySmall,
-          color: colors.onSurfaceVariant,
+          style: TextStyle(
+            fontSize: 13,
+            height: 1.45,
+            color: colors.onSurfaceVariant,
+          ),
         ),
       ],
+    );
+  }
+
+  /// 统一的 L1 中性卡片容器：四类设置共用同款底色、同心 12px 圆角与极弱细线，消除材质割裂。
+  Widget _buildSectionCard({
+    required AetherColorPalette colors,
+    required bool isDark,
+    required Widget child,
+    EdgeInsetsGeometry padding = const EdgeInsets.all(16),
+  }) {
+    return Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: _cardBg(colors, isDark),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: _hairlineColor(colors.scheme, isDark),
+        ),
+      ),
+      child: child,
+    );
+  }
+
+  /// 统一的设置行列表卡片：保留 AetherSettingRow 语义与控件手感，统一 L1 中性底与 0.06 细分隔线。
+  Widget _buildSettingRowsCard({
+    required AetherColorPalette colors,
+    required bool isDark,
+    required List<AetherSettingRow> rows,
+  }) {
+    final dividerColor = _hairlineColor(colors.scheme, isDark);
+    return _buildSectionCard(
+      colors: colors,
+      isDark: isDark,
+      padding: const EdgeInsets.all(4),
+      child: Column(
+        children: [
+          for (int i = 0; i < rows.length; i++) ...[
+            if (i > 0)
+              Divider(
+                height: 1,
+                thickness: 1,
+                indent: 12,
+                endIndent: 12,
+                color: dividerColor,
+              ),
+            rows[i],
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSubSectionLabel(String title, AetherColorPalette colors) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 4, bottom: 8),
+      child: Text(
+        title,
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w500,
+          color: colors.onSurfaceVariant,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildScaleValueChip({
+    required double uiScale,
+    required AetherColorPalette colors,
+    required bool isDark,
+    required VoidCallback onReset,
+  }) {
+    final percentText = '${(uiScale * 100).round()}%';
+    return AetherTooltip(
+      message: '点击恢复 100%',
+      child: Material(
+        color: _insetBg(colors, isDark),
+        borderRadius: BorderRadius.circular(8),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: onReset,
+          child: Container(
+            width: 56,
+            height: 30,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: _hairlineColor(colors.scheme, isDark),
+              ),
+            ),
+            child: Text(
+              percentText,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: colors.onSurface,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 
   Widget _buildAppearanceSection(
     MindMapController ctrl,
     AetherColorPalette colors, {
+    required bool isDark,
     required bool compact,
   }) {
     final accent = ctrl.accentSeed.toARGB32();
     final themeSegWidth = compact ? 184.0 : 216.0;
-    final scaleWidth = compact ? 196.0 : 240.0;
+    final scaleWidth = compact ? 200.0 : 240.0;
     final densityWidth = compact ? 176.0 : 204.0;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        AetherSettingGroup(
-          children: [
-            AetherSettingRow(
-              title: '明暗主题',
-              icon: AetherIcons.contrast,
-              trailing: SizedBox(
-                width: themeSegWidth,
-                child: AetherSegmentedControl<ThemeMode>(
-                  size: AetherControlSize.small,
-                  value: ctrl.themeMode,
-                  onChanged: ctrl.setThemeMode,
-                  segments: const [
-                    AetherSegment(value: ThemeMode.light, label: '浅色'),
-                    AetherSegment(value: ThemeMode.dark, label: '深色'),
-                    AetherSegment(value: ThemeMode.system, label: '跟随系统'),
-                  ],
-                ),
-              ),
+    return _buildSettingRowsCard(
+      colors: colors,
+      isDark: isDark,
+      rows: [
+        AetherSettingRow(
+          title: '明暗主题',
+          subtitle: '切换浅色、深色或跟随系统外观',
+          icon: AetherIcons.contrast,
+          trailing: SizedBox(
+            width: themeSegWidth,
+            child: AetherSegmentedControl<ThemeMode>(
+              size: AetherControlSize.small,
+              value: ctrl.themeMode,
+              onChanged: ctrl.setThemeMode,
+              segments: const [
+                AetherSegment(value: ThemeMode.light, label: '浅色'),
+                AetherSegment(value: ThemeMode.dark, label: '深色'),
+                AetherSegment(value: ThemeMode.system, label: '跟随系统'),
+              ],
             ),
-            AetherSettingRow(
-              title: '界面整体缩放',
-              subtitle: '等比缩放整个窗口的界面元素（双击滑杆或点击百分比恢复 100%）',
-              icon: AetherIcons.zoomIn,
-              trailing: ValueListenableBuilder<double>(
-                valueListenable: ctrl.uiScaleListenable,
-                builder: (context, uiScale, _) => SizedBox(
-                  width: scaleWidth,
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: AetherSlider(
-                          value: uiScale * 100,
-                          min: 75,
-                          max: 150,
-                          divisions: 15,
-                          defaultValue: 100,
-                          suffix: '%',
-                          size: AetherControlSize.small,
-                          semanticLabel: '界面整体缩放比例',
-                          onChanged: (v) => ctrl.setUiScale(v / 100.0),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      AetherTooltip(
-                        message: '点击恢复 100%',
-                        child: AetherButton(
-                          label: '${(uiScale * 100).round()}%',
-                          variant: AetherButtonVariant.outlined,
-                          tone: AetherTone.neutral,
-                          size: AetherControlSize.small,
-                          pill: false,
-                          onPressed: () => ctrl.setUiScale(1.0),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            AetherSettingRow(
-              title: '界面密度',
-              subtitle: '调整按钮与控件的高度和间距',
-              icon: AetherIcons.formatSize,
-              trailing: SizedBox(
-                width: densityWidth,
-                child: AetherSegmentedControl<AetherDensity>(
-                  size: AetherControlSize.small,
-                  value: ctrl.density,
-                  onChanged: ctrl.setDensity,
-                  segments: const [
-                    AetherSegment(value: AetherDensity.compact, label: '紧凑'),
-                    AetherSegment(value: AetherDensity.standard, label: '标准'),
-                    AetherSegment(value: AetherDensity.touch, label: '舒展'),
-                  ],
-                ),
-              ),
-            ),
-            AetherSettingRow(
-              title: '强调色',
-              subtitle: '自动重新生成整套浅/深色容器色阶',
-              icon: AetherIcons.palette,
-              trailing: Wrap(
-                spacing: 8,
-                runSpacing: 8,
+          ),
+        ),
+        AetherSettingRow(
+          title: '界面整体缩放',
+          subtitle: '等比调节窗口界面，点击数值恢复 100%',
+          icon: AetherIcons.zoomIn,
+          trailing: ValueListenableBuilder<double>(
+            valueListenable: ctrl.uiScaleListenable,
+            builder: (context, uiScale, _) => SizedBox(
+              width: scaleWidth,
+              child: Row(
                 children: [
-                  for (final preset in AppTheme.accentPresets)
-                    AetherTooltip(
-                      message: preset.name,
-                      child: GestureDetector(
-                        onTap: () => ctrl.setAccentSeed(preset.color),
-                        child: Container(
-                          width: 24,
-                          height: 24,
-                          decoration: BoxDecoration(
-                            color: preset.color,
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: accent == preset.color.toARGB32()
-                                  ? colors.onSurface
-                                  : Colors.transparent,
-                              width: 2,
-                            ),
-                          ),
-                          child: accent == preset.color.toARGB32()
-                              ? const AetherIcon(
-                                  AetherIcons.check,
-                                  size: 13,
-                                  color: Colors.white,
-                                )
-                              : null,
-                        ),
-                      ),
+                  Expanded(
+                    child: AetherSlider(
+                      value: uiScale * 100,
+                      min: 75,
+                      max: 150,
+                      divisions: 15,
+                      defaultValue: 100,
+                      suffix: '%',
+                      size: AetherControlSize.small,
+                      semanticLabel: '界面整体缩放比例',
+                      onChanged: (v) => ctrl.setUiScale(v / 100.0),
                     ),
+                  ),
+                  const SizedBox(width: 8),
+                  _buildScaleValueChip(
+                    uiScale: uiScale,
+                    colors: colors,
+                    isDark: isDark,
+                    onReset: () => ctrl.setUiScale(1.0),
+                  ),
                 ],
               ),
             ),
-          ],
+          ),
+        ),
+        AetherSettingRow(
+          title: '界面密度',
+          subtitle: '调节控件高度与留白紧凑度',
+          icon: AetherIcons.formatSize,
+          trailing: SizedBox(
+            width: densityWidth,
+            child: AetherSegmentedControl<AetherDensity>(
+              size: AetherControlSize.small,
+              value: ctrl.density,
+              onChanged: ctrl.setDensity,
+              segments: const [
+                AetherSegment(value: AetherDensity.compact, label: '紧凑'),
+                AetherSegment(value: AetherDensity.standard, label: '标准'),
+                AetherSegment(value: AetherDensity.touch, label: '舒展'),
+              ],
+            ),
+          ),
+        ),
+        AetherSettingRow(
+          title: '强调色',
+          subtitle: '仅用于激活态、主按钮与焦点高亮',
+          icon: AetherIcons.palette,
+          trailing: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final preset in AppTheme.accentPresets)
+                AetherTooltip(
+                  message: preset.name,
+                  child: GestureDetector(
+                    onTap: () => ctrl.setAccentSeed(preset.color),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 140),
+                      width: 24,
+                      height: 24,
+                      padding: const EdgeInsets.all(2),
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: accent == preset.color.toARGB32()
+                              ? preset.color
+                              : Colors.transparent,
+                          width: 1.5,
+                        ),
+                      ),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: preset.color,
+                          shape: BoxShape.circle,
+                        ),
+                        child: accent == preset.color.toARGB32()
+                            ? const Center(
+                                child: AetherIcon(
+                                  AetherIcons.check,
+                                  size: 11,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : null,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ],
     );
@@ -846,19 +1038,22 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget _buildSurfaceSection(
     MindMapController ctrl,
     AetherColorPalette colors, {
+    required bool isDark,
     required bool compact,
   }) {
-    final finishWidth = compact ? 204.0 : 264.0;
+    final finishWidth = compact ? 204.0 : 256.0;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        AetherSettingGroup(
-          children: [
+        _buildSettingRowsCard(
+          colors: colors,
+          isDark: isDark,
+          rows: [
             AetherSettingRow(
               title: '开启立体光影质感',
-              subtitle: '为按钮、分段滑块和开关启用边缘高光、立体厚度与动态阴影',
-              icon: AetherIcons.autoAwesome,
+              subtitle: '启用按钮、滑块与开关的边缘高光与柔和投影',
+              icon: AetherIcons.layers,
               trailing: AetherSwitch(
                 value: ctrl.surfaceLightingEnabled,
                 onChanged: ctrl.setSurfaceLightingEnabled,
@@ -867,8 +1062,8 @@ class _SettingsPageState extends State<SettingsPage> {
             if (ctrl.surfaceLightingEnabled)
               AetherSettingRow(
                 title: '表面材质模式',
-                subtitle: '切换不同程度的光影与立体表现',
-                icon: AetherIcons.layers,
+                subtitle: '切换控件光影与层次表现',
+                icon: AetherIcons.tune,
                 trailing: SizedBox(
                   width: finishWidth,
                   child: AetherSegmentedControl<AetherFinish>(
@@ -888,7 +1083,7 @@ class _SettingsPageState extends State<SettingsPage> {
             if (ctrl.surfaceLightingEnabled)
               AetherSettingRow(
                 title: '阻尼与弹性手感',
-                subtitle: '拖动开关和分段滑块时启用档位吸附与弹簧回弹',
+                subtitle: '拖动开关和分段滑块时启用档位吸附回弹',
                 icon: AetherIcons.touchApp,
                 trailing: AetherSwitch(
                   value: ctrl.tactileMotionEnabled,
@@ -897,28 +1092,16 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
           ],
         ),
-        const SizedBox(height: 20),
-        Padding(
-          padding: const EdgeInsets.only(left: 4, bottom: 8),
-          child: AetherText(
-            '实时手感试玩区',
-            role: AetherTypeRole.labelLarge,
-            emphasized: true,
-            color: colors.onSurfaceVariant,
-          ),
-        ),
-        AetherCard(
-          variant: AetherCardVariant.elevated,
+        const SizedBox(height: 16),
+        _buildSubSectionLabel('实时手感试玩区', colors),
+        _buildSectionCard(
+          colors: colors,
+          isDark: isDark,
           padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: 12,
+            spacing: 16,
             children: [
-              AetherText(
-                '切换上方光影开关或材质模式后，直接拖动滑块、拨动开关或按住按钮即可对比手感与投影变化。',
-                role: AetherTypeRole.bodySmall,
-                color: colors.onSurfaceVariant,
-              ),
               Row(
                 children: [
                   Expanded(
@@ -946,18 +1129,20 @@ class _SettingsPageState extends State<SettingsPage> {
                 children: [
                   AetherButton(
                     label: '主按钮',
-                    leadingIcon: AetherIcons.bolt,
+                    size: AetherControlSize.small,
                     onPressed: () {},
                   ),
                   AetherButton(
                     label: '次按钮',
                     variant: AetherButtonVariant.tonal,
+                    size: AetherControlSize.small,
                     onPressed: () {},
                   ),
                   AetherButton(
                     label: '描边按钮',
                     variant: AetherButtonVariant.outlined,
                     tone: AetherTone.neutral,
+                    size: AetherControlSize.small,
                     onPressed: () {},
                   ),
                 ],
@@ -965,7 +1150,7 @@ class _SettingsPageState extends State<SettingsPage> {
               AetherTextField(
                 controller: _previewField,
                 leadingIcon: AetherIcons.edit,
-                hintText: '输入内容查看内阴影与聚焦环效果',
+                hintText: '输入文本查看聚焦状态',
                 clearable: true,
               ),
             ],
@@ -975,46 +1160,57 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+  Widget _buildFieldLabel(String text, AetherColorPalette colors) {
+    return Text(
+      text,
+      style: TextStyle(
+        fontSize: 12,
+        fontWeight: FontWeight.w500,
+        color: colors.onSurfaceVariant,
+      ),
+    );
+  }
+
   Widget _buildAiModelSection(
     MindMapController ctrl,
-    AetherColorPalette colors,
-  ) {
-    return AetherCard(
-      variant: AetherCardVariant.elevated,
+    AetherColorPalette colors, {
+    required bool isDark,
+  }) {
+    return _buildSectionCard(
+      colors: colors,
+      isDark: isDark,
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: 12,
+        spacing: 16,
         children: [
-          AetherText(
-            '兼容所有 OpenAI 接口协议（DeepSeek、OpenAI、中转站或本地 Ollama）。密钥仅保存在你的本机配置里，不会写入导图文件。',
-            role: AetherTypeRole.bodySmall,
-            color: colors.onSurfaceVariant,
-          ),
-          Wrap(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             spacing: 8,
-            runSpacing: 8,
             children: [
-              for (final preset in AiProviderPreset.presets)
-                AetherTag(
-                  label: preset.name,
-                  checked: ctrl.aiConfig.baseUrl.trim() == preset.baseUrl,
-                  onPressed: () => _applyAiPreset(preset),
-                ),
+              _buildFieldLabel('常用服务商预设', colors),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final preset in AiProviderPreset.presets)
+                    AetherTag(
+                      label: preset.name,
+                      checked: ctrl.aiConfig.baseUrl.trim() == preset.baseUrl,
+                      onPressed: () => _applyAiPreset(preset),
+                    ),
+                ],
+              ),
             ],
           ),
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: 4,
+            spacing: 8,
             children: [
-              AetherText(
-                '接口地址 (Base URL)',
-                role: AetherTypeRole.labelMedium,
-                color: colors.onSurfaceVariant,
-              ),
+              _buildFieldLabel('接口地址 (Base URL)', colors),
               AetherTextField(
                 controller: _aiBaseUrlField,
-                hintText: '例如 https://api.deepseek.com/v1',
+                hintText: 'https://api.deepseek.com/v1',
                 leadingIcon: AetherIcons.link,
                 onChanged: (_) => _syncAiConfig(),
               ),
@@ -1022,18 +1218,14 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: 4,
+            spacing: 8,
             children: [
-              AetherText(
-                'API 密钥 (API Key)',
-                role: AetherTypeRole.labelMedium,
-                color: colors.onSurfaceVariant,
-              ),
+              _buildFieldLabel('API 密钥 (API Key)', colors),
               AetherTextField(
                 controller: _aiApiKeyField,
                 hintText: ctrl.aiConfig.isLocalEndpoint
                     ? '本地 Ollama 可留空'
-                    : '输入 sk-... 密钥',
+                    : 'sk-...（仅存本机，不写入导图）',
                 leadingIcon: AetherIcons.key,
                 password: true,
                 onChanged: (_) => _syncAiConfig(),
@@ -1042,29 +1234,21 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: 4,
+            spacing: 8,
             children: [
-              AetherText(
-                '模型名称 (Model)',
-                role: AetherTypeRole.labelMedium,
-                color: colors.onSurfaceVariant,
-              ),
+              _buildFieldLabel('模型名称 (Model)', colors),
               AetherTextField(
                 controller: _aiModelField,
-                hintText: '例如 deepseek-chat / gpt-4o-mini',
-                leadingIcon: AetherIcons.autoAwesome,
+                hintText: 'deepseek-chat / gpt-4o-mini',
+                leadingIcon: AetherIcons.tune,
                 onChanged: (_) => _syncAiConfig(),
               ),
             ],
           ),
           Row(
             children: [
-              AetherText(
-                '发散程度',
-                role: AetherTypeRole.bodySmall,
-                color: colors.onSurfaceVariant,
-              ),
-              const SizedBox(width: 12),
+              _buildFieldLabel('发散程度', colors),
+              const SizedBox(width: 16),
               Expanded(
                 child: AetherSlider(
                   value: ctrl.aiConfig.temperature,
@@ -1079,7 +1263,7 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
               const SizedBox(width: 8),
               SizedBox(
-                width: 34,
+                width: 36,
                 child: Text(
                   ctrl.aiConfig.temperature.toStringAsFixed(1),
                   textAlign: TextAlign.right,
@@ -1093,12 +1277,17 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ],
           ),
+          Divider(
+            height: 1,
+            thickness: 1,
+            color: _hairlineColor(colors.scheme, isDark),
+          ),
           Row(
             children: [
               Builder(
                 builder: (toastCtx) => AetherButton(
-                  label: _testingAi ? '正在测试...' : '测试连接',
-                  leadingIcon: AetherIcons.bolt,
+                  label: _testingAi ? '测试中...' : '测试连接',
+                  leadingIcon: AetherIcons.sync,
                   variant: AetherButtonVariant.tonal,
                   size: AetherControlSize.small,
                   onPressed:
@@ -1115,8 +1304,9 @@ class _SettingsPageState extends State<SettingsPage> {
                     style: TextStyle(
                       fontSize: 12,
                       color: _aiTestSuccess
-                          ? colors.semantic.success.base
-                          : colors.semantic.danger.base,
+                          ? _mutedPositiveColor(isDark)
+                          : _mutedDangerColor(isDark),
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                 ),
@@ -1129,142 +1319,198 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _buildLocalMcpSection(
     MindMapController ctrl,
-    AetherColorPalette colors,
-  ) {
-    return AetherCard(
-      variant: AetherCardVariant.elevated,
-      padding: const EdgeInsets.all(16),
-      child: Builder(
-        builder: (toastCtx) {
-          final snippet = switch (_mcpConfigTab) {
-            1 => ExMindMcpProtocol.buildCodexTomlConfig(ctrl.mcpEndpointUrl),
-            2 => ExMindMcpProtocol.buildHookCurlSnippet(
-                ctrl.hookBaseUrl,
-                nodeId: ctrl.selectedNodeId,
-              ),
-            _ => ExMindMcpProtocol.buildMcpClientConfigJson(
-                ctrl.mcpEndpointUrl,
-              ),
-          };
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: 12,
-            children: [
-              AetherText(
-                ctrl.supportsLocalMcpServer
-                    ? '仅监听本机回环 127.0.0.1，对外提供极简 MCP 工具与 HTTP Hook，支持 Antigravity、Codex CLI、DeepSeek Harness 实时回传 TodoList 与状态。'
-                    : '浏览器端无法开启本地监听服务，但会完整只读展示桌面端同步来的 Harness 快照与时间戳。',
-                role: AetherTypeRole.bodySmall,
-                color: colors.onSurfaceVariant,
-              ),
-              if (ctrl.supportsLocalMcpServer) ...[
-                Row(
+    AetherColorPalette colors, {
+    required bool isDark,
+  }) {
+    return Builder(
+      builder: (toastCtx) {
+        final snippet = switch (_mcpConfigTab) {
+          1 => ExMindMcpProtocol.buildCodexTomlConfig(ctrl.mcpEndpointUrl),
+          2 => ExMindMcpProtocol.buildHookCurlSnippet(
+              ctrl.hookBaseUrl,
+              nodeId: ctrl.selectedNodeId,
+            ),
+          _ => ExMindMcpProtocol.buildMcpClientConfigJson(
+              ctrl.mcpEndpointUrl,
+            ),
+        };
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (ctrl.supportsLocalMcpServer) ...[
+              _buildSectionCard(
+                colors: colors,
+                isDark: isDark,
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 16,
                   children: [
-                    Expanded(
-                      child: AetherText(
-                        '启用本地 MCP / Hook 服务',
-                        role: AetherTypeRole.bodyMedium,
-                        color: colors.onSurface,
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            spacing: 4,
+                            children: [
+                              Text(
+                                '启用本地 MCP / Hook 服务',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w500,
+                                  color: colors.onSurface,
+                                ),
+                              ),
+                              Text(
+                                '仅监听 127.0.0.1 本机地址，供本地工具回传状态与清单',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: colors.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 16),
+                        AetherSwitch(
+                          value: ctrl.mcpServerEnabled,
+                          onChanged: (v) =>
+                              unawaited(ctrl.setMcpServerEnabled(v)),
+                        ),
+                      ],
+                    ),
+                    Divider(
+                      height: 1,
+                      thickness: 1,
+                      color: _hairlineColor(colors.scheme, isDark),
+                    ),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        SizedBox(
+                          width: 144,
+                          child: AetherTextField(
+                            controller: _mcpPortField,
+                            hintText: '47831',
+                            prefix: '端口 ',
+                            size: AetherControlSize.small,
+                            tabularFigures: true,
+                          ),
+                        ),
+                        AetherButton(
+                          label: '应用并重启',
+                          leadingIcon: AetherIcons.refresh,
+                          variant: AetherButtonVariant.outlined,
+                          tone: AetherTone.neutral,
+                          size: AetherControlSize.small,
+                          onPressed: () => unawaited(_applyMcpPort(toastCtx)),
+                        ),
+                        Text(
+                          ctrl.mcpEndpointUrl,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontFamilyFallback: _monoFontFallback,
+                            color: colors.onSurfaceVariant,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (ctrl.mcpServerError != null)
+                      Text(
+                        ctrl.mcpServerError!,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: _mutedDangerColor(isDark),
+                        ),
                       ),
-                    ),
-                    AetherSwitch(
-                      value: ctrl.mcpServerEnabled,
-                      onChanged: (v) => unawaited(ctrl.setMcpServerEnabled(v)),
-                    ),
                   ],
                 ),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    SizedBox(
-                      width: 140,
-                      child: AetherTextField(
-                        controller: _mcpPortField,
-                        hintText: '47831',
-                        prefix: '端口 ',
-                        size: AetherControlSize.small,
-                        tabularFigures: true,
-                      ),
-                    ),
-                    AetherButton(
-                      label: '应用并重启',
-                      leadingIcon: AetherIcons.refresh,
-                      variant: AetherButtonVariant.outlined,
-                      tone: AetherTone.neutral,
-                      size: AetherControlSize.small,
-                      onPressed: () => unawaited(_applyMcpPort(toastCtx)),
-                    ),
-                    AetherText(
-                      ctrl.mcpEndpointUrl,
-                      role: AetherTypeRole.bodySmall,
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ],
-                ),
-                if (ctrl.mcpServerError != null)
-                  Text(
-                    ctrl.mcpServerError!,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: colors.semantic.danger.base,
-                    ),
-                  ),
-              ],
-              AetherSegmentedControl<int>(
-                size: AetherControlSize.small,
-                value: _mcpConfigTab,
-                onChanged: (v) => setState(() => _mcpConfigTab = v),
-                segments: const [
-                  AetherSegment(value: 0, label: 'Antigravity / MCP'),
-                  AetherSegment(value: 1, label: 'Codex CLI'),
-                  AetherSegment(value: 2, label: 'HTTP Hook'),
-                ],
               ),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: colors.surfaceContainerHigh,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: SelectableText(
-                  snippet,
+              const SizedBox(height: 16),
+            ] else ...[
+              _buildSectionCard(
+                colors: colors,
+                isDark: isDark,
+                padding: const EdgeInsets.all(16),
+                child: Text(
+                  '网页端不支持本机监听，仅只读展示桌面端同步的联动快照。',
                   style: TextStyle(
-                    fontSize: 11.5,
-                    height: 1.45,
-                    fontFamily: 'Consolas',
-                    color: colors.onSurface,
+                    fontSize: 13,
+                    color: colors.onSurfaceVariant,
                   ),
                 ),
               ),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
+              const SizedBox(height: 16),
+            ],
+            _buildSubSectionLabel('接入配置片段', colors),
+            _buildSectionCard(
+              colors: colors,
+              isDark: isDark,
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 16,
                 children: [
-                  AetherButton(
-                    label: '复制接入配置',
-                    leadingIcon: AetherIcons.contentCopy,
-                    variant: AetherButtonVariant.tonal,
+                  AetherSegmentedControl<int>(
                     size: AetherControlSize.small,
-                    onPressed: () =>
-                        unawaited(_copyMcpSnippet(toastCtx, snippet)),
+                    value: _mcpConfigTab,
+                    onChanged: (v) => setState(() => _mcpConfigTab = v),
+                    segments: const [
+                      AetherSegment(value: 0, label: 'Antigravity / MCP'),
+                      AetherSegment(value: 1, label: 'Codex CLI'),
+                      AetherSegment(value: 2, label: 'HTTP Hook'),
+                    ],
                   ),
-                  AetherButton(
-                    label: '模拟上报到当前节点',
-                    leadingIcon: AetherIcons.bolt,
-                    variant: AetherButtonVariant.outlined,
-                    tone: AetherTone.neutral,
-                    size: AetherControlSize.small,
-                    onPressed: () => _simulateHarnessPush(toastCtx),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: _insetBg(colors, isDark),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: SelectableText(
+                      snippet,
+                      style: TextStyle(
+                        fontSize: 12,
+                        height: 1.5,
+                        fontFamily: _monoFontFallback.first,
+                        fontFamilyFallback: _monoFontFallback,
+                        color: colors.onSurface,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      AetherButton(
+                        label: '复制接入配置',
+                        leadingIcon: AetherIcons.contentCopy,
+                        variant: AetherButtonVariant.tonal,
+                        size: AetherControlSize.small,
+                        onPressed: () =>
+                            unawaited(_copyMcpSnippet(toastCtx, snippet)),
+                      ),
+                      AetherButton(
+                        label: '模拟上报到当前节点',
+                        leadingIcon: AetherIcons.playArrow,
+                        variant: AetherButtonVariant.outlined,
+                        tone: AetherTone.neutral,
+                        size: AetherControlSize.small,
+                        onPressed: () => _simulateHarnessPush(toastCtx),
+                      ),
+                    ],
                   ),
                 ],
               ),
-            ],
-          );
-        },
-      ),
+            ),
+          ],
+        );
+      },
     );
   }
 }

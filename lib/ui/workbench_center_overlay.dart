@@ -60,7 +60,7 @@ class WorkbenchCenterOverlay extends StatelessWidget {
                 child: LayoutBuilder(
                   builder: (context, constraints) {
                     final horizontalPad = constraints.maxWidth >= 960 ? 32.0 : 16.0;
-                    final bottomPad = constraints.maxHeight >= 720 ? 28.0 : 16.0;
+                    final bottomPad = constraints.maxHeight >= 720 ? 24.0 : 16.0;
                     final topPad = topClearance > bottomPad
                         ? topClearance
                         : bottomPad;
