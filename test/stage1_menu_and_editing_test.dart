@@ -429,5 +429,39 @@ void main() {
       final afterUndo = const TreeLayoutEngine().compute(ctrl.activeProject!);
       expect(afterUndo.branchSides[rightNode], -1);
     });
+
+    testWidgets('narrow 720px and ultra-narrow 360px windows keep top & bottom bars unclipped and non-overlapping',
+        (tester) async {
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      tester.view.devicePixelRatio = 1.0;
+
+      // 1. Medium-narrow 720x800
+      tester.view.physicalSize = const Size(720, 800);
+      await tester.pumpWidget(ExMindApp(storage: _MemStorage()));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const ValueKey('app_main_menu_btn')), findsOneWidget);
+      final bottomLeft720 =
+          tester.getRect(find.byKey(const ValueKey('layout_auto_btn')));
+      final bottomRight720 =
+          tester.getRect(find.byKey(const ValueKey('toggle_minimap_btn')));
+      expect(bottomLeft720.overlaps(bottomRight720), isFalse);
+
+      // 2. Ultra-narrow 360x800
+      tester.view.physicalSize = const Size(360, 800);
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const ValueKey('app_main_menu_btn')), findsOneWidget);
+      final bottomLeft360 =
+          tester.getRect(find.byKey(const ValueKey('layout_auto_btn')));
+      final bottomRight360 =
+          tester.getRect(find.byKey(const ValueKey('toggle_minimap_btn')));
+      expect(bottomLeft360.overlaps(bottomRight360), isFalse);
+      // Stacked cleanly vertically so bottomLeft sits above bottomRight
+      expect(bottomLeft360.bottom, lessThanOrEqualTo(bottomRight360.top));
+    });
   });
 }

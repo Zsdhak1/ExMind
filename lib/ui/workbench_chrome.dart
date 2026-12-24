@@ -135,6 +135,8 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
     required this.onOpenGitHubAuth,
     required this.onOpenCloudSyncSettings,
     this.mainMenu,
+    this.compact = false,
+    this.ultraCompact = false,
   });
 
   final MindMapController controller;
@@ -150,6 +152,8 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
   final VoidCallback onOpenGitHubAuth;
   final VoidCallback onOpenCloudSyncSettings;
   final WorkbenchMainMenuCallbacks? mainMenu;
+  final bool compact;
+  final bool ultraCompact;
 
   List<AetherMenuEntry> _buildMainMenuEntries(
     WorkbenchMainMenuCallbacks menu,
@@ -683,33 +687,37 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
               ),
           ],
         ),
-        const SizedBox(width: 4),
-        Container(
-          width: 22,
-          height: 22,
-          decoration: BoxDecoration(
-            color: colors.primary,
-            borderRadius: BorderRadius.circular(6),
+        if (!ultraCompact) ...[
+          const SizedBox(width: 4),
+          Container(
+            width: 22,
+            height: 22,
+            decoration: BoxDecoration(
+              color: colors.primary,
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: AetherIcon(
+              AetherIcons.hub,
+              size: 13,
+              color: colors.onPrimary,
+            ),
           ),
-          child: AetherIcon(
-            AetherIcons.hub,
-            size: 13,
-            color: colors.onPrimary,
+        ],
+        if (!compact && !ultraCompact) ...[
+          const SizedBox(width: 7),
+          const Text(
+            'ExMind',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.2,
+            ),
           ),
-        ),
-        const SizedBox(width: 7),
-        const Text(
-          'ExMind',
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w800,
-            letterSpacing: -0.2,
-          ),
-        ),
-        if (activeProject != null) ...[
+        ],
+        if (activeProject != null && !ultraCompact) ...[
           const WorkbenchToolbarDivider(),
           ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 116),
+            constraints: BoxConstraints(maxWidth: compact ? 96 : 116),
             child: AetherMenu(
               onChanged: onProjectMenuChanged,
               width: 256,
@@ -1127,6 +1135,7 @@ class WorkbenchRightHeaderPill extends StatelessWidget {
     required this.onOpenSettings,
     this.updateService,
     this.onApplyWebUpdate,
+    this.compact = false,
   });
 
   final MindMapController controller;
@@ -1136,6 +1145,7 @@ class WorkbenchRightHeaderPill extends StatelessWidget {
   final VoidCallback onOpenSettings;
   final WebUpdateService? updateService;
   final VoidCallback? onApplyWebUpdate;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -1174,26 +1184,28 @@ class WorkbenchRightHeaderPill extends StatelessWidget {
             );
           },
         ),
-        WorkbenchToolbarIconButton(
-          key: const ValueKey('open_deliverables_hub_btn'),
-          icon: AetherIcons.star,
-          semanticLabel: '跨项目成果汇总与 AI STAR 总结',
-          tooltip: '跨项目核心交付物汇总与 STAR 总结',
-          onPressed: onOpenDeliverablesHub,
-        ),
-        WorkbenchToolbarIconButton(
-          icon: AetherIcons.centerFocusStrong,
-          semanticLabel: '分支专注模式',
-          tooltip: '分支专注：高亮选中节点所在链路，淡化无关分支',
-          selected: controller.isFocusBranchMode,
-          onPressed: controller.toggleFocusBranchMode,
-        ),
-        WorkbenchToolbarIconButton(
-          icon: isDark ? AetherIcons.lightMode : AetherIcons.darkMode,
-          semanticLabel: isDark ? '切换为浅色主题' : '切换为深色主题',
-          tooltip: isDark ? '切换为浅色主题' : '切换为深色主题',
-          onPressed: controller.toggleThemeMode,
-        ),
+        if (!compact) ...[
+          WorkbenchToolbarIconButton(
+            key: const ValueKey('open_deliverables_hub_btn'),
+            icon: AetherIcons.star,
+            semanticLabel: '跨项目成果汇总与 AI STAR 总结',
+            tooltip: '跨项目核心交付物汇总与 STAR 总结',
+            onPressed: onOpenDeliverablesHub,
+          ),
+          WorkbenchToolbarIconButton(
+            icon: AetherIcons.centerFocusStrong,
+            semanticLabel: '分支专注模式',
+            tooltip: '分支专注：高亮选中节点所在链路，淡化无关分支',
+            selected: controller.isFocusBranchMode,
+            onPressed: controller.toggleFocusBranchMode,
+          ),
+          WorkbenchToolbarIconButton(
+            icon: isDark ? AetherIcons.lightMode : AetherIcons.darkMode,
+            semanticLabel: isDark ? '切换为浅色主题' : '切换为深色主题',
+            tooltip: isDark ? '切换为浅色主题' : '切换为深色主题',
+            onPressed: controller.toggleThemeMode,
+          ),
+        ],
         WorkbenchToolbarIconButton(
           icon: AetherIcons.settings,
           semanticLabel: '外观与光影设置',
@@ -1222,6 +1234,7 @@ class WorkbenchBottomStatusPill extends StatelessWidget {
     required this.viewportController,
     required this.showMinimap,
     required this.onToggleMinimap,
+    this.compact = false,
   });
 
   final int totalCount;
@@ -1230,6 +1243,7 @@ class WorkbenchBottomStatusPill extends StatelessWidget {
   final CanvasViewportController viewportController;
   final bool showMinimap;
   final VoidCallback onToggleMinimap;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -1247,19 +1261,21 @@ class WorkbenchBottomStatusPill extends StatelessWidget {
       spacing: 2,
       padding: const EdgeInsets.symmetric(horizontal: 6),
       children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4),
-          child: Text(
-            topicText,
-            style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w600,
-              color: scheme.onSurfaceVariant,
-              fontFeatures: const [FontFeature.tabularFigures()],
+        if (!compact) ...[
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Text(
+              topicText,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: scheme.onSurfaceVariant,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
             ),
           ),
-        ),
-        const WorkbenchToolbarDivider(),
+          const WorkbenchToolbarDivider(),
+        ],
         WorkbenchToolbarIconButton(
           icon: AetherIcons.zoomOut,
           semanticLabel: '缩小',
@@ -1320,6 +1336,7 @@ class WorkbenchSheetTabsPill extends StatelessWidget {
     required this.onAddSheet,
     required this.onRenameSheet,
     required this.onDeleteSheet,
+    this.maxTabBarWidth = 440,
   });
 
   final List<MindCanvasSheet> sheets;
@@ -1328,6 +1345,7 @@ class WorkbenchSheetTabsPill extends StatelessWidget {
   final VoidCallback onAddSheet;
   final void Function(MindCanvasSheet sheet) onRenameSheet;
   final ValueChanged<String> onDeleteSheet;
+  final double maxTabBarWidth;
 
   @override
   Widget build(BuildContext context) {
@@ -1345,7 +1363,7 @@ class WorkbenchSheetTabsPill extends StatelessWidget {
       children: [
         if (sheets.isNotEmpty)
           ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 440),
+            constraints: BoxConstraints(maxWidth: maxTabBarWidth),
             child: AetherTabBar(
               size: AetherControlSize.small,
               maxTabWidth: 148,

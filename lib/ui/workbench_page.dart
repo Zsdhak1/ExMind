@@ -2758,28 +2758,36 @@ class _WorkbenchPageState extends State<WorkbenchPage>
           onOpenShortcuts: _openShortcutsCheatsheet,
           onOpenAbout: () => unawaited(_showAboutExMindDialog()),
         );
-        final leftPill = AetherWindowInteractive(
-          enabled: topPillsInteractive,
-          child: RepaintBoundary(
-            child: WorkbenchLeftHeaderPill(
-              controller: ctrl,
-              showLeftSidebar: _showLeftSidebar,
-              runningHarnessCount: runningHarnessCount,
-              onToggleLeftSidebar: () =>
-                  _setLeftSidebarVisible(!_showLeftSidebar),
-              onProjectMenuChanged: (open) => _isProjectMenuOpen = open,
-              onCreateProject: _promptCreateProject,
-              onAiGenerateProject: _promptAiGenerateProject,
-              onImportExport: () => unawaited(_openImportExportHub()),
-              onRenameProject: _promptRenameCurrentProject,
-              onDeleteProject: _confirmDeleteCurrentProject,
-              onOpenGitHubAuth: () => unawaited(_openGitHubAuthWizard()),
-              onOpenCloudSyncSettings: () =>
-                  _openSettings(focusCloudSyncSection: true),
-              mainMenu: mainMenuCallbacks,
+        Widget buildLeftPill({
+          bool compact = false,
+          bool ultraCompact = false,
+        }) {
+          return AetherWindowInteractive(
+            enabled: topPillsInteractive,
+            child: RepaintBoundary(
+              child: WorkbenchLeftHeaderPill(
+                controller: ctrl,
+                showLeftSidebar: _showLeftSidebar,
+                runningHarnessCount: runningHarnessCount,
+                onToggleLeftSidebar: () =>
+                    _setLeftSidebarVisible(!_showLeftSidebar),
+                onProjectMenuChanged: (open) => _isProjectMenuOpen = open,
+                onCreateProject: _promptCreateProject,
+                onAiGenerateProject: _promptAiGenerateProject,
+                onImportExport: () => unawaited(_openImportExportHub()),
+                onRenameProject: _promptRenameCurrentProject,
+                onDeleteProject: _confirmDeleteCurrentProject,
+                onOpenGitHubAuth: () => unawaited(_openGitHubAuthWizard()),
+                onOpenCloudSyncSettings: () =>
+                    _openSettings(focusCloudSyncSection: true),
+                mainMenu: mainMenuCallbacks,
+                compact: compact,
+                ultraCompact: ultraCompact,
+              ),
             ),
-          ),
-        );
+          );
+        }
+
         final centerPill = AetherWindowInteractive(
           enabled: topPillsInteractive,
           child: RepaintBoundary(
@@ -2797,19 +2805,24 @@ class _WorkbenchPageState extends State<WorkbenchPage>
             ),
           ),
         );
-        final rightPill = AetherWindowInteractive(
-          enabled: topPillsInteractive,
-          child: RepaintBoundary(
-            child: WorkbenchRightHeaderPill(
-              controller: ctrl,
-              showInspector: _showInspector,
-              onToggleInspector: () => _setInspectorVisible(!_showInspector),
-              onOpenDeliverablesHub: _openDeliverablesHub,
-              onOpenSettings: _openSettings,
-              onApplyWebUpdate: () => unawaited(_handleApplyWebUpdate()),
+
+        Widget buildRightPill({bool compact = false}) {
+          return AetherWindowInteractive(
+            enabled: topPillsInteractive,
+            child: RepaintBoundary(
+              child: WorkbenchRightHeaderPill(
+                controller: ctrl,
+                showInspector: _showInspector,
+                onToggleInspector: () => _setInspectorVisible(!_showInspector),
+                onOpenDeliverablesHub: _openDeliverablesHub,
+                onOpenSettings: _openSettings,
+                onApplyWebUpdate: () => unawaited(_handleApplyWebUpdate()),
+                compact: compact,
+              ),
             ),
-          ),
-        );
+          );
+        }
+
         final bottomLeftPill = RepaintBoundary(
           child: AetherFloatingBar(
             pill: false,
@@ -2852,16 +2865,20 @@ class _WorkbenchPageState extends State<WorkbenchPage>
             ],
           ),
         );
-        final bottomRightPill = RepaintBoundary(
-          child: WorkbenchBottomStatusPill(
-            totalCount: totalCount,
-            selectedIndex: selectedIndex,
-            selectedCount: ctrl.selectedCount,
-            viewportController: _viewportController,
-            showMinimap: _showMinimap,
-            onToggleMinimap: _toggleMinimap,
-          ),
-        );
+
+        Widget buildBottomRightPill({bool compact = false}) {
+          return RepaintBoundary(
+            child: WorkbenchBottomStatusPill(
+              totalCount: totalCount,
+              selectedIndex: selectedIndex,
+              selectedCount: ctrl.selectedCount,
+              viewportController: _viewportController,
+              showMinimap: _showMinimap,
+              onToggleMinimap: _toggleMinimap,
+              compact: compact,
+            ),
+          );
+        }
 
         final leftSidebarContent = Column(
           children: [
@@ -2946,25 +2963,46 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                         children: [
                           // 1–5. 随左右侧栏平移让位的无限画布与全部浮岛（仅这一层订阅侧栏进度，AetherSidePanel 自身独立 GPU 合成）
                           Positioned.fill(
-                            child: ListenableBuilder(
-                              listenable: _sidebarsListenable,
-                              builder: (context, _) {
-                                final rt =
-                                    _rightPanelController.value.clamp(0.0, 1.0);
-                                final lt =
-                                    _leftPanelController.value.clamp(0.0, 1.0);
-                                final rightOffset =
-                                    _rightPanelController.width * rt;
-                                final leftOffset =
-                                    _leftPanelController.width * lt;
-                                final minTopRight =
-                                    window != null ? 148.0 : 16.0;
-                                final topRightInset =
-                                    rightOffset + 16.0 > minTopRight
-                                        ? rightOffset + 16.0
-                                        : minTopRight;
+                            child: LayoutBuilder(
+                              builder: (context, viewportBox) =>
+                                  ListenableBuilder(
+                                listenable: _sidebarsListenable,
+                                builder: (context, _) {
+                                  final rt = _rightPanelController.value
+                                      .clamp(0.0, 1.0);
+                                  final lt = _leftPanelController.value
+                                      .clamp(0.0, 1.0);
+                                  final rightOffset =
+                                      _rightPanelController.width * rt;
+                                  final leftOffset =
+                                      _leftPanelController.width * lt;
+                                  final minTopRight =
+                                      window != null ? 148.0 : 16.0;
+                                  final topRightInset =
+                                      rightOffset + 16.0 > minTopRight
+                                          ? rightOffset + 16.0
+                                          : minTopRight;
+                                  final availTopW = (viewportBox.maxWidth -
+                                          (leftOffset + 16.0) -
+                                          topRightInset)
+                                      .clamp(0.0, double.infinity);
+                                  final availBottomW = (viewportBox.maxWidth -
+                                          (leftOffset + 16.0) -
+                                          (rightOffset + 16.0))
+                                      .clamp(0.0, double.infinity);
+                                  final isTopSingleRow = availTopW >= 780.0;
+                                  final isTopUltraNarrow = availTopW < 460.0;
+                                  final topOverlaysY =
+                                      (!_immersiveMode && !isTopSingleRow)
+                                          ? 96.0
+                                          : 56.0;
+                                  final isBottomStacked = availBottomW < 450.0;
+                                  final isBottomCompactRight =
+                                      availBottomW < 640.0;
+                                  final bottomReserveForTodo =
+                                      isBottomStacked ? 108.0 : 64.0;
 
-                                return Stack(
+                                  return Stack(
                                   children: [
                                     // 1. 无限画布层：保持固定子树结构（永不触发 GlobalKey 重挂），切画布时执行方向感知左右滑动 + 光学横向高斯模糊
                                     Positioned.fill(
@@ -3078,8 +3116,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                           window: window,
                                         ),
                                       ),
-                                    // 3. 画布顶部三组浮岛（沉浸画布模式下收起，仅保留顶部克制退出胶囊）
-                                    if (!_immersiveMode)
+                                    // 3. 画布顶部三组浮岛（三档响应式：宽窗单行、中窄窗自动分两行、极窄窗精简非核心文字，彻底防裁剪与撞击窗口控制键）
+                                    if (!_immersiveMode && isTopSingleRow)
                                       Positioned(
                                         top: 8,
                                         left: leftOffset + 16,
@@ -3093,7 +3131,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                                 child: SingleChildScrollView(
                                                   scrollDirection:
                                                       Axis.horizontal,
-                                                  child: leftPill,
+                                                  child: buildLeftPill(),
                                                 ),
                                               ),
                                             ),
@@ -3107,13 +3145,62 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                                 child: SingleChildScrollView(
                                                   scrollDirection:
                                                       Axis.horizontal,
-                                                  child: rightPill,
+                                                  child: buildRightPill(),
                                                 ),
                                               ),
                                             ),
                                           ],
                                         ),
                                       )
+                                    else if (!_immersiveMode) ...[
+                                      Positioned(
+                                        top: 8,
+                                        left: leftOffset + 16,
+                                        right: topRightInset,
+                                        height: 36,
+                                        child: Row(
+                                          children: [
+                                            Flexible(
+                                              child: Align(
+                                                alignment: Alignment.centerLeft,
+                                                child: SingleChildScrollView(
+                                                  scrollDirection:
+                                                      Axis.horizontal,
+                                                  child: buildLeftPill(
+                                                    compact: !isTopUltraNarrow,
+                                                    ultraCompact:
+                                                        isTopUltraNarrow,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Flexible(
+                                              flex: 0,
+                                              child: SingleChildScrollView(
+                                                scrollDirection:
+                                                    Axis.horizontal,
+                                                child: buildRightPill(
+                                                  compact: isTopUltraNarrow,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      Positioned(
+                                        top: 50,
+                                        left: leftOffset + 16,
+                                        right: rightOffset + 16,
+                                        height: 36,
+                                        child: Center(
+                                          child: SingleChildScrollView(
+                                            scrollDirection: Axis.horizontal,
+                                            child: centerPill,
+                                          ),
+                                        ),
+                                      ),
+                                    ]
                                     else
                                       Positioned(
                                         top: 10,
@@ -3169,42 +3256,134 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                           ),
                                         ),
                                       ),
-                                    // 4. 画布左下角多画布标签条 + 极简排布胶囊（随左侧栏同步右移）
+                                    // 4. 画布底栏统一响应式布局（宽窗单行左右分布，窄窗精简计数，极窄窗优雅双行零重叠）
                                     if (!_immersiveMode)
                                       Positioned(
                                         left: leftOffset + 16,
+                                        right: rightOffset + 16,
                                         bottom: 16,
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            bottomLeftPill,
-                                            if (project != null) ...[
-                                              const SizedBox(width: 8),
-                                              WorkbenchSheetTabsPill(
-                                                sheets: project.resolvedSheets,
-                                                activeSheetId:
-                                                    project.activeSheetId,
-                                                onSelectSheet:
-                                                    _handleSelectSheet,
-                                                onAddSheet: _handleAddSheet,
-                                                onRenameSheet: (sheet) =>
-                                                    unawaited(
-                                                  _promptRenameSheet(sheet),
-                                                ),
-                                                onDeleteSheet:
-                                                    _handleDeleteSheet,
+                                        child: isBottomStacked
+                                            ? Column(
+                                                mainAxisSize: MainAxisSize.min,
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.stretch,
+                                                spacing: 8,
+                                                children: [
+                                                  Row(
+                                                    children: [
+                                                      bottomLeftPill,
+                                                      if (project != null) ...[
+                                                        const SizedBox(width: 8),
+                                                        Flexible(
+                                                          child:
+                                                              WorkbenchSheetTabsPill(
+                                                            sheets: project
+                                                                .resolvedSheets,
+                                                            activeSheetId:
+                                                                project
+                                                                    .activeSheetId,
+                                                            onSelectSheet:
+                                                                _handleSelectSheet,
+                                                            onAddSheet:
+                                                                _handleAddSheet,
+                                                            onRenameSheet:
+                                                                (sheet) =>
+                                                                    unawaited(
+                                                              _promptRenameSheet(
+                                                                sheet,
+                                                              ),
+                                                            ),
+                                                            onDeleteSheet:
+                                                                _handleDeleteSheet,
+                                                            maxTabBarWidth:
+                                                                (availBottomW -
+                                                                        150.0)
+                                                                    .clamp(
+                                                              80.0,
+                                                              260.0,
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ],
+                                                  ),
+                                                  Align(
+                                                    alignment:
+                                                        Alignment.centerRight,
+                                                    child:
+                                                        SingleChildScrollView(
+                                                      scrollDirection:
+                                                          Axis.horizontal,
+                                                      child:
+                                                          buildBottomRightPill(
+                                                        compact: true,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              )
+                                            : Row(
+                                                children: [
+                                                  Expanded(
+                                                    child: Row(
+                                                      children: [
+                                                        bottomLeftPill,
+                                                        if (project != null) ...[
+                                                          const SizedBox(
+                                                            width: 8,
+                                                          ),
+                                                          Flexible(
+                                                            child:
+                                                                WorkbenchSheetTabsPill(
+                                                              sheets: project
+                                                                  .resolvedSheets,
+                                                              activeSheetId:
+                                                                  project
+                                                                      .activeSheetId,
+                                                              onSelectSheet:
+                                                                  _handleSelectSheet,
+                                                              onAddSheet:
+                                                                  _handleAddSheet,
+                                                              onRenameSheet:
+                                                                  (sheet) =>
+                                                                      unawaited(
+                                                                _promptRenameSheet(
+                                                                  sheet,
+                                                                ),
+                                                              ),
+                                                              onDeleteSheet:
+                                                                  _handleDeleteSheet,
+                                                              maxTabBarWidth:
+                                                                  isBottomCompactRight
+                                                                      ? (availBottomW -
+                                                                              320.0)
+                                                                          .clamp(
+                                                                          90.0,
+                                                                          240.0,
+                                                                        )
+                                                                      : 440.0,
+                                                            ),
+                                                          ),
+                                                        ],
+                                                      ],
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 8),
+                                                  buildBottomRightPill(
+                                                    compact:
+                                                        isBottomCompactRight,
+                                                  ),
+                                                ],
                                               ),
-                                            ],
-                                          ],
-                                        ),
                                       ),
-                                    // 4.5 左侧独立项目级 Todo 悬浮侧栏（自动贴靠左侧全局栏外侧避让，不遮挡顶栏与底栏）
+                                    // 4.5 左侧独立项目级 Todo 悬浮侧栏（自动避让两行顶栏与双行底栏）
                                     if (!_immersiveMode)
                                       Positioned(
                                         left: leftOffset + 16,
-                                        top: 56,
-                                        bottom:
-                                            _showFloatingTodoSidebar ? 64 : null,
+                                        top: topOverlaysY,
+                                        bottom: _showFloatingTodoSidebar
+                                            ? bottomReserveForTodo
+                                            : null,
                                         child: ProjectTodoFloatingSidebar(
                                           controller: ctrl,
                                           expanded: _showFloatingTodoSidebar,
@@ -3218,7 +3397,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                     // 4.6 专注当前分支（Drill Down）顶部居中面包屑导航条
                                     if (ctrl.isDrilledDown)
                                       Positioned(
-                                        top: 56,
+                                        top: topOverlaysY,
                                         left: leftOffset + 16,
                                         right: rightOffset + 16,
                                         child: Center(
@@ -3235,7 +3414,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                     // 4.7 画布右上角轻量查找、筛选与批量替换条（Ctrl+F）
                                     if (_showFindBar)
                                       Positioned(
-                                        top: 56,
+                                        top: topOverlaysY,
                                         right: rightOffset + 16,
                                         child: CanvasFindBar(
                                           controller: ctrl,
@@ -3254,16 +3433,10 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                           ),
                                         ),
                                       ),
-                                    // 5. 画布右下角主题计数 + 缩放胶囊（随右侧栏同步左移）
-                                    if (!_immersiveMode)
-                                      Positioned(
-                                        right: rightOffset + 16,
-                                        bottom: 16,
-                                        child: bottomRightPill,
-                                      ),
                                   ],
                                 );
-                              },
+                                },
+                              ),
                             ),
                           ),
                           // 6. 左侧滑入全局导航栏（基于 AUI 原生 AetherSidePanel，GPU 平移 + 可拖拽调宽 + 双击复原）
