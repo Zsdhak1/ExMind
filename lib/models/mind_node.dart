@@ -1,5 +1,9 @@
 import 'dart:ui';
 
+import 'node_payload.dart';
+
+export 'node_payload.dart';
+
 const Object _unset = Object();
 
 /// 卡片视觉风格（向后兼容旧版 JSON）。
@@ -635,6 +639,9 @@ class MindNode {
     this.parentId,
     List<String> childrenIds = const <String>[],
     required this.title,
+    this.kind = NodeKind.topic,
+    this.payload,
+    this.isContentCollapsed = false,
     this.isTask = false,
     this.isDone = false,
     this.dueDate,
@@ -659,6 +666,16 @@ class MindNode {
   final List<String> childrenIds;
 
   final String title;
+
+  /// 节点内容类型（普通主题 / 图片 / 文件 / 清单 / 代码 / 书签 / 指标 / 标注）。
+  final NodeKind kind;
+
+  /// 富内容节点的结构化载荷（普通主题节点为 null）。
+  final NodePayload? payload;
+
+  /// 富内容节点自身的内容是否已收起收纳为紧凑单行（与 `isCollapsed` 子分支折叠互相独立）。
+  final bool isContentCollapsed;
+
   final bool isTask;
   final bool isDone;
 
@@ -686,12 +703,16 @@ class MindNode {
   bool get hasChildren => childrenIds.isNotEmpty;
   bool get hasNote => note.trim().isNotEmpty;
   bool get isFreePositioned => freePosition != null;
+  bool get supportsContentCollapse => kind.supportsContentCollapse;
 
   MindNode copyWith({
     String? id,
     Object? parentId = _unset,
     List<String>? childrenIds,
     String? title,
+    NodeKind? kind,
+    Object? payload = _unset,
+    bool? isContentCollapsed,
     bool? isTask,
     bool? isDone,
     Object? dueDate = _unset,
@@ -712,6 +733,11 @@ class MindNode {
           identical(parentId, _unset) ? this.parentId : parentId as String?,
       childrenIds: childrenIds ?? this.childrenIds,
       title: title ?? this.title,
+      kind: kind ?? this.kind,
+      payload: identical(payload, _unset)
+          ? this.payload
+          : payload as NodePayload?,
+      isContentCollapsed: isContentCollapsed ?? this.isContentCollapsed,
       isTask: isTask ?? this.isTask,
       isDone: isDone ?? this.isDone,
       dueDate: identical(dueDate, _unset) ? this.dueDate : dueDate as String?,
@@ -738,6 +764,9 @@ class MindNode {
       'parentId': parentId,
       'childrenIds': childrenIds,
       'title': title,
+      if (kind != NodeKind.topic) 'kind': kind.name,
+      if (payload != null) 'payload': payload!.toJson(),
+      if (isContentCollapsed) 'isContentCollapsed': true,
       'isTask': isTask,
       'isDone': isDone,
       'dueDate': dueDate,
@@ -766,12 +795,16 @@ class MindNode {
     final rawAttachments =
         json['attachments'] as List<dynamic>? ?? const <dynamic>[];
     final rawHarness = json['harness'] as Map<String, dynamic>?;
+    final rawPayload = json['payload'] as Map<String, dynamic>?;
 
     return MindNode(
       id: json['id'] as String,
       parentId: json['parentId'] as String?,
       childrenIds: rawChildren.whereType<String>().toList(),
       title: json['title'] as String? ?? '未命名节点',
+      kind: _parseEnum(NodeKind.values, json['kind']) ?? NodeKind.topic,
+      payload: rawPayload == null ? null : NodePayload.fromJson(rawPayload),
+      isContentCollapsed: json['isContentCollapsed'] as bool? ?? false,
       isTask: json['isTask'] as bool? ?? false,
       isDone: json['isDone'] as bool? ?? false,
       dueDate: json['dueDate'] as String?,

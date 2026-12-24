@@ -7,8 +7,12 @@ import 'package:material_ui/material_ui.dart';
 
 import '../canvas/markdown_node_content.dart';
 import '../canvas/mind_map_canvas.dart';
+import '../canvas/rich_node_body.dart';
 import '../models/mind_map_project.dart';
+import '../models/mind_node.dart';
 import '../services/ai_service.dart';
+import '../services/attachment_service.dart';
+import '../services/media_preview_service.dart';
 import '../state/mind_map_controller.dart';
 import 'ai_assistant_widgets.dart';
 import 'deliverables_hub_page.dart';
@@ -22,6 +26,7 @@ import 'workbench_chrome.dart';
 enum _CenterOverlayKind {
   settings,
   deliverables,
+  mediaLightbox,
 }
 
 /// XMind 风格全画布沉浸工作台：单层悬浮标题/工具胶囊 + 右侧图形检视器 + 底部轻量胶囊。
@@ -101,6 +106,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   bool _settingsFocusMcp = false;
   int _settingsOverlayEpoch = 0;
   bool _returnToDeliverablesAfterSettings = false;
+  String? _lightboxNodeId;
 
   @override
   void initState() {
@@ -365,6 +371,27 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         if (key == LogicalKeyboardKey.arrowDown) {
           return ctrl.reorderNode(selectedId, 1);
         }
+        if (key == LogicalKeyboardKey.keyE) {
+          final node = ctrl.activeProject?.nodes[selectedId];
+          if (node != null && node.supportsContentCollapse) {
+            ctrl.toggleNodeContentCollapsed(selectedId);
+            return true;
+          }
+        }
+        if (key == LogicalKeyboardKey.keyP) {
+          final node = ctrl.activeProject?.nodes[selectedId];
+          if (node != null && node.kind == NodeKind.file) {
+            final cur =
+                node.payload?.fileDisplayMode ?? FileNodeDisplayMode.badgeCard;
+            ctrl.setFileNodeDisplayMode(
+              selectedId,
+              cur == FileNodeDisplayMode.inlinePreview
+                  ? FileNodeDisplayMode.badgeCard
+                  : FileNodeDisplayMode.inlinePreview,
+            );
+            return true;
+          }
+        }
       }
       return false;
     }
@@ -487,6 +514,35 @@ class _WorkbenchPageState extends State<WorkbenchPage>
 
     final clipText = clipData?.text ?? '';
     final trimmed = clipText.trim();
+
+    // 当剪贴板无文本时，优先探测系统剪贴板位图（截图直接粘贴为独立图片节点）
+    if (trimmed.isEmpty &&
+        !ctrl.hasInternalClipboard &&
+        MediaPreviewService.instance.supportsLocalMedia) {
+      final pastedImg = await MediaPreviewService.instance
+          .readClipboardImageToFile(ctrl.activeProject!.id);
+      if (!mounted) return;
+      if (pastedImg != null) {
+        ctrl.addRichNode(
+          parentId: resolvedParentId,
+          floatingRelativeToRoot: resolvedFloatingPos,
+          kind: NodeKind.image,
+          title: pastedImg.name,
+          payload: NodePayload(
+            imageLocalPath: pastedImg.localPath,
+            imageManagedPath: pastedImg.managedPath,
+            imageNaturalWidth: pastedImg.naturalWidth,
+            imageNaturalHeight: pastedImg.naturalHeight,
+            displayWidth: 248.0,
+          ),
+        );
+        AetherToastManager.of(context).show(
+          '已从剪贴板粘贴为图片节点',
+          tone: AetherFeedbackTone.success,
+        );
+        return;
+      }
+    }
 
     if (ctrl.hasInternalClipboard &&
         (trimmed.isEmpty ||
@@ -611,6 +667,221 @@ class _WorkbenchPageState extends State<WorkbenchPage>
       _centerOverlayAnim.forward();
     }
     _scheduleHitRegionsReport();
+  }
+
+  void _openMediaLightbox(String nodeId) {
+    if (_hasModalAbove) return;
+    if (widget.controller.isEditing) {
+      FocusManager.instance.primaryFocus?.unfocus();
+    }
+    setState(() {
+      _lightboxNodeId = nodeId;
+      _returnToDeliverablesAfterSettings = false;
+      _activeCenterOverlay = _CenterOverlayKind.mediaLightbox;
+      _renderedCenterOverlay = _CenterOverlayKind.mediaLightbox;
+    });
+    if (_reduceMotion) {
+      _centerOverlayAnim.value = 1.0;
+    } else {
+      _centerOverlayAnim.forward();
+    }
+    _scheduleHitRegionsReport();
+  }
+
+  Future<void> _handleInsertImageNode({
+    String? targetParentId,
+    Offset? floatingRelativeToRoot,
+  }) async {
+    final ctrl = widget.controller;
+    if (ctrl.activeProject == null) return;
+    final picked = await MediaPreviewService.instance.pickImageFiles();
+    if (!mounted || picked.isEmpty) return;
+
+    for (var i = 0; i < picked.length; i++) {
+      final item = picked[i];
+      final pos = floatingRelativeToRoot == null
+          ? null
+          : floatingRelativeToRoot + Offset(0, i * 180.0);
+      ctrl.addRichNode(
+        parentId: targetParentId,
+        floatingRelativeToRoot: pos,
+        kind: NodeKind.image,
+        title: item.name,
+        payload: NodePayload(
+          imageLocalPath: item.localPath,
+          imageManagedPath: item.managedPath,
+          imageWebUrl: item.webUrl,
+          imageNaturalWidth: item.naturalWidth,
+          imageNaturalHeight: item.naturalHeight,
+          displayWidth: 248.0,
+        ),
+      );
+    }
+    AetherToastManager.of(context).show(
+      picked.length > 1 ? '已插入 ${picked.length} 个图片节点' : '已插入图片节点',
+      tone: AetherFeedbackTone.success,
+    );
+  }
+
+  Future<FileNodeDisplayMode?> _promptFileNodeDisplayMode(
+    String fileName,
+  ) async {
+    final badge = describeFileType(fileName);
+    return showDialog<FileNodeDisplayMode>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: const Text('选择文件节点呈现方式'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '文件：$fileName（${badge.shortLabel}）\n插入后仍可随时按 Alt+P 或点击节点按钮切换形态。',
+              style: const TextStyle(fontSize: 13, height: 1.45),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(),
+            child: const Text('取消'),
+          ),
+          OutlinedButton(
+            onPressed: () =>
+                Navigator.of(dialogCtx).pop(FileNodeDisplayMode.badgeCard),
+            child: const Text('文件类型与文件名'),
+          ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.of(dialogCtx).pop(FileNodeDisplayMode.inlinePreview),
+            child: const Text('直接显示内容预览'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _handleInsertFileNode({
+    String? targetParentId,
+    Offset? floatingRelativeToRoot,
+  }) async {
+    final ctrl = widget.controller;
+    if (ctrl.activeProject == null) return;
+    final picked = await AttachmentService.instance.pickLocalFiles();
+    if (!mounted || picked.isEmpty) return;
+
+    final chosenMode = await _promptFileNodeDisplayMode(picked.first.name);
+    if (!mounted || chosenMode == null) return;
+
+    for (var i = 0; i < picked.length; i++) {
+      final item = picked[i];
+      final stat = await MediaPreviewService.instance.statLocalFile(item.path);
+      final badge = describeFileType(item.name, item.mimeType);
+      final pos = floatingRelativeToRoot == null
+          ? null
+          : floatingRelativeToRoot + Offset(0, i * 160.0);
+      ctrl.addRichNode(
+        parentId: targetParentId,
+        floatingRelativeToRoot: pos,
+        kind: NodeKind.file,
+        title: item.name,
+        payload: NodePayload(
+          fileRef: AttachmentRef(
+            id: 'file_${DateTime.now().microsecondsSinceEpoch}_$i',
+            name: item.name,
+            localPath: item.path,
+            mimeType: item.mimeType,
+          ),
+          fileDisplayMode: chosenMode,
+          fileSizeBytes: stat.sizeBytes,
+          previewAspectRatio: badge.defaultAspectRatio,
+          displayWidth:
+              chosenMode == FileNodeDisplayMode.inlinePreview ? 280.0 : null,
+        ),
+      );
+    }
+    if (!mounted) return;
+    AetherToastManager.of(context).show(
+      chosenMode == FileNodeDisplayMode.inlinePreview
+          ? '已插入文件预览节点'
+          : '已插入文件卡片节点',
+      tone: AetherFeedbackTone.success,
+    );
+  }
+
+  Future<void> _handleOpenFileNodeExternal(String nodeId) async {
+    final node = widget.controller.activeProject?.nodes[nodeId];
+    if (node == null) return;
+    final AttachmentRef ref;
+    if (node.kind == NodeKind.file && node.payload?.fileRef != null) {
+      ref = node.payload!.fileRef!;
+    } else if (node.kind == NodeKind.image) {
+      ref = AttachmentRef(
+        id: node.id,
+        name: node.title,
+        localPath: node.payload?.effectiveImageLocalPath,
+        webFallbackUrl: node.payload?.imageWebUrl,
+      );
+    } else {
+      return;
+    }
+    final res = await AttachmentService.instance.openAttachment(ref);
+    if (!mounted) return;
+    AetherToastManager.of(context).show(
+      res.message ?? (res.ok ? '已打开文件' : '打开文件失败'),
+      tone: res.ok ? AetherFeedbackTone.info : AetherFeedbackTone.warning,
+    );
+  }
+
+  Future<void> _handleRelocateNodeMedia(String nodeId) async {
+    final node = widget.controller.activeProject?.nodes[nodeId];
+    if (node == null) return;
+    if (node.kind == NodeKind.image) {
+      final picked = await MediaPreviewService.instance.pickImageFiles();
+      if (!mounted || picked.isEmpty) return;
+      final item = picked.first;
+      final p = node.payload ?? NodePayload();
+      widget.controller.updateNodePayload(
+        nodeId,
+        p.copyWith(
+          imageLocalPath: item.localPath,
+          imageNaturalWidth: item.naturalWidth ?? p.imageNaturalWidth,
+          imageNaturalHeight: item.naturalHeight ?? p.imageNaturalHeight,
+        ),
+      );
+      AetherToastManager.of(context).show(
+        '已重新定位图片：${item.name}',
+        tone: AetherFeedbackTone.success,
+      );
+      return;
+    }
+    if (node.kind == NodeKind.file) {
+      final picked = await AttachmentService.instance.pickLocalFiles();
+      if (!mounted || picked.isEmpty) return;
+      final item = picked.first;
+      final stat = await MediaPreviewService.instance.statLocalFile(item.path);
+      final p = node.payload ?? NodePayload();
+      final oldRef = p.fileRef;
+      widget.controller.updateNodePayload(
+        nodeId,
+        p.copyWith(
+          fileRef: (oldRef ?? AttachmentRef(id: node.id, name: item.name))
+              .copyWith(
+            name: item.name,
+            localPath: item.path,
+            mimeType: item.mimeType,
+          ),
+          fileSizeBytes: stat.sizeBytes,
+          previewPage: 1,
+        ),
+        title: item.name,
+      );
+      if (!mounted) return;
+      AetherToastManager.of(context).show(
+        '已重新定位文件：${item.name}',
+        tone: AetherFeedbackTone.success,
+      );
+    }
   }
 
   void _closeCenterOverlay({bool forceDismissAll = false}) {
@@ -922,6 +1193,48 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         onPressed: ctrl.selectAllVisibleNodes,
       ),
       AetherCommandItem(
+        '插入图片节点',
+        group: '节点内容',
+        subtitle: '从本地选取图片作为独立节点插入当前选中节点或画布',
+        keywords: 'image photo picture 图片 插入 媒体',
+        icon: AetherIcons.gridView,
+        onPressed: () => unawaited(
+          _handleInsertImageNode(
+            targetParentId: ctrl.selectedNodeId,
+            floatingRelativeToRoot: ctrl.selectedNodeId == null
+                ? _viewportController.viewportCenterRelativeToRoot()
+                : null,
+          ),
+        ),
+      ),
+      AetherCommandItem(
+        '插入文件节点（卡片 / 内容预览）',
+        group: '节点内容',
+        subtitle: '选取 PDF、PPTX、文档或代码文件，自选文件卡片或内容直览形态',
+        keywords: 'file pdf ppt pptx doc attachment 文件 预览 节点',
+        icon: AetherIcons.attachFile,
+        onPressed: () => unawaited(
+          _handleInsertFileNode(
+            targetParentId: ctrl.selectedNodeId,
+            floatingRelativeToRoot: ctrl.selectedNodeId == null
+                ? _viewportController.viewportCenterRelativeToRoot()
+                : null,
+          ),
+        ),
+      ),
+      if (ctrl.selectedNode?.supportsContentCollapse == true)
+        AetherCommandItem(
+          ctrl.selectedNode!.isContentCollapsed ? '展开当前节点内容' : '收起收纳当前节点内容',
+          group: '节点内容',
+          keywords: 'collapse expand fold 收起 展开 收纳',
+          icon: ctrl.selectedNode!.isContentCollapsed
+              ? AetherIcons.expandMore
+              : AetherIcons.expandLess,
+          shortcut: 'Alt+E',
+          onPressed: () =>
+              ctrl.toggleNodeContentCollapsed(ctrl.selectedNodeId!),
+        ),
+      AetherCommandItem(
         '新建项目',
         group: '快捷操作',
         keywords: 'new project 新建 项目',
@@ -1188,6 +1501,23 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                 floatingRelativeToRoot: floatingPos,
               ),
             ),
+            onInsertImageNode: (parentId, floatingPos) => unawaited(
+              _handleInsertImageNode(
+                targetParentId: parentId,
+                floatingRelativeToRoot: floatingPos,
+              ),
+            ),
+            onInsertFileNode: (parentId, floatingPos) => unawaited(
+              _handleInsertFileNode(
+                targetParentId: parentId,
+                floatingRelativeToRoot: floatingPos,
+              ),
+            ),
+            onOpenMediaLightbox: _openMediaLightbox,
+            onOpenFileNodeExternal: (id) =>
+                unawaited(_handleOpenFileNodeExternal(id)),
+            onRelocateNodeMedia: (id) =>
+                unawaited(_handleRelocateNodeMedia(id)),
             onAiGenerateProject: _promptAiGenerateProject,
           ),
         );
@@ -1546,35 +1876,70 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                             : const Duration(milliseconds: 160),
                                         switchInCurve: Curves.easeOutCubic,
                                         switchOutCurve: Curves.easeInCubic,
-                                        child: _renderedCenterOverlay ==
-                                                _CenterOverlayKind.deliverables
-                                            ? DeliverablesHubPage(
-                                                key: const ValueKey(
-                                                  'center_overlay_deliverables',
-                                                ),
-                                                controller: ctrl,
-                                                onOpenAiSettings: () =>
-                                                    _openSettings(
-                                                  focusAiSection: true,
-                                                  returnToDeliverables: true,
-                                                ),
-                                                onClose: _closeCenterOverlay,
-                                                onJumpToDeliverable: (jump) =>
-                                                    unawaited(
-                                                  _handleDeliverableJump(jump),
-                                                ),
-                                              )
-                                            : SettingsPage(
-                                                key: ValueKey(
-                                                  'center_overlay_settings_$_settingsOverlayEpoch',
-                                                ),
-                                                controller: ctrl,
-                                                focusAiSection:
-                                                    _settingsFocusAi,
-                                                focusMcpSection:
-                                                    _settingsFocusMcp,
-                                                onClose: _closeCenterOverlay,
+                                        child: switch (_renderedCenterOverlay!) {
+                                          _CenterOverlayKind.deliverables =>
+                                            DeliverablesHubPage(
+                                              key: const ValueKey(
+                                                'center_overlay_deliverables',
                                               ),
+                                              controller: ctrl,
+                                              onOpenAiSettings: () =>
+                                                  _openSettings(
+                                                focusAiSection: true,
+                                                returnToDeliverables: true,
+                                              ),
+                                              onClose: _closeCenterOverlay,
+                                              onJumpToDeliverable: (jump) =>
+                                                  unawaited(
+                                                _handleDeliverableJump(jump),
+                                              ),
+                                            ),
+                                          _CenterOverlayKind.mediaLightbox =>
+                                            () {
+                                              final target =
+                                                  _lightboxNodeId == null
+                                                      ? null
+                                                      : ctrl.activeProject
+                                                          ?.nodes[_lightboxNodeId!];
+                                              if (target == null) {
+                                                return const SizedBox.shrink();
+                                              }
+                                              return MediaLightboxSheet(
+                                                key: ValueKey(
+                                                  'center_overlay_lightbox_${target.id}',
+                                                ),
+                                                node: target,
+                                                onClose: _closeCenterOverlay,
+                                                onOpenExternal: () => unawaited(
+                                                  _handleOpenFileNodeExternal(
+                                                    target.id,
+                                                  ),
+                                                ),
+                                                onChangePage: (
+                                                  page, {
+                                                  int? pageCount,
+                                                  double? aspectRatio,
+                                                }) =>
+                                                    ctrl.setFileNodePreviewPage(
+                                                  target.id,
+                                                  page,
+                                                  pageCount: pageCount,
+                                                  aspectRatio: aspectRatio,
+                                                ),
+                                              );
+                                            }(),
+                                          _CenterOverlayKind.settings =>
+                                            SettingsPage(
+                                              key: ValueKey(
+                                                'center_overlay_settings_$_settingsOverlayEpoch',
+                                              ),
+                                              controller: ctrl,
+                                              focusAiSection: _settingsFocusAi,
+                                              focusMcpSection:
+                                                  _settingsFocusMcp,
+                                              onClose: _closeCenterOverlay,
+                                            ),
+                                        },
                                       ),
                                     ),
                                   ),

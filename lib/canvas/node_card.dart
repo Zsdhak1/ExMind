@@ -9,13 +9,19 @@ import '../models/mind_map_project.dart';
 import '../models/mind_node.dart';
 import '../theme/node_palette.dart';
 import 'markdown_node_content.dart';
+import 'rich_node_body.dart';
 
 enum NodeContextAction {
   addChild,
   addSibling,
   addSiblingAbove,
   insertParent,
+  insertImageChild,
+  insertFileChild,
   rename,
+  toggleContentCollapse,
+  toggleFileDisplayMode,
+  openMediaLightbox,
   toggleTask,
   toggleDeliverable,
   editStyle,
@@ -57,6 +63,13 @@ class NodeCard extends StatefulWidget {
     required this.onCancelEdit,
     required this.onContextAction,
     this.onTapHarness,
+    this.onToggleContentCollapsed,
+    this.onSetFileDisplayMode,
+    this.onChangeFilePage,
+    this.onOpenFileExternal,
+    this.onOpenMediaLightbox,
+    this.onRelocateMedia,
+    this.onResizeRichWidth,
     required this.onDragStart,
     required this.onDragUpdate,
     required this.onDragEnd,
@@ -85,6 +98,14 @@ class NodeCard extends StatefulWidget {
   final VoidCallback onCancelEdit;
   final ValueChanged<NodeContextAction> onContextAction;
   final VoidCallback? onTapHarness;
+  final VoidCallback? onToggleContentCollapsed;
+  final ValueChanged<FileNodeDisplayMode>? onSetFileDisplayMode;
+  final void Function(int page, {int? pageCount, double? aspectRatio})?
+      onChangeFilePage;
+  final VoidCallback? onOpenFileExternal;
+  final VoidCallback? onOpenMediaLightbox;
+  final VoidCallback? onRelocateMedia;
+  final ValueChanged<double?>? onResizeRichWidth;
 
   final ValueChanged<Offset> onDragStart;
   final ValueChanged<DragUpdateDetails> onDragUpdate;
@@ -252,6 +273,50 @@ class _NodeCardState extends State<NodeCard> {
         shortcut: 'Tab',
         onPressed: () => widget.onContextAction(NodeContextAction.addChild),
       ),
+      AetherMenuItem(
+        '插入图片子节点',
+        icon: AetherIcons.gridView,
+        onPressed: () =>
+            widget.onContextAction(NodeContextAction.insertImageChild),
+      ),
+      AetherMenuItem(
+        '插入文件子节点',
+        icon: AetherIcons.attachFile,
+        onPressed: () =>
+            widget.onContextAction(NodeContextAction.insertFileChild),
+      ),
+      if (widget.node.supportsContentCollapse) ...[
+        const AetherMenuSeparator(),
+        AetherMenuItem(
+          widget.node.isContentCollapsed ? '展开节点内容' : '收起节点内容',
+          icon: widget.node.isContentCollapsed
+              ? AetherIcons.expandMore
+              : AetherIcons.expandLess,
+          shortcut: 'Alt+E',
+          onPressed: () =>
+              widget.onContextAction(NodeContextAction.toggleContentCollapse),
+        ),
+        if (widget.node.kind == NodeKind.file)
+          AetherMenuItem(
+            (widget.node.payload?.fileDisplayMode ??
+                        FileNodeDisplayMode.badgeCard) ==
+                    FileNodeDisplayMode.inlinePreview
+                ? '切换为文件卡片形态'
+                : '切换为文件内容预览',
+            icon: AetherIcons.visibility,
+            shortcut: 'Alt+P',
+            onPressed: () =>
+                widget.onContextAction(NodeContextAction.toggleFileDisplayMode),
+          ),
+        if (widget.node.kind == NodeKind.image ||
+            widget.node.kind == NodeKind.file)
+          AetherMenuItem(
+            '放大预览',
+            icon: AetherIcons.fullscreen,
+            onPressed: () =>
+                widget.onContextAction(NodeContextAction.openMediaLightbox),
+          ),
+      ],
       if (!isRoot) ...[
         AetherMenuItem(
           '下方插入同级节点',
@@ -548,10 +613,58 @@ class _NodeCardState extends State<NodeCard> {
       ],
     );
 
+    final isRichNonEditing =
+        !widget.isEditing && widget.node.kind != NodeKind.topic;
+    Widget primaryBody;
+    if (isRichNonEditing && widget.node.isContentCollapsed) {
+      primaryBody = RichNodeCollapsedRow(
+        node: widget.node,
+        accentColor: accent,
+        textColor: textColor,
+        isInverted: isSolid,
+        onToggleContentCollapsed: widget.onToggleContentCollapsed ?? () {},
+      );
+    } else if (isRichNonEditing && widget.node.kind == NodeKind.image) {
+      primaryBody = ImageNodeBody(
+        node: widget.node,
+        accentColor: accent,
+        textColor: textColor,
+        isInverted: isSolid,
+        onToggleContentCollapsed: widget.onToggleContentCollapsed ?? () {},
+        onOpenLightbox: widget.onOpenMediaLightbox ?? () {},
+        onRelocateMedia: widget.onRelocateMedia ?? () {},
+      );
+    } else if (isRichNonEditing && widget.node.kind == NodeKind.file) {
+      primaryBody = FileNodeBody(
+        node: widget.node,
+        accentColor: accent,
+        textColor: textColor,
+        isInverted: isSolid,
+        onToggleContentCollapsed: widget.onToggleContentCollapsed ?? () {},
+        onToggleDisplayMode: widget.onSetFileDisplayMode ?? (_) {},
+        onChangePage: widget.onChangeFilePage ??
+            (_, {int? pageCount, double? aspectRatio}) {},
+        onOpenFile: widget.onOpenFileExternal ?? () {},
+        onOpenLightbox: widget.onOpenMediaLightbox ?? () {},
+        onRelocateMedia: widget.onRelocateMedia ?? () {},
+      );
+    } else {
+      primaryBody = contentChild;
+    }
+
+    final bool richNeedsExpand = isRichNonEditing &&
+        !widget.node.isContentCollapsed &&
+        (widget.node.kind == NodeKind.image ||
+            widget.node.kind == NodeKind.file);
+
     final innerBody = Padding(
       padding: EdgeInsets.symmetric(
-        horizontal: (isRoot ? 14.0 : 11.0) + shapePadX + 2.2,
-        vertical: (hasFooterMeta ? 6.0 : 8.0) + shapePadY + 2.2,
+        horizontal: isRichNonEditing
+            ? 10.0
+            : (isRoot ? 14.0 : 11.0) + shapePadX + 2.2,
+        vertical: isRichNonEditing
+            ? 8.0
+            : (hasFooterMeta ? 6.0 : 8.0) + shapePadY + 2.2,
       ),
       child: Column(
         mainAxisSize: widget.isEditing ? MainAxisSize.min : MainAxisSize.max,
@@ -559,9 +672,11 @@ class _NodeCardState extends State<NodeCard> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (widget.isEditing)
-            contentChild
+            primaryBody
+          else if (richNeedsExpand)
+            Expanded(child: primaryBody)
           else
-            Flexible(child: contentChild),
+            Flexible(child: primaryBody),
           if (showInlineNote) ...[
             const SizedBox(height: 4),
             Text(
@@ -763,6 +878,45 @@ class _NodeCardState extends State<NodeCard> {
                               : scheme.onSurfaceVariant,
                           height: 1.0,
                         ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          if (widget.isSelected &&
+              !widget.isEditing &&
+              !widget.node.isContentCollapsed &&
+              (widget.node.kind == NodeKind.image ||
+                  (widget.node.kind == NodeKind.file &&
+                      (widget.node.payload?.fileDisplayMode ??
+                              FileNodeDisplayMode.badgeCard) ==
+                          FileNodeDisplayMode.inlinePreview)) &&
+              widget.onResizeRichWidth != null)
+            Positioned(
+              right: -3,
+              top: 16,
+              bottom: 16,
+              width: 8,
+              child: MouseRegion(
+                cursor: SystemMouseCursors.resizeLeftRight,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onDoubleTap: () => widget.onResizeRichWidth!(null),
+                  onHorizontalDragUpdate: (details) {
+                    final curW = widget.node.payload?.displayWidth ??
+                        (widget.node.kind == NodeKind.image ? 248.0 : 280.0);
+                    widget.onResizeRichWidth!(
+                      (curW + details.delta.dx).clamp(164.0, 520.0),
+                    );
+                  },
+                  child: Center(
+                    child: Container(
+                      width: 3,
+                      height: 28,
+                      decoration: BoxDecoration(
+                        color: accent.withValues(alpha: 0.55),
+                        borderRadius: BorderRadius.circular(2),
                       ),
                     ),
                   ),

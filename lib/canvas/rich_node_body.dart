@@ -1,0 +1,1344 @@
+import 'dart:async';
+
+import 'package:aether_ui/aether_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../models/mind_node.dart';
+import '../services/media_preview_service.dart';
+import 'local_image_provider.dart';
+
+/// 各类富内容节点对应的语义图标。
+AetherIconName iconForNodeKind(NodeKind kind) {
+  return switch (kind) {
+    NodeKind.topic => AetherIcons.article,
+    NodeKind.image => AetherIcons.gridView,
+    NodeKind.file => AetherIcons.attachFile,
+    NodeKind.checklist => AetherIcons.taskAlt,
+    NodeKind.code => AetherIcons.code,
+    NodeKind.link => AetherIcons.link,
+    NodeKind.metric => AetherIcons.speed,
+    NodeKind.callout => AetherIcons.info,
+  };
+}
+
+/// 富内容节点「收起收纳态」单行紧凑展示：
+/// 收起时不触发图片解码与 PDF/PPTX 渲染，极致节省画布空间与内存开销。
+class RichNodeCollapsedRow extends StatelessWidget {
+  const RichNodeCollapsedRow({
+    super.key,
+    required this.node,
+    required this.accentColor,
+    required this.textColor,
+    required this.isInverted,
+    required this.onToggleContentCollapsed,
+  });
+
+  final MindNode node;
+  final Color accentColor;
+  final Color textColor;
+  final bool isInverted;
+  final VoidCallback onToggleContentCollapsed;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final payload = node.payload;
+    String chipLabel;
+    Color chipColor = accentColor;
+    if (node.kind == NodeKind.file) {
+      final fileName = payload?.fileRef?.name ?? node.title;
+      final badge = describeFileType(fileName, payload?.fileRef?.mimeType);
+      chipLabel = badge.shortLabel;
+      chipColor = Color(badge.colorValue);
+    } else if (node.kind == NodeKind.image) {
+      chipLabel = '图片';
+    } else {
+      chipLabel = node.kind.label;
+    }
+
+    final fg = isInverted ? textColor : scheme.onSurface;
+    final mutedFg =
+        isInverted ? textColor.withValues(alpha: 0.78) : scheme.onSurfaceVariant;
+
+    return Row(
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+          decoration: BoxDecoration(
+            color: (isInverted ? textColor : chipColor).withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(5),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AetherIcon(
+                iconForNodeKind(node.kind),
+                size: 12,
+                color: isInverted ? textColor : chipColor,
+              ),
+              const SizedBox(width: 3),
+              Text(
+                chipLabel,
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w600,
+                  color: isInverted ? textColor : chipColor,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 7),
+        Expanded(
+          child: Text(
+            node.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w500,
+              color: fg,
+              decoration: node.isDone ? TextDecoration.lineThrough : null,
+            ),
+          ),
+        ),
+        const SizedBox(width: 4),
+        Tooltip(
+          message: '展开节点内容 (Alt+E)',
+          child: InkWell(
+            key: ValueKey('toggle_content_collapse_${node.id}'),
+            onTap: onToggleContentCollapsed,
+            borderRadius: BorderRadius.circular(6),
+            child: Padding(
+              padding: const EdgeInsets.all(3),
+              child: AetherIcon(
+                AetherIcons.expandMore,
+                size: 15,
+                color: mutedFg,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// 独立图片节点内容区（异步限分辨率解码 + 加载骨架 + 丢失自愈 + 居中灯箱 + 一键收起收纳）。
+class ImageNodeBody extends StatelessWidget {
+  const ImageNodeBody({
+    super.key,
+    required this.node,
+    required this.accentColor,
+    required this.textColor,
+    required this.isInverted,
+    required this.onToggleContentCollapsed,
+    required this.onOpenLightbox,
+    required this.onRelocateMedia,
+  });
+
+  final MindNode node;
+  final Color accentColor;
+  final Color textColor;
+  final bool isInverted;
+  final VoidCallback onToggleContentCollapsed;
+  final VoidCallback onOpenLightbox;
+  final VoidCallback onRelocateMedia;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final payload = node.payload;
+    final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1.0;
+    final displayW = (payload?.displayWidth ?? 248.0).clamp(164.0, 520.0);
+    final cacheW = (displayW * dpr).round().clamp(180, 1280);
+
+    final localPath = payload?.effectiveImageLocalPath;
+    final webUrl = payload?.imageWebUrl?.trim();
+    final hasLocal = localPath != null && localFileExistsSync(localPath);
+    final ImageProvider<Object>? provider = hasLocal
+        ? createLocalFileImageProvider(localPath, cacheWidth: cacheW)
+        : (webUrl != null && webUrl.isNotEmpty
+            ? ResizeImage(
+                NetworkImage(webUrl),
+                width: cacheW,
+                allowUpscaling: false,
+              )
+            : null);
+
+    final fg = isInverted ? textColor : scheme.onSurface;
+    final mutedFg =
+        isInverted ? textColor.withValues(alpha: 0.78) : scheme.onSurfaceVariant;
+    final stageBg = isDark
+        ? Colors.black.withValues(alpha: 0.24)
+        : scheme.onSurface.withValues(alpha: 0.04);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          height: 26,
+          child: Row(
+            children: [
+              AetherIcon(
+                AetherIcons.gridView,
+                size: 13.5,
+                color: isInverted ? textColor : accentColor,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  node.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w500,
+                    color: fg,
+                    decoration: node.isDone ? TextDecoration.lineThrough : null,
+                  ),
+                ),
+              ),
+              _MiniNodeActionBtn(
+                tooltip: '放大查看',
+                icon: AetherIcons.fullscreen,
+                color: mutedFg,
+                onTap: onOpenLightbox,
+              ),
+              _MiniNodeActionBtn(
+                key: ValueKey('toggle_content_collapse_${node.id}'),
+                tooltip: '收起收纳 (Alt+E)',
+                icon: AetherIcons.expandLess,
+                color: mutedFg,
+                onTap: onToggleContentCollapsed,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 6),
+        Expanded(
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: Container(
+              color: stageBg,
+              child: provider == null
+                  ? _MissingMediaBox(
+                      label: localPath == null ? '未绑定图片路径' : '图片已移动或不存在',
+                      fg: mutedFg,
+                      accentColor: accentColor,
+                      onRelocate: onRelocateMedia,
+                    )
+                  : GestureDetector(
+                      onDoubleTap: onOpenLightbox,
+                      child: Image(
+                        image: provider,
+                        fit: BoxFit.contain,
+                        gaplessPlayback: true,
+                        filterQuality: FilterQuality.medium,
+                        frameBuilder: (ctx, child, frame, wasSync) {
+                          if (wasSync || frame != null) return child;
+                          return Center(
+                            child: AetherIcon(
+                              AetherIcons.gridView,
+                              size: 20,
+                              color: mutedFg.withValues(alpha: 0.45),
+                            ),
+                          );
+                        },
+                        errorBuilder: (_, _, _) => _MissingMediaBox(
+                          label: '图片加载失败',
+                          fg: mutedFg,
+                          accentColor: accentColor,
+                          onRelocate: onRelocateMedia,
+                        ),
+                      ),
+                    ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// 独立文件节点内容区：支持「文件类型 + 文件名卡片」与「文件内容直接预览」两种形态自由切换，且支持一键收起收纳。
+class FileNodeBody extends StatelessWidget {
+  const FileNodeBody({
+    super.key,
+    required this.node,
+    required this.accentColor,
+    required this.textColor,
+    required this.isInverted,
+    required this.onToggleContentCollapsed,
+    required this.onToggleDisplayMode,
+    required this.onChangePage,
+    required this.onOpenFile,
+    required this.onOpenLightbox,
+    required this.onRelocateMedia,
+  });
+
+  final MindNode node;
+  final Color accentColor;
+  final Color textColor;
+  final bool isInverted;
+  final VoidCallback onToggleContentCollapsed;
+  final ValueChanged<FileNodeDisplayMode> onToggleDisplayMode;
+  final void Function(int page, {int? pageCount, double? aspectRatio})
+      onChangePage;
+  final VoidCallback onOpenFile;
+  final VoidCallback onOpenLightbox;
+  final VoidCallback onRelocateMedia;
+
+  @override
+  Widget build(BuildContext context) {
+    final payload = node.payload;
+    final mode = payload?.fileDisplayMode ?? FileNodeDisplayMode.badgeCard;
+    if (mode == FileNodeDisplayMode.badgeCard) {
+      return _FileBadgeCardView(
+        node: node,
+        accentColor: accentColor,
+        textColor: textColor,
+        isInverted: isInverted,
+        onToggleContentCollapsed: onToggleContentCollapsed,
+        onSwitchToPreview: () =>
+            onToggleDisplayMode(FileNodeDisplayMode.inlinePreview),
+        onOpenFile: onOpenFile,
+        onRelocateMedia: onRelocateMedia,
+      );
+    }
+    return _FileInlinePreviewView(
+      node: node,
+      accentColor: accentColor,
+      textColor: textColor,
+      isInverted: isInverted,
+      onToggleContentCollapsed: onToggleContentCollapsed,
+      onSwitchToBadge: () =>
+          onToggleDisplayMode(FileNodeDisplayMode.badgeCard),
+      onChangePage: onChangePage,
+      onOpenFile: onOpenFile,
+      onOpenLightbox: onOpenLightbox,
+      onRelocateMedia: onRelocateMedia,
+    );
+  }
+}
+
+class _FileBadgeCardView extends StatelessWidget {
+  const _FileBadgeCardView({
+    required this.node,
+    required this.accentColor,
+    required this.textColor,
+    required this.isInverted,
+    required this.onToggleContentCollapsed,
+    required this.onSwitchToPreview,
+    required this.onOpenFile,
+    required this.onRelocateMedia,
+  });
+
+  final MindNode node;
+  final Color accentColor;
+  final Color textColor;
+  final bool isInverted;
+  final VoidCallback onToggleContentCollapsed;
+  final VoidCallback onSwitchToPreview;
+  final VoidCallback onOpenFile;
+  final VoidCallback onRelocateMedia;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final payload = node.payload;
+    final fileRef = payload?.fileRef;
+    final fileName = fileRef?.name ?? node.title;
+    final badge = describeFileType(fileName, fileRef?.mimeType);
+    final badgeColor = Color(badge.colorValue);
+    final sizeText = formatFileSizeBytes(payload?.fileSizeBytes);
+    final localPath = fileRef?.localPath?.trim();
+    final isMissingLocal = localPath != null &&
+        localPath.isNotEmpty &&
+        MediaPreviewService.instance.supportsLocalMedia &&
+        !localFileExistsSync(localPath);
+
+    final fg = isInverted ? textColor : scheme.onSurface;
+    final mutedFg =
+        isInverted ? textColor.withValues(alpha: 0.78) : scheme.onSurfaceVariant;
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Container(
+          width: 38,
+          height: 38,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: (isInverted ? textColor : badgeColor).withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Text(
+            badge.shortLabel,
+            maxLines: 1,
+            style: TextStyle(
+              fontSize: badge.shortLabel.length > 3 ? 9.5 : 11,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.2,
+              color: isInverted ? textColor : badgeColor,
+            ),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                node.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: fg,
+                  decoration: node.isDone ? TextDecoration.lineThrough : null,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      isMissingLocal
+                          ? '文件已移动'
+                          : [
+                              badge.shortLabel,
+                              if (sizeText.isNotEmpty) sizeText,
+                              if (payload?.pageCount != null)
+                                '${payload!.pageCount} 页',
+                            ].join(' · '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: isMissingLocal
+                            ? scheme.error
+                            : mutedFg,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 4),
+        if (isMissingLocal)
+          _MiniNodeActionBtn(
+            tooltip: '重新定位文件',
+            icon: AetherIcons.folderOpen,
+            color: scheme.error,
+            onTap: onRelocateMedia,
+          )
+        else ...[
+          _MiniNodeActionBtn(
+            key: ValueKey('toggle_file_mode_${node.id}'),
+            tooltip: '切换为内容预览 (Alt+P)',
+            icon: AetherIcons.visibility,
+            color: isInverted ? textColor : accentColor,
+            onTap: onSwitchToPreview,
+          ),
+          _MiniNodeActionBtn(
+            tooltip: '用系统程序打开',
+            icon: AetherIcons.openInNew,
+            color: mutedFg,
+            onTap: onOpenFile,
+          ),
+        ],
+        _MiniNodeActionBtn(
+          key: ValueKey('toggle_content_collapse_${node.id}'),
+          tooltip: '收起收纳 (Alt+E)',
+          icon: AetherIcons.expandLess,
+          color: mutedFg,
+          onTap: onToggleContentCollapsed,
+        ),
+      ],
+    );
+  }
+}
+
+class _FileInlinePreviewView extends StatefulWidget {
+  const _FileInlinePreviewView({
+    required this.node,
+    required this.accentColor,
+    required this.textColor,
+    required this.isInverted,
+    required this.onToggleContentCollapsed,
+    required this.onSwitchToBadge,
+    required this.onChangePage,
+    required this.onOpenFile,
+    required this.onOpenLightbox,
+    required this.onRelocateMedia,
+  });
+
+  final MindNode node;
+  final Color accentColor;
+  final Color textColor;
+  final bool isInverted;
+  final VoidCallback onToggleContentCollapsed;
+  final VoidCallback onSwitchToBadge;
+  final void Function(int page, {int? pageCount, double? aspectRatio})
+      onChangePage;
+  final VoidCallback onOpenFile;
+  final VoidCallback onOpenLightbox;
+  final VoidCallback onRelocateMedia;
+
+  @override
+  State<_FileInlinePreviewView> createState() => _FileInlinePreviewViewState();
+}
+
+class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
+  FilePreviewResult? _result;
+  bool _loading = true;
+  String? _loadedKey;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadIfNeeded();
+  }
+
+  @override
+  void didUpdateWidget(covariant _FileInlinePreviewView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _loadIfNeeded();
+  }
+
+  String _requestKey() {
+    final p = widget.node.payload;
+    final ref = p?.fileRef;
+    final w = ((p?.displayWidth ?? 280.0) * 1.6).round().clamp(320, 720);
+    return '${ref?.localPath ?? ''}|${ref?.name ?? widget.node.title}|${p?.previewPage ?? 1}|$w';
+  }
+
+  void _loadIfNeeded() {
+    final key = _requestKey();
+    if (_loadedKey == key) return;
+    _loadedKey = key;
+    final p = widget.node.payload;
+    final ref = p?.fileRef;
+    final targetW = ((p?.displayWidth ?? 280.0) * 1.6).round().clamp(320, 720);
+    final page = p?.previewPage ?? 1;
+
+    final syncHit = MediaPreviewService.instance.getCachedPreviewSync(
+      localPath: ref?.localPath,
+      page: page,
+      targetWidth: targetW,
+    );
+    if (syncHit != null) {
+      _result = syncHit;
+      _loading = false;
+      return;
+    }
+    setState(() => _loading = true);
+
+    unawaited(
+      MediaPreviewService.instance
+          .loadFilePreview(
+            localPath: ref?.localPath,
+            fileName: ref?.name ?? widget.node.title,
+            mimeType: ref?.mimeType,
+            page: page,
+            targetWidth: targetW,
+          )
+          .then((res) {
+        if (!mounted || _loadedKey != key) return;
+        setState(() {
+          _result = res;
+          _loading = false;
+        });
+        if (res.pageCount > 0 &&
+            (p?.pageCount != res.pageCount ||
+                (res.aspectRatio != null && p?.previewAspectRatio == null))) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            widget.onChangePage(
+              res.pageIndex,
+              pageCount: res.pageCount,
+              aspectRatio: res.aspectRatio,
+            );
+          });
+        }
+      }),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final payload = widget.node.payload;
+    final ref = payload?.fileRef;
+    final fileName = ref?.name ?? widget.node.title;
+    final badge = describeFileType(fileName, ref?.mimeType);
+    final badgeColor = Color(badge.colorValue);
+
+    final fg = widget.isInverted ? widget.textColor : scheme.onSurface;
+    final mutedFg = widget.isInverted
+        ? widget.textColor.withValues(alpha: 0.78)
+        : scheme.onSurfaceVariant;
+    final stageBg = isDark
+        ? Colors.black.withValues(alpha: 0.24)
+        : scheme.onSurface.withValues(alpha: 0.04);
+
+    final currentPage = _result?.pageIndex ?? payload?.previewPage ?? 1;
+    final totalPages = _result?.pageCount ?? payload?.pageCount ?? 1;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // 顶部栏：文件类型微标 + 文件名 + 形态切换 / 放大 / 收起
+        SizedBox(
+          height: 28,
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                decoration: BoxDecoration(
+                  color: (widget.isInverted ? widget.textColor : badgeColor)
+                      .withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(5),
+                ),
+                child: Text(
+                  badge.shortLabel,
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                    color: widget.isInverted ? widget.textColor : badgeColor,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  widget.node.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w500,
+                    color: fg,
+                    decoration:
+                        widget.node.isDone ? TextDecoration.lineThrough : null,
+                  ),
+                ),
+              ),
+              _MiniNodeActionBtn(
+                key: ValueKey('toggle_file_mode_${widget.node.id}'),
+                tooltip: '切换为文件卡片 (Alt+P)',
+                icon: AetherIcons.viewList,
+                color: mutedFg,
+                onTap: widget.onSwitchToBadge,
+              ),
+              _MiniNodeActionBtn(
+                tooltip: '放大查看',
+                icon: AetherIcons.fullscreen,
+                color: mutedFg,
+                onTap: widget.onOpenLightbox,
+              ),
+              _MiniNodeActionBtn(
+                key: ValueKey('toggle_content_collapse_${widget.node.id}'),
+                tooltip: '收起收纳 (Alt+E)',
+                icon: AetherIcons.expandLess,
+                color: mutedFg,
+                onTap: widget.onToggleContentCollapsed,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 6),
+        // 预览内容区
+        Expanded(
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: Container(
+              color: stageBg,
+              child: _buildPreviewContent(
+                context: context,
+                badge: badge,
+                mutedFg: mutedFg,
+                fg: fg,
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        // 底部状态与翻页条
+        SizedBox(
+          height: 22,
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  _loading
+                      ? (badge.category == 'ppt' ? '转换幻灯片中...' : '加载预览中...')
+                      : (_result?.modeLabel ?? badge.shortLabel),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    color: mutedFg,
+                  ),
+                ),
+              ),
+              if (totalPages > 1) ...[
+                _MiniNodeActionBtn(
+                  tooltip: '上一页',
+                  icon: AetherIcons.chevronLeft,
+                  color: currentPage > 1
+                      ? fg
+                      : mutedFg.withValues(alpha: 0.35),
+                  onTap: currentPage > 1
+                      ? () => widget.onChangePage(currentPage - 1)
+                      : null,
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 2),
+                  child: Text(
+                    '$currentPage/$totalPages',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w600,
+                      color: fg,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+                _MiniNodeActionBtn(
+                  tooltip: '下一页',
+                  icon: AetherIcons.chevronRight,
+                  color: currentPage < totalPages
+                      ? fg
+                      : mutedFg.withValues(alpha: 0.35),
+                  onTap: currentPage < totalPages
+                      ? () => widget.onChangePage(currentPage + 1)
+                      : null,
+                ),
+              ],
+              _MiniNodeActionBtn(
+                tooltip: '用系统程序打开',
+                icon: AetherIcons.openInNew,
+                color: mutedFg,
+                onTap: widget.onOpenFile,
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPreviewContent({
+    required BuildContext context,
+    required FileTypeBadgeInfo badge,
+    required Color mutedFg,
+    required Color fg,
+  }) {
+    if (_loading && _result == null) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: widget.accentColor.withValues(alpha: 0.75),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              badge.category == 'ppt' ? '正在生成幻灯片预览...' : '正在渲染预览...',
+              style: TextStyle(fontSize: 11, color: mutedFg),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final res = _result;
+    if (res == null) {
+      return const SizedBox.shrink();
+    }
+
+    switch (res.status) {
+      case FilePreviewStatus.readyImage:
+        final bytes = res.imageBytes;
+        if (bytes == null || bytes.isEmpty) {
+          return Center(
+            child: Text('无预览图像', style: TextStyle(fontSize: 11, color: mutedFg)),
+          );
+        }
+        return GestureDetector(
+          onDoubleTap: widget.onOpenLightbox,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              Image.memory(
+                bytes,
+                fit: BoxFit.contain,
+                gaplessPlayback: true,
+                filterQuality: FilterQuality.medium,
+              ),
+              if (_loading)
+                Positioned(
+                  right: 6,
+                  top: 6,
+                  child: Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.45),
+                      borderRadius: BorderRadius.circular(99),
+                    ),
+                    child: const SizedBox(
+                      width: 12,
+                      height: 12,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 1.6,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      case FilePreviewStatus.readySlideOutline:
+        return GestureDetector(
+          onDoubleTap: widget.onOpenLightbox,
+          child: Padding(
+            padding: const EdgeInsets.all(10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (res.imageBytes != null && res.imageBytes!.isNotEmpty) ...[
+                  Expanded(
+                    flex: 3,
+                    child: Center(
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: Image.memory(
+                          res.imageBytes!,
+                          fit: BoxFit.contain,
+                          gaplessPlayback: true,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                ],
+                Text(
+                  res.slideTitle ?? '第 ${res.pageIndex} 页',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: fg,
+                  ),
+                ),
+                if (res.slideBullets.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Expanded(
+                    flex: 2,
+                    child: ListView(
+                      physics: const NeverScrollableScrollPhysics(),
+                      children: [
+                        for (final b in res.slideBullets.take(5))
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 2),
+                            child: Text(
+                              '· $b',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 10.5, color: mutedFg),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        );
+      case FilePreviewStatus.readyText:
+        return GestureDetector(
+          onDoubleTap: widget.onOpenLightbox,
+          child: Padding(
+            padding: const EdgeInsets.all(10),
+            child: Text(
+              res.textContent ?? '',
+              overflow: TextOverflow.fade,
+              style: TextStyle(
+                fontSize: 10.5,
+                height: 1.4,
+                fontFamily: 'Consolas',
+                fontFamilyFallback: const ['JetBrains Mono', 'monospace'],
+                color: fg.withValues(alpha: 0.9),
+              ),
+            ),
+          ),
+        );
+      case FilePreviewStatus.missing:
+        return _MissingMediaBox(
+          label: '文件已移动或丢失',
+          fg: mutedFg,
+          accentColor: widget.accentColor,
+          onRelocate: widget.onRelocateMedia,
+        );
+      case FilePreviewStatus.unsupported:
+      case FilePreviewStatus.error:
+        return Center(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  res.message ?? '暂不支持此格式直览',
+                  textAlign: TextAlign.center,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11, color: mutedFg),
+                ),
+                const SizedBox(height: 8),
+                InkWell(
+                  onTap: widget.onOpenFile,
+                  borderRadius: BorderRadius.circular(6),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: widget.accentColor.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      '系统程序打开',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: widget.accentColor,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+    }
+  }
+}
+
+class _MissingMediaBox extends StatelessWidget {
+  const _MissingMediaBox({
+    required this.label,
+    required this.fg,
+    required this.accentColor,
+    required this.onRelocate,
+  });
+
+  final String label;
+  final Color fg;
+  final Color accentColor;
+  final VoidCallback onRelocate;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(10),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AetherIcon(AetherIcons.warning, size: 18, color: fg),
+            const SizedBox(height: 4),
+            Text(
+              label,
+              textAlign: TextAlign.center,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 11, color: fg),
+            ),
+            const SizedBox(height: 6),
+            InkWell(
+              onTap: onRelocate,
+              borderRadius: BorderRadius.circular(6),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: accentColor.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  '重新定位',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: accentColor,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MiniNodeActionBtn extends StatelessWidget {
+  const _MiniNodeActionBtn({
+    super.key,
+    required this.tooltip,
+    required this.icon,
+    required this.color,
+    required this.onTap,
+  });
+
+  final String tooltip;
+  final AetherIconName icon;
+  final Color color;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(5),
+        child: Padding(
+          padding: const EdgeInsets.all(3),
+          child: AetherIcon(icon, size: 14, color: color),
+        ),
+      ),
+    );
+  }
+}
+
+/// 画布居中高清媒体 / 文档灯箱（复用不切出画布的居中悬浮层，支持高清缩放、PDF/PPTX 翻页与 Esc 退出）。
+class MediaLightboxSheet extends StatefulWidget {
+  const MediaLightboxSheet({
+    super.key,
+    required this.node,
+    required this.onClose,
+    required this.onOpenExternal,
+    required this.onChangePage,
+  });
+
+  final MindNode node;
+  final VoidCallback onClose;
+  final VoidCallback onOpenExternal;
+  final void Function(int page, {int? pageCount, double? aspectRatio})
+      onChangePage;
+
+  @override
+  State<MediaLightboxSheet> createState() => _MediaLightboxSheetState();
+}
+
+class _MediaLightboxSheetState extends State<MediaLightboxSheet> {
+  final FocusNode _focusNode = FocusNode();
+  FilePreviewResult? _fileResult;
+  bool _loading = false;
+  late int _page;
+
+  @override
+  void initState() {
+    super.initState();
+    _page = widget.node.payload?.previewPage ?? 1;
+    if (widget.node.kind == NodeKind.file) {
+      _loadFilePage(_page);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focusNode.requestFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  void _loadFilePage(int page) {
+    final ref = widget.node.payload?.fileRef;
+    setState(() {
+      _page = page;
+      _loading = true;
+    });
+    unawaited(
+      MediaPreviewService.instance
+          .loadFilePreview(
+            localPath: ref?.localPath,
+            fileName: ref?.name ?? widget.node.title,
+            mimeType: ref?.mimeType,
+            page: page,
+            targetWidth: 1280,
+          )
+          .then((res) {
+        if (!mounted || _page != page) return;
+        setState(() {
+          _fileResult = res;
+          _loading = false;
+        });
+        widget.onChangePage(
+          res.pageIndex,
+          pageCount: res.pageCount,
+          aspectRatio: res.aspectRatio,
+        );
+      }),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AetherTheme.colorsOf(context);
+    final scheme = colors.scheme;
+    final isDark = scheme.brightness == Brightness.dark;
+    final hairline = scheme.onSurface.withValues(alpha: isDark ? 0.06 : 0.07);
+    final payload = widget.node.payload;
+    final totalPages = _fileResult?.pageCount ?? payload?.pageCount ?? 1;
+
+    return Focus(
+      focusNode: _focusNode,
+      onKeyEvent: (_, event) {
+        if (event is! KeyDownEvent) return KeyEventResult.ignored;
+        if (event.logicalKey == LogicalKeyboardKey.escape) {
+          widget.onClose();
+          return KeyEventResult.handled;
+        }
+        if (widget.node.kind == NodeKind.file && totalPages > 1) {
+          if (event.logicalKey == LogicalKeyboardKey.arrowLeft && _page > 1) {
+            _loadFilePage(_page - 1);
+            return KeyEventResult.handled;
+          }
+          if (event.logicalKey == LogicalKeyboardKey.arrowRight &&
+              _page < totalPages) {
+            _loadFilePage(_page + 1);
+            return KeyEventResult.handled;
+          }
+        }
+        return KeyEventResult.ignored;
+      },
+      child: Material(
+        color: colors.surface,
+        child: Column(
+          children: [
+            Container(
+              height: 52,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              decoration: BoxDecoration(
+                color: colors.surfaceContainerLow,
+                border: Border(bottom: BorderSide(color: hairline)),
+              ),
+              child: Row(
+                children: [
+                  AetherIcon(
+                    iconForNodeKind(widget.node.kind),
+                    size: 16,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      widget.node.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: colors.onSurface,
+                      ),
+                    ),
+                  ),
+                  if (widget.node.kind == NodeKind.file && totalPages > 1) ...[
+                    AetherIconButton(
+                      icon: AetherIcons.chevronLeft,
+                      semanticLabel: '上一页',
+                      size: AetherControlSize.small,
+                      onPressed:
+                          _page > 1 ? () => _loadFilePage(_page - 1) : null,
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: Text(
+                        '$_page / $totalPages',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: colors.onSurface,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                    AetherIconButton(
+                      icon: AetherIcons.chevronRight,
+                      semanticLabel: '下一页',
+                      size: AetherControlSize.small,
+                      onPressed: _page < totalPages
+                          ? () => _loadFilePage(_page + 1)
+                          : null,
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  AetherButton(
+                    label: '系统打开',
+                    leadingIcon: AetherIcons.openInNew,
+                    variant: AetherButtonVariant.text,
+                    tone: AetherTone.neutral,
+                    size: AetherControlSize.small,
+                    onPressed: widget.onOpenExternal,
+                  ),
+                  const SizedBox(width: 4),
+                  AetherIconButton(
+                    key: const ValueKey('close_media_lightbox_btn'),
+                    icon: AetherIcons.close,
+                    semanticLabel: '关闭预览',
+                    size: AetherControlSize.small,
+                    onPressed: widget.onClose,
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: Container(
+                color: isDark ? const Color(0xFF0F1012) : const Color(0xFFF3F4F6),
+                child: widget.node.kind == NodeKind.image
+                    ? _buildImageViewer(payload)
+                    : _buildFileViewer(colors),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildImageViewer(NodePayload? payload) {
+    final localPath = payload?.effectiveImageLocalPath;
+    final webUrl = payload?.imageWebUrl?.trim();
+    final ImageProvider<Object>? provider =
+        (localPath != null && localFileExistsSync(localPath))
+            ? createLocalFileImageProvider(localPath)
+            : (webUrl != null && webUrl.isNotEmpty ? NetworkImage(webUrl) : null);
+    if (provider == null) {
+      return const Center(child: Text('未找到可显示的图片文件'));
+    }
+    return InteractiveViewer(
+      minScale: 0.4,
+      maxScale: 5.0,
+      child: Center(
+        child: Image(
+          image: provider,
+          fit: BoxFit.contain,
+          filterQuality: FilterQuality.high,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFileViewer(AetherColorPalette colors) {
+    if (_loading && _fileResult == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    final res = _fileResult;
+    if (res == null) return const SizedBox.shrink();
+    if (res.status == FilePreviewStatus.readyImage && res.imageBytes != null) {
+      return InteractiveViewer(
+        minScale: 0.5,
+        maxScale: 4.5,
+        child: Center(
+          child: Image.memory(
+            res.imageBytes!,
+            fit: BoxFit.contain,
+            gaplessPlayback: true,
+            filterQuality: FilterQuality.high,
+          ),
+        ),
+      );
+    }
+    if (res.status == FilePreviewStatus.readyText) {
+      return SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: SelectableText(
+          res.textContent ?? '',
+          style: TextStyle(
+            fontSize: 13,
+            height: 1.55,
+            fontFamily: 'Consolas',
+            fontFamilyFallback: const ['JetBrains Mono', 'monospace'],
+            color: colors.onSurface,
+          ),
+        ),
+      );
+    }
+    if (res.status == FilePreviewStatus.readySlideOutline) {
+      return SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 680),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (res.imageBytes != null) ...[
+                  Center(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: Image.memory(res.imageBytes!, fit: BoxFit.contain),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                ],
+                Text(
+                  res.slideTitle ?? '第 ${res.pageIndex} 页',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w600,
+                    color: colors.onSurface,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                for (final b in res.slideBullets)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(
+                      '• $b',
+                      style: TextStyle(
+                        fontSize: 14,
+                        height: 1.5,
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+    return Center(
+      child: Text(
+        res.message ?? '该格式暂不支持内嵌预览，请点击右上角「系统打开」',
+        style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
+      ),
+    );
+  }
+}

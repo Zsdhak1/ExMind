@@ -26,6 +26,10 @@ class AttachmentActionResult {
 
 /// 跨平台节点附件服务接口（桌面端原生打开，Web 端优雅降级）。
 abstract class AttachmentService {
+  static AttachmentService? _shared;
+  static AttachmentService get instance =>
+      _shared ??= createAttachmentService();
+
   bool get supportsLocalFiles;
 
   Future<List<PickedLocalFile>> pickLocalFiles();

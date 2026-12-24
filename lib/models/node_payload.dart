@@ -1,0 +1,341 @@
+import 'mind_node.dart';
+
+const Object _payloadUnset = Object();
+
+/// 思维导图节点内容类型（向后兼容旧版 JSON：缺省默认为 `topic`）。
+enum NodeKind {
+  topic,
+  image,
+  file,
+  checklist,
+  code,
+  link,
+  metric,
+  callout,
+}
+
+extension NodeKindX on NodeKind {
+  String get label => switch (this) {
+        NodeKind.topic => '普通主题',
+        NodeKind.image => '图片节点',
+        NodeKind.file => '文件节点',
+        NodeKind.checklist => '微型清单',
+        NodeKind.code => '代码片段',
+        NodeKind.link => '网页书签',
+        NodeKind.metric => '关键指标',
+        NodeKind.callout => '决策 / 标注',
+      };
+
+  /// 是否属于支持「收起收纳 / 展开」的富内容节点类型。
+  bool get supportsContentCollapse => this != NodeKind.topic;
+}
+
+/// 文件节点的两种呈现形态：
+/// - `badgeCard`：显示文件类型徽标与文件名；
+/// - `inlinePreview`：在画布节点内直接显示文件内容预览（PDF / PPTX / 文本 / 图片等）。
+enum FileNodeDisplayMode {
+  badgeCard,
+  inlinePreview,
+}
+
+/// 微型清单节点（`NodeKind.checklist`）单条待办项。
+class NodeChecklistItem {
+  const NodeChecklistItem({
+    required this.id,
+    required this.text,
+    this.isDone = false,
+  });
+
+  final String id;
+  final String text;
+  final bool isDone;
+
+  NodeChecklistItem copyWith({
+    String? id,
+    String? text,
+    bool? isDone,
+  }) {
+    return NodeChecklistItem(
+      id: id ?? this.id,
+      text: text ?? this.text,
+      isDone: isDone ?? this.isDone,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'id': id,
+      'text': text,
+      'isDone': isDone,
+    };
+  }
+
+  factory NodeChecklistItem.fromJson(Map<String, dynamic> json) {
+    return NodeChecklistItem(
+      id: json['id'] as String? ?? '',
+      text: json['text'] as String? ?? '',
+      isDone: json['isDone'] as bool? ?? false,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is NodeChecklistItem &&
+          id == other.id &&
+          text == other.text &&
+          isDone == other.isDone;
+
+  @override
+  int get hashCode => Object.hash(id, text, isDone);
+}
+
+/// 富内容节点的结构化扩展载荷（按需序列化，保持普通节点 JSON 精简）。
+class NodePayload {
+  NodePayload({
+    this.imageLocalPath,
+    this.imageManagedPath,
+    this.imageWebUrl,
+    this.imageNaturalWidth,
+    this.imageNaturalHeight,
+    this.displayWidth,
+    this.fileRef,
+    this.fileDisplayMode = FileNodeDisplayMode.badgeCard,
+    this.previewPage = 1,
+    this.pageCount,
+    this.fileSizeBytes,
+    this.previewAspectRatio,
+    List<NodeChecklistItem> checklistItems = const <NodeChecklistItem>[],
+    this.codeLanguage,
+    this.codeContent,
+    this.linkUrl,
+    this.linkDomain,
+    this.linkDescription,
+    this.metricValue,
+    this.metricTarget,
+    this.metricUnit,
+    this.metricProgress,
+    this.calloutTone,
+  }) : checklistItems = List<NodeChecklistItem>.unmodifiable(checklistItems);
+
+  // ── 图片节点字段 ──
+  final String? imageLocalPath;
+  final String? imageManagedPath;
+  final String? imageWebUrl;
+  final double? imageNaturalWidth;
+  final double? imageNaturalHeight;
+
+  /// 图片/文件预览/代码等节点的自定义展示宽度（像素）。
+  final double? displayWidth;
+
+  // ── 文件节点字段 ──
+  final AttachmentRef? fileRef;
+  final FileNodeDisplayMode fileDisplayMode;
+
+  /// 1-based 当前预览页码（PDF / PPTX）。
+  final int previewPage;
+  final int? pageCount;
+  final int? fileSizeBytes;
+
+  /// 预览画幅宽高比（宽 / 高），预先缓存以避免异步渲染完成时画布跳动。
+  final double? previewAspectRatio;
+
+  // ── 阶段 C 功能节点字段（提前结构化预留，保持零迁移）──
+  final List<NodeChecklistItem> checklistItems;
+  final String? codeLanguage;
+  final String? codeContent;
+  final String? linkUrl;
+  final String? linkDomain;
+  final String? linkDescription;
+  final String? metricValue;
+  final String? metricTarget;
+  final String? metricUnit;
+  final double? metricProgress;
+  final String? calloutTone; // decision / risk / blocked / idea
+
+  /// 解析当前最优先可用的本地图片路径（优先原始路径，其次应用托管拷贝）。
+  String? get effectiveImageLocalPath {
+    final local = imageLocalPath?.trim();
+    if (local != null && local.isNotEmpty) return local;
+    final managed = imageManagedPath?.trim();
+    if (managed != null && managed.isNotEmpty) return managed;
+    return null;
+  }
+
+  /// 图片宽高比（宽 / 高），缺省按 16:10 兜底防布局跳动。
+  double get effectiveImageAspectRatio {
+    final w = imageNaturalWidth;
+    final h = imageNaturalHeight;
+    if (w != null && h != null && w > 0 && h > 0) {
+      return (w / h).clamp(0.45, 2.6);
+    }
+    return 1.6;
+  }
+
+  NodePayload copyWith({
+    Object? imageLocalPath = _payloadUnset,
+    Object? imageManagedPath = _payloadUnset,
+    Object? imageWebUrl = _payloadUnset,
+    Object? imageNaturalWidth = _payloadUnset,
+    Object? imageNaturalHeight = _payloadUnset,
+    Object? displayWidth = _payloadUnset,
+    Object? fileRef = _payloadUnset,
+    FileNodeDisplayMode? fileDisplayMode,
+    int? previewPage,
+    Object? pageCount = _payloadUnset,
+    Object? fileSizeBytes = _payloadUnset,
+    Object? previewAspectRatio = _payloadUnset,
+    List<NodeChecklistItem>? checklistItems,
+    Object? codeLanguage = _payloadUnset,
+    Object? codeContent = _payloadUnset,
+    Object? linkUrl = _payloadUnset,
+    Object? linkDomain = _payloadUnset,
+    Object? linkDescription = _payloadUnset,
+    Object? metricValue = _payloadUnset,
+    Object? metricTarget = _payloadUnset,
+    Object? metricUnit = _payloadUnset,
+    Object? metricProgress = _payloadUnset,
+    Object? calloutTone = _payloadUnset,
+  }) {
+    return NodePayload(
+      imageLocalPath: identical(imageLocalPath, _payloadUnset)
+          ? this.imageLocalPath
+          : imageLocalPath as String?,
+      imageManagedPath: identical(imageManagedPath, _payloadUnset)
+          ? this.imageManagedPath
+          : imageManagedPath as String?,
+      imageWebUrl: identical(imageWebUrl, _payloadUnset)
+          ? this.imageWebUrl
+          : imageWebUrl as String?,
+      imageNaturalWidth: identical(imageNaturalWidth, _payloadUnset)
+          ? this.imageNaturalWidth
+          : imageNaturalWidth as double?,
+      imageNaturalHeight: identical(imageNaturalHeight, _payloadUnset)
+          ? this.imageNaturalHeight
+          : imageNaturalHeight as double?,
+      displayWidth: identical(displayWidth, _payloadUnset)
+          ? this.displayWidth
+          : displayWidth as double?,
+      fileRef: identical(fileRef, _payloadUnset)
+          ? this.fileRef
+          : fileRef as AttachmentRef?,
+      fileDisplayMode: fileDisplayMode ?? this.fileDisplayMode,
+      previewPage: previewPage ?? this.previewPage,
+      pageCount: identical(pageCount, _payloadUnset)
+          ? this.pageCount
+          : pageCount as int?,
+      fileSizeBytes: identical(fileSizeBytes, _payloadUnset)
+          ? this.fileSizeBytes
+          : fileSizeBytes as int?,
+      previewAspectRatio: identical(previewAspectRatio, _payloadUnset)
+          ? this.previewAspectRatio
+          : previewAspectRatio as double?,
+      checklistItems: checklistItems ?? this.checklistItems,
+      codeLanguage: identical(codeLanguage, _payloadUnset)
+          ? this.codeLanguage
+          : codeLanguage as String?,
+      codeContent: identical(codeContent, _payloadUnset)
+          ? this.codeContent
+          : codeContent as String?,
+      linkUrl: identical(linkUrl, _payloadUnset)
+          ? this.linkUrl
+          : linkUrl as String?,
+      linkDomain: identical(linkDomain, _payloadUnset)
+          ? this.linkDomain
+          : linkDomain as String?,
+      linkDescription: identical(linkDescription, _payloadUnset)
+          ? this.linkDescription
+          : linkDescription as String?,
+      metricValue: identical(metricValue, _payloadUnset)
+          ? this.metricValue
+          : metricValue as String?,
+      metricTarget: identical(metricTarget, _payloadUnset)
+          ? this.metricTarget
+          : metricTarget as String?,
+      metricUnit: identical(metricUnit, _payloadUnset)
+          ? this.metricUnit
+          : metricUnit as String?,
+      metricProgress: identical(metricProgress, _payloadUnset)
+          ? this.metricProgress
+          : metricProgress as double?,
+      calloutTone: identical(calloutTone, _payloadUnset)
+          ? this.calloutTone
+          : calloutTone as String?,
+    );
+  }
+
+  Map<String, dynamic> toJson() {
+    final map = <String, dynamic>{};
+    if (imageLocalPath != null) map['imageLocalPath'] = imageLocalPath;
+    if (imageManagedPath != null) map['imageManagedPath'] = imageManagedPath;
+    if (imageWebUrl != null) map['imageWebUrl'] = imageWebUrl;
+    if (imageNaturalWidth != null) map['imageNaturalWidth'] = imageNaturalWidth;
+    if (imageNaturalHeight != null) {
+      map['imageNaturalHeight'] = imageNaturalHeight;
+    }
+    if (displayWidth != null) map['displayWidth'] = displayWidth;
+    if (fileRef != null) map['fileRef'] = fileRef!.toJson();
+    if (fileRef != null || fileDisplayMode != FileNodeDisplayMode.badgeCard) {
+      map['fileDisplayMode'] = fileDisplayMode.name;
+    }
+    if (previewPage != 1) map['previewPage'] = previewPage;
+    if (pageCount != null) map['pageCount'] = pageCount;
+    if (fileSizeBytes != null) map['fileSizeBytes'] = fileSizeBytes;
+    if (previewAspectRatio != null) {
+      map['previewAspectRatio'] = previewAspectRatio;
+    }
+    if (checklistItems.isNotEmpty) {
+      map['checklistItems'] = checklistItems.map((e) => e.toJson()).toList();
+    }
+    if (codeLanguage != null) map['codeLanguage'] = codeLanguage;
+    if (codeContent != null) map['codeContent'] = codeContent;
+    if (linkUrl != null) map['linkUrl'] = linkUrl;
+    if (linkDomain != null) map['linkDomain'] = linkDomain;
+    if (linkDescription != null) map['linkDescription'] = linkDescription;
+    if (metricValue != null) map['metricValue'] = metricValue;
+    if (metricTarget != null) map['metricTarget'] = metricTarget;
+    if (metricUnit != null) map['metricUnit'] = metricUnit;
+    if (metricProgress != null) map['metricProgress'] = metricProgress;
+    if (calloutTone != null) map['calloutTone'] = calloutTone;
+    return map;
+  }
+
+  factory NodePayload.fromJson(Map<String, dynamic> json) {
+    final rawFileRef = json['fileRef'] as Map<String, dynamic>?;
+    final rawMode = json['fileDisplayMode'] as String?;
+    final parsedMode = FileNodeDisplayMode.values.firstWhere(
+      (e) => e.name == rawMode,
+      orElse: () => FileNodeDisplayMode.badgeCard,
+    );
+    final rawItems =
+        json['checklistItems'] as List<dynamic>? ?? const <dynamic>[];
+    return NodePayload(
+      imageLocalPath: json['imageLocalPath'] as String?,
+      imageManagedPath: json['imageManagedPath'] as String?,
+      imageWebUrl: json['imageWebUrl'] as String?,
+      imageNaturalWidth: (json['imageNaturalWidth'] as num?)?.toDouble(),
+      imageNaturalHeight: (json['imageNaturalHeight'] as num?)?.toDouble(),
+      displayWidth: (json['displayWidth'] as num?)?.toDouble(),
+      fileRef: rawFileRef == null ? null : AttachmentRef.fromJson(rawFileRef),
+      fileDisplayMode: parsedMode,
+      previewPage: ((json['previewPage'] as num?)?.toInt() ?? 1).clamp(1, 9999),
+      pageCount: (json['pageCount'] as num?)?.toInt(),
+      fileSizeBytes: (json['fileSizeBytes'] as num?)?.toInt(),
+      previewAspectRatio: (json['previewAspectRatio'] as num?)?.toDouble(),
+      checklistItems: rawItems
+          .whereType<Map<String, dynamic>>()
+          .map(NodeChecklistItem.fromJson)
+          .toList(),
+      codeLanguage: json['codeLanguage'] as String?,
+      codeContent: json['codeContent'] as String?,
+      linkUrl: json['linkUrl'] as String?,
+      linkDomain: json['linkDomain'] as String?,
+      linkDescription: json['linkDescription'] as String?,
+      metricValue: json['metricValue'] as String?,
+      metricTarget: json['metricTarget'] as String?,
+      metricUnit: json['metricUnit'] as String?,
+      metricProgress: (json['metricProgress'] as num?)?.toDouble(),
+      calloutTone: json['calloutTone'] as String?,
+    );
+  }
+}

@@ -78,6 +78,8 @@ extension MindMapControllerHarness on MindMapController {
           'parentId': node.parentId,
           'depth': depth,
           'title': extractPlainFirstLine(node.title),
+          if (node.kind != NodeKind.topic) 'kind': node.kind.name,
+          if (node.isContentCollapsed) 'isContentCollapsed': true,
           'isTask': node.isTask,
           'isDone': node.isDone,
           if (node.harness != null)

@@ -231,6 +231,9 @@ extension MindMapControllerNodes on MindMapController {
       }
       return _CopiedNodeTree(
         title: n.title,
+        kind: n.kind,
+        payload: n.payload,
+        isContentCollapsed: n.isContentCollapsed,
         note: n.note,
         isTask: n.isTask,
         isDone: n.isDone,
@@ -325,6 +328,9 @@ extension MindMapControllerNodes on MindMapController {
         parentId: pid,
         childrenIds: childIds,
         title: tree.title,
+        kind: tree.kind,
+        payload: tree.payload,
+        isContentCollapsed: tree.isContentCollapsed,
         note: tree.note,
         isTask: tree.isTask,
         isDone: tree.isDone,
@@ -1491,7 +1497,6 @@ extension MindMapControllerNodes on MindMapController {
   void resetFreePositions() {
     final project = _activeProject;
     if (project == null || !hasAnyFreePositionedNodes) return;
-
     final now = DateTime.now().toUtc();
     final nodes = <String, MindNode>{};
     for (final entry in project.nodes.entries) {
@@ -1501,11 +1506,189 @@ extension MindMapControllerNodes on MindMapController {
     }
     _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
   }
+
+  /// 插入富内容节点（图片 / 文件 / 清单 / 代码 / 书签 / 指标 / 标注）：
+  /// - 传 `parentId` 时作为其子节点；
+  /// - 传 `floatingRelativeToRoot`（且 `parentId == null`）时作为画布独立自由节点。
+  String? addRichNode({
+    String? parentId,
+    Offset? floatingRelativeToRoot,
+    required NodeKind kind,
+    required String title,
+    required NodePayload payload,
+    bool isContentCollapsed = false,
+    bool startEdit = false,
+  }) {
+    final project = _activeProject;
+    final root = project?.rootNode;
+    if (project == null || root == null) return null;
+
+    final isFloating = parentId == null && floatingRelativeToRoot != null;
+    final targetParentId = parentId ?? root.id;
+    final parent = project.nodes[targetParentId];
+    if (parent == null) return null;
+
+    final now = DateTime.now().toUtc();
+    final newId = 'node_${MindMapController._uuid.v4().substring(0, 8)}';
+    final cleanTitle = title.trim().isEmpty ? kind.label : title.trim();
+    final newNode = MindNode(
+      id: newId,
+      parentId: targetParentId,
+      title: cleanTitle,
+      kind: kind,
+      payload: payload,
+      isContentCollapsed: isContentCollapsed,
+      freePosition: isFloating ? floatingRelativeToRoot : null,
+      style: isFloating
+          ? const NodeStyle(edgeStyle: EdgeStyle.none)
+          : const NodeStyle(),
+      createdAt: now,
+      updatedAt: now,
+    );
+
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    nodes[newId] = newNode;
+    nodes[targetParentId] = parent.copyWith(
+      childrenIds: <String>[...parent.childrenIds, newId],
+      isCollapsed: false,
+      updatedAt: now,
+    );
+
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+    _setSingleSelectionInternal(newId);
+    if (startEdit) {
+      editingNodeId = newId;
+    }
+    _safeNotify();
+    return newId;
+  }
+
+  /// 切换富内容节点的「收起收纳 / 展开」状态（支持单选与多选批量切换，一步可撤销）。
+  void toggleNodeContentCollapsed(String nodeId, {bool? collapsed}) {
+    final project = _activeProject;
+    if (project == null) return;
+    final targetIds = _resolveBatchTargetIds(nodeId);
+    final richIds = targetIds.where((id) {
+      final n = project.nodes[id];
+      return n != null && n.supportsContentCollapse;
+    }).toList();
+    if (richIds.isEmpty) return;
+
+    final primary = project.nodes[nodeId];
+    final nextCollapsed = collapsed ??
+        !(primary != null && primary.supportsContentCollapse
+            ? primary.isContentCollapsed
+            : project.nodes[richIds.first]!.isContentCollapsed);
+
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    var changed = false;
+    for (final id in richIds) {
+      final n = nodes[id]!;
+      if (n.isContentCollapsed != nextCollapsed) {
+        nodes[id] = n.copyWith(
+          isContentCollapsed: nextCollapsed,
+          updatedAt: now,
+        );
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+  }
+
+  /// 切换文件节点的呈现形态（文件类型+文件名卡片 ↔ 直接内容预览），一步可撤销。
+  void setFileNodeDisplayMode(String nodeId, FileNodeDisplayMode mode) {
+    final project = _activeProject;
+    if (project == null) return;
+    final node = project.nodes[nodeId];
+    if (node == null || node.kind != NodeKind.file) return;
+    final payload = node.payload ?? NodePayload();
+    if (payload.fileDisplayMode == mode && !node.isContentCollapsed) return;
+
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    nodes[nodeId] = node.copyWith(
+      isContentCollapsed: false,
+      payload: payload.copyWith(fileDisplayMode: mode),
+      updatedAt: now,
+    );
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+  }
+
+  /// 更新文件节点当前预览页码与探测到的总页数/宽高比（轻量翻页，不污染撤销栈）。
+  void setFileNodePreviewPage(
+    String nodeId,
+    int page, {
+    int? pageCount,
+    double? aspectRatio,
+  }) {
+    final project = _activeProject;
+    if (project == null) return;
+    final node = project.nodes[nodeId];
+    if (node == null || node.kind != NodeKind.file) return;
+    final payload = node.payload ?? NodePayload();
+    final maxPage = pageCount ?? payload.pageCount ?? 9999;
+    final nextPage = page.clamp(1, maxPage < 1 ? 1 : maxPage);
+    final nextPageCount = pageCount ?? payload.pageCount;
+    final nextRatio = aspectRatio ?? payload.previewAspectRatio;
+    if (payload.previewPage == nextPage &&
+        payload.pageCount == nextPageCount &&
+        payload.previewAspectRatio == nextRatio) {
+      return;
+    }
+
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    nodes[nodeId] = node.copyWith(
+      payload: payload.copyWith(
+        previewPage: nextPage,
+        pageCount: nextPageCount,
+        previewAspectRatio: nextRatio,
+      ),
+      updatedAt: now,
+    );
+    _activeProject = project.copyWith(nodes: nodes, updatedAt: now);
+    _scheduleSave();
+    _safeNotify();
+  }
+
+  /// 更新节点的扩展载荷（用于调整图片/预览宽度、重新绑定失效本地路径、补全尺寸等）。
+  void updateNodePayload(
+    String nodeId,
+    NodePayload payload, {
+    String? title,
+    bool recordUndo = true,
+  }) {
+    final project = _activeProject;
+    if (project == null) return;
+    final node = project.nodes[nodeId];
+    if (node == null) return;
+
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    nodes[nodeId] = node.copyWith(
+      title: title ?? node.title,
+      payload: payload,
+      updatedAt: now,
+    );
+    final updated = project.copyWith(nodes: nodes, updatedAt: now);
+    if (recordUndo) {
+      _commitMutation(updated);
+    } else {
+      _activeProject = updated;
+      _scheduleSave();
+      _safeNotify();
+    }
+  }
 }
 
 class _CopiedNodeTree {
   const _CopiedNodeTree({
     required this.title,
+    this.kind = NodeKind.topic,
+    this.payload,
+    this.isContentCollapsed = false,
     required this.note,
     required this.isTask,
     required this.isDone,
@@ -1518,6 +1701,9 @@ class _CopiedNodeTree {
   });
 
   final String title;
+  final NodeKind kind;
+  final NodePayload? payload;
+  final bool isContentCollapsed;
   final String note;
   final bool isTask;
   final bool isDone;

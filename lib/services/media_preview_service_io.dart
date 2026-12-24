@@ -1,0 +1,633 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:path_provider/path_provider.dart';
+import 'package:pdfrx/pdfrx.dart';
+import 'package:uuid/uuid.dart';
+
+import 'attachment_service_io.dart';
+import 'media_preview_service.dart';
+
+MediaPreviewService createPlatformMediaPreviewService() =>
+    IoMediaPreviewService();
+
+/// 桌面端真实媒体与文档预览实现：
+/// - 图片：Windows 文件选择器 + 剪贴板 PNG 导出到应用媒体目录 + 头部秒探像素尺寸；
+/// - PDF：pdfrx (PDFium) 后台离屏渲染页图 + 双层缓存；
+/// - PPT/PPTX/DOCX：优先本机 PowerPoint COM / LibreOffice 无头转 PDF 缓存复用 PDFium 逐页高保真渲染，
+///   无 Office 环境自动降级为纯 Dart ZIP 缩略图与结构文本预览；
+/// - 文本/Markdown/代码：有界异步读取前 12 KB。
+class IoMediaPreviewService implements MediaPreviewService {
+  static const Uuid _uuid = Uuid();
+  static const int _maxTextPreviewBytes = 12 * 1024;
+
+  final BoundedLruCache<String, FilePreviewResult> _previewCache =
+      BoundedLruCache<String, FilePreviewResult>(maxEntries: 36);
+  final Map<String, Future<FilePreviewResult>> _inflight =
+      <String, Future<FilePreviewResult>>{};
+  final Map<String, Future<String?>> _officeConvertInflight =
+      <String, Future<String?>>{};
+  final AsyncPermitPool _renderPool = AsyncPermitPool(2);
+  bool _pdfrxReady = false;
+  bool? _hasSoffice;
+
+  @override
+  bool get supportsLocalMedia => true;
+
+  @override
+  void clearMemoryCache() {
+    _previewCache.clear();
+  }
+
+  Future<Directory> _mediaDirForProject(String projectId) async {
+    final safeProject =
+        projectId.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+    final support = await getApplicationSupportDirectory();
+    final dir = Directory(
+      '${support.path}${Platform.pathSeparator}media${Platform.pathSeparator}$safeProject',
+    );
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    return dir;
+  }
+
+  Future<Directory> _previewCacheDir() async {
+    final temp = await getTemporaryDirectory();
+    final dir = Directory(
+      '${temp.path}${Platform.pathSeparator}exmind_preview_cache',
+    );
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    return dir;
+  }
+
+  @override
+  Future<List<PickedImageFile>> pickImageFiles() async {
+    if (!Platform.isWindows) return const <PickedImageFile>[];
+    const script = r'''
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Windows.Forms
+$dialog = New-Object System.Windows.Forms.OpenFileDialog
+$dialog.Title = '选择要插入画布的图片'
+$dialog.Multiselect = $true
+$dialog.Filter = '图片文件 (*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp)|*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp|所有文件 (*.*)|*.*'
+$result = $dialog.ShowDialog()
+if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
+  $dialog.FileNames | ForEach-Object { Write-Output $_ }
+}
+''';
+    try {
+      final result = await Process.run(
+        'powershell',
+        <String>['-NoProfile', '-NonInteractive', '-STA', '-Command', script],
+        stdoutEncoding: utf8,
+        stderrEncoding: utf8,
+      );
+      if (result.exitCode != 0) return const <PickedImageFile>[];
+      final paths = LineSplitter.split(result.stdout.toString())
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
+      final out = <PickedImageFile>[];
+      for (final path in paths) {
+        final stat = await statLocalFile(path);
+        final dims = await probeImageFileDimensions(path);
+        out.add(
+          PickedImageFile(
+            name: _basename(path),
+            localPath: path,
+            naturalWidth: dims?.width,
+            naturalHeight: dims?.height,
+            sizeBytes: stat.sizeBytes,
+          ),
+        );
+      }
+      return out;
+    } catch (_) {
+      return const <PickedImageFile>[];
+    }
+  }
+
+  @override
+  Future<PickedImageFile?> readClipboardImageToFile(String projectId) async {
+    if (!Platform.isWindows) return null;
+    try {
+      final dir = await _mediaDirForProject(projectId);
+      final fileName = 'clip_${_uuid.v4().substring(0, 8)}.png';
+      final outPath = '${dir.path}${Platform.pathSeparator}$fileName';
+      final escaped = outPath.replaceAll("'", "''");
+      final script = '''
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+if ([System.Windows.Forms.Clipboard]::ContainsImage()) {
+  \$img = [System.Windows.Forms.Clipboard]::GetImage()
+  if (\$null -ne \$img) {
+    \$img.Save('$escaped', [System.Drawing.Imaging.ImageFormat]::Png)
+    Write-Output "\$(\$img.Width)x\$(\$img.Height)"
+    \$img.Dispose()
+  }
+}
+''';
+      final encoded = IoAttachmentService.encodePowerShellUtf16Base64(script);
+      final res = await Process.run(
+        'powershell',
+        <String>[
+          '-NoProfile',
+          '-NonInteractive',
+          '-STA',
+          '-EncodedCommand',
+          encoded,
+        ],
+        stdoutEncoding: utf8,
+        stderrEncoding: utf8,
+      );
+      if (res.exitCode != 0) return null;
+      final outFile = File(outPath);
+      if (!await outFile.exists()) return null;
+      final dims = await probeImageFileDimensions(outPath);
+      final stat = await statLocalFile(outPath);
+      return PickedImageFile(
+        name: '剪贴板图片',
+        localPath: outPath,
+        managedPath: outPath,
+        naturalWidth: dims?.width,
+        naturalHeight: dims?.height,
+        sizeBytes: stat.sizeBytes,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<LocalFileStatInfo> statLocalFile(String localPath) async {
+    final trimmed = localPath.trim();
+    if (trimmed.isEmpty) return const LocalFileStatInfo(exists: false);
+    try {
+      final file = File(trimmed);
+      if (!await file.exists()) {
+        return const LocalFileStatInfo(exists: false);
+      }
+      final stat = await file.stat();
+      return LocalFileStatInfo(
+        exists: true,
+        sizeBytes: stat.size,
+        modifiedMs: stat.modified.millisecondsSinceEpoch,
+      );
+    } catch (_) {
+      return const LocalFileStatInfo(exists: false);
+    }
+  }
+
+  @override
+  Future<({double width, double height})?> probeImageFileDimensions(
+    String localPath,
+  ) async {
+    try {
+      final file = File(localPath);
+      if (!await file.exists()) return null;
+      final raf = await file.open();
+      try {
+        // 读取前 64KB 足够覆盖绝大多数 PNG/JPEG(EXIF)/GIF/BMP/WebP 头部
+        final header = await raf.read(65536);
+        return probeImageHeaderBytes(header);
+      } finally {
+        await raf.close();
+      }
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String? _buildCacheKeySync(
+    String? localPath,
+    int page,
+    int targetWidth,
+  ) {
+    final path = localPath?.trim() ?? '';
+    if (path.isEmpty) return null;
+    try {
+      final file = File(path);
+      if (!file.existsSync()) return null;
+      final stat = file.statSync();
+      final safePage = page < 1 ? 1 : page;
+      final bucketWidth = ((targetWidth / 80).ceil() * 80).clamp(240, 1440);
+      return '$path|${stat.modified.millisecondsSinceEpoch}|${stat.size}|p$safePage|w$bucketWidth';
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  FilePreviewResult? getCachedPreviewSync({
+    required String? localPath,
+    int page = 1,
+    int targetWidth = 520,
+  }) {
+    final key = _buildCacheKeySync(localPath, page, targetWidth);
+    if (key == null) return null;
+    return _previewCache.get(key);
+  }
+
+  @override
+  Future<FilePreviewResult> loadFilePreview({
+    required String? localPath,
+    required String fileName,
+    String? mimeType,
+    int page = 1,
+    int targetWidth = 520,
+  }) async {
+    final path = localPath?.trim() ?? '';
+    if (path.isEmpty) {
+      return const FilePreviewResult(
+        status: FilePreviewStatus.missing,
+        message: '未关联本地文件路径',
+      );
+    }
+    final stat = await statLocalFile(path);
+    if (!stat.exists) {
+      return FilePreviewResult(
+        status: FilePreviewStatus.missing,
+        message: '文件已移动或不存在：$path',
+      );
+    }
+
+    final safePage = page < 1 ? 1 : page;
+    final bucketWidth = ((targetWidth / 80).ceil() * 80).clamp(240, 1440);
+    final cacheKey =
+        '$path|${stat.modifiedMs}|${stat.sizeBytes}|p$safePage|w$bucketWidth';
+    final cached = _previewCache.get(cacheKey);
+    if (cached != null) return cached;
+
+    final existing = _inflight[cacheKey];
+    if (existing != null) return existing;
+
+    final future = _renderPool.run(() async {
+      final res = await _computePreview(
+        path: path,
+        fileName: fileName,
+        mimeType: mimeType,
+        stat: stat,
+        page: safePage,
+        targetWidth: bucketWidth,
+      );
+      if (res.status == FilePreviewStatus.readyImage ||
+          res.status == FilePreviewStatus.readyText ||
+          res.status == FilePreviewStatus.readySlideOutline) {
+        _previewCache.put(cacheKey, res);
+      }
+      return res;
+    });
+    _inflight[cacheKey] = future;
+    try {
+      return await future;
+    } finally {
+      _inflight.remove(cacheKey);
+    }
+  }
+
+  Future<FilePreviewResult> _computePreview({
+    required String path,
+    required String fileName,
+    required String? mimeType,
+    required LocalFileStatInfo stat,
+    required int page,
+    required int targetWidth,
+  }) async {
+    final badge = describeFileType(fileName, mimeType);
+    switch (badge.category) {
+      case 'pdf':
+        return _renderPdfPage(
+          pdfPath: path,
+          page: page,
+          targetWidth: targetWidth,
+          modeLabel: 'PDF 预览',
+        );
+      case 'ppt':
+        final convertedPdf = await _convertOfficeToCachedPdf(path, stat);
+        if (convertedPdf != null) {
+          return _renderPdfPage(
+            pdfPath: convertedPdf,
+            page: page,
+            targetWidth: targetWidth,
+            modeLabel: 'PPT 幻灯片预览',
+          );
+        }
+        if (path.toLowerCase().endsWith('.pptx')) {
+          final bytes = await File(path).readAsBytes();
+          return parsePptxBytesFallback(bytes, page: page);
+        }
+        return const FilePreviewResult(
+          status: FilePreviewStatus.unsupported,
+          message: '当前环境未检测到 PowerPoint / LibreOffice，旧版 .ppt 暂需使用系统程序打开',
+        );
+      case 'doc':
+        final convertedPdf = await _convertOfficeToCachedPdf(path, stat);
+        if (convertedPdf != null) {
+          return _renderPdfPage(
+            pdfPath: convertedPdf,
+            page: page,
+            targetWidth: targetWidth,
+            modeLabel: 'DOC 文档预览',
+          );
+        }
+        if (path.toLowerCase().endsWith('.docx')) {
+          final bytes = await File(path).readAsBytes();
+          return parseDocxBytesFallback(bytes);
+        }
+        return const FilePreviewResult(
+          status: FilePreviewStatus.unsupported,
+          message: '当前环境未检测到 Office / LibreOffice，请使用系统程序打开',
+        );
+      case 'image':
+        try {
+          final dims = await probeImageFileDimensions(path);
+          final ratio = (dims != null && dims.height > 0)
+              ? (dims.width / dims.height).clamp(0.45, 2.5)
+              : 1.5;
+          final bytes = await File(path).readAsBytes();
+          return FilePreviewResult(
+            status: FilePreviewStatus.readyImage,
+            imageBytes: bytes,
+            pageIndex: 1,
+            pageCount: 1,
+            aspectRatio: ratio,
+            modeLabel: '图片预览',
+          );
+        } catch (e) {
+          return FilePreviewResult(
+            status: FilePreviewStatus.error,
+            message: '读取图片失败：$e',
+          );
+        }
+      case 'text':
+        return _readTextPreview(path, stat);
+      default:
+        return FilePreviewResult(
+          status: FilePreviewStatus.unsupported,
+          message: '${badge.shortLabel} 文件暂不支持内嵌直览，可点击右上角用系统程序打开',
+        );
+    }
+  }
+
+  Future<void> _ensurePdfrxInitialized() async {
+    if (_pdfrxReady) return;
+    await pdfrxFlutterInitialize();
+    _pdfrxReady = true;
+  }
+
+  Future<FilePreviewResult> _renderPdfPage({
+    required String pdfPath,
+    required int page,
+    required int targetWidth,
+    required String modeLabel,
+  }) async {
+    try {
+      await _ensurePdfrxInitialized();
+      final doc = await PdfDocument.openFile(pdfPath);
+      try {
+        final total = doc.pages.length;
+        if (total <= 0) {
+          return const FilePreviewResult(
+            status: FilePreviewStatus.error,
+            message: 'PDF 文档不包含可渲染页面',
+          );
+        }
+        final clamped = page.clamp(1, total);
+        final pdfPage = doc.pages[clamped - 1];
+        final ratio = pdfPage.height > 0
+            ? (pdfPage.width / pdfPage.height).clamp(0.45, 2.4)
+            : 0.78;
+        final renderW = targetWidth.clamp(240, 1440);
+        final renderH = (renderW / ratio).round().clamp(160, 1800);
+        final uiImage = await pdfPage.renderForDisplay(
+          width: renderW,
+          height: renderH,
+          fullWidth: renderW.toDouble(),
+          fullHeight: renderH.toDouble(),
+          backgroundColor: 0xFFFFFFFF,
+        );
+        if (uiImage == null) {
+          return const FilePreviewResult(
+            status: FilePreviewStatus.error,
+            message: 'PDF 页面渲染失败',
+          );
+        }
+        try {
+          final byteData =
+              await uiImage.toByteData(format: ui.ImageByteFormat.png);
+          final png = byteData?.buffer.asUint8List();
+          if (png == null || png.isEmpty) {
+            return const FilePreviewResult(
+              status: FilePreviewStatus.error,
+              message: 'PDF 页面编码失败',
+            );
+          }
+          return FilePreviewResult(
+            status: FilePreviewStatus.readyImage,
+            imageBytes: png,
+            pageIndex: clamped,
+            pageCount: total,
+            aspectRatio: ratio,
+            modeLabel: modeLabel,
+          );
+        } finally {
+          uiImage.dispose();
+        }
+      } finally {
+        await doc.dispose();
+      }
+    } catch (e) {
+      return FilePreviewResult(
+        status: FilePreviewStatus.error,
+        message: 'PDF 预览失败：$e',
+      );
+    }
+  }
+
+  Future<String?> _convertOfficeToCachedPdf(
+    String sourcePath,
+    LocalFileStatInfo stat,
+  ) async {
+    if (!Platform.isWindows) return null;
+    final key = '${sourcePath.toLowerCase()}|${stat.modifiedMs}|${stat.sizeBytes}';
+    final hash = _fnv1aHex(key);
+    final cacheDir = await _previewCacheDir();
+    final outPdf = File('${cacheDir.path}${Platform.pathSeparator}$hash.pdf');
+    if (await outPdf.exists() && await outPdf.length() > 100) {
+      return outPdf.path;
+    }
+
+    final existing = _officeConvertInflight[hash];
+    if (existing != null) return existing;
+
+    final future = _runOfficePdfConversion(sourcePath, outPdf);
+    _officeConvertInflight[hash] = future;
+    try {
+      return await future;
+    } finally {
+      _officeConvertInflight.remove(hash);
+    }
+  }
+
+  Future<String?> _runOfficePdfConversion(String sourcePath, File outPdf) async {
+    // 1. 优先尝试 LibreOffice 无头转换（完全无窗口闪动、速度快）
+    if (_hasSoffice != false) {
+      try {
+        final which = await Process.run('where', <String>['soffice']);
+        _hasSoffice = which.exitCode == 0;
+      } catch (_) {
+        _hasSoffice = false;
+      }
+    }
+    if (_hasSoffice == true) {
+      try {
+        final tempSub = Directory(
+          '${outPdf.parent.path}${Platform.pathSeparator}lo_${_uuid.v4().substring(0, 6)}',
+        );
+        await tempSub.create(recursive: true);
+        try {
+          final res = await Process.run(
+            'soffice',
+            <String>[
+              '--headless',
+              '--convert-to',
+              'pdf',
+              '--outdir',
+              tempSub.path,
+              sourcePath,
+            ],
+          ).timeout(const Duration(seconds: 25));
+          if (res.exitCode == 0) {
+            final pdfs = tempSub
+                .listSync()
+                .whereType<File>()
+                .where((f) => f.path.toLowerCase().endsWith('.pdf'))
+                .toList();
+            if (pdfs.isNotEmpty) {
+              await pdfs.first.copy(outPdf.path);
+              return outPdf.path;
+            }
+          }
+        } finally {
+          if (await tempSub.exists()) {
+            await tempSub.delete(recursive: true);
+          }
+        }
+      } catch (_) {
+        // 继续尝试 PowerPoint / Word COM
+      }
+    }
+
+    // 2. Windows PowerPoint / Word COM 后台导出 PDF（不弹窗）
+    final lower = sourcePath.toLowerCase();
+    final isPpt = lower.endsWith('.ppt') ||
+        lower.endsWith('.pptx') ||
+        lower.endsWith('.ppsx');
+    final isDoc = lower.endsWith('.doc') || lower.endsWith('.docx');
+    if (!isPpt && !isDoc) return null;
+
+    final srcEsc = sourcePath.replaceAll("'", "''");
+    final dstEsc = outPdf.path.replaceAll("'", "''");
+    final script = isPpt
+        ? '''
+\$app = \$null
+\$pres = \$null
+try {
+  \$app = New-Object -ComObject PowerPoint.Application
+  \$pres = \$app.Presentations.Open('$srcEsc', -1, 0, 0)
+  \$pres.SaveAs('$dstEsc', 32)
+} finally {
+  if (\$null -ne \$pres) { try { \$pres.Close() } catch {} }
+  if (\$null -ne \$app) { try { \$app.Quit() } catch {} }
+}
+'''
+        : '''
+\$app = \$null
+\$doc = \$null
+try {
+  \$app = New-Object -ComObject Word.Application
+  \$app.Visible = \$false
+  \$doc = \$app.Documents.Open('$srcEsc', \$false, \$true)
+  \$doc.SaveAs2('$dstEsc', 17)
+} finally {
+  if (\$null -ne \$doc) { try { \$doc.Close(\$false) } catch {} }
+  if (\$null -ne \$app) { try { \$app.Quit() } catch {} }
+}
+''';
+
+    try {
+      final encoded = IoAttachmentService.encodePowerShellUtf16Base64(script);
+      final res = await Process.run(
+        'powershell',
+        <String>[
+          '-NoProfile',
+          '-NonInteractive',
+          '-EncodedCommand',
+          encoded,
+        ],
+      ).timeout(const Duration(seconds: 25));
+      if (res.exitCode == 0 &&
+          await outPdf.exists() &&
+          await outPdf.length() > 100) {
+        return outPdf.path;
+      }
+    } catch (_) {
+      // 回落到纯 Dart 兜底
+    }
+    return null;
+  }
+
+  Future<FilePreviewResult> _readTextPreview(
+    String path,
+    LocalFileStatInfo stat,
+  ) async {
+    try {
+      final file = File(path);
+      final raf = await file.open();
+      late Uint8List bytes;
+      try {
+        bytes = await raf.read(_maxTextPreviewBytes);
+      } finally {
+        await raf.close();
+      }
+      final truncated = (stat.sizeBytes ?? bytes.length) > _maxTextPreviewBytes;
+      final text = utf8.decode(bytes, allowMalformed: true);
+      final lines = LineSplitter.split(text).take(36).toList();
+      return FilePreviewResult(
+        status: FilePreviewStatus.readyText,
+        textContent: lines.isEmpty ? '（空文件）' : lines.join('\n'),
+        pageIndex: 1,
+        pageCount: 1,
+        aspectRatio: 1.28,
+        modeLabel: '文本预览',
+        truncated: truncated || lines.length >= 36,
+      );
+    } catch (e) {
+      return FilePreviewResult(
+        status: FilePreviewStatus.error,
+        message: '读取文本失败：$e',
+      );
+    }
+  }
+
+  static String _basename(String path) {
+    final normalized = path.replaceAll('\\', '/');
+    final idx = normalized.lastIndexOf('/');
+    if (idx < 0 || idx == normalized.length - 1) return path;
+    return normalized.substring(idx + 1);
+  }
+
+  static String _fnv1aHex(String input) {
+    var hash = 0x811c9dc5;
+    for (final unit in utf8.encode(input)) {
+      hash ^= unit;
+      hash = (hash * 0x01000193) & 0xFFFFFFFF;
+    }
+    return hash.toRadixString(16).padLeft(8, '0');
+  }
+}

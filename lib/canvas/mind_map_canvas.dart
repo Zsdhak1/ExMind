@@ -87,6 +87,11 @@ class MindMapCanvas extends StatefulWidget {
     this.onCopyNodes,
     this.onCutNodes,
     this.onPasteNodes,
+    this.onInsertImageNode,
+    this.onInsertFileNode,
+    this.onOpenMediaLightbox,
+    this.onOpenFileNodeExternal,
+    this.onRelocateNodeMedia,
     this.onAiGenerateProject,
   });
 
@@ -103,6 +108,13 @@ class MindMapCanvas extends StatefulWidget {
   final VoidCallback? onCutNodes;
   final void Function(String? targetParentId, Offset? floatingRelativeToRoot)?
       onPasteNodes;
+  final void Function(String? targetParentId, Offset? floatingRelativeToRoot)?
+      onInsertImageNode;
+  final void Function(String? targetParentId, Offset? floatingRelativeToRoot)?
+      onInsertFileNode;
+  final ValueChanged<String>? onOpenMediaLightbox;
+  final ValueChanged<String>? onOpenFileNodeExternal;
+  final ValueChanged<String>? onRelocateNodeMedia;
   final VoidCallback? onAiGenerateProject;
 
   @override
@@ -590,6 +602,26 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
           ctrl.addFloatingNodeAt(pos);
         },
       ),
+      if (widget.onInsertImageNode != null)
+        AetherMenuItem(
+          '在此插入图片节点',
+          icon: AetherIcons.gridView,
+          onPressed: () {
+            final pos =
+                _blankMenuRelativeToRoot ?? _viewportCenterRelativeToRoot();
+            widget.onInsertImageNode!(null, pos);
+          },
+        ),
+      if (widget.onInsertFileNode != null)
+        AetherMenuItem(
+          '在此插入文件节点',
+          icon: AetherIcons.attachFile,
+          onPressed: () {
+            final pos =
+                _blankMenuRelativeToRoot ?? _viewportCenterRelativeToRoot();
+            widget.onInsertFileNode!(null, pos);
+          },
+        ),
       AetherMenuItem(
         '粘贴到此位置',
         icon: AetherIcons.contentPaste,
@@ -809,8 +841,28 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         ctrl.addSiblingNode(nodeId, insertBefore: true);
       case NodeContextAction.insertParent:
         ctrl.insertParentNode(nodeId);
+      case NodeContextAction.insertImageChild:
+        widget.onInsertImageNode?.call(nodeId, null);
+      case NodeContextAction.insertFileChild:
+        widget.onInsertFileNode?.call(nodeId, null);
       case NodeContextAction.rename:
         ctrl.startEditing(nodeId);
+      case NodeContextAction.toggleContentCollapse:
+        ctrl.toggleNodeContentCollapsed(nodeId);
+      case NodeContextAction.toggleFileDisplayMode:
+        final node = ctrl.activeProject?.nodes[nodeId];
+        if (node != null && node.kind == NodeKind.file) {
+          final cur =
+              node.payload?.fileDisplayMode ?? FileNodeDisplayMode.badgeCard;
+          ctrl.setFileNodeDisplayMode(
+            nodeId,
+            cur == FileNodeDisplayMode.inlinePreview
+                ? FileNodeDisplayMode.badgeCard
+                : FileNodeDisplayMode.inlinePreview,
+          );
+        }
+      case NodeContextAction.openMediaLightbox:
+        widget.onOpenMediaLightbox?.call(nodeId);
       case NodeContextAction.toggleTask:
         ctrl.toggleTask(nodeId);
       case NodeContextAction.toggleDeliverable:
@@ -968,6 +1020,40 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                   onTapHarness: widget.onTapHarnessChip == null
                       ? null
                       : () => widget.onTapHarnessChip!(entry.key),
+                  onToggleContentCollapsed: () =>
+                      widget.controller.toggleNodeContentCollapsed(entry.key),
+                  onSetFileDisplayMode: (mode) =>
+                      widget.controller.setFileNodeDisplayMode(entry.key, mode),
+                  onChangeFilePage: (
+                    page, {
+                    int? pageCount,
+                    double? aspectRatio,
+                  }) =>
+                      widget.controller.setFileNodePreviewPage(
+                    entry.key,
+                    page,
+                    pageCount: pageCount,
+                    aspectRatio: aspectRatio,
+                  ),
+                  onOpenFileExternal: widget.onOpenFileNodeExternal == null
+                      ? null
+                      : () => widget.onOpenFileNodeExternal!(entry.key),
+                  onOpenMediaLightbox: widget.onOpenMediaLightbox == null
+                      ? null
+                      : () => widget.onOpenMediaLightbox!(entry.key),
+                  onRelocateMedia: widget.onRelocateNodeMedia == null
+                      ? null
+                      : () => widget.onRelocateNodeMedia!(entry.key),
+                  onResizeRichWidth: (nextW) {
+                    final n = project.nodes[entry.key];
+                    if (n == null) return;
+                    final p = n.payload ?? NodePayload();
+                    widget.controller.updateNodePayload(
+                      entry.key,
+                      p.copyWith(displayWidth: nextW),
+                      recordUndo: false,
+                    );
+                  },
                   onDragStart: (globalPos) =>
                       _handleNodeDragStart(entry.key, globalPos),
                   onDragUpdate: (details) =>

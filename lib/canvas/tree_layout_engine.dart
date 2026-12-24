@@ -3,6 +3,7 @@ import 'dart:ui';
 
 import '../models/mind_map_project.dart';
 import '../models/mind_node.dart';
+import '../services/media_preview_service.dart';
 import '../theme/node_palette.dart';
 import 'markdown_node_content.dart';
 
@@ -762,6 +763,80 @@ class TreeLayoutEngine {
     CanvasStyle canvasStyle = const CanvasStyle(),
     String? numberLabel,
   }) {
+    final hasHarness = node.harness != null;
+    final harnessReserve = hasHarness ? harnessCapsuleReserve : 0.0;
+    final hasFooterMeta = progress.hasTasks ||
+        node.hasNote ||
+        node.dueDate != null ||
+        node.attachments.isNotEmpty ||
+        node.customProps.isNotEmpty;
+    final showInlineNote = canvasStyle.showAllNotes && node.hasNote;
+    final noteExtraHeight = showInlineNote ? 34.0 : 0.0;
+
+    // 富内容节点（图片 / 文件 / 清单 / 代码 / 书签 / 指标 / 标注）按形态精确计算尺寸：
+    // 1) 收起收纳态：统一为极简紧凑单行胶囊，释放画布空间且跳过重媒体渲染；
+    // 2) 展开态：基于已缓存尺寸/宽高比同步算出确定高度，异步加载完成绝不跳位。
+    if (node.kind != NodeKind.topic) {
+      if (node.isContentCollapsed) {
+        final collapsedW = (node.style.fixedWidth ?? 232.0).clamp(176.0, 320.0);
+        final collapsedH = (hasFooterMeta ? 64.0 : 44.0) +
+            noteExtraHeight +
+            harnessReserve;
+        return Size(
+          hasHarness ? math.max(collapsedW, 212.0) : collapsedW,
+          collapsedH,
+        );
+      }
+
+      final payload = node.payload;
+      if (node.kind == NodeKind.image) {
+        final targetW =
+            (payload?.displayWidth ?? node.style.fixedWidth ?? 248.0)
+                .clamp(164.0, 520.0);
+        final innerW = math.max(88.0, targetW - 20.0);
+        final aspect = payload?.effectiveImageAspectRatio ?? 1.6;
+        final imgH = (innerW / aspect).clamp(96.0, 300.0);
+        final cardH =
+            36.0 + imgH + 14.0 + (hasFooterMeta ? 24.0 : 0.0) + noteExtraHeight;
+        return Size(
+          hasHarness ? math.max(targetW, 212.0) : targetW,
+          cardH + harnessReserve,
+        );
+      }
+
+      if (node.kind == NodeKind.file) {
+        final mode = payload?.fileDisplayMode ?? FileNodeDisplayMode.badgeCard;
+        if (mode == FileNodeDisplayMode.badgeCard) {
+          final cardW = (node.style.fixedWidth ?? 258.0).clamp(200.0, 380.0);
+          final cardH =
+              (hasFooterMeta ? 92.0 : 72.0) + noteExtraHeight + harnessReserve;
+          return Size(
+            hasHarness ? math.max(cardW, 212.0) : cardW,
+            cardH,
+          );
+        }
+        final targetW =
+            (payload?.displayWidth ?? node.style.fixedWidth ?? 280.0)
+                .clamp(210.0, 480.0);
+        final innerW = math.max(120.0, targetW - 20.0);
+        final fileName = payload?.fileRef?.name ?? node.title;
+        final badge = describeFileType(fileName, payload?.fileRef?.mimeType);
+        final aspect = (payload?.previewAspectRatio ?? badge.defaultAspectRatio)
+            .clamp(0.55, 2.2);
+        final previewH = (innerW / aspect).clamp(150.0, 290.0);
+        final cardH = 38.0 +
+            previewH +
+            32.0 +
+            14.0 +
+            (hasFooterMeta ? 24.0 : 0.0) +
+            noteExtraHeight;
+        return Size(
+          hasHarness ? math.max(targetW, 212.0) : targetW,
+          cardH + harnessReserve,
+        );
+      }
+    }
+
     final fontSize = node.style.fontSize ?? (isRoot ? 15.5 : 13.5);
     final shape = NodePalette.resolveShape(node, isRoot ? 0 : 1);
     final variant = NodePalette.resolveVariant(node, isRoot ? 0 : 1);
@@ -822,19 +897,11 @@ class TreeLayoutEngine {
       textAlign: textAlign,
     );
 
-    final hasHarness = node.harness != null;
     final effectiveMinWidth = hasHarness ? math.max(minWidth, 212.0) : minWidth;
     final width = node.style.fixedWidth ??
         (measured.width + horizontalChrome + widthSafety)
             .clamp(effectiveMinWidth, maxWidth);
 
-    final hasFooterMeta = progress.hasTasks ||
-        node.hasNote ||
-        node.dueDate != null ||
-        node.attachments.isNotEmpty ||
-        node.customProps.isNotEmpty;
-    final showInlineNote = canvasStyle.showAllNotes && node.hasNote;
-    final noteExtraHeight = showInlineNote ? 34.0 : 0.0;
     final verticalChrome =
         (hasFooterMeta ? 12.0 + 4.4 + 24.0 : 16.0 + 4.4) +
             shapePadY +
@@ -844,8 +911,7 @@ class TreeLayoutEngine {
         shapePadY +
         noteExtraHeight;
     final cardHeight = math.max(minCardHeight, measured.height + verticalChrome);
-    final totalHeight =
-        cardHeight + (hasHarness ? harnessCapsuleReserve : 0.0);
+    final totalHeight = cardHeight + harnessReserve;
 
     return Size(width, totalHeight);
   }
