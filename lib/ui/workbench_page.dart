@@ -4,7 +4,6 @@ import 'dart:ui' as ui;
 
 import 'package:aether_ui/aether_ui.dart';
 import 'package:aether_window/aether_window.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -92,11 +91,34 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   );
   late final AnimationController _sheetTransitionAnim = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 290),
+    duration: const Duration(milliseconds: 230),
   );
-  final GlobalKey _canvasBoundaryKey = GlobalKey();
-  ui.Image? _outgoingSheetSnapshot;
   double _sheetTransitionDirection = 1.0;
+
+  /// 将小地图开关与右边距通过轻量 ValueNotifier 注入画布，
+  /// 使打开设置页/成果页/侧栏/查找条等 UI 状态切换完全不触发 MindMapCanvas 重建。
+  final ValueNotifier<({bool show, double rightInset})> _minimapNotifier =
+      ValueNotifier<({bool show, double rightInset})>(
+        (show: false, rightInset: 16.0),
+      );
+  late final Listenable _canvasRebuildListenable = Listenable.merge(<Listenable>[
+    widget.controller,
+    _minimapNotifier,
+  ]);
+  late final Widget _stableCanvas;
+
+  // 命令面板模型缓存：避免任意 UI 重建时都遍历全图节点执行正则提取
+  AetherCommandModel? _cachedCommandModel;
+  MindMapProject? _cmdCacheProject;
+  String? _cmdCacheSelectedId;
+  bool? _cmdCacheIsDark;
+  bool? _cmdCacheFocusMode;
+  bool? _cmdCacheLighting;
+  double? _cmdCacheUiScale;
+  AetherDensity? _cmdCacheDensity;
+  bool? _cmdCacheLeftSidebar;
+  bool? _cmdCacheFloatingTodo;
+  bool? _cmdCacheMinimap;
   late final Listenable _sidebarsListenable = Listenable.merge(<Listenable>[
     _panelSpring,
     _leftSidebarSpring,
@@ -137,11 +159,103 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   @override
   void initState() {
     super.initState();
+    _stableCanvas = RepaintBoundary(
+      child: ListenableBuilder(
+        listenable: _canvasRebuildListenable,
+        builder: (context, _) {
+          final mini = _minimapNotifier.value;
+          return MindMapCanvas(
+            controller: widget.controller,
+            viewportController: _viewportController,
+            showMinimap: mini.show,
+            minimapRightInset: mini.rightInset,
+            onEditNote: (id) => _openInspectorFor(id, tabIndex: 2),
+            onEditStyle: (id) => _openInspectorFor(id, tabIndex: 0),
+            onAiDecompose: (id) => unawaited(_runAiDecomposeFor(id)),
+            onAiChat: (id) => _openInspectorFor(id, tabIndex: 3),
+            onOpenHarness: (id) => _openInspectorFor(id, tabIndex: 2),
+            onTapHarnessChip: (id) => unawaited(_handleTapHarnessChip(id)),
+            onCopyNodeId: (id) => unawaited(_copyNodeIdToClipboard(id)),
+            onCopyNodes: () => unawaited(_handleCopyNodes()),
+            onCutNodes: () => unawaited(_handleCutNodes()),
+            onPasteNodes: (parentId, floatingPos) => unawaited(
+              _handlePasteNodes(
+                targetParentId: parentId,
+                floatingRelativeToRoot: floatingPos,
+              ),
+            ),
+            onInsertImageNode: (parentId, floatingPos) => unawaited(
+              _handleInsertImageNode(
+                targetParentId: parentId,
+                floatingRelativeToRoot: floatingPos,
+              ),
+            ),
+            onInsertFileNode: (parentId, floatingPos) => unawaited(
+              _handleInsertFileNode(
+                targetParentId: parentId,
+                floatingRelativeToRoot: floatingPos,
+              ),
+            ),
+            onInsertFromTemplate: (parentId, floatingPos) => unawaited(
+              _handleInsertFromTemplate(
+                targetParentId: parentId,
+                floatingRelativeToRoot: floatingPos,
+              ),
+            ),
+            onConvertNodeKind: (id) => unawaited(_handleConvertNodeKind(id)),
+            onNodesConnected: (count, targetTitle) =>
+                AetherToastManager.of(this.context).show(
+              count > 1
+                  ? '已将 $count 个节点连接到「$targetTitle」'
+                  : '已连接到「$targetTitle」',
+              tone: AetherFeedbackTone.success,
+            ),
+            onNodesDetached: (count) => AetherToastManager.of(this.context).show(
+              count > 1
+                  ? '已断开 $count 个节点的上级连线（转为自由节点）'
+                  : '已断开与上一级连接（转为自由节点）',
+              tone: AetherFeedbackTone.info,
+            ),
+            onStyleCopied: () => AetherToastManager.of(this.context).show(
+              '已复制节点样式，选中其他节点按 Ctrl+Alt+V 粘贴',
+              tone: AetherFeedbackTone.info,
+            ),
+            onStylePasted: (count) => AetherToastManager.of(this.context).show(
+              count > 1 ? '已将样式粘贴到 $count 个节点' : '已粘贴节点样式',
+              tone: AetherFeedbackTone.success,
+            ),
+            onExternalFilesDropped: (paths, parentId, floatingPos) =>
+                unawaited(
+              _handleExternalFilesDropped(
+                paths,
+                targetParentId: parentId,
+                floatingRelativeToRoot: floatingPos,
+              ),
+            ),
+            onSaveNodeAsTemplate: (id) =>
+                unawaited(_handleSaveNodeAsTemplate(id)),
+            onEditRichNodeContent: (id) =>
+                unawaited(_handleEditRichNodeContent(id)),
+            onOpenLinkNodeExternal: (id) =>
+                unawaited(_handleOpenLinkNodeExternal(id)),
+            onCodeCopied: () => AetherToastManager.of(this.context).show(
+              '已复制代码片段到剪贴板',
+              tone: AetherFeedbackTone.success,
+            ),
+            onOpenMediaLightbox: _openMediaLightbox,
+            onOpenFileNodeExternal: (id) =>
+                unawaited(_handleOpenFileNodeExternal(id)),
+            onRelocateNodeMedia: (id) =>
+                unawaited(_handleRelocateNodeMedia(id)),
+            onAiGenerateProject: _promptAiGenerateProject,
+          );
+        },
+      ),
+    );
     HardwareKeyboard.instance.addHandler(_handleGlobalKeyEvent);
     _panelSpring.addListener(_onPanelSpringTick);
     _leftSidebarSpring.addListener(_onLeftSidebarSpringTick);
     _centerOverlayAnim.addStatusListener(_onCenterOverlayAnimStatus);
-    _sheetTransitionAnim.addStatusListener(_onSheetTransitionStatus);
     widget.controller.uiScaleListenable.addListener(_onUiScaleChanged);
     widget.windowController?.addListener(_onWindowStateChanged);
   }
@@ -171,27 +285,32 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     _centerOverlayAnim.removeStatusListener(_onCenterOverlayAnimStatus);
     _centerOverlayCurve.dispose();
     _centerOverlayAnim.dispose();
-    _sheetTransitionAnim.removeStatusListener(_onSheetTransitionStatus);
     _sheetTransitionAnim.dispose();
-    _outgoingSheetSnapshot?.dispose();
-    _outgoingSheetSnapshot = null;
+    _minimapNotifier.dispose();
     _viewportController.dispose();
     _shortcutFocusNode.dispose();
     super.dispose();
   }
 
-  void _onSheetTransitionStatus(AnimationStatus status) {
-    if (!mounted) return;
-    if (status == AnimationStatus.completed ||
-        status == AnimationStatus.dismissed) {
-      if (_outgoingSheetSnapshot != null) {
-        _outgoingSheetSnapshot?.dispose();
-        setState(() => _outgoingSheetSnapshot = null);
-      }
+  void _syncMinimapState() {
+    final next = (
+      show: _showMinimap,
+      rightInset: _showMinimap
+          ? (_showInspector ? _inspectorWidth + 16.0 : 16.0)
+          : 16.0,
+    );
+    if (_minimapNotifier.value != next) {
+      _minimapNotifier.value = next;
     }
   }
 
-  /// 捕获离场画布的零拷贝 GPU 纹理快照，并驱动方向感知的左右滑动 + 高斯模糊切页动画。
+  void _toggleMinimap() {
+    setState(() => _showMinimap = !_showMinimap);
+    _syncMinimapState();
+  }
+
+  /// 零主线程阻塞切页动效：不调用同步 toImageSync GPU 回读，
+  /// 直接在预缓存 RepaintBoundary 上驱动方向感知左右滑动 + 轻量化横向高斯动态模糊。
   void _performAnimatedSheetSwitch({
     required double direction,
     required VoidCallback action,
@@ -200,27 +319,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
       action();
       return;
     }
-
-    ui.Image? snapshot;
-    final ro = _canvasBoundaryKey.currentContext?.findRenderObject();
-    if (ro is RenderRepaintBoundary &&
-        !ro.debugNeedsPaint &&
-        ro.hasSize &&
-        !ro.size.isEmpty) {
-      try {
-        final dpr = MediaQuery.devicePixelRatioOf(context);
-        // 离场快照本身将叠加高斯动态模糊，采用 0.6x 像素比可减少 60%+ GPU 像素吞吐且观感一致
-        final snapRatio = (dpr * 0.6).clamp(0.75, 1.0);
-        snapshot = ro.toImageSync(pixelRatio: snapRatio);
-      } catch (_) {
-        snapshot = null;
-      }
-    }
-
-    _outgoingSheetSnapshot?.dispose();
-    _outgoingSheetSnapshot = snapshot;
     _sheetTransitionDirection = direction;
-
     action();
     _sheetTransitionAnim.forward(from: 0.0);
   }
@@ -287,17 +386,17 @@ class _WorkbenchPageState extends State<WorkbenchPage>
 
   void _onPanelSpringTick() {
     if (!mounted) return;
-    // 动画每一帧都实时同步 Windows 顶部按钮坐标，保证展开/收回过程中按钮始终可点
-    _scheduleHitRegionsReport();
+    // 仅在弹簧着陆静止时上报一次 Windows 顶栏热区，彻底消除动画期间每帧 60~120 次 FFI 通道调用
     if (!_panelSpring.isAnimating) {
+      _scheduleHitRegionsReport();
       setState(() {});
     }
   }
 
   void _onLeftSidebarSpringTick() {
     if (!mounted) return;
-    _scheduleHitRegionsReport();
     if (!_leftSidebarSpring.isAnimating) {
+      _scheduleHitRegionsReport();
       setState(() {});
     }
   }
@@ -305,6 +404,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   void _setInspectorVisible(bool visible) {
     if (_showInspector == visible) return;
     setState(() => _showInspector = visible);
+    _syncMinimapState();
     _panelSpring.animateTo(visible ? 1.0 : 0.0);
     _scheduleHitRegionsReport();
   }
@@ -538,7 +638,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         return true;
       }
       if (!isShift && key == LogicalKeyboardKey.keyM) {
-        setState(() => _showMinimap = !_showMinimap);
+        _toggleMinimap();
         return true;
       }
       if (key == LogicalKeyboardKey.keyF) {
@@ -1691,7 +1791,30 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   AetherCommandModel _buildCommandModel(MindMapController ctrl) {
     final project = ctrl.activeProject;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    return AetherCommandModel([
+    if (_cachedCommandModel != null &&
+        identical(_cmdCacheProject, project) &&
+        _cmdCacheSelectedId == ctrl.selectedNodeId &&
+        _cmdCacheIsDark == isDark &&
+        _cmdCacheFocusMode == ctrl.isFocusBranchMode &&
+        _cmdCacheLighting == ctrl.surfaceLightingEnabled &&
+        _cmdCacheUiScale == ctrl.uiScale &&
+        _cmdCacheDensity == ctrl.density &&
+        _cmdCacheLeftSidebar == _showLeftSidebar &&
+        _cmdCacheFloatingTodo == _showFloatingTodoSidebar &&
+        _cmdCacheMinimap == _showMinimap) {
+      return _cachedCommandModel!;
+    }
+    _cmdCacheProject = project;
+    _cmdCacheSelectedId = ctrl.selectedNodeId;
+    _cmdCacheIsDark = isDark;
+    _cmdCacheFocusMode = ctrl.isFocusBranchMode;
+    _cmdCacheLighting = ctrl.surfaceLightingEnabled;
+    _cmdCacheUiScale = ctrl.uiScale;
+    _cmdCacheDensity = ctrl.density;
+    _cmdCacheLeftSidebar = _showLeftSidebar;
+    _cmdCacheFloatingTodo = _showFloatingTodoSidebar;
+    _cmdCacheMinimap = _showMinimap;
+    final model = AetherCommandModel([
       if (project != null)
         for (final node in project.nodes.values)
           AetherCommandItem(
@@ -1963,6 +2086,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         onPressed: _promptCreateProject,
       ),
     ]);
+    _cachedCommandModel = model;
+    return model;
   }
 
   void _openInspectorFor(String nodeId, {required int tabIndex}) {
@@ -1971,6 +2096,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
       _showInspector = true;
       _inspectorTabIndex = tabIndex;
     });
+    _syncMinimapState();
     _panelSpring.animateTo(1.0);
     _scheduleHitRegionsReport();
   }
@@ -2146,101 +2272,11 @@ class _WorkbenchPageState extends State<WorkbenchPage>
             selectedCount: ctrl.selectedCount,
             viewportController: _viewportController,
             showMinimap: _showMinimap,
-            onToggleMinimap: () => setState(() => _showMinimap = !_showMinimap),
+            onToggleMinimap: _toggleMinimap,
           ),
         );
 
-        // 将画布包进 RepaintBoundary：侧栏滑入/滑出全程仅做 GPU 平移，画布与节点卡片零重排零重绘
-        final cachedCanvas = RepaintBoundary(
-          key: _canvasBoundaryKey,
-          child: MindMapCanvas(
-            controller: ctrl,
-            viewportController: _viewportController,
-            showMinimap: _showMinimap,
-            minimapRightInset: _showInspector ? _inspectorWidth + 16.0 : 16.0,
-            onEditNote: (id) => _openInspectorFor(id, tabIndex: 2),
-            onEditStyle: (id) => _openInspectorFor(id, tabIndex: 0),
-            onAiDecompose: (id) => unawaited(_runAiDecomposeFor(id)),
-            onAiChat: (id) => _openInspectorFor(id, tabIndex: 3),
-            onOpenHarness: (id) => _openInspectorFor(id, tabIndex: 2),
-            onTapHarnessChip: (id) => unawaited(_handleTapHarnessChip(id)),
-            onCopyNodeId: (id) => unawaited(_copyNodeIdToClipboard(id)),
-            onCopyNodes: () => unawaited(_handleCopyNodes()),
-            onCutNodes: () => unawaited(_handleCutNodes()),
-            onPasteNodes: (parentId, floatingPos) => unawaited(
-              _handlePasteNodes(
-                targetParentId: parentId,
-                floatingRelativeToRoot: floatingPos,
-              ),
-            ),
-            onInsertImageNode: (parentId, floatingPos) => unawaited(
-              _handleInsertImageNode(
-                targetParentId: parentId,
-                floatingRelativeToRoot: floatingPos,
-              ),
-            ),
-            onInsertFileNode: (parentId, floatingPos) => unawaited(
-              _handleInsertFileNode(
-                targetParentId: parentId,
-                floatingRelativeToRoot: floatingPos,
-              ),
-            ),
-            onInsertFromTemplate: (parentId, floatingPos) => unawaited(
-              _handleInsertFromTemplate(
-                targetParentId: parentId,
-                floatingRelativeToRoot: floatingPos,
-              ),
-            ),
-            onConvertNodeKind: (id) => unawaited(_handleConvertNodeKind(id)),
-            onNodesConnected: (count, targetTitle) =>
-                AetherToastManager.of(context).show(
-              count > 1
-                  ? '已将 $count 个节点连接到「$targetTitle」'
-                  : '已连接到「$targetTitle」',
-              tone: AetherFeedbackTone.success,
-            ),
-            onNodesDetached: (count) => AetherToastManager.of(context).show(
-              count > 1
-                  ? '已断开 $count 个节点的上级连线（转为自由节点）'
-                  : '已断开与上一级连接（转为自由节点）',
-              tone: AetherFeedbackTone.info,
-            ),
-            onStyleCopied: () => AetherToastManager.of(context).show(
-              '已复制节点样式，选中其他节点按 Ctrl+Alt+V 粘贴',
-              tone: AetherFeedbackTone.info,
-            ),
-            onStylePasted: (count) => AetherToastManager.of(context).show(
-              count > 1 ? '已将样式粘贴到 $count 个节点' : '已粘贴节点样式',
-              tone: AetherFeedbackTone.success,
-            ),
-            onExternalFilesDropped: (paths, parentId, floatingPos) =>
-                unawaited(
-              _handleExternalFilesDropped(
-                paths,
-                targetParentId: parentId,
-                floatingRelativeToRoot: floatingPos,
-              ),
-            ),
-            onSaveNodeAsTemplate: (id) =>
-                unawaited(_handleSaveNodeAsTemplate(id)),
-            onEditRichNodeContent: (id) =>
-                unawaited(_handleEditRichNodeContent(id)),
-            onOpenLinkNodeExternal: (id) =>
-                unawaited(_handleOpenLinkNodeExternal(id)),
-            onCodeCopied: () => AetherToastManager.of(context).show(
-              '已复制代码片段到剪贴板',
-              tone: AetherFeedbackTone.success,
-            ),
-            onOpenMediaLightbox: _openMediaLightbox,
-            onOpenFileNodeExternal: (id) =>
-                unawaited(_handleOpenFileNodeExternal(id)),
-            onRelocateNodeMedia: (id) =>
-                unawaited(_handleRelocateNodeMedia(id)),
-            onAiGenerateProject: _promptAiGenerateProject,
-          ),
-        );
-
-        final cachedLeftSidebar = RepaintBoundary(
+        Widget buildLeftSidebar() => RepaintBoundary(
           child: DecoratedBox(
             decoration: BoxDecoration(
               color: colors.surfaceContainerLow,
@@ -2343,7 +2379,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
           ),
         );
 
-        final cachedPanel = RepaintBoundary(
+        Widget buildRightPanel() => RepaintBoundary(
           child: DecoratedBox(
             decoration: BoxDecoration(
               color: colors.surfaceContainerLow,
@@ -2401,6 +2437,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                             setState(
                               () => _inspectorWidth = _defaultInspectorWidth,
                             );
+                            _syncMinimapState();
                             _scheduleHitRegionsReport();
                           },
                           onHorizontalDragUpdate: (d) {
@@ -2411,6 +2448,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                     _maxInspectorWidth,
                                   );
                             });
+                            _syncMinimapState();
                             _scheduleHitRegionsReport();
                           },
                           onHorizontalDragEnd: (_) =>
@@ -2435,6 +2473,13 @@ class _WorkbenchPageState extends State<WorkbenchPage>
             ),
           ),
         );
+
+        final leftSidebarVisible =
+            _showLeftSidebar || _leftSidebarSpring.isAnimating || _leftSidebarSpring.value > 0.001;
+        final rightPanelVisible =
+            _showInspector || _panelSpring.isAnimating || _panelSpring.value > 0.001;
+        final cachedLeftSidebar = leftSidebarVisible ? buildLeftSidebar() : null;
+        final cachedPanel = rightPanelVisible ? buildRightPanel() : null;
 
         return AetherCommandPalette(
           controller: _paletteController,
@@ -2505,122 +2550,59 @@ class _WorkbenchPageState extends State<WorkbenchPage>
 
                                         return AnimatedBuilder(
                                           animation: _sheetTransitionAnim,
-                                          child: cachedCanvas,
+                                          child: _stableCanvas,
                                           builder: (context, canvasChild) {
-                                            final animating =
-                                                _sheetTransitionAnim.isAnimating;
-                                            final outgoing =
-                                                _outgoingSheetSnapshot;
                                             final active =
-                                                animating || outgoing != null;
+                                                _sheetTransitionAnim.isAnimating;
                                             final t = active
                                                 ? _sheetTransitionAnim.value
                                                     .clamp(0.0, 1.0)
                                                 : 1.0;
                                             final slideT = Curves.easeOutCubic
                                                 .transform(t);
-                                            final outT = Curves.easeOutQuad
-                                                .transform(t);
-                                            const travel = 68.0;
+                                            const travel = 54.0;
                                             final dir =
                                                 _sheetTransitionDirection;
 
-                                            // 入场曲线：前 75% 从轻微横向动感模糊聚焦至锐利，后 25% 彻底关闭滤镜零开销着陆
-                                            final inBlurCurve = active
-                                                ? ((1.0 - slideT) *
-                                                        (1.0 - slideT))
+                                            // 单层轻量化横向动感高斯模糊：仅前 ~135ms 生效，后段彻底关闭滤镜锐利着陆
+                                            final blurPhase = active
+                                                ? (1.0 - (t / 0.62))
                                                     .clamp(0.0, 1.0)
                                                 : 0.0;
-                                            final inSigmaX = 6.5 * inBlurCurve;
-                                            final inSigmaY = 2.2 * inBlurCurve;
+                                            final blurCurve =
+                                                blurPhase * blurPhase;
+                                            final inSigmaX = 4.5 * blurCurve;
+                                            final inSigmaY = 1.4 * blurCurve;
                                             final inOpacity = active
-                                                ? Curves.easeOut.transform(
-                                                    (t / 0.58).clamp(0.0, 1.0),
-                                                  )
+                                                ? (0.24 + 0.76 * slideT)
                                                 : 1.0;
-
-                                            final outOpacity = active
-                                                ? (1.0 - t / 0.68)
-                                                    .clamp(0.0, 1.0)
-                                                : 0.0;
-                                            final outSigmaX =
-                                                active ? 7.0 * outT : 0.0;
-                                            final outSigmaY =
-                                                active ? 2.4 * outT : 0.0;
 
                                             return ClipRect(
                                               child: ColoredBox(
                                                 color: backdropBg,
-                                                child: Stack(
-                                                  fit: StackFit.expand,
-                                                  children: [
-                                                    Transform.translate(
-                                                      offset: active
-                                                          ? Offset(
-                                                              dir *
-                                                                  travel *
-                                                                  (1.0 -
-                                                                      slideT),
-                                                              0,
-                                                            )
-                                                          : Offset.zero,
-                                                      child: Opacity(
-                                                        opacity: inOpacity,
-                                                        child: ImageFiltered(
-                                                          enabled:
-                                                              inSigmaX > 0.15,
-                                                          imageFilter:
-                                                              ui.ImageFilter
-                                                                  .blur(
-                                                            sigmaX: inSigmaX,
-                                                            sigmaY: inSigmaY,
-                                                            tileMode: ui
-                                                                .TileMode.clamp,
-                                                          ),
-                                                          child: canvasChild!,
-                                                        ),
+                                                child: Transform.translate(
+                                                  offset: active
+                                                      ? Offset(
+                                                          dir *
+                                                              travel *
+                                                              (1.0 - slideT),
+                                                          0,
+                                                        )
+                                                      : Offset.zero,
+                                                  child: Opacity(
+                                                    opacity: inOpacity,
+                                                    child: ImageFiltered(
+                                                      enabled: inSigmaX > 0.15,
+                                                      imageFilter:
+                                                          ui.ImageFilter.blur(
+                                                        sigmaX: inSigmaX,
+                                                        sigmaY: inSigmaY,
+                                                        tileMode:
+                                                            ui.TileMode.clamp,
                                                       ),
+                                                      child: canvasChild!,
                                                     ),
-                                                    if (outgoing != null &&
-                                                        outOpacity > 0.005)
-                                                      IgnorePointer(
-                                                        child:
-                                                            Transform.translate(
-                                                          offset: Offset(
-                                                            -dir *
-                                                                travel *
-                                                                0.75 *
-                                                                outT,
-                                                            0,
-                                                          ),
-                                                          child: Opacity(
-                                                            opacity: outOpacity,
-                                                            child:
-                                                                ImageFiltered(
-                                                              enabled:
-                                                                  outSigmaX >
-                                                                      0.15,
-                                                              imageFilter:
-                                                                  ui.ImageFilter
-                                                                      .blur(
-                                                                sigmaX:
-                                                                    outSigmaX,
-                                                                sigmaY:
-                                                                    outSigmaY,
-                                                                tileMode: ui
-                                                                    .TileMode
-                                                                    .clamp,
-                                                              ),
-                                                              child: RawImage(
-                                                                image: outgoing,
-                                                                fit:
-                                                                    BoxFit.cover,
-                                                              ),
-                                                            ),
-                                                          ),
-                                                        ),
-                                                      ),
-                                                  ],
+                                                  ),
                                                 ),
                                               ),
                                             );
@@ -2753,7 +2735,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                   child: bottomRightPill,
                                 ),
                                 // 6. 左侧滑入全局导航栏（大纲 / AI 监视 / 资料）：纯 GPU Transform.translate
-                                if (leftVisible)
+                                if (leftVisible && cachedLeftSidebar != null)
                                   Positioned(
                                     top: 0,
                                     bottom: 0,
@@ -2771,7 +2753,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                     ),
                                   ),
                                 // 7. 右侧滑入检视面板：纯 GPU Transform.translate 滑入/滑出
-                                if (panelVisible)
+                                if (panelVisible && cachedPanel != null)
                                   Positioned(
                                     top: 0,
                                     bottom: 0,

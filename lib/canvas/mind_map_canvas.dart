@@ -137,6 +137,28 @@ class CanvasViewportController extends ChangeNotifier {
       Future<Uint8List?>.value(null);
 }
 
+class _LayoutCacheEntry {
+  const _LayoutCacheEntry({
+    required this.projectId,
+    required this.sheetId,
+    required this.nodes,
+    required this.layoutMode,
+    required this.canvasStyle,
+    required this.rootPrimary,
+    required this.drillRootId,
+    required this.result,
+  });
+
+  final String projectId;
+  final String sheetId;
+  final Map<String, MindNode> nodes;
+  final LayoutMode layoutMode;
+  final CanvasStyle canvasStyle;
+  final Color rootPrimary;
+  final String? drillRootId;
+  final LayoutResult result;
+}
+
 /// 无限画布：采用视口坐标定位所有节点，避免负坐标点击裁切，并支持双模式拖拽。
 class MindMapCanvas extends StatefulWidget {
   const MindMapCanvas({
@@ -237,6 +259,11 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
   String? _cachedDrillRootId;
   LayoutResult _latestLayout = LayoutResult.empty;
 
+  /// 多画布 / 多项目 LRU 布局缓存（最多保留 8 份）：
+  /// 切换画布标签或来回切页时直接 O(1) 命中，避免每次重复执行数十个节点的 TextPainter.layout()。
+  static const int _maxLayoutCacheEntries = 8;
+  final List<_LayoutCacheEntry> _layoutLruCache = <_LayoutCacheEntry>[];
+
   Offset get _panOffset => _camera.pan;
   double get _scale => _camera.scale;
 
@@ -247,11 +274,46 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         _cachedDrillRootId == drillId) {
       return _latestLayout;
     }
+    for (var i = _layoutLruCache.length - 1; i >= 0; i--) {
+      final entry = _layoutLruCache[i];
+      if (entry.projectId == project.id &&
+          entry.sheetId == project.activeSheetId &&
+          identical(entry.nodes, project.nodes) &&
+          entry.layoutMode == project.layoutMode &&
+          entry.canvasStyle == project.canvasStyle &&
+          entry.rootPrimary == rootPrimary &&
+          entry.drillRootId == drillId) {
+        if (i != _layoutLruCache.length - 1) {
+          _layoutLruCache.removeAt(i);
+          _layoutLruCache.add(entry);
+        }
+        _cachedLayoutProject = project;
+        _cachedRootPrimary = rootPrimary;
+        _cachedDrillRootId = drillId;
+        _latestLayout = entry.result;
+        return entry.result;
+      }
+    }
     final computed = _layoutEngine.compute(
       project,
       rootPrimary: rootPrimary,
       overrideRootId: drillId,
     );
+    _layoutLruCache.add(
+      _LayoutCacheEntry(
+        projectId: project.id,
+        sheetId: project.activeSheetId,
+        nodes: project.nodes,
+        layoutMode: project.layoutMode,
+        canvasStyle: project.canvasStyle,
+        rootPrimary: rootPrimary,
+        drillRootId: drillId,
+        result: computed,
+      ),
+    );
+    if (_layoutLruCache.length > _maxLayoutCacheEntries) {
+      _layoutLruCache.removeAt(0);
+    }
     _cachedLayoutProject = project;
     _cachedRootPrimary = rootPrimary;
     _cachedDrillRootId = drillId;

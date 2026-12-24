@@ -131,6 +131,9 @@ class MindMapController extends ChangeNotifier {
   final Map<String, List<ChatMessage>> _nodeChats =
       <String, List<ChatMessage>>{};
   final Set<String> _loadedChatKeys = <String>{};
+  final Map<String, ({DateTime updatedAt, List<DeliverableSummaryItem> items})>
+      _nonActiveDeliverablesCache =
+      <String, ({DateTime updatedAt, List<DeliverableSummaryItem> items})>{};
   bool _mcpEnabled = true;
   int _mcpPort = HarnessBridgeService.defaultPort;
   List<NodeTemplate> _customTemplates = const <NodeTemplate>[];

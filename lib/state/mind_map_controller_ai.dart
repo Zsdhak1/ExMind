@@ -446,9 +446,22 @@ extension MindMapControllerAi on MindMapController {
     }
     for (final summary in _index.projects) {
       if (seenProjectIds.contains(summary.id)) continue;
+      final cached = _nonActiveDeliverablesCache[summary.id];
+      if (cached != null && cached.updatedAt == summary.updatedAt) {
+        seenProjectIds.add(summary.id);
+        result.addAll(cached.items);
+        continue;
+      }
       final loaded = await _storage.loadProject(summary.id);
       if (loaded != null) {
+        final beforeLen = result.length;
         collectFromProject(loaded);
+        _nonActiveDeliverablesCache[summary.id] = (
+          updatedAt: summary.updatedAt,
+          items: List<DeliverableSummaryItem>.unmodifiable(
+            result.sublist(beforeLen),
+          ),
+        );
       }
     }
 
