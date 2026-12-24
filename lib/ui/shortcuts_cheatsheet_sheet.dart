@@ -45,6 +45,7 @@ class ShortcutsCheatsheetSheet extends StatelessWidget {
       group: '工作台侧栏与画布视图',
       items: [
         (keys: 'Ctrl + Shift + T', desc: '展开 / 收起左侧独立项目 Todo 悬浮侧栏'),
+        (keys: 'Ctrl + Shift + E', desc: '打开导入 / 导出中心（高清 PNG / 复制图片 / MD / JSON / XMind）'),
         (keys: 'Ctrl + \\', desc: '展开 / 收起左侧全局导航栏（大纲 / AI / 资料）'),
         (keys: 'Ctrl + K', desc: '打开全局命令面板与搜索定位'),
         (keys: 'Ctrl + F', desc: '打开画布内轻量查找、筛选与批量替换条'),

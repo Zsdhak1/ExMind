@@ -1,8 +1,10 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:aether_ui/aether_ui.dart';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -35,6 +37,7 @@ class CanvasViewportController extends ChangeNotifier {
   bool Function(String sourceNodeId)? _onStartAddRelationship;
   bool Function()? _onCancelAddRelationship;
   bool Function()? _isAddingRelationship;
+  Future<Uint8List?> Function({double pixelRatio})? _onCaptureScenePng;
 
   void _attach({
     required VoidCallback onFitToScreen,
@@ -53,6 +56,8 @@ class CanvasViewportController extends ChangeNotifier {
     required bool Function(String sourceNodeId) onStartAddRelationship,
     required bool Function() onCancelAddRelationship,
     required bool Function() isAddingRelationship,
+    required Future<Uint8List?> Function({double pixelRatio})
+        onCaptureScenePng,
   }) {
     _onFitToScreen = onFitToScreen;
     _onResetZoom = onResetZoom;
@@ -69,6 +74,7 @@ class CanvasViewportController extends ChangeNotifier {
     _onStartAddRelationship = onStartAddRelationship;
     _onCancelAddRelationship = onCancelAddRelationship;
     _isAddingRelationship = isAddingRelationship;
+    _onCaptureScenePng = onCaptureScenePng;
   }
 
   void _detach() {
@@ -87,6 +93,7 @@ class CanvasViewportController extends ChangeNotifier {
     _onStartAddRelationship = null;
     _onCancelAddRelationship = null;
     _isAddingRelationship = null;
+    _onCaptureScenePng = null;
   }
 
   void _updateScale(double value) {
@@ -116,6 +123,9 @@ class CanvasViewportController extends ChangeNotifier {
       _onStartAddRelationship?.call(sourceNodeId) ?? false;
   bool cancelAddRelationship() => _onCancelAddRelationship?.call() ?? false;
   bool get isAddingRelationship => _isAddingRelationship?.call() ?? false;
+  Future<Uint8List?> captureScenePngBytes({double pixelRatio = 2.0}) =>
+      _onCaptureScenePng?.call(pixelRatio: pixelRatio) ??
+      Future<Uint8List?>.value(null);
 }
 
 /// 无限画布：采用视口坐标定位所有节点，避免负坐标点击裁切，并支持双模式拖拽。
@@ -201,7 +211,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
   static const TreeLayoutEngine _layoutEngine = TreeLayoutEngine();
 
   final GlobalKey _stackKey = GlobalKey();
+  final GlobalKey _worldSceneBoundaryKey = GlobalKey();
   final CanvasCameraNotifier _camera = CanvasCameraNotifier();
+  Color _lastCanvasBg = Colors.white;
 
   Size _viewportSize = Size.zero;
   String? _fittedProjectId;
@@ -388,6 +400,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       onStartAddRelationship: _startAddRelationship,
       onCancelAddRelationship: _cancelAddRelationship,
       isAddingRelationship: () => _isAddingRelationship,
+      onCaptureScenePng: _captureScenePngBytes,
     );
   }
 
@@ -412,6 +425,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         onStartAddRelationship: _startAddRelationship,
         onCancelAddRelationship: _cancelAddRelationship,
         isAddingRelationship: () => _isAddingRelationship,
+        onCaptureScenePng: _captureScenePngBytes,
       );
     }
   }
@@ -449,6 +463,43 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     final floatingPos =
         hitNodeId == null ? _viewportToRelativeToRoot(localPos) : null;
     widget.onExternalFilesDropped?.call(cleaned, hitNodeId, floatingPos);
+  }
+
+  Future<Uint8List?> _captureScenePngBytes({double pixelRatio = 2.0}) async {
+    final renderObj = _worldSceneBoundaryKey.currentContext?.findRenderObject();
+    if (renderObj is! RenderRepaintBoundary) return null;
+    final size = renderObj.size;
+    if (size.isEmpty) return null;
+
+    // 限制最大导出单边像素不超过 6000，防止超大导图爆显存
+    final maxDim = math.max(size.width, size.height);
+    final safeRatio = math.min(pixelRatio, 6000.0 / math.max(1.0, maxDim)).clamp(0.75, 3.0);
+
+    final fgImage = await renderObj.toImage(pixelRatio: safeRatio);
+    try {
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      final w = fgImage.width.toDouble();
+      final h = fgImage.height.toDouble();
+      canvas.drawRect(
+        Rect.fromLTWH(0, 0, w, h),
+        Paint()..color = _lastCanvasBg,
+      );
+      canvas.drawImage(fgImage, Offset.zero, Paint());
+      final composed = await recorder.endRecording().toImage(
+            fgImage.width,
+            fgImage.height,
+          );
+      try {
+        final byteData =
+            await composed.toByteData(format: ui.ImageByteFormat.png);
+        return byteData?.buffer.asUint8List();
+      } finally {
+        composed.dispose();
+      }
+    } finally {
+      fgImage.dispose();
+    }
   }
 
   bool _startAddRelationship(String sourceNodeId) {
@@ -1736,6 +1787,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     final colorScheme = NodePalette.schemeById(cs.colorSchemeId);
     final canvasBg = NodePalette.parseHex(cs.backgroundColorHex) ??
         (isDark ? colorScheme.canvasBgDark : colorScheme.canvasBgLight);
+    _lastCanvasBg = canvasBg;
     final dpr = View.maybeOf(context)?.devicePixelRatio ?? 1.0;
 
     // 预构建固定世界坐标场景：所有节点、连线与三件套标注均位于正坐标包围盒内，
@@ -1780,10 +1832,12 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     }
     final contentBounds = expandedBounds.inflate(160);
     final worldOrigin = contentBounds.topLeft;
-    final worldScene = SizedBox(
-      width: math.max(1.0, contentBounds.width),
-      height: math.max(1.0, contentBounds.height),
-      child: Stack(
+    final worldScene = RepaintBoundary(
+      key: _worldSceneBoundaryKey,
+      child: SizedBox(
+        width: math.max(1.0, contentBounds.width),
+        height: math.max(1.0, contentBounds.height),
+        child: Stack(
         clipBehavior: Clip.none,
         children: [
           if (resolvedBoundaries.isNotEmpty || resolvedSummaries.isNotEmpty)
@@ -2258,6 +2312,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
               ),
             ),
         ],
+      ),
       ),
     );
 

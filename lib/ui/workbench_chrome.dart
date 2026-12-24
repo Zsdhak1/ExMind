@@ -18,6 +18,7 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
     required this.onProjectMenuChanged,
     required this.onCreateProject,
     required this.onAiGenerateProject,
+    required this.onImportExport,
     required this.onRenameProject,
     required this.onDeleteProject,
   });
@@ -29,6 +30,7 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
   final ValueChanged<bool> onProjectMenuChanged;
   final VoidCallback onCreateProject;
   final VoidCallback onAiGenerateProject;
+  final VoidCallback onImportExport;
   final VoidCallback onRenameProject;
   final VoidCallback onDeleteProject;
 
@@ -120,6 +122,12 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
                   'AI 一句话生成导图',
                   icon: AetherIcons.autoAwesome,
                   onPressed: onAiGenerateProject,
+                ),
+                AetherMenuItem(
+                  '导入 / 导出...',
+                  icon: AetherIcons.download,
+                  shortcut: 'Ctrl+Shift+E',
+                  onPressed: onImportExport,
                 ),
                 AetherMenuItem(
                   '新建项目',

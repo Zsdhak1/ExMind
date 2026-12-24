@@ -354,6 +354,13 @@ class MindMapController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 导入外部解析完成的思维导图项目（如 .xmind / Markdown / JSON）并立即切换打开。
+  Future<void> importProject(MindMapProject project) async {
+    await flushSave();
+    await _persistNewProject(project, switchToIt: true);
+    notifyListeners();
+  }
+
   Future<void> renameProject(String projectId, String rawName) async {
     final name = rawName.trim();
     if (name.isEmpty || _activeProject?.id != projectId) return;

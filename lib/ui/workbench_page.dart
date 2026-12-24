@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:aether_ui/aether_ui.dart';
 import 'package:aether_window/aether_window.dart';
@@ -13,12 +14,15 @@ import '../models/mind_node.dart';
 import '../models/node_template.dart';
 import '../services/ai_service.dart';
 import '../services/attachment_service.dart';
+import '../services/export_file_service.dart';
 import '../services/media_preview_service.dart';
+import '../services/mind_map_io_codec.dart';
 import '../state/mind_map_controller.dart';
 import 'ai_assistant_widgets.dart';
 import 'canvas_find_bar.dart';
 import 'deliverables_hub_page.dart';
 import 'harness_widgets.dart';
+import 'import_export_dialog.dart';
 import 'left_global_sidebar.dart';
 import 'node_inspector.dart';
 import 'node_template_dialogs.dart';
@@ -436,6 +440,10 @@ class _WorkbenchPageState extends State<WorkbenchPage>
           return true;
         }
       }
+      if (isShift && key == LogicalKeyboardKey.keyE) {
+        unawaited(_openImportExportHub());
+        return true;
+      }
       if (key == LogicalKeyboardKey.keyF) {
         if (isShift) {
           if (ctrl.isDrilledDown &&
@@ -785,6 +793,148 @@ class _WorkbenchPageState extends State<WorkbenchPage>
       return;
     }
     _paletteController.open();
+  }
+
+  Future<void> _openImportExportHub() async {
+    final project = widget.controller.activeProject;
+    if (project == null || _hasModalAbove) return;
+    final action = await showImportExportDialog(
+      context,
+      projectName: project.name,
+    );
+    if (!mounted || action == null) return;
+    await _runImportExportAction(action);
+  }
+
+  Future<void> _runImportExportAction(ImportExportAction action) async {
+    final ctrl = widget.controller;
+    final project = ctrl.activeProject;
+    if (project == null) return;
+
+    switch (action) {
+      case ImportExportAction.exportPng:
+        final bytes =
+            await _viewportController.captureScenePngBytes(pixelRatio: 2.0);
+        if (!mounted) return;
+        if (bytes == null || bytes.isEmpty) {
+          AetherToastManager.of(context).show(
+            '未能渲染高清导图图像',
+            tone: AetherFeedbackTone.danger,
+          );
+          return;
+        }
+        final saved = await ExportFileService.instance.saveBinaryFile(
+          suggestedFileName: '${project.name}.png',
+          bytes: bytes,
+          filterLabel: 'PNG 高清图片',
+          extension: 'png',
+        );
+        if (!mounted || saved == null) return;
+        AetherToastManager.of(context).show(
+          '已导出高清 PNG：$saved',
+          tone: AetherFeedbackTone.success,
+        );
+      case ImportExportAction.copyPng:
+        final bytes =
+            await _viewportController.captureScenePngBytes(pixelRatio: 2.0);
+        if (!mounted) return;
+        if (bytes == null || bytes.isEmpty) {
+          AetherToastManager.of(context).show(
+            '未能渲染高清导图图像',
+            tone: AetherFeedbackTone.danger,
+          );
+          return;
+        }
+        final copied =
+            await ExportFileService.instance.copyPngToClipboard(bytes);
+        if (!mounted) return;
+        AetherToastManager.of(context).show(
+          copied ? '已复制高清导图到剪贴板，可直接粘贴发送' : '当前平台暂不支持直接复制图片到剪贴板',
+          tone: copied
+              ? AetherFeedbackTone.success
+              : AetherFeedbackTone.warning,
+        );
+      case ImportExportAction.exportMarkdown:
+        final md = MindMapIoCodec.exportProjectToMarkdown(project);
+        final saved = await ExportFileService.instance.saveTextFile(
+          suggestedFileName: '${project.name}.md',
+          content: md,
+          filterLabel: 'Markdown 文档',
+          extension: 'md',
+        );
+        if (!mounted) return;
+        if (saved != null) {
+          AetherToastManager.of(context).show(
+            '已导出 Markdown：$saved',
+            tone: AetherFeedbackTone.success,
+          );
+        } else if (!ExportFileService.instance.supportsLocalDialogs) {
+          await Clipboard.setData(ClipboardData(text: md));
+          if (!mounted) return;
+          AetherToastManager.of(context).show(
+            '已复制导出 Markdown 到剪贴板',
+            tone: AetherFeedbackTone.success,
+          );
+        }
+      case ImportExportAction.exportJson:
+        final jsonText = MindMapIoCodec.exportProjectToJson(project);
+        final saved = await ExportFileService.instance.saveTextFile(
+          suggestedFileName: '${project.name}.json',
+          content: jsonText,
+          filterLabel: 'ExMind JSON 备份',
+          extension: 'json',
+        );
+        if (!mounted) return;
+        if (saved != null) {
+          AetherToastManager.of(context).show(
+            '已导出 JSON 备份：$saved',
+            tone: AetherFeedbackTone.success,
+          );
+        } else if (!ExportFileService.instance.supportsLocalDialogs) {
+          await Clipboard.setData(ClipboardData(text: jsonText));
+          if (!mounted) return;
+          AetherToastManager.of(context).show(
+            '已复制导出 JSON 到剪贴板',
+            tone: AetherFeedbackTone.success,
+          );
+        }
+      case ImportExportAction.importFile:
+        final picked = await ExportFileService.instance.pickImportFile();
+        if (!mounted || picked == null) return;
+        try {
+          final lower = picked.name.toLowerCase();
+          final baseName = picked.name.replaceFirst(RegExp(r'\.[^.]+$'), '');
+          final MindMapProject imported;
+          if (lower.endsWith('.xmind')) {
+            imported = MindMapIoCodec.importProjectFromXmindBytes(
+              picked.bytes,
+              fallbackName: baseName,
+            );
+          } else if (lower.endsWith('.json')) {
+            imported = MindMapIoCodec.importProjectFromJson(
+              utf8.decode(picked.bytes, allowMalformed: true),
+              fallbackName: baseName,
+            );
+          } else {
+            imported = MindMapIoCodec.importProjectFromMarkdown(
+              utf8.decode(picked.bytes, allowMalformed: true),
+              fallbackTitle: baseName,
+            );
+          }
+          await ctrl.importProject(imported);
+          if (!mounted) return;
+          AetherToastManager.of(context).show(
+            '已导入导图「${imported.name}」（共 ${imported.nodes.length} 个主题）',
+            tone: AetherFeedbackTone.success,
+          );
+        } catch (e) {
+          if (!mounted) return;
+          AetherToastManager.of(context).show(
+            '导入失败：$e',
+            tone: AetherFeedbackTone.danger,
+          );
+        }
+    }
   }
 
   void _openSettings({
@@ -1830,6 +1980,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
               onProjectMenuChanged: (open) => _isProjectMenuOpen = open,
               onCreateProject: _promptCreateProject,
               onAiGenerateProject: _promptAiGenerateProject,
+              onImportExport: () => unawaited(_openImportExportHub()),
               onRenameProject: _promptRenameCurrentProject,
               onDeleteProject: _confirmDeleteCurrentProject,
             ),
