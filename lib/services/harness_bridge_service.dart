@@ -117,14 +117,126 @@ class ExMindMcpProtocol {
 
   static const String protocolVersion = '2025-03-26';
   static const String serverName = 'exmind-local-mcp';
-  static const String serverVersion = '1.0.0';
+  static const String serverVersion = '1.1.0';
+
+  /// 注入给连接本 MCP 的 Agent 的核心自举协作指引（随 initialize.instructions 返回）。
+  static const String serverInstructions = '''
+你是接入 ExMind 本地项目导图 MCP 的开发协作 Agent。请主动使用本 MCP 同步研发进度，让用户在导图画布上实时看到推进状态：
+1. 开始任何开发或排查任务前：先调用 `list_projects` 定位对应导图节点（必要时用 `add_child_nodes` 补齐子任务），随即调用 `bind_harness_session` 绑定当前会话（请填写人类可读的 `sessionTitle` 与初始 `todos`）。
+2. 每完成一个关键里程碑、切换子步骤或调整方案时：主动调用 `update_harness_todos` 刷新待办勾选与一句话进展摘要，避免长时间无同步。
+3. 所有验证/测试通过并完成提交，或遇到阻塞需用户介入时：必须调用 `report_harness_result` 回写最终结论（完成时传 `status: "done"` 且 `markNodeDone: true`）。
+4. 保持克制：只回写精炼 Todo 与一句摘要，不要把大段终端日志塞进节点。
+''';
+
+  static List<Map<String, dynamic>> promptDefinitions() {
+    return <Map<String, dynamic>>[
+      <String, dynamic>{
+        'name': 'exmind_start_task',
+        'description': '开始任务前定位 ExMind 导图节点、绑定当前 Agent 会话并写入初始执行 TodoList。',
+        'arguments': <Map<String, dynamic>>[
+          <String, dynamic>{
+            'name': 'taskGoal',
+            'description': '本次要推进的目标或节点关键词',
+            'required': false,
+          },
+        ],
+      },
+      <String, dynamic>{
+        'name': 'exmind_sync_progress',
+        'description': '推进阶段里程碑后刷新 ExMind 节点 TodoList 与简明进展摘要。',
+        'arguments': <Map<String, dynamic>>[
+          <String, dynamic>{
+            'name': 'nodeId',
+            'description': '已绑定的目标节点 ID（可选）',
+            'required': false,
+          },
+        ],
+      },
+      <String, dynamic>{
+        'name': 'exmind_finish_task',
+        'description': '验证通过并完成提交后回写最终结论摘要，同步勾选 ExMind 节点为已完成。',
+        'arguments': <Map<String, dynamic>>[
+          <String, dynamic>{
+            'name': 'nodeId',
+            'description': '已绑定的目标节点 ID（可选）',
+            'required': false,
+          },
+          <String, dynamic>{
+            'name': 'summary',
+            'description': '一句话完成结论与验证结果',
+            'required': false,
+          },
+        ],
+      },
+    ];
+  }
+
+  static Map<String, dynamic>? getPromptPayload(
+    String name,
+    Map<String, dynamic> args,
+  ) {
+    final taskGoal = (args['taskGoal'] as String?)?.trim() ?? '';
+    final nodeId = (args['nodeId'] as String?)?.trim() ?? '';
+    final summary = (args['summary'] as String?)?.trim() ?? '';
+    switch (name) {
+      case 'exmind_start_task':
+        final goalLine = taskGoal.isEmpty ? '当前用户指派的任务' : '任务「$taskGoal」';
+        return <String, dynamic>{
+          'description': '启动任务并在 ExMind 中绑定当前会话与 TodoList',
+          'messages': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'role': 'user',
+              'content': <String, dynamic>{
+                'type': 'text',
+                'text':
+                    '开始执行$goalLine前，请先调用 ExMind MCP 的 `list_projects` 找到对应节点（若尚无对应节点，用 `add_child_nodes` 补建），再调用 `bind_harness_session` 绑定本会话（填好可读的 `sessionTitle` 与初始 `todos`），让导图画布实时显示进度。',
+              },
+            },
+          ],
+        };
+      case 'exmind_sync_progress':
+        final target = nodeId.isEmpty ? '当前绑定节点' : '节点 `$nodeId`';
+        return <String, dynamic>{
+          'description': '向 ExMind 同步当前执行进度',
+          'messages': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'role': 'user',
+              'content': <String, dynamic>{
+                'type': 'text',
+                'text':
+                    '请调用 ExMind MCP 的 `update_harness_todos` 更新$target的 Todo 完成状态与一句话当前进展摘要；若全部步骤已完成，请紧接着调用 `report_harness_result`。',
+              },
+            },
+          ],
+        };
+      case 'exmind_finish_task':
+        final target = nodeId.isEmpty ? '当前绑定节点' : '节点 `$nodeId`';
+        final summaryHint =
+            summary.isEmpty ? '本次验证结果与提交记录摘要' : '「$summary」';
+        return <String, dynamic>{
+          'description': '任务收尾并回写结果至 ExMind 节点',
+          'messages': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'role': 'user',
+              'content': <String, dynamic>{
+                'type': 'text',
+                'text':
+                    '请调用 ExMind MCP 的 `report_harness_result` 为$target回写最终结论（$summaryHint），并设置 `status: "done"`、`markNodeDone: true`、`appendToNote: true`。',
+              },
+            },
+          ],
+        };
+      default:
+        return null;
+    }
+  }
 
   static List<Map<String, dynamic>> toolDefinitions() {
     return <Map<String, dynamic>>[
       <String, dynamic>{
         'name': 'list_projects',
         'description':
-            '列出 ExMind 所有导图项目及当前活动项目的紧凑节点大纲（含节点 ID、标题、任务状态与 Harness 绑定状态）。',
+            '[开始任务时优先调用] 列出 ExMind 所有导图项目及当前活动项目的紧凑节点大纲（含节点 ID、标题、任务状态与 Harness 绑定状态），用于定位要同步进度的目标节点。',
         'inputSchema': <String, dynamic>{
           'type': 'object',
           'properties': <String, dynamic>{},
@@ -133,7 +245,7 @@ class ExMindMcpProtocol {
       <String, dynamic>{
         'name': 'get_node_context',
         'description':
-            '读取指定节点的完整项目上下文（路径、标题、备注、附件、子节点与当前 Harness 状态）。省略 nodeId 时默认读取当前选中节点。',
+            '[承接具体节点前调用] 读取指定节点的完整项目上下文（路径、标题、备注、附件、子节点与当前 Harness 状态）。省略 nodeId 时默认读取当前选中节点。',
         'inputSchema': <String, dynamic>{
           'type': 'object',
           'properties': <String, dynamic>{
@@ -147,7 +259,7 @@ class ExMindMcpProtocol {
       <String, dynamic>{
         'name': 'bind_harness_session',
         'description':
-            '将当前外部 AI Harness 会话（如 Antigravity、Codex CLI、DeepSeek Harness）绑定到指定导图节点，并展示状态与反向跳转信息。',
+            '[开始执行任务时调用] 将当前外部 AI Harness 会话（如 Antigravity、Codex CLI、DeepSeek Harness）绑定到指定导图节点，展示状态胶囊、初始 TodoList 与反向跳转信息。',
         'inputSchema': <String, dynamic>{
           'type': 'object',
           'required': <String>['harnessName', 'sessionId'],
@@ -204,7 +316,7 @@ class ExMindMcpProtocol {
       <String, dynamic>{
         'name': 'update_harness_todos',
         'description':
-            '刷新节点上展示的当前任务执行 TodoList（克制展示，仅覆盖待办进度与简短摘要，不写入冗长日志）。',
+            '[每推进关键步骤或完成子项时主动调用] 刷新节点上展示的当前任务执行 TodoList（克制展示，仅覆盖待办进度与简短摘要，不写入冗长日志）。',
         'inputSchema': <String, dynamic>{
           'type': 'object',
           'required': <String>['todos'],
@@ -246,7 +358,7 @@ class ExMindMcpProtocol {
       <String, dynamic>{
         'name': 'report_harness_result',
         'description':
-            '回写外部 AI 任务最终状态与摘要，可选同步勾选节点任务完成或将结论追加到节点备注。',
+            '[任务完成、验证通过或受阻收尾时必调] 回写外部 AI 任务最终状态与摘要，可选同步勾选节点任务完成或将结论追加到节点备注。',
         'inputSchema': <String, dynamic>{
           'type': 'object',
           'required': <String>['status'],
@@ -277,7 +389,7 @@ class ExMindMcpProtocol {
       <String, dynamic>{
         'name': 'add_child_nodes',
         'description':
-            '在指定父节点下批量新增子节点或可执行任务（支持递归 children、isTask、isDone、note，并自动跳过同名重复子节点）。',
+            '[拆分新子任务或扩展阶段计划时调用] 在指定父节点下批量新增子节点或可执行任务（支持递归 children、isTask、isDone、note，并自动跳过同名重复子节点）。',
         'inputSchema': <String, dynamic>{
           'type': 'object',
           'required': <String>['nodes'],
@@ -306,7 +418,7 @@ class ExMindMcpProtocol {
       },
       <String, dynamic>{
         'name': 'unbind_harness_session',
-        'description': '解除指定节点上绑定的外部 AI Harness 会话胶囊。',
+        'description': '[任务彻底结束或切换节点归属时调用] 解除指定节点上绑定的外部 AI Harness 会话胶囊。',
         'inputSchema': <String, dynamic>{
           'type': 'object',
           'properties': <String, dynamic>{
@@ -346,11 +458,13 @@ class ExMindMcpProtocol {
           'protocolVersion': protocolVersion,
           'capabilities': <String, dynamic>{
             'tools': <String, dynamic>{'listChanged': false},
+            'prompts': <String, dynamic>{'listChanged': false},
           },
           'serverInfo': <String, dynamic>{
             'name': serverName,
             'version': serverVersion,
           },
+          'instructions': serverInstructions,
         });
       case 'ping':
         return _rpcResult(id, const <String, dynamic>{});
@@ -358,6 +472,23 @@ class ExMindMcpProtocol {
         return _rpcResult(id, <String, dynamic>{
           'tools': toolDefinitions(),
         });
+      case 'prompts/list':
+        return _rpcResult(id, <String, dynamic>{
+          'prompts': promptDefinitions(),
+        });
+      case 'prompts/get':
+        final promptName = params['name'] as String?;
+        final promptArgs = params['arguments'] is Map<String, dynamic>
+            ? params['arguments'] as Map<String, dynamic>
+            : const <String, dynamic>{};
+        if (promptName == null || promptName.isEmpty) {
+          return _rpcError(id, -32602, 'Missing prompt name');
+        }
+        final promptPayload = getPromptPayload(promptName, promptArgs);
+        if (promptPayload == null) {
+          return _rpcError(id, -32602, 'Unknown prompt: $promptName');
+        }
+        return _rpcResult(id, promptPayload);
       case 'tools/call':
         final toolName = params['name'] as String?;
         final arguments = params['arguments'] is Map<String, dynamic>
@@ -369,6 +500,48 @@ class ExMindMcpProtocol {
         return _handleToolCall(id, toolName, arguments, callbacks);
       default:
         return _rpcError(id, -32601, 'Method not found: $method');
+    }
+  }
+
+  static String? _buildNextStepHint(
+    String toolName,
+    Map<String, dynamic> payload,
+  ) {
+    if (payload['ok'] == false) return null;
+    switch (toolName) {
+      case 'list_projects':
+        return '选定目标节点后，请调用 bind_harness_session 绑定当前会话与初始 todos（若无对应节点可先用 add_child_nodes 补建）。';
+      case 'get_node_context':
+        final hasHarness = payload['harness'] != null;
+        return hasHarness
+            ? '推进关键步骤后，请主动调用 update_harness_todos 同步进展；任务收尾时请调用 report_harness_result。'
+            : '该节点尚未绑定会话，开始执行前请调用 bind_harness_session 挂载进度胶囊。';
+      case 'bind_harness_session':
+        return '会话已挂载。每完成一个关键步骤或状态变化时，请主动调用 update_harness_todos 刷新 Todo 进度。';
+      case 'update_harness_todos':
+        final harness = payload['harness'];
+        if (harness is Map<String, dynamic>) {
+          final rawTodos = harness['todos'];
+          if (rawTodos is List && rawTodos.isNotEmpty) {
+            final allDone = rawTodos.every(
+              (item) =>
+                  item is Map<String, dynamic> &&
+                  (item['isDone'] == true || item['status'] == 'done'),
+            );
+            if (allDone) {
+              return '所有 Todo 已完成，请调用 report_harness_result(status: "done", markNodeDone: true) 回写最终结论并勾选节点。';
+            }
+          }
+        }
+        return '进度已同步至画布。继续推进下一项，完成后请调用 report_harness_result 收尾。';
+      case 'add_child_nodes':
+        return '新节点已写入导图，可直接对目标节点调用 bind_harness_session 启动进度跟踪。';
+      case 'report_harness_result':
+        return '最终结果已回写至导图节点。开始下一任务前可调用 list_projects 定位下一目标。';
+      case 'unbind_harness_session':
+        return '已解除会话绑定。';
+      default:
+        return null;
     }
   }
 
@@ -392,11 +565,18 @@ class ExMindMcpProtocol {
         _ => throw ArgumentError('Unknown tool: $toolName'),
       };
       final isError = payload['ok'] == false;
+      final hint = _buildNextStepHint(toolName, payload);
+      final responsePayload = hint == null
+          ? payload
+          : <String, dynamic>{
+              ...payload,
+              '_nextStepHint': hint,
+            };
       return _rpcResult(id, <String, dynamic>{
         'content': <Map<String, dynamic>>[
           <String, dynamic>{
             'type': 'text',
-            'text': const JsonEncoder.withIndent('  ').convert(payload),
+            'text': const JsonEncoder.withIndent('  ').convert(responsePayload),
           },
         ],
         'isError': isError,
@@ -465,5 +645,15 @@ url = "$mcpUrl"''';
   static String buildHookCurlSnippet(String hookBaseUrl, {String? nodeId}) {
     final targetNode = (nodeId ?? '').trim().isEmpty ? '' : '"nodeId":"$nodeId",';
     return '''curl -X POST "$hookBaseUrl/todos" -H "Content-Type: application/json" -d '{$targetNode"harnessName":"DeepSeek Harness","sessionId":"ds-001","sessionTitle":"后端协议联调对话","status":"running","summary":"正在执行联调","todos":[{"id":"1","title":"检查协议字段","isDone":true,"status":"done"},{"id":"2","title":"运行集成验证","isDone":false,"status":"in_progress"}]}' ''';
+  }
+
+  /// 生成可直接写入 AGENTS.md / 客户端全局规则的 Agent 主动同步协作守则。
+  static String buildAgentRulesSnippet(String mcpUrl) {
+    return '''## ExMind 本地进度自举同步守则
+本项目使用本地 ExMind（MCP 地址：`$mcpUrl`）管理研发路线图与任务进度。
+请主动遵循以下闭环，确保用户在导图画布上实时看到进展：
+1. **启动任务前**：调用 `list_projects` 定位对应节点（若无对应节点先调用 `add_child_nodes` 补建），随即调用 `bind_harness_session` 绑定当前会话（填好人类可读的 `sessionTitle` 与初始 `todos`）。
+2. **推进里程碑时**：每完成一个关键子步骤，主动调用 `update_harness_todos` 刷新进度与一句话摘要。
+3. **验证收尾时**：测试通过并提交后，必须调用 `report_harness_result`（`status: "done"`、`markNodeDone: true`、`appendToNote: true`）回写结论并勾选节点。''';
   }
 }

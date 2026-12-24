@@ -101,10 +101,59 @@ void main() {
       );
       expect(initRes.statusCode, 200);
       final initJson = jsonDecode(initRes.body) as Map<String, dynamic>;
-      expect(
-        (initJson['result'] as Map<String, dynamic>)['serverInfo']['name'],
-        ExMindMcpProtocol.serverName,
+      final initResult = initJson['result'] as Map<String, dynamic>;
+      expect(initResult['serverInfo']['name'], ExMindMcpProtocol.serverName);
+      expect(initResult['capabilities']['prompts'], isA<Map<String, dynamic>>());
+      final instructions = initResult['instructions'] as String?;
+      expect(instructions, isNotNull);
+      expect(instructions, contains('bind_harness_session'));
+      expect(instructions, contains('update_harness_todos'));
+      expect(instructions, contains('report_harness_result'));
+
+      // 3.5 prompts/list 与 prompts/get 验证自举提示词模板
+      final listPromptsRes = await client.post(
+        Uri.parse('$base/mcp'),
+        headers: const <String, String>{'Content-Type': 'application/json'},
+        body: jsonEncode(<String, dynamic>{
+          'jsonrpc': '2.0',
+          'id': 11,
+          'method': 'prompts/list',
+        }),
       );
+      expect(listPromptsRes.statusCode, 200);
+      final prompts = ((jsonDecode(listPromptsRes.body)
+              as Map<String, dynamic>)['result']['prompts'] as List<dynamic>)
+          .map((e) => (e as Map<String, dynamic>)['name'])
+          .toList();
+      expect(
+        prompts,
+        containsAll(<String>[
+          'exmind_start_task',
+          'exmind_sync_progress',
+          'exmind_finish_task',
+        ]),
+      );
+
+      final getPromptRes = await client.post(
+        Uri.parse('$base/mcp'),
+        headers: const <String, String>{'Content-Type': 'application/json'},
+        body: jsonEncode(<String, dynamic>{
+          'jsonrpc': '2.0',
+          'id': 12,
+          'method': 'prompts/get',
+          'params': <String, dynamic>{
+            'name': 'exmind_start_task',
+            'arguments': <String, dynamic>{'taskGoal': '图片节点'},
+          },
+        }),
+      );
+      expect(getPromptRes.statusCode, 200);
+      final promptBody = (jsonDecode(getPromptRes.body)
+          as Map<String, dynamic>)['result'] as Map<String, dynamic>;
+      final promptText = (promptBody['messages'] as List<dynamic>).first['content']
+          ['text'] as String;
+      expect(promptText, contains('图片节点'));
+      expect(promptText, contains('bind_harness_session'));
 
       final notifyRes = await client.post(
         Uri.parse('$base/mcp'),
@@ -171,6 +220,7 @@ void main() {
       });
       expect(ctxPayload['ok'], true);
       expect(ctxPayload['nodeId'], childId);
+      expect(ctxPayload['_nextStepHint'], contains('bind_harness_session'));
 
       final bindPayload =
           await callTool(4, 'bind_harness_session', <String, dynamic>{
@@ -184,6 +234,7 @@ void main() {
         'summary': '正在实现本地 MCP 服务端',
       });
       expect(bindPayload['ok'], true);
+      expect(bindPayload['_nextStepHint'], contains('update_harness_todos'));
       expect(controller.activeProject!.nodes[childId]!.harness?.harnessName,
           'Codex CLI');
       expect(controller.activeProject!.nodes[childId]!.harness?.sessionTitle,
@@ -208,10 +259,35 @@ void main() {
         ],
       });
       expect(todoPayload['ok'], true);
+      expect(todoPayload['_nextStepHint'], contains('report_harness_result'));
       expect(controller.activeProject!.nodes[childId]!.harness?.doneTodoCount, 1);
       expect(
         controller.activeProject!.nodes[childId]!.harness?.totalTodoCount,
         2,
+      );
+
+      final allDoneTodoPayload =
+          await callTool(55, 'update_harness_todos', <String, dynamic>{
+        'nodeId': childId,
+        'todos': <Map<String, dynamic>>[
+          <String, dynamic>{
+            'id': '1',
+            'title': '实现 Streamable HTTP',
+            'isDone': true,
+            'status': 'done',
+          },
+          <String, dynamic>{
+            'id': '2',
+            'title': '补齐端到端单测',
+            'isDone': true,
+            'status': 'done',
+          },
+        ],
+      });
+      expect(allDoneTodoPayload['ok'], true);
+      expect(
+        allDoneTodoPayload['_nextStepHint'],
+        contains('markNodeDone: true'),
       );
 
       final reportPayload =

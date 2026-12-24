@@ -1711,4 +1711,120 @@ void main() {
     }
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('画布内联编辑支持 Ctrl+Enter 换行、实时撑高、Enter 提交、Esc 取消与 IME 保护',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(ExMindApp(storage: _FakeStorage()));
+    await tester.pumpAndSettle();
+
+    Finder stage2CardFinder() => find
+        .ancestor(
+          of: find.descendant(
+            of: find.byType(MindMapCanvas),
+            matching: find.textContaining('阶段二'),
+          ),
+          matching: find.byType(NodeCard),
+        )
+        .first;
+
+    // 1. 选中“阶段二”，按 F2 进入行内编辑，确认底部出现极简快捷键微提示
+    await tester.tap(stage2CardFinder());
+    await tester.pumpAndSettle();
+    final initialHeight = tester.getRect(stage2CardFinder()).height;
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.f2);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('inline_edit_hint')), findsOneWidget);
+
+    final editorFinder = find.descendant(
+      of: find.byType(MindMapCanvas),
+      matching: find.byType(TextField),
+    );
+    expect(editorFinder, findsOneWidget);
+
+    final textField = tester.widget<TextField>(editorFinder);
+    final editCtrl = textField.controller!;
+    editCtrl.value = const TextEditingValue(
+      text: '阶段二第一行',
+      selection: TextSelection.collapsed(offset: 6),
+    );
+    await tester.pump();
+
+    // 2. 按 Ctrl+Enter 两次插入换行并输入第二、三行：不应提交退出，且编辑态卡片高度实时撑开
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    expect(editorFinder, findsOneWidget);
+    expect(editCtrl.text, '阶段二第一行\n');
+    expect(editCtrl.selection.baseOffset, 7);
+
+    editCtrl.value = const TextEditingValue(
+      text: '阶段二第一行\n第二行详情',
+      selection: TextSelection.collapsed(offset: 12),
+    );
+    await tester.pump();
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    editCtrl.value = const TextEditingValue(
+      text: '阶段二第一行\n第二行详情\n第三行补充',
+      selection: TextSelection.collapsed(offset: 18),
+    );
+    await tester.pumpAndSettle();
+
+    final expandedEditHeight = tester
+        .getRect(find.ancestor(of: editorFinder, matching: find.byType(NodeCard)).first)
+        .height;
+    expect(expandedEditHeight, greaterThan(initialHeight + 16));
+
+    // 3. IME 组词期间按 Enter 绝不意外提交退出编辑
+    editCtrl.value = editCtrl.value.copyWith(
+      composing: const TextRange(start: 15, end: 18),
+    );
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(editorFinder, findsOneWidget);
+
+    // 清空 composing 后按 Enter 正式提交，并验证节点多行内容生效且高度增大、支持一步撤销
+    editCtrl.value = editCtrl.value.copyWith(composing: TextRange.empty);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+
+    expect(editorFinder, findsNothing);
+    expect(find.byKey(const ValueKey('inline_edit_hint')), findsNothing);
+    final committedCard = tester.widget<NodeCard>(stage2CardFinder());
+    expect(committedCard.node.title, '阶段二第一行\n第二行详情\n第三行补充');
+    expect(tester.getRect(stage2CardFinder()).height, greaterThan(initialHeight + 16));
+
+    // 4. 再次进入编辑修改内容后按 Esc 取消：恢复原多行文本且不产生多余撤销步
+    await tester.sendKeyEvent(LogicalKeyboardKey.f2);
+    await tester.pumpAndSettle();
+    final editCtrl2 = tester.widget<TextField>(editorFinder).controller!;
+    editCtrl2.text = '误输入的内容';
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(editorFinder, findsNothing);
+    expect(
+      tester.widget<NodeCard>(stage2CardFinder()).node.title,
+      '阶段二第一行\n第二行详情\n第三行补充',
+    );
+
+    // 一步撤销直接回到最原始的“阶段二：AI 差异化闭环”
+    await tester.tap(find.byTooltip('撤销 (Ctrl+Z)'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<NodeCard>(stage2CardFinder()).node.title,
+      '阶段二：AI 差异化闭环',
+    );
+    expect(tester.takeException(), isNull);
+  });
 }

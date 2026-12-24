@@ -1330,6 +1330,7 @@ class _SettingsPageState extends State<SettingsPage> {
               ctrl.hookBaseUrl,
               nodeId: ctrl.selectedNodeId,
             ),
+          3 => ExMindMcpProtocol.buildAgentRulesSnippet(ctrl.mcpEndpointUrl),
           _ => ExMindMcpProtocol.buildMcpClientConfigJson(
               ctrl.mcpEndpointUrl,
             ),
@@ -1459,9 +1460,10 @@ class _SettingsPageState extends State<SettingsPage> {
                     value: _mcpConfigTab,
                     onChanged: (v) => setState(() => _mcpConfigTab = v),
                     segments: const [
-                      AetherSegment(value: 0, label: 'Antigravity / MCP'),
-                      AetherSegment(value: 1, label: 'Codex CLI'),
-                      AetherSegment(value: 2, label: 'HTTP Hook'),
+                      AetherSegment(value: 0, label: 'MCP'),
+                      AetherSegment(value: 1, label: 'Codex'),
+                      AetherSegment(value: 2, label: 'Hook'),
+                      AetherSegment(value: 3, label: 'Agent 规则'),
                     ],
                   ),
                   Container(

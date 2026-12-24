@@ -911,8 +911,11 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
               ),
             ),
           ),
+          // 非编辑态节点保持固定宽高 Positioned，零多余布局开销；
+          // 当前正在编辑的单节点置顶渲染并放开高度上限，允许 Ctrl+Enter 换行实时向下撑开而不裁切。
           for (final entry in layout.nodeRects.entries)
-            if (project.nodes.containsKey(entry.key))
+            if (project.nodes.containsKey(entry.key) &&
+                widget.controller.editingNodeId != entry.key)
               Positioned(
                 key: ValueKey('node_${entry.key}'),
                 left: entry.value.left - worldOrigin.dx,
@@ -935,7 +938,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                       ? widget.controller.countDescendants(entry.key)
                       : 0,
                   isSelected: widget.controller.isNodeSelected(entry.key),
-                  isEditing: widget.controller.editingNodeId == entry.key,
+                  isEditing: false,
                   isDimmed: hasFocusFilter && !focusedIds.contains(entry.key),
                   isBeingDragged: project.layoutMode == LayoutMode.auto &&
                       _draggingNodeIds.contains(entry.key),
@@ -973,6 +976,57 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                   onDragCancel: _handleNodeDragCancel,
                 ),
               ),
+          if (widget.controller.editingNodeId != null &&
+              layout.nodeRects.containsKey(widget.controller.editingNodeId!) &&
+              project.nodes.containsKey(widget.controller.editingNodeId!))
+            () {
+              final editId = widget.controller.editingNodeId!;
+              final editRect = layout.nodeRects[editId]!;
+              return Positioned(
+                key: ValueKey('node_$editId'),
+                left: editRect.left - worldOrigin.dx,
+                top: editRect.top - worldOrigin.dy,
+                width: editRect.width,
+                child: NodeCard(
+                  node: project.nodes[editId]!,
+                  depth: layout.depths[editId] ?? 0,
+                  accentColor: NodePalette.resolveBranchColor(
+                    project,
+                    editId,
+                    scheme.primary,
+                  ),
+                  canvasStyle: cs,
+                  numberLabel: layout.numberLabels[editId],
+                  progress:
+                      layout.taskProgressMap[editId] ?? TaskProgress.empty,
+                  hiddenDescendantCount: project.nodes[editId]!.isCollapsed
+                      ? widget.controller.countDescendants(editId)
+                      : 0,
+                  isSelected: widget.controller.isNodeSelected(editId),
+                  isEditing: true,
+                  minEditHeight: editRect.height,
+                  isDimmed: hasFocusFilter && !focusedIds.contains(editId),
+                  isBeingDragged: false,
+                  onTap: () {},
+                  onDoubleTap: () {},
+                  onToggleDone: () => widget.controller.toggleDone(editId),
+                  onToggleCollapse: () =>
+                      widget.controller.toggleCollapse(editId),
+                  onCommitEdit: (value) =>
+                      widget.controller.renameNode(editId, value),
+                  onCancelEdit: widget.controller.stopEditing,
+                  onContextAction: (action) =>
+                      _handleContextAction(editId, action),
+                  onTapHarness: widget.onTapHarnessChip == null
+                      ? null
+                      : () => widget.onTapHarnessChip!(editId),
+                  onDragStart: (_) {},
+                  onDragUpdate: (_) {},
+                  onDragEnd: () {},
+                  onDragCancel: () {},
+                ),
+              );
+            }(),
         ],
       ),
     );

@@ -539,7 +539,8 @@ extension MindMapControllerNodes on MindMapController {
     final node = project.nodes[nodeId];
     if (node == null) return;
 
-    final trimmed = rawTitle.trim();
+    final normalized = rawTitle.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+    final trimmed = normalized.trim();
     final nextTitle = trimmed.isEmpty ? node.title : trimmed;
     editingNodeId = null;
 

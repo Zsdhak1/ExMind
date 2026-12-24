@@ -61,6 +61,7 @@ class NodeCard extends StatefulWidget {
     required this.onDragUpdate,
     required this.onDragEnd,
     required this.onDragCancel,
+    this.minEditHeight,
   });
 
   final MindNode node;
@@ -74,6 +75,7 @@ class NodeCard extends StatefulWidget {
   final bool isEditing;
   final bool isDimmed;
   final bool isBeingDragged;
+  final double? minEditHeight;
 
   final VoidCallback onTap;
   final VoidCallback onDoubleTap;
@@ -146,6 +148,24 @@ class _NodeCardState extends State<NodeCard> {
     }
   }
 
+  void _insertNewlineAtSelection(TextEditingController controller) {
+    final value = controller.value;
+    final text = value.text;
+    final sel = value.selection;
+    final start = sel.isValid
+        ? math.min(sel.start, sel.end).clamp(0, text.length)
+        : text.length;
+    final end = sel.isValid
+        ? math.max(sel.start, sel.end).clamp(0, text.length)
+        : text.length;
+    final nextText = '${text.substring(0, start)}\n${text.substring(end)}';
+    controller.value = TextEditingValue(
+      text: nextText,
+      selection: TextSelection.collapsed(offset: start + 1),
+      composing: TextRange.empty,
+    );
+  }
+
   void _setupEditor() {
     _teardownEditor();
     _editFinalized = false;
@@ -157,16 +177,26 @@ class _NodeCardState extends State<NodeCard> {
     final focusNode = FocusNode(
       onKeyEvent: (_, event) {
         if (event is! KeyDownEvent) return KeyEventResult.ignored;
+        // 输入法组词期间（composing 非空）严格放行按键给 IME，杜绝未上屏误提交或误取消
+        final composing = controller.value.composing;
+        final isComposing = composing.isValid && !composing.isCollapsed;
+        if (isComposing) return KeyEventResult.ignored;
+
         if (event.logicalKey == LogicalKeyboardKey.escape) {
           _cancel();
           return KeyEventResult.handled;
         }
         final isEnter = event.logicalKey == LogicalKeyboardKey.enter ||
             event.logicalKey == LogicalKeyboardKey.numpadEnter;
-        if (isEnter && !HardwareKeyboard.instance.isShiftPressed) {
-          final composing = controller.value.composing;
-          final isComposing = composing.isValid && !composing.isCollapsed;
-          if (isComposing) return KeyEventResult.ignored;
+        if (isEnter) {
+          final hw = HardwareKeyboard.instance;
+          final isNewlineCombo = hw.isControlPressed ||
+              hw.isMetaPressed ||
+              hw.isShiftPressed;
+          if (isNewlineCombo) {
+            _insertNewlineAtSelection(controller);
+            return KeyEventResult.handled;
+          }
           _commit();
           return KeyEventResult.handled;
         }
@@ -485,21 +515,25 @@ class _NodeCardState extends State<NodeCard> {
         ],
         Expanded(
           child: widget.isEditing
-              ? SingleChildScrollView(
-                  child: TextField(
-                    controller: _textController,
-                    focusNode: _focusNode,
-                    autofocus: true,
-                    maxLines: null,
-                    keyboardType: TextInputType.multiline,
-                    textInputAction: TextInputAction.newline,
-                    textAlign: textAlign,
-                    style: baseTextStyle.copyWith(height: 1.35),
-                    cursorColor: isSolid ? textColor : scheme.primary,
-                    decoration: const InputDecoration(
-                      isDense: true,
-                      border: InputBorder.none,
-                      contentPadding: EdgeInsets.zero,
+              ? ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 280),
+                  child: SingleChildScrollView(
+                    child: TextField(
+                      controller: _textController,
+                      focusNode: _focusNode,
+                      autofocus: true,
+                      minLines: 1,
+                      maxLines: null,
+                      keyboardType: TextInputType.multiline,
+                      textInputAction: TextInputAction.newline,
+                      textAlign: textAlign,
+                      style: baseTextStyle.copyWith(height: 1.35),
+                      cursorColor: isSolid ? textColor : scheme.primary,
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        border: InputBorder.none,
+                        contentPadding: EdgeInsets.zero,
+                      ),
                     ),
                   ),
                 )
@@ -520,10 +554,14 @@ class _NodeCardState extends State<NodeCard> {
         vertical: (hasFooterMeta ? 6.0 : 8.0) + shapePadY + 2.2,
       ),
       child: Column(
+        mainAxisSize: widget.isEditing ? MainAxisSize.min : MainAxisSize.max,
         mainAxisAlignment: MainAxisAlignment.center,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Flexible(child: contentChild),
+          if (widget.isEditing)
+            contentChild
+          else
+            Flexible(child: contentChild),
           if (showInlineNote) ...[
             const SizedBox(height: 4),
             Text(
@@ -619,15 +657,23 @@ class _NodeCardState extends State<NodeCard> {
                         borderRadius: BorderRadius.circular(
                           math.max(0.0, cardRadius - 1),
                         ),
-                        child: Row(
+                        child: Stack(
                           children: [
-                            Container(
-                              width: 4.5,
-                              color: widget.node.isDone
-                                  ? accent.withValues(alpha: 0.38)
-                                  : accent,
+                            Padding(
+                              padding: const EdgeInsets.only(left: 4.5),
+                              child: innerBody,
                             ),
-                            Expanded(child: innerBody),
+                            Positioned(
+                              left: 0,
+                              top: 0,
+                              bottom: 0,
+                              width: 4.5,
+                              child: ColoredBox(
+                                color: widget.node.isDone
+                                    ? accent.withValues(alpha: 0.38)
+                                    : accent,
+                              ),
+                            ),
                           ],
                         ),
                       )
@@ -723,18 +769,60 @@ class _NodeCardState extends State<NodeCard> {
                 ),
               ),
             ),
+          if (widget.isEditing)
+            Positioned(
+              left: 0,
+              bottom: -24,
+              child: IgnorePointer(
+                child: Container(
+                  key: const ValueKey('inline_edit_hint'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: (isDark
+                            ? const Color(0xFF1F1F22)
+                            : const Color(0xFF18181B))
+                        .withValues(alpha: 0.88),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: const Text(
+                    'Enter 提交 · Ctrl+Enter 换行 · Esc 取消',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      color: Color(0xFFE4E4E7),
+                      height: 1.2,
+                    ),
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );
 
     final harness = widget.node.harness;
+    final minCardH = math.max(
+      0.0,
+      (widget.minEditHeight ?? 0.0) - (harness != null ? 28.0 : 0.0),
+    );
     return AnimatedOpacity(
       duration: const Duration(milliseconds: 140),
       opacity: widget.isBeingDragged ? 0.32 : (widget.isDimmed ? 0.22 : 1.0),
       child: Column(
+        mainAxisSize: widget.isEditing ? MainAxisSize.min : MainAxisSize.max,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Expanded(child: cardStack),
+          Flexible(
+            fit: widget.isEditing ? FlexFit.loose : FlexFit.tight,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                minHeight: widget.isEditing ? minCardH : 0.0,
+              ),
+              child: cardStack,
+            ),
+          ),
           if (harness != null) ...[
             const SizedBox(height: 6),
             SizedBox(
