@@ -144,6 +144,7 @@ class _ExMindAppState extends State<ExMindApp> {
         return MaterialApp(
           title: 'ExMind',
           debugShowCheckedModeBanner: false,
+          scrollBehavior: const _ExMindScrollBehavior(),
           theme: AppTheme.light(),
           darkTheme: AppTheme.dark(),
           themeMode: _controller.themeMode,
@@ -252,4 +253,18 @@ class _GlobalUiScaleShell extends StatelessWidget {
       },
     );
   }
+}
+
+/// 统一开启触控屏、手写笔、触控板与鼠标的全设备拖拽滚动支持（兼容 Windows 桌面触屏与 Web 端）。
+class _ExMindScrollBehavior extends MaterialScrollBehavior {
+  const _ExMindScrollBehavior();
+
+  @override
+  Set<PointerDeviceKind> get dragDevices => const <PointerDeviceKind>{
+        PointerDeviceKind.touch,
+        PointerDeviceKind.mouse,
+        PointerDeviceKind.stylus,
+        PointerDeviceKind.invertedStylus,
+        PointerDeviceKind.trackpad,
+      };
 }

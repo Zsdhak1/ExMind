@@ -170,6 +170,78 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
   Offset? _lastPanLocal;
   final ValueNotifier<bool> _isCanvasPanning = ValueNotifier<bool>(false);
 
+  // 触控多指捏合缩放 & 双指平移状态（纯 GPU 驱动 _camera，拖动/缩放期间零 setState）
+  final Map<int, Offset> _activeTouchPointers = <int, Offset>{};
+  double? _pinchStartDistance;
+  double _pinchStartScale = 1.0;
+  Offset? _pinchLastFocal;
+  bool _isMultiTouchActive = false;
+  bool _suppressTouchAfterPinch = false;
+
+  // 笔记本精密触控板原生捏合缩放状态
+  double _trackpadBaseScale = 1.0;
+
+  // 空白画布单指触控平移 vs 鼠标左键框选分流状态
+  PointerDeviceKind? _blankDragKind;
+  bool _isBlankTouchPanning = false;
+  Offset? _blankTouchLastLocal;
+
+  bool _isTouchLike(PointerDeviceKind? kind) =>
+      kind == PointerDeviceKind.touch ||
+      kind == PointerDeviceKind.stylus ||
+      kind == PointerDeviceKind.invertedStylus;
+
+  void _syncPinchStart() {
+    if (_activeTouchPointers.length < 2) return;
+    final pts = _activeTouchPointers.values.take(2).toList();
+    final dist = (pts[0] - pts[1]).distance;
+    _pinchStartDistance = dist < 8.0 ? 8.0 : dist;
+    _pinchStartScale = _scale;
+    _pinchLastFocal = (pts[0] + pts[1]) * 0.5;
+    _isMultiTouchActive = true;
+    _suppressTouchAfterPinch = true;
+    _isBlankTouchPanning = false;
+    _blankTouchLastLocal = null;
+    _endMarquee();
+    if (_draggingNodeId != null) {
+      _handleNodeDragCancel();
+    }
+  }
+
+  void _updateMultiTouchPinch() {
+    if (!_isMultiTouchActive || _activeTouchPointers.length < 2) return;
+    final pts = _activeTouchPointers.values.take(2).toList();
+    final newFocal = (pts[0] + pts[1]) * 0.5;
+    final dist = (pts[0] - pts[1]).distance;
+    final prevFocal = _pinchLastFocal ?? newFocal;
+    final startDist = _pinchStartDistance ?? math.max(8.0, dist);
+    final safeDist = dist < 8.0 ? 8.0 : dist;
+
+    final nextScale =
+        (_pinchStartScale * (safeDist / startDist)).clamp(_minScale, _maxScale);
+    final worldAtPrevFocal = (prevFocal - _panOffset) / _scale;
+    final nextPan = newFocal - worldAtPrevFocal * nextScale;
+
+    _pinchLastFocal = newFocal;
+    _camera.setTransform(nextPan, nextScale);
+    widget.viewportController._updateScale(nextScale);
+  }
+
+  void _handleTouchPointerUpOrCancel(int pointer) {
+    if (!_activeTouchPointers.containsKey(pointer)) return;
+    _activeTouchPointers.remove(pointer);
+    if (_activeTouchPointers.length >= 2) {
+      _syncPinchStart();
+    } else {
+      _pinchStartDistance = null;
+      _pinchLastFocal = null;
+      _isMultiTouchActive = false;
+      if (_activeTouchPointers.isEmpty) {
+        _suppressTouchAfterPinch = false;
+      }
+    }
+  }
+
   // 左键空白画布框选状态（独立 ValueNotifier 驱动选框重绘，拖动期间零重建节点树）
   Offset? _marqueeStartLocal;
   Set<String> _marqueeBaseSelection = const <String>{};
@@ -733,6 +805,11 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
   }
 
   void _handleNodeDragStart(String nodeId, Offset globalPos) {
+    if (_isMultiTouchActive ||
+        _suppressTouchAfterPinch ||
+        _activeTouchPointers.length >= 2) {
+      return;
+    }
     final project = widget.controller.activeProject;
     if (project == null) return;
 
@@ -789,6 +866,10 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
   }
 
   void _handleNodeDragUpdate(String nodeId, DragUpdateDetails details) {
+    if (_isMultiTouchActive || _activeTouchPointers.length >= 2) {
+      _handleNodeDragCancel();
+      return;
+    }
     final project = widget.controller.activeProject;
     if (project == null || _draggingNodeId != nodeId) return;
 
@@ -1027,6 +1108,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                   isBeingDragged: project.layoutMode == LayoutMode.auto &&
                       _draggingNodeIds.contains(entry.key),
                   onTap: () {
+                    if (_isMultiTouchActive || _suppressTouchAfterPinch) return;
                     if (widget.controller.editingNodeId != null &&
                         widget.controller.editingNodeId != entry.key) {
                       FocusManager.instance.primaryFocus?.unfocus();
@@ -1040,7 +1122,12 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                       widget.controller.selectNode(entry.key);
                     }
                   },
-                  onDoubleTap: () => widget.controller.startEditing(entry.key),
+                  onDoubleTap: () {
+                    if (_isMultiTouchActive || _suppressTouchAfterPinch) return;
+                    widget.controller.startEditing(entry.key);
+                  },
+                  isMultiTouchActive: () =>
+                      _isMultiTouchActive || _suppressTouchAfterPinch,
                   onToggleDone: () => widget.controller.toggleDone(entry.key),
                   onToggleCollapse: () =>
                       widget.controller.toggleCollapse(entry.key),
@@ -1178,9 +1265,33 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         if (event is PointerScrollEvent) {
           final factor = event.scrollDelta.dy < 0 ? 1.1 : 1 / 1.1;
           _setScale(_scale * factor, event.localPosition);
+        } else if (event is PointerScaleEvent) {
+          _setScale(_scale * event.scale, event.localPosition);
         }
       },
+      onPointerPanZoomStart: (event) {
+        _trackpadBaseScale = _scale;
+      },
+      onPointerPanZoomUpdate: (event) {
+        if (event.localPanDelta != Offset.zero) {
+          _camera.panBy(event.localPanDelta);
+        }
+        if ((event.scale - 1.0).abs() > 0.001) {
+          _setScale(_trackpadBaseScale * event.scale, event.localPosition);
+        }
+      },
+      onPointerPanZoomEnd: (_) {
+        _trackpadBaseScale = _scale;
+      },
       onPointerDown: (event) {
+        _blankDragKind = event.kind;
+        if (event.kind == PointerDeviceKind.touch) {
+          _activeTouchPointers[event.pointer] = event.localPosition;
+          if (_activeTouchPointers.length >= 2) {
+            _syncPinchStart();
+          }
+          return;
+        }
         if (event.buttons == kSecondaryMouseButton ||
             event.buttons == kMiddleMouseButton) {
           _panPointerId = event.pointer;
@@ -1193,6 +1304,14 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         }
       },
       onPointerMove: (event) {
+        if (event.kind == PointerDeviceKind.touch &&
+            _activeTouchPointers.containsKey(event.pointer)) {
+          _activeTouchPointers[event.pointer] = event.localPosition;
+          if (_isMultiTouchActive && _activeTouchPointers.length >= 2) {
+            _updateMultiTouchPinch();
+            return;
+          }
+        }
         if (_panPointerId == event.pointer && _lastPanLocal != null) {
           final delta = event.localPosition - _lastPanLocal!;
           if (!_isCanvasPanning.value) {
@@ -1208,6 +1327,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         }
       },
       onPointerUp: (event) {
+        if (event.kind == PointerDeviceKind.touch) {
+          _handleTouchPointerUpOrCancel(event.pointer);
+        }
         if (_panPointerId == event.pointer) {
           _panPointerId = null;
           _panButtons = 0;
@@ -1217,6 +1339,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         }
       },
       onPointerCancel: (event) {
+        if (event.kind == PointerDeviceKind.touch) {
+          _handleTouchPointerUpOrCancel(event.pointer);
+        }
         if (_panPointerId == event.pointer) {
           _panPointerId = null;
           _panButtons = 0;
@@ -1238,7 +1363,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
             key: _stackKey,
             clipBehavior: Clip.hardEdge,
             children: [
-              // 空白画布交互：单击零延迟取消选中，双击创建独立自由主题，左键拖动框选，右键短按弹画布菜单（右键长拖平移）
+              // 空白画布交互：
+              // - 鼠标：单击取消选中，双击新建自由主题，左键拖动框选，右键短按弹画布菜单/长拖平移；
+              // - 触控：单指拖动平移画布，双指捏合缩放，双击新建自由主题，长按弹出画布菜单。
               Positioned.fill(
                 child: AetherMenu(
                   controller: _blankMenuController,
@@ -1247,17 +1374,23 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                     behavior: HitTestBehavior.opaque,
                     onTapUp: (details) {
                       _marqueeStartLocal = null;
+                      _isBlankTouchPanning = false;
+                      if (_isMultiTouchActive || _suppressTouchAfterPinch) {
+                        return;
+                      }
                       if (widget.controller.isEditing) {
                         FocusManager.instance.primaryFocus?.unfocus();
                       }
                       final now = DateTime.now();
                       final prevAt = _lastBlankTapAt;
                       final prevLocal = _lastBlankTapLocal;
+                      final doubleTapTolerance =
+                          _isTouchLike(details.kind) ? 24.0 : 14.0;
                       if (prevAt != null &&
                           prevLocal != null &&
                           now.difference(prevAt) <= _blankDoubleTapThreshold &&
                           (details.localPosition - prevLocal).distance <=
-                              14.0) {
+                              doubleTapTolerance) {
                         _lastBlankTapAt = null;
                         _lastBlankTapLocal = null;
                         widget.controller.addFloatingNodeAt(
@@ -1268,6 +1401,18 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                       _lastBlankTapAt = now;
                       _lastBlankTapLocal = details.localPosition;
                       widget.controller.clearSelection();
+                    },
+                    onLongPressStart: (details) {
+                      if (_isMultiTouchActive || _suppressTouchAfterPinch) {
+                        return;
+                      }
+                      if (widget.controller.isEditing) {
+                        FocusManager.instance.primaryFocus?.unfocus();
+                      }
+                      HapticFeedback.selectionClick();
+                      _blankMenuRelativeToRoot =
+                          _viewportToRelativeToRoot(details.localPosition);
+                      _blankMenuController.openAt(details.globalPosition);
                     },
                     onSecondaryTapDown: (details) {
                       _blankSecondaryDownGlobal = details.globalPosition;
@@ -1288,15 +1433,64 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                     },
                     onPanDown: (details) {
                       _marqueeStartLocal = details.localPosition;
+                      _blankTouchLastLocal = details.localPosition;
+                      _isBlankTouchPanning = false;
                     },
-                    onPanStart: (details) => _beginMarquee(
-                      _marqueeStartLocal ?? details.localPosition,
-                      details.localPosition,
-                    ),
-                    onPanUpdate: (details) =>
-                        _updateMarquee(details.localPosition),
-                    onPanEnd: (_) => _endMarquee(),
-                    onPanCancel: _endMarquee,
+                    onPanStart: (details) {
+                      if (_isMultiTouchActive || _suppressTouchAfterPinch) {
+                        return;
+                      }
+                      final kind = details.kind ?? _blankDragKind;
+                      if (_isTouchLike(kind)) {
+                        _isBlankTouchPanning = true;
+                        _isCanvasPanning.value = true;
+                        final prev =
+                            _blankTouchLastLocal ?? details.localPosition;
+                        final initialDelta = details.localPosition - prev;
+                        _blankTouchLastLocal = details.localPosition;
+                        if (initialDelta != Offset.zero) {
+                          _camera.panBy(initialDelta);
+                        }
+                        return;
+                      }
+                      _beginMarquee(
+                        _marqueeStartLocal ?? details.localPosition,
+                        details.localPosition,
+                      );
+                    },
+                    onPanUpdate: (details) {
+                      if (_isMultiTouchActive || _suppressTouchAfterPinch) {
+                        return;
+                      }
+                      if (_isBlankTouchPanning) {
+                        final prev =
+                            _blankTouchLastLocal ?? details.localPosition;
+                        final delta = details.localPosition - prev;
+                        _blankTouchLastLocal = details.localPosition;
+                        if (delta != Offset.zero) {
+                          _camera.panBy(delta);
+                        }
+                        return;
+                      }
+                      _updateMarquee(details.localPosition);
+                    },
+                    onPanEnd: (_) {
+                      _blankTouchLastLocal = null;
+                      if (_isBlankTouchPanning) {
+                        _isBlankTouchPanning = false;
+                        _isCanvasPanning.value = false;
+                        return;
+                      }
+                      _endMarquee();
+                    },
+                    onPanCancel: () {
+                      _blankTouchLastLocal = null;
+                      if (_isBlankTouchPanning) {
+                        _isBlankTouchPanning = false;
+                        _isCanvasPanning.value = false;
+                      }
+                      _endMarquee();
+                    },
                     child: gridLayer,
                   ),
                 ),

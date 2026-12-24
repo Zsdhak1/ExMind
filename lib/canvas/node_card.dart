@@ -79,6 +79,7 @@ class NodeCard extends StatefulWidget {
     this.onEditRichContent,
     this.onOpenLinkExternal,
     this.onCodeCopied,
+    this.isMultiTouchActive,
     required this.onDragStart,
     required this.onDragUpdate,
     required this.onDragEnd,
@@ -119,6 +120,7 @@ class NodeCard extends StatefulWidget {
   final VoidCallback? onEditRichContent;
   final VoidCallback? onOpenLinkExternal;
   final VoidCallback? onCodeCopied;
+  final bool Function()? isMultiTouchActive;
 
   final ValueChanged<Offset> onDragStart;
   final ValueChanged<DragUpdateDetails> onDragUpdate;
@@ -140,7 +142,11 @@ class _NodeCardState extends State<NodeCard> {
   DateTime? _lastTapAt;
   Offset? _secondaryDownGlobalPos;
 
-  void _handleTap() {
+  void _handleTap({bool preferLightboxOnDoubleTap = false}) {
+    if (widget.isMultiTouchActive?.call() == true) {
+      _handledSelectOnDown = false;
+      return;
+    }
     final now = DateTime.now();
     final wasHandledOnDown = _handledSelectOnDown;
     _handledSelectOnDown = false;
@@ -151,7 +157,11 @@ class _NodeCardState extends State<NodeCard> {
         _lastTapAt != null &&
         now.difference(_lastTapAt!) <= _doubleTapThreshold) {
       _lastTapAt = null;
-      widget.onDoubleTap();
+      if (preferLightboxOnDoubleTap && widget.onOpenMediaLightbox != null) {
+        widget.onOpenMediaLightbox!();
+      } else {
+        widget.onDoubleTap();
+      }
       return;
     }
     _lastTapAt = hasModifier ? null : now;
@@ -676,6 +686,7 @@ class _NodeCardState extends State<NodeCard> {
         isInverted: isSolid,
         onToggleContentCollapsed: widget.onToggleContentCollapsed ?? () {},
         onOpenLightbox: widget.onOpenMediaLightbox ?? () {},
+        onTapPreview: () => _handleTap(preferLightboxOnDoubleTap: true),
         onRelocateMedia: widget.onRelocateMedia ?? () {},
       );
     } else if (isRichNonEditing && widget.node.kind == NodeKind.file) {
@@ -690,6 +701,7 @@ class _NodeCardState extends State<NodeCard> {
             (_, {int? pageCount, double? aspectRatio}) {},
         onOpenFile: widget.onOpenFileExternal ?? () {},
         onOpenLightbox: widget.onOpenMediaLightbox ?? () {},
+        onTapPreview: () => _handleTap(preferLightboxOnDoubleTap: true),
         onRelocateMedia: widget.onRelocateMedia ?? () {},
       );
     } else if (isRichNonEditing && widget.node.kind == NodeKind.checklist) {
@@ -812,7 +824,10 @@ class _NodeCardState extends State<NodeCard> {
           Listener(
             behavior: HitTestBehavior.translucent,
             onPointerDown: (event) {
-              if (!widget.isEditing && event.buttons == kPrimaryButton) {
+              // 鼠标左键保持按下瞬间零延迟选中；触控/手写笔交由 onTap 选中，避免双指捏合缩放时误选节点
+              if (!widget.isEditing &&
+                  event.kind == PointerDeviceKind.mouse &&
+                  event.buttons == kPrimaryButton) {
                 _handledSelectOnDown = true;
                 widget.onTap();
               }
@@ -821,6 +836,16 @@ class _NodeCardState extends State<NodeCard> {
               behavior: HitTestBehavior.opaque,
               onTap: widget.isEditing ? null : _handleTap,
               onTapCancel: () => _handledSelectOnDown = false,
+              onLongPressStart: widget.isEditing
+                  ? null
+                  : (details) {
+                      if (widget.isMultiTouchActive?.call() == true) return;
+                      HapticFeedback.mediumImpact();
+                      if (!widget.isSelected) {
+                        widget.onTap();
+                      }
+                      _menuController.openAt(details.globalPosition);
+                    },
               onSecondaryTapDown: (details) {
                 _secondaryDownGlobalPos = details.globalPosition;
               },

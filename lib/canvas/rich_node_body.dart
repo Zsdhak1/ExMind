@@ -135,6 +135,7 @@ class ImageNodeBody extends StatelessWidget {
     required this.isInverted,
     required this.onToggleContentCollapsed,
     required this.onOpenLightbox,
+    this.onTapPreview,
     required this.onRelocateMedia,
   });
 
@@ -144,6 +145,7 @@ class ImageNodeBody extends StatelessWidget {
   final bool isInverted;
   final VoidCallback onToggleContentCollapsed;
   final VoidCallback onOpenLightbox;
+  final VoidCallback? onTapPreview;
   final VoidCallback onRelocateMedia;
 
   @override
@@ -232,7 +234,8 @@ class ImageNodeBody extends StatelessWidget {
                       onRelocate: onRelocateMedia,
                     )
                   : GestureDetector(
-                      onDoubleTap: onOpenLightbox,
+                      behavior: HitTestBehavior.opaque,
+                      onTap: onTapPreview,
                       child: Image(
                         image: provider,
                         fit: BoxFit.contain,
@@ -277,6 +280,7 @@ class FileNodeBody extends StatelessWidget {
     required this.onChangePage,
     required this.onOpenFile,
     required this.onOpenLightbox,
+    this.onTapPreview,
     required this.onRelocateMedia,
   });
 
@@ -290,6 +294,7 @@ class FileNodeBody extends StatelessWidget {
       onChangePage;
   final VoidCallback onOpenFile;
   final VoidCallback onOpenLightbox;
+  final VoidCallback? onTapPreview;
   final VoidCallback onRelocateMedia;
 
   @override
@@ -320,6 +325,7 @@ class FileNodeBody extends StatelessWidget {
       onChangePage: onChangePage,
       onOpenFile: onOpenFile,
       onOpenLightbox: onOpenLightbox,
+      onTapPreview: onTapPreview,
       onRelocateMedia: onRelocateMedia,
     );
   }
@@ -479,6 +485,7 @@ class _FileInlinePreviewView extends StatefulWidget {
     required this.onChangePage,
     required this.onOpenFile,
     required this.onOpenLightbox,
+    this.onTapPreview,
     required this.onRelocateMedia,
   });
 
@@ -492,6 +499,7 @@ class _FileInlinePreviewView extends StatefulWidget {
       onChangePage;
   final VoidCallback onOpenFile;
   final VoidCallback onOpenLightbox;
+  final VoidCallback? onTapPreview;
   final VoidCallback onRelocateMedia;
 
   @override
@@ -783,7 +791,8 @@ class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
           );
         }
         return GestureDetector(
-          onDoubleTap: widget.onOpenLightbox,
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTapPreview,
           child: Stack(
             fit: StackFit.expand,
             children: [
@@ -818,7 +827,8 @@ class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
         );
       case FilePreviewStatus.readySlideOutline:
         return GestureDetector(
-          onDoubleTap: widget.onOpenLightbox,
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTapPreview,
           child: Padding(
             padding: const EdgeInsets.all(10),
             child: Column(
@@ -877,7 +887,8 @@ class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
         );
       case FilePreviewStatus.readyText:
         return GestureDetector(
-          onDoubleTap: widget.onOpenLightbox,
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onTapPreview,
           child: Padding(
             padding: const EdgeInsets.all(10),
             child: Text(

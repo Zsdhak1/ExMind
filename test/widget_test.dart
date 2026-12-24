@@ -981,7 +981,10 @@ void main() {
               : stage2Rect.bottom) +
           20,
     );
-    final marqueeGesture = await tester.startGesture(boxStart);
+    final marqueeGesture = await tester.startGesture(
+      boxStart,
+      kind: PointerDeviceKind.mouse,
+    );
     await marqueeGesture.moveTo(boxEnd);
     await tester.pump();
     await marqueeGesture.up();
@@ -1000,6 +1003,7 @@ void main() {
     final beforePanCenter = tester.getCenter(rootFinder);
     final rightPan = await tester.startGesture(
       const Offset(80, 160),
+      kind: PointerDeviceKind.mouse,
       buttons: kSecondaryMouseButton,
     );
     await rightPan.moveBy(const Offset(120, 60));
