@@ -13,6 +13,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+import 'test_finders.dart';
+
 class _MemStorage implements ProjectStorageRepository {
   ProjectIndex _index = ProjectIndex();
   final Map<String, MindMapProject> projects = <String, MindMapProject>{};
@@ -202,7 +204,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // 打开设置页
-    await tester.tap(find.byTooltip('外观与光影设置'));
+    await tester.tap(findExMindTooltip('外观与光影设置'));
     await tester.pumpAndSettle();
 
     // 点击左侧「云端同步」分类

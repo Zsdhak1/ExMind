@@ -18,6 +18,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'test_finders.dart';
+
 class _FakeStorage implements ProjectStorageRepository {
   ProjectIndex _index = ProjectIndex();
   final Map<String, MindMapProject> _projects = <String, MindMapProject>{};
@@ -198,7 +200,7 @@ void main() {
     expect(freeSemantics.properties.selected, true);
 
     // 点击顶部悬浮工具栏“新建子节点”
-    await tester.tap(find.byTooltip('新建子节点 (Tab)'));
+    await tester.tap(findExMindTooltip('新建子节点 (Tab)'));
     await tester.pumpAndSettle();
     expect(
       find.descendant(
@@ -219,7 +221,7 @@ void main() {
 
     // 默认收起右侧面板，点击右上角按钮弹簧滑入展开
     expect(find.byType(NodeInspector), findsNothing);
-    await tester.tap(find.byTooltip('展开右侧样式与详情面板'));
+    await tester.tap(findExMindTooltip('展开右侧样式与详情面板'));
     await tester.pumpAndSettle();
 
     // 1. 样式页：切换形状为“菱形”，再点击“B”直接包裹 Markdown 粗体
@@ -358,7 +360,7 @@ void main() {
 
     // 默认收起，展开后呈现 AetherSidePanel 弹簧滑入侧栏且画布同步左移
     expect(find.byType(NodeInspector), findsNothing);
-    await tester.tap(find.byTooltip('展开右侧样式与详情面板'));
+    await tester.tap(findExMindTooltip('展开右侧样式与详情面板'));
     await tester.pump(const Duration(milliseconds: 60));
     expect(find.byType(NodeInspector), findsOneWidget);
     await tester.pumpAndSettle();
@@ -369,7 +371,7 @@ void main() {
     // 顶部右侧浮岛必须留在画布区域内（在右侧边栏左侧，不叠在侧栏上）
     final rightPillRect = tester.getRect(
       find.ancestor(
-        of: find.byTooltip('外观与光影设置'),
+        of: findExMindTooltip('外观与光影设置'),
         matching: find.byType(AetherFloatingBar),
       ).first,
     );
@@ -411,7 +413,7 @@ void main() {
     expect(find.text('已恢复默认样式'), findsNothing);
 
     // 点击收起按钮后弹簧滑出并卸除侧栏
-    await tester.tap(find.byTooltip('收起右侧面板'));
+    await tester.tap(findExMindTooltip('收起右侧面板'));
     await tester.pumpAndSettle();
     expect(find.byType(NodeInspector), findsNothing);
     expect(tester.takeException(), isNull);
@@ -432,14 +434,14 @@ void main() {
     );
 
     // 点击顶部搜索按钮打开 AetherCommandPalette
-    await tester.tap(find.byTooltip('快捷搜索定位 (Ctrl+K)'));
+    await tester.tap(findExMindTooltip('快捷搜索定位 (Ctrl+K)'));
     await tester.pumpAndSettle();
     expect(find.text('外观与光影设置'), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
 
     // 打开设置页并切换到“光影与手感”分类测试“开启立体光影质感”开关
-    await tester.tap(find.byTooltip('外观与光影设置'));
+    await tester.tap(findExMindTooltip('外观与光影设置'));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('settings_nav_surface')));
     await tester.pumpAndSettle();
@@ -489,13 +491,13 @@ void main() {
     );
     final centerPillBox = tester.getRect(
       find.ancestor(
-        of: find.byTooltip('撤销 (Ctrl+Z)'),
+        of: findExMindTooltip('撤销 (Ctrl+Z)'),
         matching: find.byType(AetherFloatingBar),
       ).first,
     );
     final rightPillBox = tester.getRect(
       find.ancestor(
-        of: find.byTooltip('外观与光影设置'),
+        of: findExMindTooltip('外观与光影设置'),
         matching: find.byType(AetherFloatingBar),
       ).first,
     );
@@ -530,12 +532,12 @@ void main() {
     await tester.pumpAndSettle();
 
     // 点击顶部“节点备注与文件附件”直接滑入详情页
-    await tester.tap(find.byTooltip('节点备注与文件附件'));
+    await tester.tap(findExMindTooltip('节点备注与文件附件'));
     await tester.pumpAndSettle();
     expect(find.text('文件附件'), findsOneWidget);
 
     // 点击“添加链接或路径”弹窗并添加一个参考文档附件
-    await tester.tap(find.byTooltip('添加在线链接或手动粘贴路径'));
+    await tester.tap(findExMindTooltip('添加在线链接或手动粘贴路径'));
     await tester.pumpAndSettle();
     final dialogFields = find.descendant(
       of: find.byType(AlertDialog),
@@ -555,11 +557,11 @@ void main() {
     expect(find.text('Flutter 设计文档'), findsOneWidget);
 
     // 移除附件后可通过顶部撤销恢复
-    await tester.tap(find.byTooltip('移除附件'));
+    await tester.tap(findExMindTooltip('移除附件'));
     await tester.pumpAndSettle();
     expect(find.text('Flutter 设计文档'), findsNothing);
 
-    await tester.tap(find.byTooltip('撤销 (Ctrl+Z)'));
+    await tester.tap(findExMindTooltip('撤销 (Ctrl+Z)'));
     await tester.pumpAndSettle();
     expect(find.text('Flutter 设计文档'), findsOneWidget);
 
@@ -577,23 +579,23 @@ void main() {
     await tester.pumpAndSettle();
 
     // 1. 展开中途（仅推进 48ms）立即再次点击顶部切换按钮，应顺滑反转回关闭态
-    await tester.tap(find.byTooltip('展开右侧样式与详情面板'));
+    await tester.tap(findExMindTooltip('展开右侧样式与详情面板'));
     await tester.pump(const Duration(milliseconds: 48));
     expect(find.byType(NodeInspector), findsOneWidget);
 
-    await tester.tap(find.byTooltip('收起右侧样式与详情面板'));
+    await tester.tap(findExMindTooltip('收起右侧样式与详情面板'));
     await tester.pumpAndSettle();
     expect(find.byType(NodeInspector), findsNothing);
 
     // 2. 再次展开并完全展开后，再收起、再展开，验证不会卡死
-    await tester.tap(find.byTooltip('展开右侧样式与详情面板'));
+    await tester.tap(findExMindTooltip('展开右侧样式与详情面板'));
     await tester.pumpAndSettle();
     expect(find.byType(NodeInspector), findsOneWidget);
 
-    await tester.tap(find.byTooltip('收起右侧样式与详情面板'));
+    await tester.tap(findExMindTooltip('收起右侧样式与详情面板'));
     await tester.pump(const Duration(milliseconds: 48));
     // 收起中途立刻再点展开
-    await tester.tap(find.byTooltip('展开右侧样式与详情面板'));
+    await tester.tap(findExMindTooltip('展开右侧样式与详情面板'));
     await tester.pumpAndSettle();
     expect(find.byType(NodeInspector), findsOneWidget);
 
@@ -624,7 +626,7 @@ void main() {
     expect(defaultMedia.size.width, closeTo(1440, 0.5));
 
     // 通过命令面板搜索并放大界面整体缩放 (+10%)
-    await tester.tap(find.byTooltip('快捷搜索定位 (Ctrl+K)'));
+    await tester.tap(findExMindTooltip('快捷搜索定位 (Ctrl+K)'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(EditableText).last, '缩放');
     await tester.pumpAndSettle();
@@ -637,7 +639,7 @@ void main() {
     expect(scaledMedia.size.width, closeTo(1440 / 1.1, 1.0));
 
     // 打开设置页确认显示“界面整体缩放”与当前百分比 110%，点击 110% 恢复 100%
-    await tester.tap(find.byTooltip('外观与光影设置'));
+    await tester.tap(findExMindTooltip('外观与光影设置'));
     await tester.pumpAndSettle();
     expect(find.text('界面整体缩放'), findsOneWidget);
     expect(find.text('110%'), findsOneWidget);
@@ -675,7 +677,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // 1. 打开设置页并点击左侧“AI 模型”分类测试连通性
-    await tester.tap(find.byTooltip('外观与光影设置'));
+    await tester.tap(findExMindTooltip('外观与光影设置'));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('settings_nav_ai')));
     await tester.pumpAndSettle();
@@ -716,7 +718,7 @@ void main() {
     );
 
     // 3. 点击顶部 AI 按钮打开右侧 AI 对话页，测试“一键拆解为子任务”和“回复转为子节点”
-    await tester.tap(find.byTooltip('AI 助手：拆解子任务与节点上下文对话'));
+    await tester.tap(findExMindTooltip('AI 助手：拆解子任务与节点上下文对话'));
     await tester.pumpAndSettle();
     expect(find.text('一键拆解为子任务'), findsOneWidget);
 
@@ -796,7 +798,7 @@ void main() {
     expect(stage2Card.isSelected, true);
 
     // 跨越 100% 调节整体缩放（100% -> 110% -> 100%），画布 State 永不卸载重建
-    await tester.tap(find.byTooltip('快捷搜索定位 (Ctrl+K)'));
+    await tester.tap(findExMindTooltip('快捷搜索定位 (Ctrl+K)'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(EditableText).last, '缩放');
     await tester.pumpAndSettle();
@@ -807,7 +809,7 @@ void main() {
       true,
     );
 
-    await tester.tap(find.byTooltip('快捷搜索定位 (Ctrl+K)'));
+    await tester.tap(findExMindTooltip('快捷搜索定位 (Ctrl+K)'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(EditableText).last, '缩放');
     await tester.pumpAndSettle();
@@ -829,7 +831,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // 1. 进入设置页，点击左侧“本地 MCP”分类并点击“模拟上报到当前节点”
-    await tester.tap(find.byTooltip('外观与光影设置'));
+    await tester.tap(findExMindTooltip('外观与光影设置'));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('settings_nav_mcp')));
     await tester.pumpAndSettle();
@@ -880,7 +882,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('执行清单 (TodoList)'), findsNothing);
 
-    await tester.tap(find.byTooltip('撤销 (Ctrl+Z)'));
+    await tester.tap(findExMindTooltip('撤销 (Ctrl+Z)'));
     await tester.pumpAndSettle();
     expect(find.text('执行清单 (TodoList)'), findsOneWidget);
 
@@ -1080,7 +1082,7 @@ void main() {
     expect(tester.widget<NodeCard>(t4).isSelected, true);
 
     // 4. 展开右侧样式面板，验证批量模式提示，一键改为“菱形”并验证 4 个节点同步更新且可一步撤销
-    await tester.tap(find.byTooltip('展开右侧样式与详情面板'));
+    await tester.tap(findExMindTooltip('展开右侧样式与详情面板'));
     await tester.pumpAndSettle();
     expect(find.text('已多选 4 个节点（批量样式编辑）'), findsOneWidget);
 
@@ -1093,7 +1095,7 @@ void main() {
     expect(tester.widget<NodeCard>(t4).node.style.shape, NodeShape.diamond);
 
     // 一步撤销恢复全部 4 个节点
-    await tester.tap(find.byTooltip('撤销 (Ctrl+Z)'));
+    await tester.tap(findExMindTooltip('撤销 (Ctrl+Z)'));
     await tester.pumpAndSettle();
     expect(tester.widget<NodeCard>(t1).node.style.shape, isNull);
     expect(tester.widget<NodeCard>(t4).node.style.shape, isNull);
@@ -1318,7 +1320,7 @@ void main() {
     // 1. 选中“阶段一”，打开右侧详情页
     await tester.tap(cardFor('阶段一：核心骨架'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('展开右侧样式与详情面板'));
+    await tester.tap(findExMindTooltip('展开右侧样式与详情面板'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('详情'));
     await tester.pumpAndSettle();
@@ -1366,7 +1368,7 @@ void main() {
     await tester.enterText(noteField, '直接关闭面板也保留的备注');
     await tester.pump();
 
-    await tester.tap(find.byTooltip('收起右侧面板'));
+    await tester.tap(findExMindTooltip('收起右侧面板'));
     await tester.pumpAndSettle();
     final stage2Card = tester.widget<NodeCard>(cardFor('阶段二：AI 差异化闭环'));
     expect(stage2Card.node.note, '直接关闭面板也保留的备注');
@@ -1382,7 +1384,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // 1. 先给节点挂载一条模拟 Harness 与一条在线链接附件，便于测试 AI 监视与资料页
-    await tester.tap(find.byTooltip('外观与光影设置'));
+    await tester.tap(findExMindTooltip('外观与光影设置'));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('settings_nav_mcp')));
     await tester.pumpAndSettle();
@@ -1394,11 +1396,11 @@ void main() {
     await tester.pumpAndSettle();
 
     // 打开右侧详情页添加一个在线资料链接
-    await tester.tap(find.byTooltip('展开右侧样式与详情面板'));
+    await tester.tap(findExMindTooltip('展开右侧样式与详情面板'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('详情'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('添加在线链接或手动粘贴路径'));
+    await tester.tap(findExMindTooltip('添加在线链接或手动粘贴路径'));
     await tester.pumpAndSettle();
     final dialogFields = find.descendant(
       of: find.byType(AlertDialog),
@@ -1408,7 +1410,7 @@ void main() {
     await tester.enterText(dialogFields.last, '架构设计规范');
     await tester.tap(find.text('添加'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('收起右侧面板'));
+    await tester.tap(findExMindTooltip('收起右侧面板'));
     await tester.pumpAndSettle();
 
     // 2. 点击左上角按钮展开左侧全局导航栏，验证「大纲」筛选与单击定位
@@ -1483,7 +1485,7 @@ void main() {
     await tester.tap(stage2Finder);
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('展开右侧样式与详情面板'));
+    await tester.tap(findExMindTooltip('展开右侧样式与详情面板'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('详情'));
     await tester.pumpAndSettle();
@@ -1564,7 +1566,7 @@ void main() {
     final stage2RectBefore = tester.getRect(stage2Finder);
 
     // 1. 打开设置悬浮层：画布保留在底层且状态实例完全一致，浮层严格居中于画布内
-    await tester.tap(find.byTooltip('外观与光影设置'));
+    await tester.tap(findExMindTooltip('外观与光影设置'));
     await tester.pumpAndSettle();
 
     expect(find.byType(MindMapCanvas), findsOneWidget);
@@ -1634,7 +1636,7 @@ void main() {
     await tester.pumpWidget(ExMindApp(storage: _FakeStorage()));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('外观与光影设置'));
+    await tester.tap(findExMindTooltip('外观与光影设置'));
     await tester.pumpAndSettle();
 
     final navSidebar = find.byKey(const ValueKey('settings_category_sidebar'));
@@ -1828,7 +1830,7 @@ void main() {
     );
 
     // 一步撤销直接回到最原始的“阶段二：AI 差异化闭环”
-    await tester.tap(find.byTooltip('撤销 (Ctrl+Z)'));
+    await tester.tap(findExMindTooltip('撤销 (Ctrl+Z)'));
     await tester.pumpAndSettle();
     expect(
       tester.widget<NodeCard>(stage2CardFinder()).node.title,

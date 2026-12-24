@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/mind_node.dart';
 import '../services/harness_bridge_service.dart';
 import '../state/mind_map_controller.dart';
+import 'exmind_tooltip.dart';
 
 /// 执行本机终端恢复命令前的二次确认弹窗。
 /// 非终端命令（URI 深链、Antigravity 窗口唤起、目录打开等）直接返回 `true`。
@@ -199,7 +200,7 @@ class NodeHarnessSection extends StatelessWidget {
               ),
             ),
             const Spacer(),
-            Tooltip(
+            ExMindTooltip(
               message: '复制节点 ID（告诉 Antigravity / Codex 绑定到本节点）',
               child: AetherIconButton(
                 icon: AetherIcons.link,
@@ -208,7 +209,7 @@ class NodeHarnessSection extends StatelessWidget {
                 onPressed: () => unawaited(_copyNodeId(context)),
               ),
             ),
-            Tooltip(
+            ExMindTooltip(
               message: '本地 MCP 与 Hook 服务设置',
               child: AetherIconButton(
                 icon: AetherIcons.settings,
@@ -457,7 +458,7 @@ class NodeHarnessSection extends StatelessWidget {
                     ),
                     if (controller.supportsHarnessJumpBack &&
                         (binding.workspacePath ?? '').trim().isNotEmpty)
-                      Tooltip(
+                      ExMindTooltip(
                         message: '打开原工作区文件夹',
                         child: AetherIconButton(
                           icon: AetherIcons.folderOpen,

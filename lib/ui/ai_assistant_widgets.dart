@@ -7,6 +7,7 @@ import '../canvas/markdown_node_content.dart';
 import '../models/mind_node.dart';
 import '../models/node_chat.dart';
 import '../state/mind_map_controller.dart';
+import 'exmind_tooltip.dart';
 
 /// 右侧检查器第四页：节点级 AI 助手（上下文对话 + 一键拆解子任务 + AI 回复一键转子节点）。
 class NodeAiChatTab extends StatefulWidget {
@@ -188,7 +189,7 @@ class _NodeAiChatTabState extends State<NodeAiChatTab> {
                     ),
                   ),
                   if (messages.isNotEmpty)
-                    Tooltip(
+                    ExMindTooltip(
                       message: '清空当前节点对话',
                       child: AetherIconButton(
                         icon: AetherIcons.clearAll,
@@ -365,7 +366,7 @@ class _NodeAiChatTabState extends State<NodeAiChatTab> {
                 ),
               ),
               const SizedBox(width: 6),
-              Tooltip(
+              ExMindTooltip(
                 message: '发送消息',
                 child: AetherIconButton(
                   icon: AetherIcons.arrowUpward,

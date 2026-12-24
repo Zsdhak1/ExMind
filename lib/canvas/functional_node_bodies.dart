@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/mind_node.dart';
+import '../ui/exmind_tooltip.dart';
 import 'rich_node_body.dart';
 
 /// 决策/标注卡的语义色与中文标签映射（遵循去 AI 味低饱和语义规范）。
@@ -691,7 +692,7 @@ class _SmallActionIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
+    return ExMindTooltip(
       message: tooltip,
       child: InkWell(
         onTap: onTap,

@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/mind_map_project.dart';
 import '../models/mind_node.dart';
 import '../theme/node_palette.dart';
+import '../ui/exmind_tooltip.dart';
 import 'functional_node_bodies.dart';
 import 'markdown_node_content.dart';
 import 'rich_node_body.dart';
@@ -1033,7 +1034,7 @@ class _NodeCardState extends State<NodeCard> {
                   ? -12
                   : 0,
               child: Center(
-                child: Tooltip(
+                child: ExMindTooltip(
                   message: widget.node.isCollapsed ? '展开分支' : '折叠分支',
                   child: InkWell(
                     onTap: widget.onToggleCollapse,
@@ -1527,7 +1528,7 @@ class _NodeHarnessCapsuleState extends State<_NodeHarnessCapsule> {
 
     final sessionDisplay = binding.displaySessionLabel;
 
-    return Tooltip(
+    return ExMindTooltip(
       message: tooltipLines.join('\n'),
       child: MouseRegion(
         cursor: SystemMouseCursors.click,

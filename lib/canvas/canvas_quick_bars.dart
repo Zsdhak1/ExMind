@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/mind_map_project.dart';
 import '../models/mind_node.dart';
 import '../theme/node_palette.dart';
+import '../ui/exmind_tooltip.dart';
 import 'markdown_node_content.dart';
 
 /// 节点上方 XMind 风格悬浮快捷编辑栏（支持格式、配色、形状、任务/交付物、联系线、外框与详情直达）。
@@ -126,7 +127,7 @@ class _CanvasNodeQuickBarState extends State<CanvasNodeQuickBar> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       for (final c in _quickColors)
-                        Tooltip(
+                        ExMindTooltip(
                           message: c.label,
                           child: GestureDetector(
                             key: ValueKey('quick_fill_${c.hex ?? 'default'}'),
@@ -281,7 +282,7 @@ class _CanvasNodeQuickBarState extends State<CanvasNodeQuickBar> {
                   onTap: () =>
                       widget.onToggleFormat(MdInlineFormat.strikethrough),
                 ),
-                Tooltip(
+                ExMindTooltip(
                   message: '快速主题配色',
                   child: InkWell(
                     key: const ValueKey('quick_bar_color'),
@@ -498,7 +499,7 @@ class CanvasEdgeQuickBar extends StatelessWidget {
             _QuickBarDivider(color: hairline),
             // 2. 线条粗细（细 / 标准 / 粗）
             for (final w in _weights)
-              Tooltip(
+              ExMindTooltip(
                 message: '线宽：${w.label}',
                 child: GestureDetector(
                   key: ValueKey('edge_weight_${w.weight.name}'),
@@ -531,7 +532,7 @@ class CanvasEdgeQuickBar extends StatelessWidget {
               ),
             _QuickBarDivider(color: hairline),
             // 3. 终点箭头循环切换
-            Tooltip(
+            ExMindTooltip(
               message: '点击切换终点样式（当前：$currentEndpointLabel）',
               child: GestureDetector(
                 key: const ValueKey('edge_endpoint_cycle_btn'),
@@ -564,7 +565,7 @@ class CanvasEdgeQuickBar extends StatelessWidget {
             _QuickBarDivider(color: hairline),
             // 4. 分支颜色点
             for (final c in _edgeColors)
-              Tooltip(
+              ExMindTooltip(
                 message: c.label,
                 child: GestureDetector(
                   key: ValueKey('edge_color_${c.hex ?? 'auto'}'),
@@ -661,7 +662,7 @@ class _QuickIconBtn extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final isDark = scheme.brightness == Brightness.dark;
     final tint = activeColor ?? scheme.primary;
-    return Tooltip(
+    return ExMindTooltip(
       message: tooltip,
       child: InkWell(
         onTap: onTap,
@@ -709,7 +710,7 @@ class _QuickTextBtn extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final isDark = scheme.brightness == Brightness.dark;
-    return Tooltip(
+    return ExMindTooltip(
       message: tooltip,
       child: InkWell(
         onTap: onTap,

@@ -10,6 +10,7 @@ import '../services/attachment_service.dart';
 import '../services/harness_bridge_service.dart';
 import '../state/mind_map_controller.dart';
 import '../theme/node_palette.dart';
+import 'exmind_tooltip.dart';
 
 /// 左侧可收起全局导航栏（三标签：大纲 / AI 监视 / 资料），与右侧检视器对称共享 AetherUI 视觉规范。
 class LeftGlobalSidebar extends StatelessWidget {
@@ -65,7 +66,7 @@ class LeftGlobalSidebar extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 4),
-                Tooltip(
+                ExMindTooltip(
                   message: '收起左侧导航栏 (Ctrl+\\)',
                   child: AetherIconButton(
                     key: const ValueKey('close_left_sidebar_btn'),
@@ -278,7 +279,7 @@ class _OutlineTabState extends State<_OutlineTab> {
                     setState(() => _filter = _OutlineFilter.deliverables),
               ),
               const Spacer(),
-              Tooltip(
+              ExMindTooltip(
                 message: '展开全部节点',
                 child: AetherIconButton(
                   icon: AetherIcons.unfoldMore,
@@ -287,7 +288,7 @@ class _OutlineTabState extends State<_OutlineTab> {
                   onPressed: ctrl.expandAllNodes,
                 ),
               ),
-              Tooltip(
+              ExMindTooltip(
                 message: '折叠到一级分支',
                 child: AetherIconButton(
                   icon: AetherIcons.unfoldLess,
@@ -673,7 +674,7 @@ class _AiMonitorTabState extends State<_AiMonitorTab> {
                   ],
                 ),
               ),
-              Tooltip(
+              ExMindTooltip(
                 message: '配置本地 MCP 与接入方式',
                 child: AetherIconButton(
                   icon: AetherIcons.settings,
@@ -1009,7 +1010,7 @@ class _HarnessMonitorCard extends StatelessWidget {
               ),
               const Spacer(),
               if (hasWorkspace && controller.supportsHarnessJumpBack)
-                Tooltip(
+                ExMindTooltip(
                   message: '打开工作目录',
                   child: AetherIconButton(
                     icon: AetherIcons.folderOpen,
@@ -1310,7 +1311,7 @@ class _MaterialsTabState extends State<_MaterialsTab> {
                                   ),
                                   if (_attachmentService.supportsLocalFiles &&
                                       (att.localPath ?? '').isNotEmpty)
-                                    Tooltip(
+                                    ExMindTooltip(
                                       message: '在文件夹中定位',
                                       child: AetherIconButton(
                                         icon: AetherIcons.folderOpen,
@@ -1321,7 +1322,7 @@ class _MaterialsTabState extends State<_MaterialsTab> {
                                         ),
                                       ),
                                     ),
-                                  Tooltip(
+                                  ExMindTooltip(
                                     message: '移除附件',
                                     child: AetherIconButton(
                                       icon: AetherIcons.close,

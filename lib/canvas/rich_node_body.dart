@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/mind_node.dart';
 import '../services/media_preview_service.dart';
+import '../ui/exmind_tooltip.dart';
 import 'local_image_provider.dart';
 
 /// 各类富内容节点对应的语义图标。
@@ -104,7 +105,7 @@ class RichNodeCollapsedRow extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 4),
-        Tooltip(
+        ExMindTooltip(
           message: '展开节点内容 (Alt+E)',
           child: InkWell(
             key: ValueKey('toggle_content_collapse_${node.id}'),
@@ -1034,7 +1035,7 @@ class _MiniNodeActionBtn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
+    return ExMindTooltip(
       message: tooltip,
       child: InkWell(
         onTap: onTap,

@@ -6,6 +6,7 @@ import '../models/mind_node.dart';
 import '../services/attachment_service.dart';
 import '../state/mind_map_controller.dart';
 import '../theme/node_palette.dart';
+import 'exmind_tooltip.dart';
 import 'harness_widgets.dart';
 import 'inspector_shared.dart';
 
@@ -361,7 +362,7 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
               onPressed: _pickDate,
             ),
             if (node.dueDate != null)
-              Tooltip(
+              ExMindTooltip(
                 message: '清除日期',
                 child: AetherIconButton(
                   icon: AetherIcons.close,
@@ -409,7 +410,7 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
                   : '文件附件 (${node.attachments.length})',
             ),
             const Spacer(),
-            Tooltip(
+            ExMindTooltip(
               message: '添加在线链接或手动粘贴路径',
               child: AetherIconButton(
                 icon: AetherIcons.link,
@@ -497,7 +498,7 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
                         ),
                         if (_attachmentService.supportsLocalFiles &&
                             att.localPath != null)
-                          Tooltip(
+                          ExMindTooltip(
                             message: '在文件夹中定位',
                             child: AetherIconButton(
                               icon: AetherIcons.folderOpen,
@@ -507,7 +508,7 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
                                   _revealAttachment(att.localPath!),
                             ),
                           ),
-                        Tooltip(
+                        ExMindTooltip(
                           message: '移除附件',
                           child: AetherIconButton(
                             icon: AetherIcons.close,

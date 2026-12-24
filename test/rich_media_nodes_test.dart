@@ -17,6 +17,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'test_finders.dart';
+
 class _MemStorage implements ProjectStorageRepository {
   ProjectIndex _index = ProjectIndex();
   final Map<String, MindMapProject> projects = <String, MindMapProject>{};
@@ -361,7 +363,7 @@ void main() {
     final imgCollapsedHeight = tester.getRect(cardOf('界面截图.png')).height;
     expect(imgCollapsedHeight, lessThan(imgExpandedHeight - 50));
 
-    await tester.tap(find.byTooltip('撤销 (Ctrl+Z)'));
+    await tester.tap(findExMindTooltip('撤销 (Ctrl+Z)'));
     await tester.pump();
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 80)),
@@ -418,7 +420,7 @@ void main() {
     await tester.tap(
       find.descendant(
         of: cardOf('界面截图.png'),
-        matching: find.byTooltip('放大查看'),
+        matching: findExMindTooltip('放大查看'),
       ),
     );
     await tester.pump();

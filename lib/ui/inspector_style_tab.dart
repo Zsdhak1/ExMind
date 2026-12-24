@@ -7,6 +7,7 @@ import '../models/mind_node.dart';
 import '../state/mind_map_controller.dart';
 import '../theme/node_palette.dart';
 import 'color_picker_popover.dart';
+import 'exmind_tooltip.dart';
 import 'inspector_previews.dart';
 import 'inspector_shared.dart';
 
@@ -914,7 +915,7 @@ class _MdFormatButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Expanded(
-      child: Tooltip(
+      child: ExMindTooltip(
         message: tooltip,
         child: InkWell(
           onTap: onTap,

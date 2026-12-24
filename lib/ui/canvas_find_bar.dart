@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/mind_node.dart';
 import '../state/mind_map_controller.dart';
+import 'exmind_tooltip.dart';
 
 /// 画布右上角轻量查找、筛选与替换悬浮条（Ctrl+F 呼出，Esc 关闭，不遮挡中心导图）。
 class CanvasFindBar extends StatefulWidget {
@@ -393,7 +394,7 @@ class _TinyBarBtn extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final enabled = onTap != null;
-    return Tooltip(
+    return ExMindTooltip(
       message: tooltip,
       child: InkWell(
         onTap: onTap,

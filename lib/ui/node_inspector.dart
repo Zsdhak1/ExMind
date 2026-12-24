@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../state/mind_map_controller.dart';
 import 'ai_assistant_widgets.dart';
+import 'exmind_tooltip.dart';
 import 'inspector_canvas_tab.dart';
 import 'inspector_details_tab.dart';
 import 'inspector_style_tab.dart';
@@ -59,7 +60,7 @@ class NodeInspector extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 4),
-                Tooltip(
+                ExMindTooltip(
                   message: '收起右侧面板',
                   child: AetherIconButton(
                     icon: AetherIcons.close,

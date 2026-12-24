@@ -100,15 +100,26 @@ class AppTheme {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
       tooltipTheme: TooltipThemeData(
-        waitDuration: const Duration(milliseconds: 420),
+        waitDuration: const Duration(milliseconds: 280),
+        preferBelow: false,
+        verticalOffset: 10,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
         decoration: BoxDecoration(
-          color: (isDark ? const Color(0xFF262629) : const Color(0xFF18181B))
-              .withValues(alpha: 0.94),
+          color: base.colorScheme.inverseSurface,
           borderRadius: BorderRadius.circular(8),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: isDark ? 0.36 : 0.16),
+              blurRadius: 12,
+              offset: const Offset(0, 4),
+            ),
+          ],
         ),
-        textStyle: const TextStyle(
-          color: Color(0xFFFAFAFA),
+        textStyle: TextStyle(
+          color: base.colorScheme.onInverseSurface,
           fontSize: 12,
+          fontWeight: FontWeight.w500,
+          height: 1.35,
           fontFamily: primaryFontFamily,
           fontFamilyFallback: modernSansFallback,
         ),

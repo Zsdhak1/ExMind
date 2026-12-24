@@ -12,6 +12,7 @@ import '../models/mind_map_project.dart';
 import '../models/mind_node.dart';
 import '../state/mind_map_controller.dart';
 import '../theme/node_palette.dart';
+import '../ui/exmind_tooltip.dart';
 import 'annotations_painter.dart';
 import 'canvas_quick_bars.dart';
 import 'edge_painter.dart';
@@ -3513,9 +3514,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         top: center.dy - cornerHit / 2,
         width: cornerHit,
         height: cornerHit,
-        child: Tooltip(
+        child: ExMindTooltip(
           message: '拖拽缩放（双击恢复默认宽度）',
-          waitDuration: const Duration(milliseconds: 650),
+          delay: const Duration(milliseconds: 650),
           child: MouseRegion(
             cursor: cursor,
             child: GestureDetector(
@@ -4086,7 +4087,7 @@ class _QuickAddDotButtonState extends State<_QuickAddDotButton> {
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
+    return ExMindTooltip(
       message: widget.tooltip,
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
@@ -4194,7 +4195,7 @@ class _QuickConnectParentButtonState extends State<_QuickConnectParentButton> {
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
+    return ExMindTooltip(
       message: widget.tooltip,
       child: MouseRegion(
         cursor: SystemMouseCursors.grab,

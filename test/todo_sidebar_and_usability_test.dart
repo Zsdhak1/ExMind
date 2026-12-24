@@ -10,6 +10,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'test_finders.dart';
+
 class _MemStorage implements ProjectStorageRepository {
   ProjectIndex _index = ProjectIndex();
   final Map<String, MindMapProject> projects = <String, MindMapProject>{};
@@ -170,7 +172,7 @@ void main() {
     expect(tester.widget<NodeCard>(revealedCard).node.isDone, true);
     expect(find.descendant(of: panel, matching: find.text('2/3')), findsOneWidget);
 
-    await tester.tap(find.byTooltip('撤销 (Ctrl+Z)'));
+    await tester.tap(findExMindTooltip('撤销 (Ctrl+Z)'));
     await tester.pumpAndSettle();
     expect(tester.widget<NodeCard>(revealedCard).node.isDone, false);
 

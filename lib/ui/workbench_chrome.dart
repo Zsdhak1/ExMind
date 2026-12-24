@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../canvas/mind_map_canvas.dart';
 import '../models/mind_map_project.dart';
 import '../state/mind_map_controller.dart';
+import 'exmind_tooltip.dart';
 
 /// 顶部左侧全局导航开关、项目切换与本地保存状态胶囊。
 class WorkbenchLeftHeaderPill extends StatelessWidget {
@@ -160,7 +161,7 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
           ),
         ],
         const SizedBox(width: 2),
-        Tooltip(
+        ExMindTooltip(
           message: controller.lastSaveError != null
               ? '保存失败：${controller.lastSaveError}\n点击重试保存'
               : (controller.storageDescription.isEmpty
@@ -443,7 +444,7 @@ class WorkbenchBottomStatusPill extends StatelessWidget {
           listenable: viewportController,
           builder: (context, _) {
             final percent = (viewportController.scale * 100).round();
-            return Tooltip(
+            return ExMindTooltip(
               message: '点击恢复 100% 缩放',
               child: InkWell(
                 onTap: viewportController.resetZoom,
@@ -587,9 +588,9 @@ class _SheetTabChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Tooltip(
+    return ExMindTooltip(
       message: active ? '双击重命名画布' : '切换到「${sheet.title}」',
-      waitDuration: const Duration(milliseconds: 600),
+      delay: const Duration(milliseconds: 600),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
@@ -701,7 +702,7 @@ class _WorkbenchToolbarIconButtonState
             ? colors.primary
             : (_hovered ? colors.onSurface : colors.onSurfaceVariant));
 
-    return Tooltip(
+    return ExMindTooltip(
       message: widget.tooltip,
       child: Semantics(
         button: true,

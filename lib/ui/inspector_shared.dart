@@ -1,6 +1,8 @@
 import 'package:aether_ui/aether_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'exmind_tooltip.dart';
+
 /// 检查器内可折叠分组容器。
 class InspectorCollapsibleSection extends StatelessWidget {
   const InspectorCollapsibleSection({
@@ -106,7 +108,7 @@ class InspectorColorTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
+    return ExMindTooltip(
       message: '点击选择颜色',
       child: InkWell(
         onTap: onTap,
@@ -337,7 +339,7 @@ class InspectorCustomPropsSection extends StatelessWidget {
                             ),
                           ),
                         ),
-                        Tooltip(
+                        ExMindTooltip(
                           message: '删除属性',
                           child: AetherIconButton(
                             icon: AetherIcons.close,

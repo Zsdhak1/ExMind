@@ -5,6 +5,7 @@ import '../canvas/markdown_node_content.dart';
 import '../models/mind_map_project.dart';
 import '../models/mind_node.dart';
 import '../state/mind_map_controller.dart';
+import 'exmind_tooltip.dart';
 
 enum _TodoFilter {
   all,
@@ -184,7 +185,7 @@ class _ProjectTodoFloatingSidebarState
     final surfaceBg = isDark ? colors.surfaceContainerLow : Colors.white;
 
     if (!widget.expanded) {
-      return Tooltip(
+      return ExMindTooltip(
         message: '展开项目待办悬浮侧栏 (Ctrl+Shift+T)',
         child: Material(
           color: surfaceBg.withValues(alpha: isDark ? 0.94 : 0.96),
@@ -308,7 +309,7 @@ class _ProjectTodoFloatingSidebarState
                       ),
                     ),
                     const Spacer(),
-                    Tooltip(
+                    ExMindTooltip(
                       message: '收起待办侧栏 (Ctrl+Shift+T)',
                       child: AetherIconButton(
                         key: const ValueKey('close_todo_floating_btn'),
