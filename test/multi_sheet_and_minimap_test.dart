@@ -1,3 +1,4 @@
+import 'package:aether_ui/aether_ui.dart';
 import 'package:exmind/canvas/mind_map_canvas.dart';
 import 'package:exmind/main.dart';
 import 'package:exmind/models/mind_map_project.dart';
@@ -102,8 +103,15 @@ void main() {
     final ctrl =
         tester.widget<MindMapCanvas>(find.byType(MindMapCanvas)).controller;
 
-    // 1. 左下角多画布标签条存在且默认显示「画布 1」
+    // 1. 左下角多画布标签条存在且默认显示「画布 1」（采用 AUI AetherTabBar）
     expect(find.byKey(const ValueKey('sheet_tabs_pill')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('sheet_tabs_pill')),
+        matching: find.byType(AetherTabBar),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('画布 1'), findsOneWidget);
 
     // 点击「+」新建画布 2 并自动切换
@@ -135,6 +143,16 @@ void main() {
       ),
       findsOneWidget,
     );
+
+    // 双击当前激活的「画布 1」标签应弹出重命名画布弹窗
+    final tab1Center = tester.getCenter(find.text('画布 1'));
+    await tester.tapAt(tab1Center);
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tapAt(tab1Center);
+    await tester.pumpAndSettle();
+    expect(find.text('重命名画布'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
 
     // 2. 按 Ctrl+M 展开右下角实时小地图，支持点击小地图跳转视口，再次按 Ctrl+M 收起
     expect(find.byKey(const ValueKey('canvas_minimap_card')), findsNothing);

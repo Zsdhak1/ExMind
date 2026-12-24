@@ -746,7 +746,8 @@ class WorkbenchBottomStatusPill extends StatelessWidget {
   }
 }
 
-/// 底部左下角 XMind 风格多画布标签页胶囊（支持一键切换、双击改名、删除与新增画布）。
+/// 底部左下角 XMind 风格多画布标签页胶囊（基于 AUI 原生 `AetherTabBar`：
+/// 支持弹簧滑块切换、悬停跟随高光、按住拖动滑块切换、双击重命名、中键/按钮关闭与新增画布）。
 class WorkbenchSheetTabsPill extends StatelessWidget {
   const WorkbenchSheetTabsPill({
     super.key,
@@ -767,9 +768,9 @@ class WorkbenchSheetTabsPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = AetherTheme.colorsOf(context);
-    final scheme = colors.scheme;
-    final isDark = scheme.brightness == Brightness.dark;
+    final activeIdx = sheets.indexWhere((s) => s.id == activeSheetId);
+    final selectedIndex = activeIdx >= 0 ? activeIdx : 0;
+    final canDelete = sheets.length > 1;
 
     return AetherFloatingBar(
       key: const ValueKey('sheet_tabs_pill'),
@@ -779,30 +780,31 @@ class WorkbenchSheetTabsPill extends StatelessWidget {
       spacing: 2,
       padding: const EdgeInsets.symmetric(horizontal: 4),
       children: [
-        ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (final sheet in sheets) ...[
-                  _SheetTabChip(
-                    key: ValueKey('sheet_tab_${sheet.id}'),
-                    sheet: sheet,
-                    active: sheet.id == activeSheetId,
-                    canDelete: sheets.length > 1,
-                    isDark: isDark,
-                    accentColor: colors.primary,
-                    onTap: () => onSelectSheet(sheet.id),
-                    onDoubleTap: () => onRenameSheet(sheet),
-                    onDelete: () => onDeleteSheet(sheet.id),
+        if (sheets.isNotEmpty)
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 440),
+            child: AetherTabBar(
+              size: AetherControlSize.small,
+              maxTabWidth: 148,
+              selectedIndex: selectedIndex,
+              onChanged: (index) {
+                if (index >= 0 && index < sheets.length) {
+                  onSelectSheet(sheets[index].id);
+                }
+              },
+              tabs: [
+                for (var i = 0; i < sheets.length; i++)
+                  AetherTabButton(
+                    sheets[i].title,
+                    key: ValueKey('sheet_tab_${sheets[i].id}'),
+                    onDoubleTap: () => onRenameSheet(sheets[i]),
+                    onClose: (canDelete && i == selectedIndex)
+                        ? () => onDeleteSheet(sheets[i].id)
+                        : null,
                   ),
-                ],
               ],
             ),
           ),
-        ),
         const WorkbenchToolbarDivider(),
         WorkbenchToolbarIconButton(
           key: const ValueKey('add_sheet_btn'),
@@ -812,88 +814,6 @@ class WorkbenchSheetTabsPill extends StatelessWidget {
           onPressed: onAddSheet,
         ),
       ],
-    );
-  }
-}
-
-class _SheetTabChip extends StatelessWidget {
-  const _SheetTabChip({
-    super.key,
-    required this.sheet,
-    required this.active,
-    required this.canDelete,
-    required this.isDark,
-    required this.accentColor,
-    required this.onTap,
-    required this.onDoubleTap,
-    required this.onDelete,
-  });
-
-  final MindCanvasSheet sheet;
-  final bool active;
-  final bool canDelete;
-  final bool isDark;
-  final Color accentColor;
-  final VoidCallback onTap;
-  final VoidCallback onDoubleTap;
-  final VoidCallback onDelete;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return ExMindTooltip(
-      message: active ? '双击重命名画布' : '切换到「${sheet.title}」',
-      delay: const Duration(milliseconds: 600),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        onDoubleTap: active ? onDoubleTap : null,
-        child: Container(
-          height: 28,
-          margin: const EdgeInsets.symmetric(horizontal: 1),
-          padding: EdgeInsets.only(left: 9, right: (active && canDelete) ? 4 : 9),
-          decoration: BoxDecoration(
-            color: active
-                ? accentColor.withValues(alpha: isDark ? 0.22 : 0.12)
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 112),
-                child: Text(
-                  sheet.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-                    color: active ? accentColor : scheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-              if (active && canDelete) ...[
-                const SizedBox(width: 4),
-                InkWell(
-                  key: ValueKey('delete_sheet_${sheet.id}'),
-                  borderRadius: BorderRadius.circular(6),
-                  onTap: onDelete,
-                  child: Padding(
-                    padding: const EdgeInsets.all(2),
-                    child: AetherIcon(
-                      AetherIcons.close,
-                      size: 12,
-                      color: accentColor.withValues(alpha: 0.78),
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
     );
   }
 }
