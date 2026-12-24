@@ -6,6 +6,7 @@ import 'package:exmind/canvas/node_card.dart';
 import 'package:exmind/main.dart';
 import 'package:exmind/models/ai_config.dart';
 import 'package:exmind/models/mind_map_project.dart';
+import 'package:exmind/models/mind_node.dart';
 import 'package:exmind/models/node_chat.dart';
 import 'package:exmind/models/project_index.dart';
 import 'package:exmind/services/ai_service.dart';
@@ -987,6 +988,84 @@ void main() {
     final afterPanCenter = tester.getCenter(rootFinder);
     expect(afterPanCenter.dx - beforePanCenter.dx, closeTo(120, 8));
     expect(afterPanCenter.dy - beforePanCenter.dy, closeTo(60, 8));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('支持 Ctrl 加减选、Shift 连续区间选与多选后批量编辑样式并一步撤销', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(ExMindApp(storage: _FakeStorage()));
+    await tester.pumpAndSettle();
+
+    Finder cardFor(String text) => find
+        .ancestor(
+          of: find.descendant(
+            of: find.byType(MindMapCanvas),
+            matching: find.text(text),
+          ),
+          matching: find.byType(NodeCard),
+        )
+        .first;
+
+    final t1 = cardFor('搭建工程与卡片式存档');
+    final t2 = cardFor('无限画布与滚轮缩放');
+    final t3 = cardFor('体验双模式节点拖动');
+    final t4 = cardFor('试用快捷键与撤销重做');
+
+    // 1. 先单选 t1，再按住 Ctrl 单击 t3（验证不会按下+松开双重抵消）
+    await tester.tap(t1);
+    await tester.pump();
+    expect(tester.widget<NodeCard>(t1).isSelected, true);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.tap(t3);
+    await tester.pump();
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+
+    expect(tester.widget<NodeCard>(t1).isSelected, true);
+    expect(tester.widget<NodeCard>(t3).isSelected, true);
+    expect(tester.widget<NodeCard>(t2).isSelected, false);
+
+    // 2. 再次按住 Ctrl 单击 t3 取消选中 t3
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.tap(t3);
+    await tester.pump();
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pump();
+    expect(tester.widget<NodeCard>(t3).isSelected, false);
+
+    // 3. 按住 Shift 单击 t4，连续选中同级区间 t1..t4（共 4 个节点）
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.tap(t4);
+    await tester.pump();
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pump();
+
+    expect(tester.widget<NodeCard>(t1).isSelected, true);
+    expect(tester.widget<NodeCard>(t2).isSelected, true);
+    expect(tester.widget<NodeCard>(t3).isSelected, true);
+    expect(tester.widget<NodeCard>(t4).isSelected, true);
+
+    // 4. 展开右侧样式面板，验证批量模式提示，一键改为“菱形”并验证 4 个节点同步更新且可一步撤销
+    await tester.tap(find.byTooltip('展开右侧样式与详情面板'));
+    await tester.pumpAndSettle();
+    expect(find.text('已多选 4 个节点（批量样式编辑）'), findsOneWidget);
+
+    await tester.tap(find.text('菱形'));
+    await tester.pumpAndSettle();
+
+    expect(tester.widget<NodeCard>(t1).node.style.shape, NodeShape.diamond);
+    expect(tester.widget<NodeCard>(t2).node.style.shape, NodeShape.diamond);
+    expect(tester.widget<NodeCard>(t3).node.style.shape, NodeShape.diamond);
+    expect(tester.widget<NodeCard>(t4).node.style.shape, NodeShape.diamond);
+
+    // 一步撤销恢复全部 4 个节点
+    await tester.tap(find.byTooltip('撤销 (Ctrl+Z)'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<NodeCard>(t1).node.style.shape, isNull);
+    expect(tester.widget<NodeCard>(t4).node.style.shape, isNull);
     expect(tester.takeException(), isNull);
   });
 }

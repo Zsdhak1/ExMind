@@ -94,19 +94,29 @@ class _NodeCardState extends State<NodeCard> {
   FocusNode? _focusNode;
   final AetherOverlayController _menuController = AetherOverlayController();
   bool _editFinalized = false;
+  bool _handledSelectOnDown = false;
   DateTime? _lastTapAt;
   Offset? _secondaryDownGlobalPos;
 
   void _handleTap() {
     final now = DateTime.now();
-    if (_lastTapAt != null &&
+    final wasHandledOnDown = _handledSelectOnDown;
+    _handledSelectOnDown = false;
+    final hw = HardwareKeyboard.instance;
+    final hasModifier =
+        hw.isControlPressed || hw.isMetaPressed || hw.isShiftPressed;
+    if (!hasModifier &&
+        _lastTapAt != null &&
         now.difference(_lastTapAt!) <= _doubleTapThreshold) {
       _lastTapAt = null;
       widget.onDoubleTap();
       return;
     }
-    _lastTapAt = now;
-    widget.onTap();
+    _lastTapAt = hasModifier ? null : now;
+    // 鼠标按下时已零延迟触发过选中/Ctrl切换，松开时不再重复调用，避免 Ctrl+单击被抵消
+    if (!wasHandledOnDown) {
+      widget.onTap();
+    }
   }
 
   @override
@@ -489,12 +499,14 @@ class _NodeCardState extends State<NodeCard> {
             behavior: HitTestBehavior.translucent,
             onPointerDown: (event) {
               if (!widget.isEditing && event.buttons == kPrimaryButton) {
+                _handledSelectOnDown = true;
                 widget.onTap();
               }
             },
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: widget.isEditing ? null : _handleTap,
+              onTapCancel: () => _handledSelectOnDown = false,
               onSecondaryTapDown: (details) {
                 _secondaryDownGlobalPos = details.globalPosition;
               },

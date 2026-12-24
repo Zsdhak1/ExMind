@@ -65,6 +65,7 @@ class MindMapController extends ChangeNotifier {
   MindMapProject? _activeProject;
 
   String? selectedNodeId;
+  String? _selectionAnchorId;
   final Set<String> _selectedNodeIds = <String>{};
   String? editingNodeId;
   bool isFocusBranchMode = false;
@@ -167,9 +168,22 @@ class MindMapController extends ChangeNotifier {
 
   void _setSingleSelectionInternal(String? nodeId) {
     selectedNodeId = nodeId;
+    _selectionAnchorId = nodeId;
     _selectedNodeIds
       ..clear()
       ..addAll(nodeId == null ? const <String>[] : <String>[nodeId]);
+  }
+
+  /// 返回批量操作的目标节点 ID 列表：多选且目标在选区内时作用于全部选中节点，否则仅作用于单个节点。
+  List<String> _resolveBatchTargetIds(String primaryId) {
+    final project = _activeProject;
+    if (project == null) return const <String>[];
+    if (selectedCount > 1 && isNodeSelected(primaryId)) {
+      return _selectedNodeIds.where(project.nodes.containsKey).toList();
+    }
+    return project.nodes.containsKey(primaryId)
+        ? <String>[primaryId]
+        : const <String>[];
   }
 
   bool get hasAnyFreePositionedNodes {
@@ -381,11 +395,73 @@ class MindMapController extends ChangeNotifier {
     if (selectedNodeId != null) next.add(selectedNodeId!);
     if (next.contains(nodeId)) {
       next.remove(nodeId);
+      if (_selectionAnchorId == nodeId) {
+        _selectionAnchorId = next.isEmpty ? null : next.last;
+      }
       setSelectedNodes(next, primaryId: next.isEmpty ? null : next.last);
     } else {
       next.add(nodeId);
+      _selectionAnchorId = nodeId;
       setSelectedNodes(next, primaryId: nodeId);
     }
+  }
+
+  /// Shift + 单击连续区间选择：同父级下选中连续同级区间，跨分支则按可见大纲顺序选中连续区间。
+  void selectRangeToNode(String targetId) {
+    final project = _activeProject;
+    if (project == null || !project.nodes.containsKey(targetId)) return;
+    final anchorId = _selectionAnchorId ?? selectedNodeId;
+    if (anchorId == null || !project.nodes.containsKey(anchorId)) {
+      selectNode(targetId);
+      return;
+    }
+    if (anchorId == targetId) {
+      selectNode(targetId);
+      return;
+    }
+
+    final anchor = project.nodes[anchorId]!;
+    final target = project.nodes[targetId]!;
+    final range = <String>{};
+
+    if (anchor.parentId != null && anchor.parentId == target.parentId) {
+      final siblings = project.nodes[anchor.parentId!]?.childrenIds ?? const <String>[];
+      final a = siblings.indexOf(anchorId);
+      final b = siblings.indexOf(targetId);
+      if (a >= 0 && b >= 0) {
+        final start = a < b ? a : b;
+        final end = a < b ? b : a;
+        range.addAll(siblings.sublist(start, end + 1));
+      }
+    }
+
+    if (range.isEmpty) {
+      final order = <String>[];
+      final visited = <String>{};
+      void walk(String id) {
+        if (!visited.add(id)) return;
+        final n = project.nodes[id];
+        if (n == null) return;
+        order.add(id);
+        if (n.isCollapsed) return;
+        for (final cid in n.childrenIds) {
+          walk(cid);
+        }
+      }
+
+      walk(project.rootNodeId);
+      final a = order.indexOf(anchorId);
+      final b = order.indexOf(targetId);
+      if (a >= 0 && b >= 0) {
+        final start = a < b ? a : b;
+        final end = a < b ? b : a;
+        range.addAll(order.sublist(start, end + 1));
+      } else {
+        range.addAll(<String>[anchorId, targetId]);
+      }
+    }
+
+    setSelectedNodes(range, primaryId: targetId);
   }
 
   void startEditing(String nodeId) {
@@ -1616,51 +1692,63 @@ class MindMapController extends ChangeNotifier {
     );
   }
 
-  /// 更新单个节点的样式（卡片风格、配色、Emoji、字号、圆角、宽度、连线）。
+  /// 更新节点样式（单选或框选多选均一步可撤销）。
   void updateNodeStyle(
     String nodeId,
     NodeStyle Function(NodeStyle current) updater,
   ) {
     final project = _activeProject;
     if (project == null) return;
-    final node = project.nodes[nodeId];
-    if (node == null) return;
-
-    final nextStyle = updater(node.style);
-    if (nextStyle == node.style) return;
+    final targetIds = _resolveBatchTargetIds(nodeId);
+    if (targetIds.isEmpty) return;
 
     final now = DateTime.now().toUtc();
     final nodes = Map<String, MindNode>.from(project.nodes);
-    nodes[nodeId] = node.copyWith(style: nextStyle, updatedAt: now);
+    var changed = false;
+    for (final id in targetIds) {
+      final node = project.nodes[id];
+      if (node == null) continue;
+      final nextStyle = updater(node.style);
+      if (nextStyle != node.style) {
+        nodes[id] = node.copyWith(style: nextStyle, updatedAt: now);
+        changed = true;
+      }
+    }
+    if (!changed) return;
     _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
   }
 
-  /// 将当前节点的视觉样式（保留各子节点自身 Emoji）同步到整棵子分支。
+  /// 将当前节点的视觉样式（保留各子节点自身 Emoji）同步到子分支（支持多选批量同步）。
   void applyStyleToSubtree(String nodeId) {
     final project = _activeProject;
     if (project == null) return;
-    final rootNode = project.nodes[nodeId];
-    if (rootNode == null || rootNode.childrenIds.isEmpty) return;
+    final targetIds = _resolveBatchTargetIds(nodeId);
+    if (targetIds.isEmpty) return;
 
-    final sourceStyle = rootNode.style;
     final now = DateTime.now().toUtc();
     final nodes = Map<String, MindNode>.from(project.nodes);
-    final stack = List<String>.from(rootNode.childrenIds);
-    final visited = <String>{nodeId};
     var changed = false;
 
-    while (stack.isNotEmpty) {
-      final childId = stack.removeLast();
-      if (!visited.add(childId)) continue;
-      final child = project.nodes[childId];
-      if (child == null) continue;
+    for (final rootId in targetIds) {
+      final rootNode = project.nodes[rootId];
+      if (rootNode == null || rootNode.childrenIds.isEmpty) continue;
+      final sourceStyle = rootNode.style;
+      final stack = List<String>.from(rootNode.childrenIds);
+      final visited = <String>{rootId};
 
-      final nextStyle = sourceStyle.copyWith(emoji: child.style.emoji);
-      if (nextStyle != child.style) {
-        nodes[childId] = child.copyWith(style: nextStyle, updatedAt: now);
-        changed = true;
+      while (stack.isNotEmpty) {
+        final childId = stack.removeLast();
+        if (!visited.add(childId)) continue;
+        final child = nodes[childId];
+        if (child == null) continue;
+
+        final nextStyle = sourceStyle.copyWith(emoji: child.style.emoji);
+        if (nextStyle != child.style) {
+          nodes[childId] = child.copyWith(style: nextStyle, updatedAt: now);
+          changed = true;
+        }
+        stack.addAll(child.childrenIds);
       }
-      stack.addAll(child.childrenIds);
     }
 
     if (changed) {
@@ -1668,16 +1756,23 @@ class MindMapController extends ChangeNotifier {
     }
   }
 
-  /// 将单个节点样式恢复为默认。
+  /// 将选中节点样式恢复为默认（支持多选一步批量重设）。
   void resetNodeStyle(String nodeId) {
     final project = _activeProject;
     if (project == null) return;
-    final node = project.nodes[nodeId];
-    if (node == null || node.style.isEmpty) return;
+    final targetIds = _resolveBatchTargetIds(nodeId);
+    if (targetIds.isEmpty) return;
 
     final now = DateTime.now().toUtc();
     final nodes = Map<String, MindNode>.from(project.nodes);
-    nodes[nodeId] = node.copyWith(style: const NodeStyle(), updatedAt: now);
+    var changed = false;
+    for (final id in targetIds) {
+      final node = project.nodes[id];
+      if (node == null || node.style.isEmpty) continue;
+      nodes[id] = node.copyWith(style: const NodeStyle(), updatedAt: now);
+      changed = true;
+    }
+    if (!changed) return;
     _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
   }
 
@@ -1711,96 +1806,122 @@ class MindMapController extends ChangeNotifier {
     );
   }
 
-  /// 应用次级节点顶部语义预设（“删去”会同步给 Markdown 正文加删除线）。
+  /// 应用次级节点顶部语义预设（支持多选批量应用，一步可撤销）。
   void applyTopicQuickPreset(String nodeId, TopicQuickPreset preset) {
     final project = _activeProject;
     if (project == null) return;
-    final node = project.nodes[nodeId];
-    if (node == null) return;
+    final targetIds = _resolveBatchTargetIds(nodeId);
+    if (targetIds.isEmpty) return;
 
     final now = DateTime.now().toUtc();
     final nodes = Map<String, MindNode>.from(project.nodes);
+    var changed = false;
 
-    switch (preset) {
-      case TopicQuickPreset.extremelyImportant:
-        nodes[nodeId] = node.copyWith(
-          style: node.style.copyWith(
-            shape: NodeShape.roundedRect,
-            fillMode: NodeFillMode.solid,
-            fillColorHex: '#7C3AED',
-            borderStyle: NodeBorderStyle.solid,
-            borderColorHex: '#5B21B6',
-            borderWidth: NodeLineWeight.medium,
-            textColorHex: '#FFFFFF',
-            fontWeightName: 'bold',
-          ),
-          updatedAt: now,
-        );
-      case TopicQuickPreset.important:
-        nodes[nodeId] = node.copyWith(
-          style: node.style.copyWith(
-            shape: NodeShape.roundedRect,
-            fillMode: NodeFillMode.solid,
-            fillColorHex: '#9D174D',
-            borderStyle: NodeBorderStyle.solid,
-            borderColorHex: '#831843',
-            borderWidth: NodeLineWeight.thin,
-            textColorHex: '#FFFFFF',
-            fontWeightName: 'medium',
-          ),
-          updatedAt: now,
-        );
-      case TopicQuickPreset.crossedOut:
-        final nextTitle = isMarkdownFormatActive(
-          node.title,
-          MdInlineFormat.strikethrough,
-        )
-            ? node.title
-            : toggleMarkdownFormat(node.title, MdInlineFormat.strikethrough);
-        nodes[nodeId] = node.copyWith(
-          title: nextTitle,
-          style: node.style.copyWith(
-            fillMode: NodeFillMode.none,
-            borderStyle: NodeBorderStyle.dashed,
-            borderColorHex: '#9CA3AF',
-            borderWidth: NodeLineWeight.thin,
-            textColorHex: '#6B7280',
-          ),
-          updatedAt: now,
-        );
-      case TopicQuickPreset.defaultStyle:
-        final nextTitle = isMarkdownFormatActive(
-          node.title,
-          MdInlineFormat.strikethrough,
-        )
-            ? toggleMarkdownFormat(node.title, MdInlineFormat.strikethrough)
-            : node.title;
-        nodes[nodeId] = node.copyWith(
-          title: nextTitle,
-          style: const NodeStyle(),
-          updatedAt: now,
-        );
+    for (final id in targetIds) {
+      final node = project.nodes[id];
+      if (node == null) continue;
+      changed = true;
+      switch (preset) {
+        case TopicQuickPreset.extremelyImportant:
+          nodes[id] = node.copyWith(
+            style: node.style.copyWith(
+              shape: NodeShape.roundedRect,
+              fillMode: NodeFillMode.solid,
+              fillColorHex: '#7C3AED',
+              borderStyle: NodeBorderStyle.solid,
+              borderColorHex: '#5B21B6',
+              borderWidth: NodeLineWeight.medium,
+              textColorHex: '#FFFFFF',
+              fontWeightName: 'bold',
+            ),
+            updatedAt: now,
+          );
+        case TopicQuickPreset.important:
+          nodes[id] = node.copyWith(
+            style: node.style.copyWith(
+              shape: NodeShape.roundedRect,
+              fillMode: NodeFillMode.solid,
+              fillColorHex: '#9D174D',
+              borderStyle: NodeBorderStyle.solid,
+              borderColorHex: '#831843',
+              borderWidth: NodeLineWeight.thin,
+              textColorHex: '#FFFFFF',
+              fontWeightName: 'medium',
+            ),
+            updatedAt: now,
+          );
+        case TopicQuickPreset.crossedOut:
+          final nextTitle = isMarkdownFormatActive(
+            node.title,
+            MdInlineFormat.strikethrough,
+          )
+              ? node.title
+              : toggleMarkdownFormat(node.title, MdInlineFormat.strikethrough);
+          nodes[id] = node.copyWith(
+            title: nextTitle,
+            style: node.style.copyWith(
+              fillMode: NodeFillMode.none,
+              borderStyle: NodeBorderStyle.dashed,
+              borderColorHex: '#9CA3AF',
+              borderWidth: NodeLineWeight.thin,
+              textColorHex: '#6B7280',
+            ),
+            updatedAt: now,
+          );
+        case TopicQuickPreset.defaultStyle:
+          final nextTitle = isMarkdownFormatActive(
+            node.title,
+            MdInlineFormat.strikethrough,
+          )
+              ? toggleMarkdownFormat(node.title, MdInlineFormat.strikethrough)
+              : node.title;
+          nodes[id] = node.copyWith(
+            title: nextTitle,
+            style: const NodeStyle(),
+            updatedAt: now,
+          );
+      }
     }
 
+    if (!changed) return;
     _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
   }
 
-  /// 双向联动：通过面板 `B/I/S/U` 按钮直接切换节点正文的 Markdown 标记。
+  /// 双向联动：通过面板 `B/I/S/U` 按钮切换节点正文的 Markdown 标记（多选时统一批量开启/关闭）。
   void toggleNodeMarkdownFormat(String nodeId, MdInlineFormat format) {
     final project = _activeProject;
     if (project == null) return;
-    final node = project.nodes[nodeId];
-    if (node == null) return;
+    final targetIds = _resolveBatchTargetIds(nodeId);
+    if (targetIds.isEmpty) return;
 
-    final nextTitle = toggleMarkdownFormat(node.title, format);
-    if (nextTitle == node.title) return;
+    final targetNodes = targetIds
+        .map((id) => project.nodes[id])
+        .whereType<MindNode>()
+        .toList();
+    if (targetNodes.isEmpty) return;
 
+    final allActive = targetNodes.every(
+      (n) => isMarkdownFormatActive(n.title, format),
+    );
     final now = DateTime.now().toUtc();
     final nodes = Map<String, MindNode>.from(project.nodes);
-    nodes[nodeId] = node.copyWith(title: nextTitle, updatedAt: now);
-    final nextProjectName = nodeId == project.rootNodeId
-        ? extractPlainFirstLine(nextTitle)
-        : project.name;
+    var nextProjectName = project.name;
+    var changed = false;
+
+    for (final node in targetNodes) {
+      final active = isMarkdownFormatActive(node.title, format);
+      final shouldToggle = allActive ? active : !active;
+      if (!shouldToggle) continue;
+      final nextTitle = toggleMarkdownFormat(node.title, format);
+      if (nextTitle == node.title) continue;
+      nodes[node.id] = node.copyWith(title: nextTitle, updatedAt: now);
+      if (node.id == project.rootNodeId) {
+        nextProjectName = extractPlainFirstLine(nextTitle);
+      }
+      changed = true;
+    }
+
+    if (!changed) return;
     _commitMutation(
       project.copyWith(name: nextProjectName, nodes: nodes, updatedAt: now),
     );
@@ -1924,17 +2045,25 @@ class MindMapController extends ChangeNotifier {
   void toggleTask(String nodeId) {
     final project = _activeProject;
     if (project == null) return;
-    final node = project.nodes[nodeId];
-    if (node == null) return;
+    final targetIds = _resolveBatchTargetIds(nodeId);
+    if (targetIds.isEmpty) return;
 
+    final targetNodes = targetIds
+        .map((id) => project.nodes[id])
+        .whereType<MindNode>()
+        .toList();
+    if (targetNodes.isEmpty) return;
+
+    final nextIsTask = targetNodes.any((n) => !n.isTask);
     final now = DateTime.now().toUtc();
-    final nextIsTask = !node.isTask;
     final nodes = Map<String, MindNode>.from(project.nodes);
-    nodes[nodeId] = node.copyWith(
-      isTask: nextIsTask,
-      isDone: nextIsTask ? node.isDone : false,
-      updatedAt: now,
-    );
+    for (final node in targetNodes) {
+      nodes[node.id] = node.copyWith(
+        isTask: nextIsTask,
+        isDone: nextIsTask ? node.isDone : false,
+        updatedAt: now,
+      );
+    }
     _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
   }
 
@@ -1953,15 +2082,23 @@ class MindMapController extends ChangeNotifier {
   void toggleCollapse(String nodeId) {
     final project = _activeProject;
     if (project == null) return;
-    final node = project.nodes[nodeId];
-    if (node == null || node.childrenIds.isEmpty) return;
+    final targetIds = _resolveBatchTargetIds(nodeId);
+    final expandable = targetIds
+        .map((id) => project.nodes[id])
+        .whereType<MindNode>()
+        .where((n) => n.childrenIds.isNotEmpty)
+        .toList();
+    if (expandable.isEmpty) return;
 
+    final nextCollapsed = expandable.any((n) => !n.isCollapsed);
     final now = DateTime.now().toUtc();
     final nodes = Map<String, MindNode>.from(project.nodes);
-    nodes[nodeId] = node.copyWith(
-      isCollapsed: !node.isCollapsed,
-      updatedAt: now,
-    );
+    for (final node in expandable) {
+      nodes[node.id] = node.copyWith(
+        isCollapsed: nextCollapsed,
+        updatedAt: now,
+      );
+    }
     _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
   }
 

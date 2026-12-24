@@ -253,12 +253,28 @@ class _StyleTabState extends State<_StyleTab> {
     void update(NodeStyle Function(NodeStyle s) fn) =>
         ctrl.updateNodeStyle(node.id, fn);
 
-    final boldOn = isMarkdownFormatActive(node.title, MdInlineFormat.bold);
-    final italicOn = isMarkdownFormatActive(node.title, MdInlineFormat.italic);
-    final strikeOn =
-        isMarkdownFormatActive(node.title, MdInlineFormat.strikethrough);
-    final underlineOn =
-        isMarkdownFormatActive(node.title, MdInlineFormat.underline);
+    final selectedNodes = ctrl.selectedCount > 1 && project != null
+        ? ctrl.selectedNodeIds
+            .map((id) => project.nodes[id])
+            .whereType<MindNode>()
+            .toList()
+        : <MindNode>[node];
+    final isMultiSelect = selectedNodes.length > 1;
+    final anyStyled = selectedNodes.any((n) => !n.style.isEmpty);
+    final anyHasChildren = selectedNodes.any((n) => n.hasChildren);
+
+    final boldOn = selectedNodes.every(
+      (n) => isMarkdownFormatActive(n.title, MdInlineFormat.bold),
+    );
+    final italicOn = selectedNodes.every(
+      (n) => isMarkdownFormatActive(n.title, MdInlineFormat.italic),
+    );
+    final strikeOn = selectedNodes.every(
+      (n) => isMarkdownFormatActive(n.title, MdInlineFormat.strikethrough),
+    );
+    final underlineOn = selectedNodes.every(
+      (n) => isMarkdownFormatActive(n.title, MdInlineFormat.underline),
+    );
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
@@ -267,7 +283,9 @@ class _StyleTabState extends State<_StyleTab> {
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
           decoration: BoxDecoration(
-            color: scheme.surfaceContainerHighest.withValues(alpha: 0.42),
+            color: isMultiSelect
+                ? scheme.primaryContainer.withValues(alpha: 0.45)
+                : scheme.surfaceContainerHighest.withValues(alpha: 0.42),
             borderRadius: BorderRadius.circular(10),
           ),
           child: Row(
@@ -277,13 +295,15 @@ class _StyleTabState extends State<_StyleTab> {
                 height: 8,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: resolvedAccent,
+                  color: isMultiSelect ? scheme.primary : resolvedAccent,
                 ),
               ),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  extractPlainFirstLine(node.title),
+                  isMultiSelect
+                      ? '已多选 ${selectedNodes.length} 个节点（批量样式编辑）'
+                      : extractPlainFirstLine(node.title),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -295,7 +315,7 @@ class _StyleTabState extends State<_StyleTab> {
             ],
           ),
         ),
-        if (!node.isRoot) ...[
+        if (!node.isRoot || isMultiSelect) ...[
           const SizedBox(height: 8),
           Row(
             children: [
@@ -863,7 +883,7 @@ class _StyleTabState extends State<_StyleTab> {
             tone: AetherTone.primary,
             size: AetherControlSize.small,
             pill: false,
-            onPressed: node.hasChildren
+            onPressed: anyHasChildren
                 ? () {
                     ctrl.applyStyleToSubtree(node.id);
                     AetherToastManager.of(context).show(
@@ -884,7 +904,7 @@ class _StyleTabState extends State<_StyleTab> {
             tone: AetherTone.neutral,
             size: AetherControlSize.small,
             pill: false,
-            onPressed: !node.style.isEmpty
+            onPressed: anyStyled
                 ? () {
                     ctrl.resetNodeStyle(node.id);
                     AetherToastManager.of(context).show(

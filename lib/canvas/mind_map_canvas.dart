@@ -126,6 +126,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
   // 左键空白画布框选状态（独立 ValueNotifier 驱动选框重绘，拖动期间零重建节点树）
   Offset? _marqueeStartLocal;
   Set<String> _marqueeBaseSelection = const <String>{};
+  int _marqueeMode = 0; // 0=替换, 1=Shift加选, 2=Ctrl反选切换
   final ValueNotifier<Rect?> _marqueeViewportRect = ValueNotifier<Rect?>(null);
 
   // 节点拖拽状态
@@ -175,12 +176,17 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       FocusManager.instance.primaryFocus?.unfocus();
     }
     final hw = HardwareKeyboard.instance;
-    final additive =
-        hw.isControlPressed || hw.isMetaPressed || hw.isShiftPressed;
+    if (hw.isControlPressed || hw.isMetaPressed) {
+      _marqueeMode = 2;
+      _marqueeBaseSelection = Set<String>.from(widget.controller.selectedNodeIds);
+    } else if (hw.isShiftPressed) {
+      _marqueeMode = 1;
+      _marqueeBaseSelection = Set<String>.from(widget.controller.selectedNodeIds);
+    } else {
+      _marqueeMode = 0;
+      _marqueeBaseSelection = const <String>{};
+    }
     _marqueeStartLocal = originLocal;
-    _marqueeBaseSelection = additive
-        ? Set<String>.from(widget.controller.selectedNodeIds)
-        : const <String>{};
     _updateMarquee(currentLocal);
   }
 
@@ -197,20 +203,40 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       (vpRect.bottom - _panOffset.dy) / _scale,
     );
 
-    final hits = <String>{..._marqueeBaseSelection};
+    final boxed = <String>{};
     String? primaryHit;
     for (final entry in _latestLayout.nodeRects.entries) {
       if (entry.value.overlaps(worldRect)) {
-        hits.add(entry.key);
+        boxed.add(entry.key);
         primaryHit ??= entry.key;
       }
     }
-    widget.controller.setSelectedNodes(hits, primaryId: primaryHit);
+
+    final Set<String> hits;
+    if (_marqueeMode == 2) {
+      // Ctrl 框选：对框内节点做反选切换（未选变选中，已选变取消）
+      hits = <String>{..._marqueeBaseSelection};
+      for (final id in boxed) {
+        if (!hits.remove(id)) hits.add(id);
+      }
+    } else if (_marqueeMode == 1) {
+      // Shift 框选：叠加到原有选区
+      hits = <String>{..._marqueeBaseSelection, ...boxed};
+    } else {
+      hits = boxed;
+    }
+    widget.controller.setSelectedNodes(
+      hits,
+      primaryId: primaryHit != null && hits.contains(primaryHit)
+          ? primaryHit
+          : (hits.isEmpty ? null : hits.first),
+    );
   }
 
   void _endMarquee() {
     _marqueeStartLocal = null;
     _marqueeBaseSelection = const <String>{};
+    _marqueeMode = 0;
     _marqueeViewportRect.value = null;
   }
 
@@ -536,7 +562,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                       FocusManager.instance.primaryFocus?.unfocus();
                     }
                     final hw = HardwareKeyboard.instance;
-                    if (hw.isControlPressed || hw.isMetaPressed) {
+                    if (hw.isShiftPressed) {
+                      widget.controller.selectRangeToNode(entry.key);
+                    } else if (hw.isControlPressed || hw.isMetaPressed) {
                       widget.controller.toggleNodeSelection(entry.key);
                     } else {
                       widget.controller.selectNode(entry.key);
