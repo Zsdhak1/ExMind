@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:aether_ui/aether_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -22,6 +23,8 @@ class CanvasViewportController extends ChangeNotifier {
   VoidCallback? _onZoomIn;
   VoidCallback? _onZoomOut;
   ValueChanged<String>? _onCenterOnNode;
+  bool Function(LogicalKeyboardKey key)? _onNavigateDirection;
+  Offset Function()? _onViewportCenterRelativeToRoot;
 
   void _attach({
     required VoidCallback onFitToScreen,
@@ -29,12 +32,16 @@ class CanvasViewportController extends ChangeNotifier {
     required VoidCallback onZoomIn,
     required VoidCallback onZoomOut,
     required ValueChanged<String> onCenterOnNode,
+    required bool Function(LogicalKeyboardKey key) onNavigateDirection,
+    required Offset Function() onViewportCenterRelativeToRoot,
   }) {
     _onFitToScreen = onFitToScreen;
     _onResetZoom = onResetZoom;
     _onZoomIn = onZoomIn;
     _onZoomOut = onZoomOut;
     _onCenterOnNode = onCenterOnNode;
+    _onNavigateDirection = onNavigateDirection;
+    _onViewportCenterRelativeToRoot = onViewportCenterRelativeToRoot;
   }
 
   void _detach() {
@@ -43,6 +50,8 @@ class CanvasViewportController extends ChangeNotifier {
     _onZoomIn = null;
     _onZoomOut = null;
     _onCenterOnNode = null;
+    _onNavigateDirection = null;
+    _onViewportCenterRelativeToRoot = null;
   }
 
   void _updateScale(double value) {
@@ -56,6 +65,10 @@ class CanvasViewportController extends ChangeNotifier {
   void zoomIn() => _onZoomIn?.call();
   void zoomOut() => _onZoomOut?.call();
   void centerOnNode(String nodeId) => _onCenterOnNode?.call(nodeId);
+  bool navigateDirection(LogicalKeyboardKey key) =>
+      _onNavigateDirection?.call(key) ?? false;
+  Offset viewportCenterRelativeToRoot() =>
+      _onViewportCenterRelativeToRoot?.call() ?? Offset.zero;
 }
 
 /// 无限画布：采用视口坐标定位所有节点，避免负坐标点击裁切，并支持双模式拖拽。
@@ -71,6 +84,10 @@ class MindMapCanvas extends StatefulWidget {
     this.onOpenHarness,
     this.onTapHarnessChip,
     this.onCopyNodeId,
+    this.onCopyNodes,
+    this.onCutNodes,
+    this.onPasteNodes,
+    this.onAiGenerateProject,
   });
 
   final MindMapController controller;
@@ -82,6 +99,11 @@ class MindMapCanvas extends StatefulWidget {
   final ValueChanged<String>? onOpenHarness;
   final ValueChanged<String>? onTapHarnessChip;
   final ValueChanged<String>? onCopyNodeId;
+  final VoidCallback? onCopyNodes;
+  final VoidCallback? onCutNodes;
+  final void Function(String? targetParentId, Offset? floatingRelativeToRoot)?
+      onPasteNodes;
+  final VoidCallback? onAiGenerateProject;
 
   @override
   State<MindMapCanvas> createState() => _MindMapCanvasState();
@@ -129,8 +151,17 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
   int _marqueeMode = 0; // 0=替换, 1=Shift加选, 2=Ctrl反选切换
   final ValueNotifier<Rect?> _marqueeViewportRect = ValueNotifier<Rect?>(null);
 
-  // 节点拖拽状态
+  // 空白画布双击新建自由主题 + 右键菜单状态（零延迟单击检测）
+  static const Duration _blankDoubleTapThreshold = Duration(milliseconds: 360);
+  DateTime? _lastBlankTapAt;
+  Offset? _lastBlankTapLocal;
+  final AetherOverlayController _blankMenuController = AetherOverlayController();
+  Offset? _blankSecondaryDownGlobal;
+  Offset? _blankMenuRelativeToRoot;
+
+  // 节点拖拽状态（支持单节点与多选批量拖拽）
   String? _draggingNodeId;
+  List<String> _draggingNodeIds = const <String>[];
   Offset? _dragPointerLocal;
   Offset? _lastFreeGlobalPos;
   DropPreviewTarget? _dropTarget;
@@ -144,6 +175,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       onZoomIn: () => _zoomAtViewportCenter(1.18),
       onZoomOut: () => _zoomAtViewportCenter(1 / 1.18),
       onCenterOnNode: _centerOnNode,
+      onNavigateDirection: _navigateDirection,
+      onViewportCenterRelativeToRoot: _viewportCenterRelativeToRoot,
     );
   }
 
@@ -158,6 +191,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         onZoomIn: () => _zoomAtViewportCenter(1.18),
         onZoomOut: () => _zoomAtViewportCenter(1 / 1.18),
         onCenterOnNode: _centerOnNode,
+        onNavigateDirection: _navigateDirection,
+        onViewportCenterRelativeToRoot: _viewportCenterRelativeToRoot,
       );
     }
   }
@@ -308,15 +343,311 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     widget.controller.selectNode(nodeId);
   }
 
-  DropPreviewTarget? _hitTestDropTarget(String draggedId, Offset localPos) {
+  Offset _viewportToRelativeToRoot(Offset localPos) {
     final project = widget.controller.activeProject;
-    if (project == null) return null;
+    final worldPos = (localPos - _panOffset) / _scale;
+    final rootTopLeft = project == null
+        ? Offset.zero
+        : (_latestLayout.nodeRects[project.rootNodeId]?.topLeft ?? Offset.zero);
+    return worldPos - rootTopLeft - const Offset(60, 20);
+  }
+
+  Offset _viewportCenterRelativeToRoot() {
+    final center = _viewportSize.isEmpty
+        ? Offset.zero
+        : Offset(_viewportSize.width / 2, _viewportSize.height / 2);
+    return _viewportToRelativeToRoot(center);
+  }
+
+  void _ensureNodeVisible(String nodeId) {
+    if (_viewportSize.isEmpty) return;
+    final rect = _latestLayout.nodeRects[nodeId];
+    if (rect == null) return;
+    const pad = 56.0;
+    final vpLeft = rect.left * _scale + _panOffset.dx;
+    final vpRight = rect.right * _scale + _panOffset.dx;
+    final vpTop = rect.top * _scale + _panOffset.dy;
+    final vpBottom = rect.bottom * _scale + _panOffset.dy;
+
+    var dx = 0.0;
+    var dy = 0.0;
+    if (vpLeft < pad) {
+      dx = pad - vpLeft;
+    } else if (vpRight > _viewportSize.width - pad) {
+      dx = (_viewportSize.width - pad) - vpRight;
+    }
+    if (vpTop < pad) {
+      dy = pad - vpTop;
+    } else if (vpBottom > _viewportSize.height - pad) {
+      dy = (_viewportSize.height - pad) - vpBottom;
+    }
+    if (dx != 0.0 || dy != 0.0) {
+      _camera.panBy(Offset(dx, dy));
+    }
+  }
+
+  bool _navigateDirection(LogicalKeyboardKey key) {
+    final project = widget.controller.activeProject;
+    if (project == null) return false;
+    final rects = _latestLayout.nodeRects;
+    if (rects.isEmpty) return false;
+
+    final currentId = widget.controller.selectedNodeId;
+    if (currentId == null || !project.nodes.containsKey(currentId)) {
+      widget.controller.selectNode(project.rootNodeId);
+      _ensureNodeVisible(project.rootNodeId);
+      return true;
+    }
+
+    final current = project.nodes[currentId]!;
+    final currentRect = rects[currentId];
+    final rootRect = rects[project.rootNodeId];
+    final structure = project.canvasStyle.structure;
+
+    String? pickClosestByY(List<String> ids, double targetY) {
+      String? best;
+      var bestDist = double.infinity;
+      for (final id in ids) {
+        final r = rects[id];
+        if (r == null) continue;
+        final d = (r.center.dy - targetY).abs();
+        if (d < bestDist) {
+          bestDist = d;
+          best = id;
+        }
+      }
+      return best;
+    }
+
+    String? pickSpatial(Offset dir) {
+      if (currentRect == null) return null;
+      final origin = currentRect.center;
+      String? best;
+      var bestScore = double.infinity;
+      for (final entry in rects.entries) {
+        if (entry.key == currentId) continue;
+        final delta = entry.value.center - origin;
+        final primary = delta.dx * dir.dx + delta.dy * dir.dy;
+        if (primary <= 4.0) continue;
+        final cross = (delta.dx * dir.dy - delta.dy * dir.dx).abs();
+        final score = primary + cross * 1.45;
+        if (score < bestScore) {
+          bestScore = score;
+          best = entry.key;
+        }
+      }
+      return best;
+    }
+
+    final visibleChildren = current.isCollapsed
+        ? const <String>[]
+        : current.childrenIds.where(rects.containsKey).toList();
+
+    String? targetId;
+    if (structure == MapStructure.orgChart) {
+      if (key == LogicalKeyboardKey.arrowUp) {
+        targetId = current.parentId;
+      } else if (key == LogicalKeyboardKey.arrowDown) {
+        if (visibleChildren.isNotEmpty) {
+          targetId = visibleChildren[visibleChildren.length ~/ 2];
+        }
+      } else if (key == LogicalKeyboardKey.arrowLeft ||
+          key == LogicalKeyboardKey.arrowRight) {
+        final parent =
+            current.parentId == null ? null : project.nodes[current.parentId!];
+        final siblings = parent == null
+            ? const <String>[]
+            : parent.childrenIds.where(rects.containsKey).toList()
+          ..sort((a, b) => rects[a]!.center.dx.compareTo(rects[b]!.center.dx));
+        final idx = siblings.indexOf(currentId);
+        if (idx >= 0) {
+          final nextIdx =
+              key == LogicalKeyboardKey.arrowLeft ? idx - 1 : idx + 1;
+          if (nextIdx >= 0 && nextIdx < siblings.length) {
+            targetId = siblings[nextIdx];
+          }
+        }
+        targetId ??= pickSpatial(
+          key == LogicalKeyboardKey.arrowLeft
+              ? const Offset(-1, 0)
+              : const Offset(1, 0),
+        );
+      }
+    } else {
+      final isLeftSide = structure == MapStructure.logicLeft ||
+          (structure == MapStructure.mindMap &&
+              !current.isRoot &&
+              rootRect != null &&
+              currentRect != null &&
+              currentRect.center.dx < rootRect.center.dx);
+
+      if (current.isRoot &&
+          structure == MapStructure.mindMap &&
+          rootRect != null &&
+          (key == LogicalKeyboardKey.arrowLeft ||
+              key == LogicalKeyboardKey.arrowRight)) {
+        final wantLeft = key == LogicalKeyboardKey.arrowLeft;
+        final sideChildren = visibleChildren.where((cid) {
+          final r = rects[cid];
+          if (r == null) return false;
+          return wantLeft
+              ? r.center.dx < rootRect.center.dx
+              : r.center.dx >= rootRect.center.dx;
+        }).toList();
+        targetId = pickClosestByY(
+          sideChildren,
+          currentRect?.center.dy ?? rootRect.center.dy,
+        );
+      } else {
+        final childKey = isLeftSide
+            ? LogicalKeyboardKey.arrowLeft
+            : LogicalKeyboardKey.arrowRight;
+        final parentKey = isLeftSide
+            ? LogicalKeyboardKey.arrowRight
+            : LogicalKeyboardKey.arrowLeft;
+
+        if (key == parentKey) {
+          if (current.style.edgeStyle == EdgeStyle.none) {
+            targetId = pickSpatial(
+              isLeftSide ? const Offset(1, 0) : const Offset(-1, 0),
+            );
+          } else {
+            targetId = current.parentId;
+          }
+        } else if (key == childKey) {
+          if (visibleChildren.isNotEmpty) {
+            targetId = pickClosestByY(
+              visibleChildren,
+              currentRect?.center.dy ?? 0,
+            );
+          } else {
+            targetId = pickSpatial(
+              isLeftSide ? const Offset(-1, 0) : const Offset(1, 0),
+            );
+          }
+        } else if (key == LogicalKeyboardKey.arrowUp ||
+            key == LogicalKeyboardKey.arrowDown) {
+          final parent = current.parentId == null
+              ? null
+              : project.nodes[current.parentId!];
+          var siblings = parent == null
+              ? const <String>[]
+              : parent.childrenIds
+                  .where((cid) =>
+                      rects.containsKey(cid) &&
+                      project.nodes[cid]?.style.edgeStyle != EdgeStyle.none)
+                  .toList();
+          if (parent != null &&
+              parent.isRoot &&
+              structure == MapStructure.mindMap &&
+              rootRect != null &&
+              currentRect != null &&
+              current.style.edgeStyle != EdgeStyle.none) {
+            final curLeft = currentRect.center.dx < rootRect.center.dx;
+            siblings = siblings
+                .where((cid) =>
+                    (rects[cid]!.center.dx < rootRect.center.dx) == curLeft)
+                .toList();
+          }
+          siblings.sort(
+            (a, b) => rects[a]!.center.dy.compareTo(rects[b]!.center.dy),
+          );
+          final idx = siblings.indexOf(currentId);
+          if (idx >= 0) {
+            final nextIdx =
+                key == LogicalKeyboardKey.arrowUp ? idx - 1 : idx + 1;
+            if (nextIdx >= 0 && nextIdx < siblings.length) {
+              targetId = siblings[nextIdx];
+            }
+          }
+          targetId ??= pickSpatial(
+            key == LogicalKeyboardKey.arrowUp
+                ? const Offset(0, -1)
+                : const Offset(0, 1),
+          );
+        }
+      }
+    }
+
+    if (targetId == null || !project.nodes.containsKey(targetId)) {
+      return false;
+    }
+    widget.controller.selectNode(targetId);
+    _ensureNodeVisible(targetId);
+    return true;
+  }
+
+  List<AetherMenuEntry> _buildBlankContextMenuItems() {
+    final ctrl = widget.controller;
+    return <AetherMenuEntry>[
+      AetherMenuItem(
+        '在此添加自由主题',
+        icon: AetherIcons.addBox,
+        shortcut: '双击空白',
+        onPressed: () {
+          final pos =
+              _blankMenuRelativeToRoot ?? _viewportCenterRelativeToRoot();
+          ctrl.addFloatingNodeAt(pos);
+        },
+      ),
+      AetherMenuItem(
+        '粘贴到此位置',
+        icon: AetherIcons.contentPaste,
+        shortcut: 'Ctrl+V',
+        onPressed: () {
+          final pos =
+              _blankMenuRelativeToRoot ?? _viewportCenterRelativeToRoot();
+          widget.onPasteNodes?.call(null, pos);
+        },
+      ),
+      const AetherMenuSeparator(),
+      AetherMenuItem(
+        '适应屏幕居中',
+        icon: AetherIcons.fullscreen,
+        shortcut: 'Ctrl+0',
+        onPressed: _fitToScreen,
+      ),
+      AetherMenuItem(
+        '恢复 100% 缩放',
+        icon: AetherIcons.restartAlt,
+        shortcut: 'Ctrl+1',
+        onPressed: _resetZoom,
+      ),
+      AetherMenuItem(
+        '展开全部节点',
+        icon: AetherIcons.unfoldMore,
+        onPressed: ctrl.expandAllNodes,
+      ),
+      AetherMenuItem(
+        '折叠到一级分支',
+        icon: AetherIcons.unfoldLess,
+        onPressed: ctrl.collapseToLevelOne,
+      ),
+      if (widget.onAiGenerateProject != null) ...[
+        const AetherMenuSeparator(),
+        AetherMenuItem(
+          'AI 一句话生成导图',
+          icon: AetherIcons.autoAwesome,
+          onPressed: widget.onAiGenerateProject!,
+        ),
+      ],
+    ];
+  }
+
+  DropPreviewTarget? _hitTestDropTarget(
+    List<String> draggedIds,
+    Offset localPos,
+  ) {
+    final project = widget.controller.activeProject;
+    if (project == null || draggedIds.isEmpty) return null;
     final worldPos = (localPos - _panOffset) / _scale;
 
     for (final entry in _latestLayout.nodeRects.entries) {
       final candidateId = entry.key;
-      if (candidateId == draggedId) continue;
-      if (widget.controller.isDescendant(draggedId, candidateId)) continue;
+      if (draggedIds.contains(candidateId)) continue;
+      if (draggedIds.any((id) => widget.controller.isDescendant(id, candidateId))) {
+        continue;
+      }
 
       final rect = entry.value;
       final hitRect = rect.inflate(10);
@@ -349,27 +680,53 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     final project = widget.controller.activeProject;
     if (project == null) return;
 
-    widget.controller.selectNode(nodeId);
+    final isMultiDrag = widget.controller.selectedCount > 1 &&
+        widget.controller.isNodeSelected(nodeId);
+    if (!isMultiDrag) {
+      widget.controller.selectNode(nodeId);
+    }
+
     if (project.layoutMode == LayoutMode.free) {
-      final node = project.nodes[nodeId];
-      final nodeTopLeft =
-          _latestLayout.nodeRects[nodeId]?.topLeft ?? Offset.zero;
-      final parentId = node?.parentId;
-      final parentTopLeft = parentId == null
-          ? Offset.zero
-          : (_latestLayout.nodeRects[parentId]?.topLeft ?? Offset.zero);
-      widget.controller.beginFreeDrag(nodeId, nodeTopLeft - parentTopLeft);
+      Offset relativeOriginOf(String id) {
+        final n = project.nodes[id];
+        final nTopLeft = _latestLayout.nodeRects[id]?.topLeft ?? Offset.zero;
+        final pid = n?.parentId;
+        final pTopLeft = pid == null
+            ? Offset.zero
+            : (_latestLayout.nodeRects[pid]?.topLeft ?? Offset.zero);
+        return nTopLeft - pTopLeft;
+      }
+
+      Map<String, Offset>? multiOrigins;
+      if (isMultiDrag) {
+        final topIds = widget.controller.topLevelSelectedNodeIds();
+        if (topIds.length > 1) {
+          multiOrigins = <String, Offset>{
+            for (final id in topIds) id: relativeOriginOf(id),
+          };
+        }
+      }
+      widget.controller.beginFreeDrag(
+        nodeId,
+        relativeOriginOf(nodeId),
+        multiOrigins: multiOrigins,
+      );
       setState(() {
         _draggingNodeId = nodeId;
+        _draggingNodeIds = multiOrigins?.keys.toList() ?? <String>[nodeId];
         _lastFreeGlobalPos = _globalToViewport(globalPos);
       });
       return;
     }
 
-    // 自动排版模式不允许拖拽根节点
-    if (nodeId == project.rootNodeId) return;
+    // 自动排版模式不允许拖拽根节点；多选拖拽时自动过滤根节点与已被祖先覆盖的子孙
+    final dragIds = isMultiDrag
+        ? widget.controller.topLevelSelectedNodeIds(excludeRoot: true)
+        : (nodeId == project.rootNodeId ? const <String>[] : <String>[nodeId]);
+    if (dragIds.isEmpty) return;
     setState(() {
       _draggingNodeId = nodeId;
+      _draggingNodeIds = dragIds;
       _dragPointerLocal = _globalToViewport(globalPos);
       _dropTarget = null;
     });
@@ -389,7 +746,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     }
 
     final localPos = _globalToViewport(details.globalPosition);
-    final hit = _hitTestDropTarget(nodeId, localPos);
+    final hit = _hitTestDropTarget(_draggingNodeIds, localPos);
     setState(() {
       _dragPointerLocal = localPos;
       _dropTarget = hit;
@@ -404,19 +761,26 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       widget.controller.endFreeDrag();
       setState(() {
         _draggingNodeId = null;
+        _draggingNodeIds = const <String>[];
         _lastFreeGlobalPos = null;
       });
       return;
     }
 
     final drop = _dropTarget;
+    final dragIds = List<String>.from(_draggingNodeIds);
     setState(() {
       _draggingNodeId = null;
+      _draggingNodeIds = const <String>[];
       _dragPointerLocal = null;
       _dropTarget = null;
     });
     if (drop != null) {
-      widget.controller.moveNode(nodeId, drop.targetId, drop.zone);
+      if (dragIds.length > 1) {
+        widget.controller.moveNodes(dragIds, drop.targetId, drop.zone);
+      } else {
+        widget.controller.moveNode(nodeId, drop.targetId, drop.zone);
+      }
     }
   }
 
@@ -427,6 +791,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     }
     setState(() {
       _draggingNodeId = null;
+      _draggingNodeIds = const <String>[];
       _dragPointerLocal = null;
       _lastFreeGlobalPos = null;
       _dropTarget = null;
@@ -440,6 +805,10 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         ctrl.addChildNode(nodeId);
       case NodeContextAction.addSibling:
         ctrl.addSiblingNode(nodeId);
+      case NodeContextAction.addSiblingAbove:
+        ctrl.addSiblingNode(nodeId, insertBefore: true);
+      case NodeContextAction.insertParent:
+        ctrl.insertParentNode(nodeId);
       case NodeContextAction.rename:
         ctrl.startEditing(nodeId);
       case NodeContextAction.toggleTask:
@@ -454,6 +823,14 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         widget.onAiChat?.call(nodeId);
       case NodeContextAction.harnessLink:
         widget.onOpenHarness?.call(nodeId);
+      case NodeContextAction.copy:
+        if (!ctrl.isNodeSelected(nodeId)) ctrl.selectNode(nodeId);
+        widget.onCopyNodes?.call();
+      case NodeContextAction.cut:
+        if (!ctrl.isNodeSelected(nodeId)) ctrl.selectNode(nodeId);
+        widget.onCutNodes?.call();
+      case NodeContextAction.paste:
+        widget.onPasteNodes?.call(nodeId, null);
       case NodeContextAction.copyNodeId:
         widget.onCopyNodeId?.call(nodeId);
       case NodeContextAction.duplicateSubtree:
@@ -463,7 +840,11 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       case NodeContextAction.resetToAutoLayout:
         ctrl.resetNodeToAutoLayout(nodeId);
       case NodeContextAction.delete:
-        ctrl.deleteNode(nodeId);
+        if (ctrl.selectedCount > 1 && ctrl.isNodeSelected(nodeId)) {
+          ctrl.deleteSelectedNodes();
+        } else {
+          ctrl.deleteNode(nodeId);
+        }
     }
   }
 
@@ -555,7 +936,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                   isEditing: widget.controller.editingNodeId == entry.key,
                   isDimmed: hasFocusFilter && !focusedIds.contains(entry.key),
                   isBeingDragged: project.layoutMode == LayoutMode.auto &&
-                      _draggingNodeId == entry.key,
+                      _draggingNodeIds.contains(entry.key),
                   onTap: () {
                     if (widget.controller.editingNodeId != null &&
                         widget.controller.editingNodeId != entry.key) {
@@ -674,29 +1055,67 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
             key: _stackKey,
             clipBehavior: Clip.hardEdge,
             children: [
-              // 空白画布交互：单击取消选中/结束编辑，左键拖动拉出框选矩形（右键/中键拖动平移画布）
+              // 空白画布交互：单击零延迟取消选中，双击创建独立自由主题，左键拖动框选，右键短按弹画布菜单（右键长拖平移）
               Positioned.fill(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () {
-                    _marqueeStartLocal = null;
-                    if (widget.controller.isEditing) {
-                      FocusManager.instance.primaryFocus?.unfocus();
-                    }
-                    widget.controller.clearSelection();
-                  },
-                  onPanDown: (details) {
-                    _marqueeStartLocal = details.localPosition;
-                  },
-                  onPanStart: (details) => _beginMarquee(
-                    _marqueeStartLocal ?? details.localPosition,
-                    details.localPosition,
+                child: AetherMenu(
+                  controller: _blankMenuController,
+                  items: _buildBlankContextMenuItems(),
+                  trigger: (_, _) => GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTapUp: (details) {
+                      _marqueeStartLocal = null;
+                      if (widget.controller.isEditing) {
+                        FocusManager.instance.primaryFocus?.unfocus();
+                      }
+                      final now = DateTime.now();
+                      final prevAt = _lastBlankTapAt;
+                      final prevLocal = _lastBlankTapLocal;
+                      if (prevAt != null &&
+                          prevLocal != null &&
+                          now.difference(prevAt) <= _blankDoubleTapThreshold &&
+                          (details.localPosition - prevLocal).distance <=
+                              14.0) {
+                        _lastBlankTapAt = null;
+                        _lastBlankTapLocal = null;
+                        widget.controller.addFloatingNodeAt(
+                          _viewportToRelativeToRoot(details.localPosition),
+                        );
+                        return;
+                      }
+                      _lastBlankTapAt = now;
+                      _lastBlankTapLocal = details.localPosition;
+                      widget.controller.clearSelection();
+                    },
+                    onSecondaryTapDown: (details) {
+                      _blankSecondaryDownGlobal = details.globalPosition;
+                    },
+                    onSecondaryTapUp: (details) {
+                      final downPos = _blankSecondaryDownGlobal;
+                      _blankSecondaryDownGlobal = null;
+                      if (downPos != null &&
+                          (details.globalPosition - downPos).distance >= 6.0) {
+                        return;
+                      }
+                      if (widget.controller.isEditing) {
+                        FocusManager.instance.primaryFocus?.unfocus();
+                      }
+                      _blankMenuRelativeToRoot =
+                          _viewportToRelativeToRoot(details.localPosition);
+                      _blankMenuController.openAt(details.globalPosition);
+                    },
+                    onPanDown: (details) {
+                      _marqueeStartLocal = details.localPosition;
+                    },
+                    onPanStart: (details) => _beginMarquee(
+                      _marqueeStartLocal ?? details.localPosition,
+                      details.localPosition,
+                    ),
+                    onPanUpdate: (details) =>
+                        _updateMarquee(details.localPosition),
+                    onPanEnd: (_) => _endMarquee(),
+                    onPanCancel: _endMarquee,
+                    child: gridLayer,
                   ),
-                  onPanUpdate: (details) =>
-                      _updateMarquee(details.localPosition),
-                  onPanEnd: (_) => _endMarquee(),
-                  onPanCancel: _endMarquee,
-                  child: gridLayer,
                 ),
               ),
               // 纯 GPU 变换的世界场景层（连线 + 全部节点卡片）
@@ -793,7 +1212,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                             ConstrainedBox(
                               constraints: const BoxConstraints(maxWidth: 180),
                               child: Text(
-                                draggingAutoNode.title,
+                                _draggingNodeIds.length > 1
+                                    ? '移动 ${_draggingNodeIds.length} 个节点'
+                                    : draggingAutoNode.title,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   fontSize: 13,

@@ -13,6 +13,8 @@ import 'markdown_node_content.dart';
 enum NodeContextAction {
   addChild,
   addSibling,
+  addSiblingAbove,
+  insertParent,
   rename,
   toggleTask,
   editStyle,
@@ -20,6 +22,9 @@ enum NodeContextAction {
   aiDecompose,
   aiChat,
   harnessLink,
+  copy,
+  cut,
+  paste,
   copyNodeId,
   duplicateSubtree,
   toggleCollapse,
@@ -130,6 +135,9 @@ class _NodeCardState extends State<NodeCard> {
   @override
   void didUpdateWidget(covariant NodeCard oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.isSelected && !widget.isSelected) {
+      _lastTapAt = null;
+    }
     if (widget.isEditing && !oldWidget.isEditing) {
       _setupEditor();
     } else if (!widget.isEditing && oldWidget.isEditing) {
@@ -213,18 +221,53 @@ class _NodeCardState extends State<NodeCard> {
         shortcut: 'Tab',
         onPressed: () => widget.onContextAction(NodeContextAction.addChild),
       ),
-      if (!isRoot)
+      if (!isRoot) ...[
         AetherMenuItem(
-          '新建同级节点',
+          '下方插入同级节点',
           icon: AetherIcons.addBox,
           shortcut: 'Enter',
           onPressed: () => widget.onContextAction(NodeContextAction.addSibling),
         ),
+        AetherMenuItem(
+          '上方插入同级节点',
+          icon: AetherIcons.arrowUpward,
+          shortcut: 'Shift+Enter',
+          onPressed: () =>
+              widget.onContextAction(NodeContextAction.addSiblingAbove),
+        ),
+        AetherMenuItem(
+          '插入父节点',
+          icon: AetherIcons.accountTree,
+          shortcut: 'Shift+Tab',
+          onPressed: () =>
+              widget.onContextAction(NodeContextAction.insertParent),
+        ),
+      ],
       AetherMenuItem(
         '编辑正文 (Markdown)',
         icon: AetherIcons.edit,
         shortcut: 'F2',
         onPressed: () => widget.onContextAction(NodeContextAction.rename),
+      ),
+      const AetherMenuSeparator(),
+      AetherMenuItem(
+        '复制节点/子树',
+        icon: AetherIcons.contentCopy,
+        shortcut: 'Ctrl+C',
+        onPressed: () => widget.onContextAction(NodeContextAction.copy),
+      ),
+      if (!isRoot)
+        AetherMenuItem(
+          '剪切节点/子树',
+          icon: AetherIcons.contentCut,
+          shortcut: 'Ctrl+X',
+          onPressed: () => widget.onContextAction(NodeContextAction.cut),
+        ),
+      AetherMenuItem(
+        '粘贴为子节点',
+        icon: AetherIcons.contentPaste,
+        shortcut: 'Ctrl+V',
+        onPressed: () => widget.onContextAction(NodeContextAction.paste),
       ),
       const AetherMenuSeparator(),
       AetherMenuItem(
@@ -456,7 +499,7 @@ class _NodeCardState extends State<NodeCard> {
         mainAxisAlignment: MainAxisAlignment.center,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          contentChild,
+          Flexible(child: contentChild),
           if (showInlineNote) ...[
             const SizedBox(height: 4),
             Text(

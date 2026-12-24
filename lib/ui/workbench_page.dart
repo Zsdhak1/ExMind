@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../canvas/markdown_node_content.dart';
 import '../canvas/mind_map_canvas.dart';
 import '../models/mind_map_project.dart';
+import '../services/ai_service.dart';
 import '../state/mind_map_controller.dart';
 import 'ai_assistant_widgets.dart';
 import 'node_inspector.dart';
@@ -191,24 +192,78 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     final hw = HardwareKeyboard.instance;
     final isPrimaryMod = hw.isControlPressed || hw.isMetaPressed;
     final isShift = hw.isShiftPressed;
+    final isAlt = hw.isAltPressed;
 
-    if (isPrimaryMod && key == LogicalKeyboardKey.keyZ) {
-      if (isShift) {
-        ctrl.redo();
-      } else {
-        ctrl.undo();
+    if (isPrimaryMod && !isAlt) {
+      if (key == LogicalKeyboardKey.keyZ) {
+        if (isShift) {
+          ctrl.redo();
+        } else {
+          ctrl.undo();
+        }
+        return true;
       }
-      return true;
+      if (key == LogicalKeyboardKey.keyY) {
+        ctrl.redo();
+        return true;
+      }
+      if (key == LogicalKeyboardKey.keyA) {
+        ctrl.selectAllVisibleNodes();
+        return true;
+      }
+      if (key == LogicalKeyboardKey.keyC && ctrl.selectedCount > 0) {
+        unawaited(_handleCopyNodes());
+        return true;
+      }
+      if (key == LogicalKeyboardKey.keyX && ctrl.selectedCount > 0) {
+        unawaited(_handleCutNodes());
+        return true;
+      }
+      if (key == LogicalKeyboardKey.keyV) {
+        unawaited(_handlePasteNodes());
+        return true;
+      }
+      if (key == LogicalKeyboardKey.digit0 ||
+          key == LogicalKeyboardKey.numpad0) {
+        _viewportController.fitToScreen();
+        return true;
+      }
+      if (key == LogicalKeyboardKey.digit1 ||
+          key == LogicalKeyboardKey.numpad1) {
+        _viewportController.resetZoom();
+        return true;
+      }
+      if (key == LogicalKeyboardKey.equal ||
+          key == LogicalKeyboardKey.add ||
+          key == LogicalKeyboardKey.numpadAdd) {
+        _viewportController.zoomIn();
+        return true;
+      }
+      if (key == LogicalKeyboardKey.minus ||
+          key == LogicalKeyboardKey.numpadSubtract) {
+        _viewportController.zoomOut();
+        return true;
+      }
+      if ((key == LogicalKeyboardKey.slash ||
+              key == LogicalKeyboardKey.numpadDivide) &&
+          ctrl.selectedNodeId != null) {
+        ctrl.toggleCollapse(ctrl.selectedNodeId!);
+        return true;
+      }
+      return false;
     }
-    if (isPrimaryMod && key == LogicalKeyboardKey.keyY) {
-      ctrl.redo();
-      return true;
-    }
-    if (isPrimaryMod &&
-        (key == LogicalKeyboardKey.digit0 ||
-            key == LogicalKeyboardKey.numpad0)) {
-      _viewportController.fitToScreen();
-      return true;
+
+    if (isAlt && !isPrimaryMod) {
+      final selectedId = ctrl.selectedNodeId;
+      if (selectedId != null) {
+        if (key == LogicalKeyboardKey.arrowUp) {
+          return ctrl.reorderNode(selectedId, -1);
+        }
+        if (key == LogicalKeyboardKey.arrowDown) {
+          return ctrl.reorderNode(selectedId, 1);
+        }
+      }
+      return false;
     }
 
     if (key == LogicalKeyboardKey.escape && ctrl.selectedCount > 0) {
@@ -216,8 +271,14 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       return true;
     }
 
-    // 以下单键操作需要有选中节点且未按 Ctrl/Cmd/Alt
-    if (isPrimaryMod || hw.isAltPressed) return false;
+    if (key == LogicalKeyboardKey.arrowUp ||
+        key == LogicalKeyboardKey.arrowDown ||
+        key == LogicalKeyboardKey.arrowLeft ||
+        key == LogicalKeyboardKey.arrowRight) {
+      return _viewportController.navigateDirection(key);
+    }
+
+    // 以下单键/Shift 组合操作需要有选中节点
     final selectedId = ctrl.selectedNodeId;
     if (selectedId == null && ctrl.selectedCount == 0) return false;
 
@@ -229,12 +290,16 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     if (selectedId == null) return false;
 
     if (key == LogicalKeyboardKey.tab) {
-      ctrl.addChildNode(selectedId);
+      if (isShift) {
+        ctrl.insertParentNode(selectedId);
+      } else {
+        ctrl.addChildNode(selectedId);
+      }
       return true;
     }
     if (key == LogicalKeyboardKey.enter ||
         key == LogicalKeyboardKey.numpadEnter) {
-      ctrl.addSiblingNode(selectedId);
+      ctrl.addSiblingNode(selectedId, insertBefore: isShift);
       return true;
     }
     if (key == LogicalKeyboardKey.f2) {
@@ -249,6 +314,148 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       }
     }
     return false;
+  }
+
+  Future<void> _handleCopyNodes() async {
+    final ctrl = widget.controller;
+    final count = ctrl.topLevelSelectedNodeIds().length;
+    final md = ctrl.copySelectedNodes();
+    if (md == null) return;
+    await Clipboard.setData(ClipboardData(text: md));
+    if (!mounted) return;
+    AetherToastManager.of(context).show(
+      count > 1 ? '已复制 $count 个节点及分支' : '已复制节点/子树',
+      tone: AetherFeedbackTone.info,
+    );
+  }
+
+  Future<void> _handleCutNodes() async {
+    final ctrl = widget.controller;
+    final count = ctrl.topLevelSelectedNodeIds(excludeRoot: true).length;
+    if (count == 0) {
+      if (ctrl.selectedNode?.isRoot == true && mounted) {
+        AetherToastManager.of(context).show(
+          '中心根节点不可剪切',
+          tone: AetherFeedbackTone.warning,
+        );
+      }
+      return;
+    }
+    final md = ctrl.cutSelectedNodes();
+    if (md == null) return;
+    await Clipboard.setData(ClipboardData(text: md));
+    if (!mounted) return;
+    AetherToastManager.of(context).show(
+      count > 1 ? '已剪切 $count 个节点及分支（Ctrl+Z 可撤销）' : '已剪切节点/子树（Ctrl+Z 可撤销）',
+      tone: AetherFeedbackTone.info,
+    );
+  }
+
+  Future<void> _handlePasteNodes({
+    String? targetParentId,
+    Offset? floatingRelativeToRoot,
+  }) async {
+    final ctrl = widget.controller;
+    if (ctrl.activeProject == null) return;
+
+    final String? resolvedParentId;
+    final Offset? resolvedFloatingPos;
+    if (targetParentId != null) {
+      resolvedParentId = targetParentId;
+      resolvedFloatingPos = null;
+    } else if (floatingRelativeToRoot != null) {
+      resolvedParentId = null;
+      resolvedFloatingPos = floatingRelativeToRoot;
+    } else if (ctrl.selectedNodeId != null) {
+      resolvedParentId = ctrl.selectedNodeId;
+      resolvedFloatingPos = null;
+    } else {
+      resolvedParentId = null;
+      resolvedFloatingPos = _viewportController.viewportCenterRelativeToRoot();
+    }
+
+    ClipboardData? clipData;
+    try {
+      clipData = await Clipboard.getData(Clipboard.kTextPlain);
+    } catch (_) {
+      clipData = null;
+    }
+    if (!mounted) return;
+
+    final clipText = clipData?.text ?? '';
+    final trimmed = clipText.trim();
+
+    if (ctrl.hasInternalClipboard &&
+        (trimmed.isEmpty ||
+            trimmed == ctrl.lastCopiedPlainText?.trim())) {
+      final pasted = ctrl.pasteInternalSubtrees(
+        targetParentId: resolvedParentId,
+        floatingRelativeToRoot: resolvedFloatingPos,
+      );
+      if (pasted > 0 && mounted) {
+        AetherToastManager.of(context).show(
+          pasted > 1 ? '已粘贴 $pasted 个节点及分支' : '已粘贴节点/子树',
+          tone: AetherFeedbackTone.success,
+        );
+      }
+      return;
+    }
+
+    if (trimmed.isEmpty) return;
+
+    if (shouldPromptMarkdownPasteChoice(clipText)) {
+      final drafts = parseMarkdownOutlineForPaste(clipText);
+      final splitCount = countDraftNodes(drafts);
+      if (splitCount <= 0) return;
+
+      final choice = await showDialog<_MarkdownPasteMode>(
+        context: context,
+        builder: (_) => _MarkdownPasteChoiceDialog(
+          rawText: clipText,
+          splitNodeCount: splitCount,
+        ),
+      );
+      if (choice == null || !mounted) return;
+
+      if (choice == _MarkdownPasteMode.split) {
+        final added = ctrl.pasteMarkdownSplitAsNodes(
+          clipText,
+          targetParentId: resolvedParentId,
+          floatingRelativeToRoot: resolvedFloatingPos,
+        );
+        if (added > 0 && mounted) {
+          AetherToastManager.of(context).show(
+            '已自动分段粘贴 $added 个节点（Ctrl+Z 可撤销）',
+            tone: AetherFeedbackTone.success,
+          );
+        }
+      } else {
+        final id = ctrl.pasteRawTextAsNode(
+          clipText,
+          targetParentId: resolvedParentId,
+          floatingRelativeToRoot: resolvedFloatingPos,
+        );
+        if (id != null && mounted) {
+          AetherToastManager.of(context).show(
+            '已按原文粘贴为 1 个节点',
+            tone: AetherFeedbackTone.success,
+          );
+        }
+      }
+      return;
+    }
+
+    final id = ctrl.pasteRawTextAsNode(
+      clipText,
+      targetParentId: resolvedParentId,
+      floatingRelativeToRoot: resolvedFloatingPos,
+    );
+    if (id != null && mounted) {
+      AetherToastManager.of(context).show(
+        '已粘贴为新节点',
+        tone: AetherFeedbackTone.success,
+      );
+    }
   }
 
   void _openQuickSearch() {
@@ -492,6 +699,36 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
         icon: AetherIcons.fullscreen,
         shortcut: 'Ctrl+0',
         onPressed: _viewportController.fitToScreen,
+      ),
+      AetherCommandItem(
+        '恢复 100% 画布缩放',
+        group: '快捷操作',
+        keywords: 'reset zoom 100 缩放 复原',
+        icon: AetherIcons.restartAlt,
+        shortcut: 'Ctrl+1',
+        onPressed: _viewportController.resetZoom,
+      ),
+      AetherCommandItem(
+        '展开全部节点',
+        group: '快捷操作',
+        keywords: 'expand all unfold 展开 全部 分支',
+        icon: AetherIcons.unfoldMore,
+        onPressed: ctrl.expandAllNodes,
+      ),
+      AetherCommandItem(
+        '折叠到一级分支',
+        group: '快捷操作',
+        keywords: 'collapse fold level 折叠 收起 一级',
+        icon: AetherIcons.unfoldLess,
+        onPressed: ctrl.collapseToLevelOne,
+      ),
+      AetherCommandItem(
+        '全选当前可见节点',
+        group: '快捷操作',
+        keywords: 'select all 全选 节点',
+        icon: AetherIcons.checkCircle,
+        shortcut: 'Ctrl+A',
+        onPressed: ctrl.selectAllVisibleNodes,
       ),
       AetherCommandItem(
         '新建项目',
@@ -741,6 +978,15 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
             onOpenHarness: (id) => _openInspectorFor(id, tabIndex: 2),
             onTapHarnessChip: (id) => unawaited(_handleTapHarnessChip(id)),
             onCopyNodeId: (id) => unawaited(_copyNodeIdToClipboard(id)),
+            onCopyNodes: () => unawaited(_handleCopyNodes()),
+            onCutNodes: () => unawaited(_handleCutNodes()),
+            onPasteNodes: (parentId, floatingPos) => unawaited(
+              _handlePasteNodes(
+                targetParentId: parentId,
+                floatingRelativeToRoot: floatingPos,
+              ),
+            ),
+            onAiGenerateProject: _promptAiGenerateProject,
           ),
         );
 
@@ -1684,6 +1930,98 @@ class _ToolbarDivider extends StatelessWidget {
       height: 15,
       margin: const EdgeInsets.symmetric(horizontal: 5),
       color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.6),
+    );
+  }
+}
+
+enum _MarkdownPasteMode {
+  split,
+  raw,
+}
+
+class _MarkdownPasteChoiceDialog extends StatelessWidget {
+  const _MarkdownPasteChoiceDialog({
+    required this.rawText,
+    required this.splitNodeCount,
+  });
+
+  final String rawText;
+  final int splitNodeCount;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final previewLines = rawText
+        .replaceAll('\r\n', '\n')
+        .trim()
+        .split('\n')
+        .take(6)
+        .join('\n');
+
+    return AlertDialog(
+      title: const Text('选择 Markdown 粘贴方式'),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '检测到剪贴板包含多行文本或 Markdown 结构，请选择粘贴方式：',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: scheme.outlineVariant.withValues(alpha: 0.5),
+                ),
+              ),
+              child: Text(
+                previewLines,
+                maxLines: 6,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  fontFamily: 'monospace',
+                  height: 1.4,
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              '• 自动分段粘贴：按标题与缩进层级拆分为 $splitNodeCount 个节点\n'
+              '• 按原文粘贴：将完整 Markdown 保留在单个节点内渲染',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+                height: 1.5,
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        OutlinedButton(
+          key: const ValueKey('paste_markdown_raw_btn'),
+          onPressed: () => Navigator.of(context).pop(_MarkdownPasteMode.raw),
+          child: const Text('按原文粘贴'),
+        ),
+        FilledButton(
+          key: const ValueKey('paste_markdown_split_btn'),
+          onPressed: () => Navigator.of(context).pop(_MarkdownPasteMode.split),
+          child: Text('自动分段粘贴（$splitNodeCount 个节点）'),
+        ),
+      ],
     );
   }
 }

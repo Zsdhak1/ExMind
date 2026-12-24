@@ -419,11 +419,15 @@ class TreeLayoutEngine {
       if (visibleChildren.isEmpty) continue;
 
       if (structure == MapStructure.brace) {
+        final connectedChildren = visibleChildren
+            .where((cid) => project.nodes[cid]?.style.edgeStyle != EdgeStyle.none)
+            .toList();
+        if (connectedChildren.isEmpty) continue;
         final parentAnchorY = isParentUnderline
             ? cardBottom(parentRect, node) - 1.5
             : cardCenterY(parentRect, node);
         final anchors = <Offset>[];
-        for (final cid in visibleChildren) {
+        for (final cid in connectedChildren) {
           final cRect = finalRects[cid]!;
           final cNode = project.nodes[cid]!;
           final cDepth = depths[cid] ?? (parentDepth + 1);
@@ -440,7 +444,7 @@ class TreeLayoutEngine {
           );
         }
         anchors.sort((a, b) => a.dy.compareTo(b.dy));
-        final firstChild = project.nodes[visibleChildren.first]!;
+        final firstChild = project.nodes[connectedChildren.first]!;
         final strokeW = _computeBranchStrokeWidth(
           firstChild,
           cs,
@@ -449,7 +453,7 @@ class TreeLayoutEngine {
         braceGroups.add(
           BraceGroup(
             parentId: node.id,
-            childIds: visibleChildren,
+            childIds: connectedChildren,
             parentAnchor: Offset(parentRect.right, parentAnchorY),
             bracketX: parentRect.right + hGap * 0.42,
             childAnchors: anchors,

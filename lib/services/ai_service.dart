@@ -488,6 +488,115 @@ List<AiDraftNode> extractChildDraftsFromReply(
   return _buildHierarchyFromLevels(entries);
 }
 
+/// 判断剪贴板外部文本是否需要弹出「按原文粘贴 / 自动分段粘贴」选择框。
+bool shouldPromptMarkdownPasteChoice(String rawText) {
+  final normalized = rawText.replaceAll('\r\n', '\n').trim();
+  if (normalized.isEmpty) return false;
+  final nonEmptyLines = normalized
+      .split('\n')
+      .map((line) => line.trim())
+      .where((line) => line.isNotEmpty)
+      .toList();
+  if (nonEmptyLines.length > 1) return true;
+  final first = nonEmptyLines.first;
+  return RegExp(
+    r'^(?:#{1,6}\s+|[-*+•]\s+|\d+[.)、]\s+|>\s+)',
+  ).hasMatch(first);
+}
+
+/// 递归统计草稿树中的总节点数。
+int countDraftNodes(List<AiDraftNode> drafts) {
+  var total = 0;
+  for (final d in drafts) {
+    total += 1 + countDraftNodes(d.children);
+  }
+  return total;
+}
+
+/// 面向用户粘贴场景的 Markdown / 多行大纲解析器：
+/// 完整保留标题层级（# ~ ######）、列表缩进层级、任务勾选与代码块，不截断长度也不限行数。
+List<AiDraftNode> parseMarkdownOutlineForPaste(String markdown) {
+  final lines = markdown.replaceAll('\r\n', '\n').split('\n');
+  final headingPattern = RegExp(r'^(#{1,6})\s+(.+)$');
+  final bulletPattern = RegExp(
+    r'^(\s*)(?:[-*+•]|\d+[.)、])\s+(?:\[([ xX])\]\s+)?(.+)$',
+  );
+
+  final entries = <({int level, String title, bool isTask})>[];
+  var lastHeadingLevel = -1;
+  var inCodeBlock = false;
+  final codeBuffer = <String>[];
+
+  void flushCodeBlock() {
+    if (codeBuffer.isEmpty) return;
+    final codeText = codeBuffer.join('\n').trim();
+    codeBuffer.clear();
+    if (codeText.isEmpty) return;
+    entries.add((
+      level: lastHeadingLevel >= 0 ? lastHeadingLevel + 1 : 0,
+      title: codeText,
+      isTask: false,
+    ));
+  }
+
+  for (final rawLine in lines) {
+    final trimmed = rawLine.trim();
+    if (trimmed.startsWith('```')) {
+      if (inCodeBlock) {
+        codeBuffer.add(rawLine);
+        inCodeBlock = false;
+        flushCodeBlock();
+      } else {
+        inCodeBlock = true;
+        codeBuffer.add(rawLine);
+      }
+      continue;
+    }
+    if (inCodeBlock) {
+      codeBuffer.add(rawLine);
+      continue;
+    }
+    if (trimmed.isEmpty) continue;
+
+    final heading = headingPattern.firstMatch(trimmed);
+    if (heading != null) {
+      final hLevel = heading.group(1)!.length - 1;
+      final title = heading.group(2)!.trim();
+      if (title.isNotEmpty) {
+        lastHeadingLevel = hLevel;
+        entries.add((level: hLevel, title: title, isTask: false));
+      }
+      continue;
+    }
+
+    final bullet = bulletPattern.firstMatch(rawLine);
+    if (bullet != null) {
+      final indent = bullet.group(1)!.replaceAll('\t', '  ').length;
+      final hasCheckbox = bullet.group(2) != null;
+      final title = bullet.group(3)!.trim();
+      if (title.isNotEmpty) {
+        final base = lastHeadingLevel >= 0 ? lastHeadingLevel + 1 : 0;
+        entries.add((
+          level: base + (indent ~/ 2),
+          title: title,
+          isTask: hasCheckbox,
+        ));
+      }
+      continue;
+    }
+
+    entries.add((
+      level: lastHeadingLevel >= 0 ? lastHeadingLevel + 1 : 0,
+      title: trimmed,
+      isTask: false,
+    ));
+  }
+  flushCodeBlock();
+
+  if (entries.isEmpty) return const <AiDraftNode>[];
+  return _buildHierarchyFromLevels(entries);
+}
+
 String _cleanExtractedTitle(String raw) {
   var text = raw.trim();
   // 去掉首尾包裹的 Markdown 加粗星号，保留内容可读性

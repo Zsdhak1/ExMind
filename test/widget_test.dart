@@ -1068,4 +1068,202 @@ void main() {
     expect(tester.widget<NodeCard>(t4).node.style.shape, isNull);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('支持方向键导航、大纲快捷键、双击空白新建自由主题与空白处右键菜单', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(ExMindApp(storage: _FakeStorage()));
+    await tester.pumpAndSettle();
+
+    Finder cardFor(String text) => find
+        .ancestor(
+          of: find.descendant(
+            of: find.byType(MindMapCanvas),
+            matching: find.text(text),
+          ),
+          matching: find.byType(NodeCard),
+        )
+        .first;
+
+    // 1. 方向键：默认选中根节点，按 → 进入右侧一级分支，按 ← 返回根节点
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    expect(tester.widget<NodeCard>(cardFor('ExMind 开发路线图')).isSelected, false);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pumpAndSettle();
+    expect(tester.widget<NodeCard>(cardFor('ExMind 开发路线图')).isSelected, true);
+
+    // 2. 选中阶段一后按 Ctrl+/ 折叠分支，再按 Ctrl+/ 展开
+    await tester.tap(cardFor('阶段一：核心骨架'));
+    await tester.pumpAndSettle();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.slash);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(tester.widget<NodeCard>(cardFor('阶段一：核心骨架')).node.isCollapsed, true);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.slash);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(tester.widget<NodeCard>(cardFor('阶段一：核心骨架')).node.isCollapsed, false);
+
+    // 3. Ctrl+A 全选可见节点（示例导图默认共 14 个节点）
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('已选: 14'), findsOneWidget);
+
+    // 4. 双击空白画布创建独立「自由主题」（EdgeStyle.none）
+    const blankSpot = Offset(120, 220);
+    await tester.tapAt(blankSpot);
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tapAt(blankSpot);
+    await tester.pumpAndSettle();
+
+    // 按 Enter 提交默认标题“自由主题”
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    final floatingCard = tester.widget<NodeCard>(cardFor('自由主题'));
+    expect(floatingCard.node.isFreePositioned, true);
+    expect(floatingCard.node.style.edgeStyle, EdgeStyle.none);
+
+    // 5. 空白处短按右键弹出画布菜单并可执行“折叠到一级分支”
+    final rightClick = await tester.startGesture(
+      const Offset(80, 180),
+      buttons: kSecondaryMouseButton,
+    );
+    await rightClick.up();
+    await tester.pumpAndSettle();
+    expect(find.text('在此添加自由主题'), findsOneWidget);
+    expect(find.text('折叠到一级分支'), findsOneWidget);
+
+    await tester.tap(find.text('折叠到一级分支'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<NodeCard>(cardFor('阶段一：核心骨架')).node.isCollapsed, true);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('外部粘贴 Markdown 弹出「按原文粘贴 / 自动分段粘贴」选择框并支持内部子树复制粘贴',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    String mockClipboardText = '# 研发计划\n- 需求评审\n  - 确认边界\n- 开发联调';
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'Clipboard.getData') {
+          return <String, dynamic>{'text': mockClipboardText};
+        }
+        if (call.method == 'Clipboard.setData') {
+          final args = call.arguments as Map<dynamic, dynamic>;
+          mockClipboardText = args['text'] as String? ?? '';
+          return null;
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+
+    await tester.pumpWidget(ExMindApp(storage: _FakeStorage()));
+    await tester.pumpAndSettle();
+
+    // 1. 选中“阶段二”，按 Ctrl+V 弹出 Markdown 选择框，先测试“自动分段粘贴”
+    final stage2 = find
+        .ancestor(
+          of: find.descendant(
+            of: find.byType(MindMapCanvas),
+            matching: find.text('阶段二：AI 差异化闭环'),
+          ),
+          matching: find.byType(NodeCard),
+        )
+        .first;
+    await tester.tap(stage2);
+    await tester.pumpAndSettle();
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+
+    expect(find.text('选择 Markdown 粘贴方式'), findsOneWidget);
+    expect(find.byKey(const ValueKey('paste_markdown_split_btn')), findsOneWidget);
+    expect(find.byKey(const ValueKey('paste_markdown_raw_btn')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('paste_markdown_split_btn')));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: find.byType(MindMapCanvas), matching: find.text('研发计划')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: find.byType(MindMapCanvas), matching: find.text('确认边界')),
+      findsOneWidget,
+    );
+
+    // 2. 再次按 Ctrl+V 测试“按原文粘贴”
+    await tester.tap(stage2);
+    await tester.pumpAndSettle();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('paste_markdown_raw_btn')));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byType(MindMapCanvas),
+        matching: find.byWidgetPredicate(
+          (w) => w is NodeCard && w.node.title == mockClipboardText,
+        ),
+      ),
+      findsOneWidget,
+    );
+
+    // 3. 测试内部 Ctrl+C / Ctrl+V 复制整棵子树（不弹 Markdown 弹窗）
+    await tester.tap(stage2);
+    await tester.pumpAndSettle();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyC);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+
+    final stage3 = find
+        .ancestor(
+          of: find.descendant(
+            of: find.byType(MindMapCanvas),
+            matching: find.text('阶段三：跨端与成果归档'),
+          ),
+          matching: find.byType(NodeCard),
+        )
+        .first;
+    await tester.tap(stage3);
+    await tester.pumpAndSettle();
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+
+    expect(find.text('选择 Markdown 粘贴方式'), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(MindMapCanvas),
+        matching: find.text('阶段二：AI 差异化闭环'),
+      ),
+      findsNWidgets(2),
+    );
+
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
 }

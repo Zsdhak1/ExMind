@@ -4,6 +4,7 @@ import 'package:exmind/models/mind_map_project.dart';
 import 'package:exmind/models/mind_node.dart';
 import 'package:exmind/models/node_chat.dart';
 import 'package:exmind/models/project_index.dart';
+import 'package:exmind/services/ai_service.dart';
 import 'package:exmind/state/mind_map_controller.dart';
 import 'package:exmind/storage/storage_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -372,6 +373,140 @@ void main() {
       await ctrl.flushSave();
       expect(ctrl.lastSaveError, isNull);
       expect(storage.savedProjectTitles.last, '第三次修改');
+    });
+
+    test('同级重排、上方插入同级、插入父节点、自由主题与全选/一键折叠展开', () {
+      // 1. Alt+上移：stage_2 上移到 stage_1 之前
+      expect(controller.reorderNode('stage_2', -1), true);
+      expect(
+        controller.activeProject!.rootNode!.childrenIds.indexOf('stage_2'),
+        0,
+      );
+
+      // 2. Shift+Enter 在上方插入同级
+      final aboveId = controller.addSiblingNode(
+        'stage_1',
+        insertBefore: true,
+        startEdit: false,
+      );
+      expect(aboveId, isNotNull);
+      final rootChildren = controller.activeProject!.rootNode!.childrenIds;
+      expect(rootChildren.indexOf(aboveId!), rootChildren.indexOf('stage_1') - 1);
+
+      // 3. Shift+Tab 将多个同级节点包裹到新父节点下
+      controller.setSelectedNodes({'s1_t1', 's1_t2'}, primaryId: 's1_t1');
+      final wrapperId = controller.insertParentNode('s1_t1', startEdit: false);
+      expect(wrapperId, isNotNull);
+      final wrapper = controller.activeProject!.nodes[wrapperId!]!;
+      expect(wrapper.childrenIds, ['s1_t1', 's1_t2']);
+      expect(controller.activeProject!.nodes['s1_t1']!.parentId, wrapperId);
+      expect(controller.activeProject!.nodes['s1_t2']!.parentId, wrapperId);
+
+      // 4. 空白画布创建独立自由主题（EdgeStyle.none），拖入树中后自动恢复连线
+      final floatId = controller.addFloatingNodeAt(
+        const Offset(360, -180),
+        title: '灵感便签',
+        startEdit: false,
+      );
+      expect(floatId, isNotNull);
+      final floatNode = controller.activeProject!.nodes[floatId!]!;
+      expect(floatNode.isFreePositioned, true);
+      expect(floatNode.style.edgeStyle, EdgeStyle.none);
+
+      expect(controller.moveNode(floatId, 'stage_2', DropZone.inside), true);
+      final attached = controller.activeProject!.nodes[floatId]!;
+      expect(attached.parentId, 'stage_2');
+      expect(attached.isFreePositioned, false);
+      expect(attached.style.edgeStyle, isNull);
+
+      // 5. 一键折叠到一级与全选可见节点
+      controller.collapseToLevelOne();
+      expect(controller.activeProject!.nodes['stage_1']!.isCollapsed, true);
+      controller.selectAllVisibleNodes();
+      expect(controller.selectedNodeIds.contains('s1_t1'), false);
+      expect(controller.selectedNodeIds.contains('stage_1'), true);
+
+      controller.expandAllNodes();
+      expect(controller.activeProject!.nodes['stage_1']!.isCollapsed, false);
+    });
+
+    test('子树复制/剪切/粘贴、Markdown 原文与分段粘贴、以及多选批量移动与自由拖拽', () {
+      // 1. 内部子树复制粘贴（保留样式与子节点）
+      controller.updateNodeStyle(
+        'stage_1',
+        (s) => s.copyWith(shape: NodeShape.hexagon),
+      );
+      controller.selectNode('stage_1');
+      final exportedMd = controller.copySelectedNodes();
+      expect(exportedMd, isNotNull);
+      expect(exportedMd, contains('阶段一'));
+      expect(controller.hasInternalClipboard, true);
+
+      final beforeCount = controller.activeProject!.nodes.length;
+      final pasted = controller.pasteInternalSubtrees(targetParentId: 'stage_3');
+      expect(pasted, 1);
+      expect(controller.activeProject!.nodes.length, greaterThan(beforeCount + 3));
+      final pastedNode =
+          controller.activeProject!.nodes[controller.selectedNodeId!]!;
+      expect(pastedNode.style.shape, NodeShape.hexagon);
+      expect(pastedNode.childrenIds.length, 4);
+
+      // 2. 剪切非根节点并撤销
+      final cutMd = controller.cutSelectedNodes();
+      expect(cutMd, isNotNull);
+      expect(controller.activeProject!.nodes.containsKey(pastedNode.id), false);
+      controller.undo();
+      expect(controller.activeProject!.nodes.containsKey(pastedNode.id), true);
+
+      // 3. 外部 Markdown 解析：原文粘贴 vs 自动分段粘贴
+      const sampleMd = '# 阶段计划\n- 核心开发\n  - 接口联调\n- 提测上线';
+      expect(shouldPromptMarkdownPasteChoice(sampleMd), true);
+      expect(shouldPromptMarkdownPasteChoice('普通单行文本'), false);
+      final parsed = parseMarkdownOutlineForPaste(sampleMd);
+      expect(countDraftNodes(parsed), 4);
+      expect(parsed.length, 1);
+      expect(parsed.first.children.length, 2);
+      expect(parsed.first.children.first.children.length, 1);
+
+      final rawId = controller.pasteRawTextAsNode(
+        sampleMd,
+        targetParentId: 'stage_2',
+      );
+      expect(rawId, isNotNull);
+      expect(controller.activeProject!.nodes[rawId!]!.title, sampleMd);
+
+      final splitAdded = controller.pasteMarkdownSplitAsNodes(
+        sampleMd,
+        targetParentId: 'stage_2',
+      );
+      expect(splitAdded, 4);
+
+      // 4. 自动模式多选批量移动（moveNodes）与自由模式多选同步拖拽
+      expect(
+        controller.moveNodes(['s1_t1', 's1_t2'], 'stage_3', DropZone.inside),
+        true,
+      );
+      expect(controller.activeProject!.nodes['s1_t1']!.parentId, 'stage_3');
+      expect(controller.activeProject!.nodes['s1_t2']!.parentId, 'stage_3');
+
+      controller.beginFreeDrag(
+        's1_t1',
+        const Offset(100, 100),
+        multiOrigins: const {
+          's1_t1': Offset(100, 100),
+          's1_t2': Offset(100, 160),
+        },
+      );
+      controller.updateFreePositionLive('s1_t1', const Offset(50, -30));
+      controller.endFreeDrag();
+      expect(
+        controller.activeProject!.nodes['s1_t1']!.freePosition,
+        const Offset(150, 70),
+      );
+      expect(
+        controller.activeProject!.nodes['s1_t2']!.freePosition,
+        const Offset(150, 130),
+      );
     });
   });
 }
