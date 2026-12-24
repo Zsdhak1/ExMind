@@ -824,6 +824,13 @@ void main() {
     expect(
       find.descendant(
         of: find.byType(MindMapCanvas),
+        matching: find.text('ExMind 阶段二联调对话'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(MindMapCanvas),
         matching: find.text('1/3'),
       ),
       findsOneWidget,

@@ -504,6 +504,7 @@ class HarnessBinding {
   const HarnessBinding({
     required this.harnessName,
     required this.sessionId,
+    this.sessionTitle,
     this.status = 'idle',
     this.summary,
     this.workspacePath,
@@ -514,6 +515,9 @@ class HarnessBinding {
 
   final String harnessName;
   final String sessionId;
+
+  /// 本地对话标题（供胶囊与详情页直观识别是哪段对话）。
+  final String? sessionTitle;
 
   /// 常见状态：`running` / `waiting` / `done` / `error` / `idle`。
   final String status;
@@ -534,9 +538,18 @@ class HarnessBinding {
     return trimmed.length <= 10 ? trimmed : '${trimmed.substring(0, 10)}…';
   }
 
+  /// 优先返回人类可读的对话标题，未提供时回退为 `#短会话ID`。
+  String get displaySessionLabel {
+    final title = sessionTitle?.trim() ?? '';
+    if (title.isNotEmpty) return title;
+    final shortId = shortSessionId;
+    return shortId.isEmpty ? '' : '#$shortId';
+  }
+
   HarnessBinding copyWith({
     String? harnessName,
     String? sessionId,
+    Object? sessionTitle = _unset,
     String? status,
     Object? summary = _unset,
     Object? workspacePath = _unset,
@@ -547,6 +560,9 @@ class HarnessBinding {
     return HarnessBinding(
       harnessName: harnessName ?? this.harnessName,
       sessionId: sessionId ?? this.sessionId,
+      sessionTitle: identical(sessionTitle, _unset)
+          ? this.sessionTitle
+          : sessionTitle as String?,
       status: status ?? this.status,
       summary:
           identical(summary, _unset) ? this.summary : summary as String?,
@@ -565,6 +581,8 @@ class HarnessBinding {
     return <String, dynamic>{
       'harnessName': harnessName,
       'sessionId': sessionId,
+      if (sessionTitle != null && sessionTitle!.trim().isNotEmpty)
+        'sessionTitle': sessionTitle,
       'status': status,
       if (summary != null) 'summary': summary,
       if (workspacePath != null) 'workspacePath': workspacePath,
@@ -579,6 +597,7 @@ class HarnessBinding {
     return HarnessBinding(
       harnessName: json['harnessName'] as String? ?? 'Unknown',
       sessionId: json['sessionId'] as String? ?? '',
+      sessionTitle: json['sessionTitle'] as String?,
       status: json['status'] as String? ?? 'idle',
       summary: json['summary'] as String?,
       workspacePath: json['workspacePath'] as String?,

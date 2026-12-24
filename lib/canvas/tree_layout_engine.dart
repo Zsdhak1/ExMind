@@ -815,7 +815,7 @@ class TreeLayoutEngine {
     );
 
     final hasHarness = node.harness != null;
-    final effectiveMinWidth = hasHarness ? math.max(minWidth, 176.0) : minWidth;
+    final effectiveMinWidth = hasHarness ? math.max(minWidth, 212.0) : minWidth;
     final width = node.style.fixedWidth ??
         (measured.width + horizontalChrome + widthSafety)
             .clamp(effectiveMinWidth, maxWidth);

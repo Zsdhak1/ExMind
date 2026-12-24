@@ -222,17 +222,28 @@ class NodeHarnessSection extends StatelessWidget {
                     ),
                   ],
                 ),
-                // 会话标识与快照时间
+                // 对话标题 + 会话标识与快照时间
+                if ((binding.sessionTitle ?? '').trim().isNotEmpty)
+                  Text(
+                    binding.sessionTitle!.trim(),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: colors.onSurface,
+                    ),
+                  ),
                 Row(
                   children: [
                     if (binding.sessionId.isNotEmpty)
                       Expanded(
                         child: Text(
-                          '会话：${binding.sessionId}',
+                          'ID：${binding.sessionId}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontSize: 10.5,
+                            fontSize: 10,
                             color: colors.onSurfaceVariant,
                           ),
                         ),
@@ -405,6 +416,7 @@ class _HarnessBindDialogState extends State<HarnessBindDialog> {
   ];
 
   late final TextEditingController _nameCtrl;
+  late final TextEditingController _titleCtrl;
   late final TextEditingController _sessionCtrl;
   late final TextEditingController _workspaceCtrl;
   late final TextEditingController _resumeCtrl;
@@ -417,6 +429,9 @@ class _HarnessBindDialogState extends State<HarnessBindDialog> {
     final existing = widget.node.harness;
     _nameCtrl = TextEditingController(
       text: existing?.harnessName ?? 'Antigravity',
+    );
+    _titleCtrl = TextEditingController(
+      text: existing?.sessionTitle ?? '',
     );
     _sessionCtrl = TextEditingController(
       text: existing?.sessionId ?? '',
@@ -436,6 +451,7 @@ class _HarnessBindDialogState extends State<HarnessBindDialog> {
   @override
   void dispose() {
     _nameCtrl.dispose();
+    _titleCtrl.dispose();
     _sessionCtrl.dispose();
     _workspaceCtrl.dispose();
     _resumeCtrl.dispose();
@@ -448,6 +464,8 @@ class _HarnessBindDialogState extends State<HarnessBindDialog> {
       nodeId: widget.node.id,
       harnessName: _nameCtrl.text,
       sessionId: _sessionCtrl.text,
+      sessionTitle:
+          _titleCtrl.text.trim().isEmpty ? null : _titleCtrl.text.trim(),
       status: _status,
       workspacePath:
           _workspaceCtrl.text.trim().isEmpty ? null : _workspaceCtrl.text.trim(),
@@ -500,6 +518,11 @@ class _HarnessBindDialogState extends State<HarnessBindDialog> {
                 hintText: 'Harness 名称（如 Antigravity / Codex CLI）',
                 size: AetherControlSize.small,
                 onChanged: (_) => setState(() {}),
+              ),
+              AetherTextField(
+                controller: _titleCtrl,
+                hintText: '本地对话标题（如：ExMind 项目开发）',
+                size: AetherControlSize.small,
               ),
               AetherTextField(
                 controller: _sessionCtrl,

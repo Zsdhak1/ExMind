@@ -123,6 +123,10 @@ class ExMindMcpProtocol {
               'type': 'string',
               'description': '会话唯一标识',
             },
+            'sessionTitle': <String, dynamic>{
+              'type': 'string',
+              'description': '本地对话标题（强烈建议填写，例如当前 Antigravity/Codex 对话标题，用于胶囊直观识别）',
+            },
             'status': <String, dynamic>{
               'type': 'string',
               'enum': <String>['running', 'waiting', 'done', 'error', 'idle'],
@@ -170,6 +174,10 @@ class ExMindMcpProtocol {
             },
             'harnessName': <String, dynamic>{'type': 'string'},
             'sessionId': <String, dynamic>{'type': 'string'},
+            'sessionTitle': <String, dynamic>{
+              'type': 'string',
+              'description': '本地对话标题（可选）',
+            },
             'status': <String, dynamic>{
               'type': 'string',
               'enum': <String>['running', 'waiting', 'done', 'error', 'idle'],
@@ -415,6 +423,6 @@ url = "$mcpUrl"''';
   /// 生成轻量 HTTP Hook 上报示例（PowerShell / curl 通用，适合 DeepSeek Harness 或脚本兜底）。
   static String buildHookCurlSnippet(String hookBaseUrl, {String? nodeId}) {
     final targetNode = (nodeId ?? '').trim().isEmpty ? '' : '"nodeId":"$nodeId",';
-    return '''curl -X POST "$hookBaseUrl/todos" -H "Content-Type: application/json" -d '{$targetNode"harnessName":"DeepSeek Harness","sessionId":"ds-001","status":"running","summary":"正在执行联调","todos":[{"id":"1","title":"检查协议字段","isDone":true,"status":"done"},{"id":"2","title":"运行集成验证","isDone":false,"status":"in_progress"}]}' ''';
+    return '''curl -X POST "$hookBaseUrl/todos" -H "Content-Type: application/json" -d '{$targetNode"harnessName":"DeepSeek Harness","sessionId":"ds-001","sessionTitle":"后端协议联调对话","status":"running","summary":"正在执行联调","todos":[{"id":"1","title":"检查协议字段","isDone":true,"status":"done"},{"id":"2","title":"运行集成验证","isDone":false,"status":"in_progress"}]}' ''';
   }
 }

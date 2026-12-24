@@ -118,6 +118,7 @@ class _SettingsPageState extends State<SettingsPage> {
       nodeId: targetId,
       harnessName: 'Antigravity',
       sessionId: 'demo-session-01',
+      sessionTitle: 'ExMind 阶段二联调对话',
       status: 'running',
       summary: '本地 MCP 联动模拟：正在联调核心模块与单元测试',
       todos: const <HarnessTodoItem>[

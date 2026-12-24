@@ -168,6 +168,7 @@ void main() {
         'nodeId': childId,
         'harnessName': 'Codex CLI',
         'sessionId': 'codex-8842',
+        'sessionTitle': '本地 MCP 服务端开发',
         'status': 'running',
         'workspacePath': r'G:\Projects\AGYProjects\ExMind',
         'resumeCommand': 'codex resume codex-8842',
@@ -176,6 +177,8 @@ void main() {
       expect(bindPayload['ok'], true);
       expect(controller.activeProject!.nodes[childId]!.harness?.harnessName,
           'Codex CLI');
+      expect(controller.activeProject!.nodes[childId]!.harness?.sessionTitle,
+          '本地 MCP 服务端开发');
 
       final todoPayload =
           await callTool(5, 'update_harness_todos', <String, dynamic>{

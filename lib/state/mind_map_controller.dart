@@ -517,6 +517,8 @@ class MindMapController extends ChangeNotifier {
             'harness': <String, dynamic>{
               'harnessName': node.harness!.harnessName,
               'sessionId': node.harness!.sessionId,
+              if (node.harness!.sessionTitle != null)
+                'sessionTitle': node.harness!.sessionTitle,
               'status': node.harness!.status,
               'doneTodos': node.harness!.doneTodoCount,
               'totalTodos': node.harness!.totalTodoCount,
@@ -654,6 +656,7 @@ class MindMapController extends ChangeNotifier {
     String? nodeId,
     required String harnessName,
     required String sessionId,
+    String? sessionTitle,
     String status = 'running',
     String? summary,
     String? workspacePath,
@@ -669,6 +672,7 @@ class MindMapController extends ChangeNotifier {
 
     final now = DateTime.now().toUtc();
     final prev = node.harness;
+    final cleanTitle = sessionTitle?.trim();
     final binding = HarnessBinding(
       harnessName: harnessName.trim().isEmpty
           ? (prev?.harnessName ?? 'External Harness')
@@ -676,6 +680,9 @@ class MindMapController extends ChangeNotifier {
       sessionId: sessionId.trim().isEmpty
           ? (prev?.sessionId ?? 'session_${_uuid.v4().substring(0, 6)}')
           : sessionId.trim(),
+      sessionTitle: (cleanTitle == null || cleanTitle.isEmpty)
+          ? prev?.sessionTitle
+          : cleanTitle,
       status: status.trim().isEmpty ? 'running' : status.trim(),
       summary: summary ?? prev?.summary,
       workspacePath: workspacePath ?? prev?.workspacePath,
@@ -702,6 +709,7 @@ class MindMapController extends ChangeNotifier {
     String? summary,
     String? harnessName,
     String? sessionId,
+    String? sessionTitle,
   }) {
     final project = _activeProject;
     final targetId = _resolveHarnessTargetNodeId(nodeId);
@@ -711,6 +719,7 @@ class MindMapController extends ChangeNotifier {
 
     final now = DateTime.now().toUtc();
     final prev = node.harness;
+    final cleanTitle = sessionTitle?.trim();
     final nextBinding = (prev ??
             HarnessBinding(
               harnessName: (harnessName ?? '').trim().isEmpty
@@ -719,12 +728,17 @@ class MindMapController extends ChangeNotifier {
               sessionId: (sessionId ?? '').trim().isEmpty
                   ? 'sess_${_uuid.v4().substring(0, 6)}'
                   : sessionId!.trim(),
+              sessionTitle:
+                  (cleanTitle == null || cleanTitle.isEmpty) ? null : cleanTitle,
               status: 'running',
               updatedAt: now,
             ))
         .copyWith(
       harnessName: (harnessName ?? '').trim().isEmpty ? null : harnessName!.trim(),
       sessionId: (sessionId ?? '').trim().isEmpty ? null : sessionId!.trim(),
+      sessionTitle: (cleanTitle == null || cleanTitle.isEmpty)
+          ? prev?.sessionTitle
+          : cleanTitle,
       status: (status ?? '').trim().isEmpty ? null : status!.trim(),
       summary: summary ?? prev?.summary,
       todos: todos,
@@ -823,6 +837,7 @@ class MindMapController extends ChangeNotifier {
       nodeId: targetId,
       harnessName: (args['harnessName'] ?? 'External Harness').toString(),
       sessionId: (args['sessionId'] ?? '').toString(),
+      sessionTitle: args['sessionTitle']?.toString(),
       status: (args['status'] ?? 'running').toString(),
       summary: args['summary']?.toString(),
       workspacePath: args['workspacePath']?.toString(),
@@ -849,6 +864,7 @@ class MindMapController extends ChangeNotifier {
       summary: args['summary']?.toString(),
       harnessName: args['harnessName']?.toString(),
       sessionId: args['sessionId']?.toString(),
+      sessionTitle: args['sessionTitle']?.toString(),
     );
     return <String, dynamic>{
       'ok': ok,

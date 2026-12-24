@@ -998,13 +998,17 @@ class _NodeHarnessCapsuleState extends State<_NodeHarnessCapsule> {
         ? colors.surfaceContainerHigh
         : colors.surfaceContainerLowest;
 
+    final hasTitle = (binding.sessionTitle ?? '').trim().isNotEmpty;
     final tooltipLines = <String>[
       '${binding.harnessName} · ${_statusLabel()}',
-      if (binding.sessionId.isNotEmpty) '会话：${binding.sessionId}',
+      if (hasTitle) '对话：${binding.sessionTitle!.trim()}',
+      if (binding.sessionId.isNotEmpty) '会话 ID：${binding.sessionId}',
       if ((binding.summary ?? '').trim().isNotEmpty)
         '摘要：${binding.summary!.trim()}',
       '点击查看执行清单或跳转回原工作现场',
     ];
+
+    final sessionDisplay = binding.displaySessionLabel;
 
     return Tooltip(
       message: tooltipLines.join('\n'),
@@ -1054,29 +1058,43 @@ class _NodeHarnessCapsuleState extends State<_NodeHarnessCapsule> {
                   ),
                 ),
                 const SizedBox(width: 5),
-                Flexible(
-                  child: Text(
-                    binding.harnessName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w700,
-                      color: colors.onSurface,
-                      height: 1.0,
-                    ),
+                Text(
+                  binding.harnessName,
+                  maxLines: 1,
+                  overflow: TextOverflow.clip,
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                    color: colors.onSurfaceVariant,
+                    height: 1.0,
                   ),
                 ),
-                if (binding.shortSessionId.isNotEmpty) ...[
-                  const SizedBox(width: 4),
-                  Text(
-                    '#${binding.shortSessionId}',
-                    maxLines: 1,
-                    overflow: TextOverflow.clip,
-                    style: TextStyle(
-                      fontSize: 9.5,
-                      color: colors.onSurfaceVariant,
-                      height: 1.0,
+                if (sessionDisplay.isNotEmpty) ...[
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 3.5),
+                    child: Text(
+                      '·',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        color: colors.onSurfaceVariant.withValues(alpha: 0.65),
+                        height: 1.0,
+                      ),
+                    ),
+                  ),
+                  Flexible(
+                    child: Text(
+                      sessionDisplay,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: hasTitle ? FontWeight.w700 : FontWeight.w500,
+                        color: hasTitle
+                            ? colors.onSurface
+                            : colors.onSurfaceVariant,
+                        height: 1.0,
+                      ),
                     ),
                   ),
                 ],
