@@ -75,35 +75,44 @@ class InspectorLabeledRow extends StatelessWidget {
   }
 }
 
-/// 检查器内色块按钮（点击弹出取色器）。
+/// 检查器内色块按钮（基于 AetherColorWell，点击就近弹出弹簧取色 Popover）。
 class InspectorColorTile extends StatelessWidget {
   const InspectorColorTile({
     super.key,
-    required this.color,
-    required this.onTap,
+    required this.value,
+    required this.onChanged,
+    this.swatches,
+    this.isDefault = false,
+    this.onClear,
+    this.clearLabel = '恢复默认',
+    this.tooltip = '点击选择颜色',
+    this.referenceBackground,
   });
 
-  final Color color;
-  final VoidCallback onTap;
+  final Color value;
+  final ValueChanged<Color> onChanged;
+  final List<Color>? swatches;
+  final bool isDefault;
+  final VoidCallback? onClear;
+  final String clearLabel;
+  final String tooltip;
+  final Color? referenceBackground;
 
   @override
   Widget build(BuildContext context) {
     return ExMindTooltip(
-      message: '点击选择颜色',
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(8),
-        child: Container(
-          width: 52,
-          height: 28,
-          decoration: BoxDecoration(
-            color: color,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color: Colors.black.withValues(alpha: 0.16),
-            ),
-          ),
-        ),
+      message: tooltip,
+      child: AetherColorWell(
+        value: value,
+        onChanged: onChanged,
+        alphaEnabled: false,
+        showHex: false,
+        size: AetherControlSize.small,
+        swatches: swatches,
+        isDefault: isDefault,
+        onClear: onClear,
+        clearLabel: clearLabel,
+        referenceBackground: referenceBackground,
       ),
     );
   }
@@ -236,27 +245,12 @@ class InspectorCustomPropsSection extends StatelessWidget {
             runSpacing: 6,
             children: [
               for (final preset in availablePresets)
-                InkWell(
-                  borderRadius: BorderRadius.circular(6),
-                  onTap: () => _openEditorDialog(context, initialKey: preset),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color:
-                          scheme.surfaceContainerHighest.withValues(alpha: 0.5),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Text(
-                      '+ $preset',
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
+                AetherTag(
+                  label: '+ $preset',
+                  size: AetherControlSize.small,
+                  outlined: true,
+                  onPressed: () =>
+                      _openEditorDialog(context, initialKey: preset),
                 ),
             ],
           ),
@@ -280,60 +274,57 @@ class InspectorCustomPropsSection extends StatelessWidget {
             spacing: 8,
             children: [
               for (final entry in props.entries)
-                InkWell(
+                AetherCard(
+                  compact: true,
+                  variant: AetherCardVariant.filled,
+                  elevateOnHover: false,
+                  magneticHover: false,
                   borderRadius: BorderRadius.circular(8),
-                  onTap: () => _openEditorDialog(
+                  padding: const EdgeInsets.fromLTRB(10, 6, 4, 6),
+                  onPressed: () => _openEditorDialog(
                     context,
                     initialKey: entry.key,
                     initialValue: entry.value,
                   ),
-                  child: Container(
-                    padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
-                    decoration: BoxDecoration(
-                      color: scheme.surfaceContainerHighest
-                          .withValues(alpha: 0.38),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Row(
-                      children: [
-                        AetherIcon(
-                          AetherIcons.tag,
-                          size: 13.5,
-                          color: scheme.primary,
+                  child: Row(
+                    children: [
+                      AetherIcon(
+                        AetherIcons.tag,
+                        size: 13.5,
+                        color: scheme.primary,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        entry.key,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: scheme.onSurface,
                         ),
-                        const SizedBox(width: 6),
-                        Text(
-                          entry.key,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          entry.value.isEmpty ? '（待填写）' : entry.value,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.right,
                           style: TextStyle(
                             fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
-                            color: scheme.onSurface,
+                            color: scheme.onSurfaceVariant,
                           ),
                         ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            entry.value.isEmpty ? '（待填写）' : entry.value,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            textAlign: TextAlign.right,
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              color: scheme.onSurfaceVariant,
-                            ),
-                          ),
+                      ),
+                      ExMindTooltip(
+                        message: '删除属性',
+                        child: AetherIconButton(
+                          icon: AetherIcons.close,
+                          semanticLabel: '删除属性 ${entry.key}',
+                          size: AetherControlSize.small,
+                          onPressed: () => onRemove(entry.key),
                         ),
-                        ExMindTooltip(
-                          message: '删除属性',
-                          child: AetherIconButton(
-                            icon: AetherIcons.close,
-                            semanticLabel: '删除属性 ${entry.key}',
-                            size: AetherControlSize.small,
-                            onPressed: () => onRemove(entry.key),
-                          ),
-                        ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
             ],

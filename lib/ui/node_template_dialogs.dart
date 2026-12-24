@@ -238,16 +238,25 @@ class _NodeTemplatePickerDialogState extends State<NodeTemplatePickerDialog> {
               ),
             ),
             if (allowDelete)
-              AetherIconButton(
-                icon: AetherIcons.delete,
-                semanticLabel: '删除模板 ${tpl.name}',
-                size: AetherControlSize.small,
-                onPressed: () {
+              AetherPopconfirm(
+                key: ValueKey('delete_template_popconfirm_${tpl.id}'),
+                destructive: true,
+                title: '删除自定义模板',
+                description: '确定删除模板「${tpl.name}」吗？',
+                confirmText: '删除',
+                cancelText: '取消',
+                onConfirm: () {
                   widget.onDeleteCustomTemplate(tpl.id);
                   setState(() {
                     _customList.removeWhere((e) => e.id == tpl.id);
                   });
                 },
+                trigger: (_, open) => AetherIconButton(
+                  icon: AetherIcons.delete,
+                  semanticLabel: '删除模板 ${tpl.name}',
+                  size: AetherControlSize.small,
+                  onPressed: open,
+                ),
               ),
           ],
         ),

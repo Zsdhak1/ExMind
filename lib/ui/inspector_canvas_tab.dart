@@ -26,6 +26,10 @@ class InspectorCanvasTab extends StatelessWidget {
     final activeScheme = NodePalette.schemeById(cs.colorSchemeId);
     final bgPreview = NodePalette.parseHex(cs.backgroundColorHex) ??
         (isDark ? activeScheme.canvasBgDark : activeScheme.canvasBgLight);
+    final bgSwatches = buildXMindColorSwatches(
+      cs,
+      recentHexes: controller.recentColors,
+    );
 
     void update(CanvasStyle Function(CanvasStyle c) fn) =>
         controller.updateCanvasStyle(fn);
@@ -50,50 +54,48 @@ class InspectorCanvasTab extends StatelessWidget {
               (st: MapStructure.brace, label: '括号图'),
               (st: MapStructure.orgChart, label: '组织结构图'),
             ])
-              InkWell(
-                onTap: () => update((c) => c.copyWith(structure: item.st)),
-                borderRadius: BorderRadius.circular(8),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: cs.structure == item.st
-                        ? scheme.primaryContainer.withValues(alpha: 0.56)
-                        : scheme.surfaceContainerHighest
-                            .withValues(alpha: 0.36),
+              Builder(
+                builder: (_) {
+                  final selected = cs.structure == item.st;
+                  return AetherCard(
+                    compact: true,
+                    selected: selected,
+                    variant: AetherCardVariant.outlined,
+                    magneticHover: false,
+                    elevateOnHover: false,
                     borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                      color: cs.structure == item.st
-                          ? scheme.primary
-                          : scheme.outlineVariant.withValues(alpha: 0.45),
-                      width: cs.structure == item.st ? 1.5 : 1.0,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 4,
                     ),
-                  ),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      StructureMiniPreview(
-                        structure: item.st,
-                        accentColor: cs.structure == item.st
-                            ? scheme.primary
-                            : scheme.onSurface.withValues(alpha: 0.72),
-                        lineColor: scheme.onSurfaceVariant,
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        item.label,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: cs.structure == item.st
-                              ? FontWeight.w700
-                              : FontWeight.w500,
+                    onPressed: () =>
+                        update((c) => c.copyWith(structure: item.st)),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        StructureMiniPreview(
+                          structure: item.st,
+                          accentColor: selected
+                              ? scheme.primary
+                              : scheme.onSurface.withValues(alpha: 0.72),
+                          lineColor: scheme.onSurfaceVariant,
                         ),
-                      ),
-                    ],
-                  ),
-                ),
+                        const SizedBox(height: 3),
+                        Text(
+                          item.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight:
+                                selected ? FontWeight.w700 : FontWeight.w500,
+                            color: selected ? scheme.primary : scheme.onSurface,
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
               ),
           ],
         ),
@@ -127,23 +129,19 @@ class InspectorCanvasTab extends StatelessWidget {
           child: Row(
             children: [
               InspectorColorTile(
-                color: bgPreview,
-                onTap: () async {
-                  final picked = await showXMindColorPicker(
-                    context,
-                    title: '画布背景颜色',
-                    currentHex: cs.backgroundColorHex,
-                    schemeColors: activeScheme.previewSwatches,
-                    recentHexes: controller.recentColors,
-                  );
-                  if (picked == null) return;
-                  if (picked.isEmpty) {
-                    update((c) => c.copyWith(backgroundColorHex: null));
-                  } else {
-                    controller.recordRecentColor(picked);
-                    update((c) => c.copyWith(backgroundColorHex: picked));
-                  }
+                value: bgPreview,
+                swatches: bgSwatches,
+                isDefault: cs.backgroundColorHex == null,
+                clearLabel: '跟随方案',
+                tooltip: '画布背景颜色',
+                onChanged: (color) {
+                  final hex = colorToHexString(color);
+                  recordRecentColor(color);
+                  controller.recordRecentColor(hex);
+                  update((c) => c.copyWith(backgroundColorHex: hex));
                 },
+                onClear: () =>
+                    update((c) => c.copyWith(backgroundColorHex: null)),
               ),
               const SizedBox(width: 8),
               if (cs.backgroundColorHex != null)

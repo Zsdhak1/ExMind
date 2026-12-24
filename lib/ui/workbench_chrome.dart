@@ -45,7 +45,6 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = AetherTheme.colorsOf(context);
-    final scheme = colors.scheme;
     final activeProject = controller.activeProject;
 
     return AetherFloatingBar(
@@ -173,58 +172,57 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
               : (controller.storageDescription.isEmpty
                   ? '本地自动保存中'
                   : '纯本地模式（${controller.storageDescription}）'),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(99),
-            onTap: controller.lastSaveError != null
-                ? () async {
-                    await controller.flushSave();
-                    if (!context.mounted) return;
-                    final toast = AetherToastManager.of(context);
-                    if (controller.lastSaveError == null) {
-                      toast.show(
-                        '已重新保存到本地',
-                        tone: AetherFeedbackTone.success,
-                      );
-                    } else {
-                      toast.show(
-                        '重试保存失败：${controller.lastSaveError}',
-                        tone: AetherFeedbackTone.danger,
-                      );
-                    }
-                  }
-                : null,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 4),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 7,
-                    height: 7,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: controller.lastSaveError != null
-                          ? scheme.error
-                          : (controller.isSaving
-                              ? const Color(0xFFF59E0B)
-                              : const Color(0xFF10B981)),
-                    ),
-                  ),
-                  if (controller.lastSaveError != null) ...[
-                    const SizedBox(width: 4),
-                    Text(
-                      '重试',
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: scheme.error,
-                        fontWeight: FontWeight.w600,
+          child: controller.lastSaveError != null
+              ? Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Padding(
+                      padding: EdgeInsets.only(left: 5),
+                      child: AetherBadge(
+                        dot: true,
+                        bordered: false,
+                        tone: AetherTone.danger,
                       ),
                     ),
+                    AetherButton(
+                      label: '重试',
+                      variant: AetherButtonVariant.text,
+                      tone: AetherTone.danger,
+                      size: AetherControlSize.small,
+                      pill: false,
+                      magneticHover: false,
+                      onPressed: () async {
+                        await controller.flushSave();
+                        if (!context.mounted) return;
+                        final toast = AetherToastManager.of(context);
+                        if (controller.lastSaveError == null) {
+                          toast.show(
+                            '已重新保存到本地',
+                            tone: AetherFeedbackTone.success,
+                          );
+                        } else {
+                          toast.show(
+                            '重试保存失败：${controller.lastSaveError}',
+                            tone: AetherFeedbackTone.danger,
+                          );
+                        }
+                      },
+                    ),
                   ],
-                ],
-              ),
-            ),
-          ),
+                )
+              : Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 5,
+                    vertical: 4,
+                  ),
+                  child: AetherBadge(
+                    dot: true,
+                    bordered: false,
+                    tone: controller.isSaving
+                        ? AetherTone.warning
+                        : AetherTone.success,
+                  ),
+                ),
         ),
         const WorkbenchToolbarDivider(),
         _TopBarGitHubSyncBadge(
@@ -267,17 +265,10 @@ class _TopBarGitHubSyncBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = AetherTheme.colorsOf(context);
-    final scheme = colors.scheme;
-    final isDark = scheme.brightness == Brightness.dark;
     final gh = controller.githubSyncConfig;
     final syncing = controller.isSyncingGitHub;
     final conflict = controller.pendingSyncConflict;
     final connected = gh.enabled && gh.isConfigured;
-
-    final Color positive =
-        isDark ? const Color(0xFF34D399) : const Color(0xFF047857);
-    final Color warning =
-        isDark ? const Color(0xFFFBBF24) : const Color(0xFFB45309);
 
     if (syncing) {
       return ExMindTooltip(
@@ -288,14 +279,14 @@ class _TopBarGitHubSyncBadge extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              AetherBusyIndicator(size: 11.5, color: scheme.primary),
+              AetherBusyIndicator(size: 11.5, color: colors.primary),
               const SizedBox(width: 5),
               Text(
                 '同步中',
                 style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w600,
-                  color: scheme.primary,
+                  color: colors.primary,
                 ),
               ),
             ],
@@ -309,32 +300,15 @@ class _TopBarGitHubSyncBadge extends StatelessWidget {
         message: gh.isConfigured
             ? 'GitHub 云端同步已暂停（点击打开同步设置）'
             : '登录 GitHub 账号自动建私有库同步',
-        child: InkWell(
+        child: AetherTag(
           key: const ValueKey('topbar_github_sync_btn'),
-          borderRadius: BorderRadius.circular(8),
-          onTap: gh.isConfigured ? onOpenCloudSyncSettings : onOpenGitHubAuth,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                AetherIcon(
-                  AetherIcons.cloudOff,
-                  size: 14,
-                  color: scheme.onSurfaceVariant.withValues(alpha: 0.72),
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  '云同步',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w500,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
+          label: '云同步',
+          leadingIcon: AetherIcons.cloudOff,
+          tone: AetherTone.neutral,
+          size: AetherControlSize.small,
+          outlined: true,
+          onPressed:
+              gh.isConfigured ? onOpenCloudSyncSettings : onOpenGitHubAuth,
         ),
       );
     }
@@ -437,40 +411,15 @@ class _TopBarGitHubSyncBadge extends StatelessWidget {
       ],
       trigger: (_, open) => ExMindTooltip(
         message: tooltipMsg,
-        child: InkWell(
+        child: AetherTag(
           key: const ValueKey('topbar_github_sync_btn'),
-          borderRadius: BorderRadius.circular(8),
-          onTap: open,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-            decoration: conflict != null
-                ? BoxDecoration(
-                    color: warning.withValues(alpha: isDark ? 0.18 : 0.12),
-                    borderRadius: BorderRadius.circular(7),
-                  )
-                : null,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                AetherIcon(
-                  conflict != null
-                      ? AetherIcons.warning
-                      : AetherIcons.cloudDone,
-                  size: 14,
-                  color: conflict != null ? warning : positive,
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  conflict != null ? '冲突' : '已同步',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: conflict != null ? warning : positive,
-                  ),
-                ),
-              ],
-            ),
-          ),
+          label: conflict != null ? '冲突' : '已同步',
+          leadingIcon:
+              conflict != null ? AetherIcons.warning : AetherIcons.cloudDone,
+          tone: conflict != null ? AetherTone.warning : AetherTone.success,
+          size: AetherControlSize.small,
+          outlined: conflict == null,
+          onPressed: open,
         ),
       ),
     );
@@ -698,24 +647,14 @@ class WorkbenchBottomStatusPill extends StatelessWidget {
             final percent = (viewportController.scale * 100).round();
             return ExMindTooltip(
               message: '点击恢复 100% 缩放',
-              child: InkWell(
-                onTap: viewportController.resetZoom,
-                borderRadius: BorderRadius.circular(8),
-                child: SizedBox(
-                  width: 40,
-                  height: 28,
-                  child: Center(
-                    child: Text(
-                      '$percent%',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: scheme.onSurfaceVariant,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ),
-                ),
+              child: AetherButton(
+                label: '$percent%',
+                variant: AetherButtonVariant.text,
+                tone: AetherTone.neutral,
+                size: AetherControlSize.small,
+                pill: false,
+                magneticHover: false,
+                onPressed: viewportController.resetZoom,
               ),
             );
           },
@@ -818,8 +757,8 @@ class WorkbenchSheetTabsPill extends StatelessWidget {
 }
 
 /// 专用于悬浮工具栏内部的同心圆角（8px）克制图标按钮：
-/// 避免在浮岛内叠加立体阴影或方形变形，激活态使用柔和单主色背景 + 实心主色图标。
-class WorkbenchToolbarIconButton extends StatefulWidget {
+/// 直接委托给 AUI 原生 `AetherIconButton(flat: true)`，外包 `ExMindTooltip` 保持全站气泡与键帽一致。
+class WorkbenchToolbarIconButton extends StatelessWidget {
   const WorkbenchToolbarIconButton({
     super.key,
     required this.icon,
@@ -836,147 +775,58 @@ class WorkbenchToolbarIconButton extends StatefulWidget {
   final VoidCallback? onPressed;
 
   @override
-  State<WorkbenchToolbarIconButton> createState() =>
-      _WorkbenchToolbarIconButtonState();
-}
-
-class _WorkbenchToolbarIconButtonState
-    extends State<WorkbenchToolbarIconButton> {
-  bool _hovered = false;
-  bool _pressed = false;
-
-  @override
   Widget build(BuildContext context) {
-    final colors = AetherTheme.colorsOf(context);
-    final isDark = colors.scheme.brightness == Brightness.dark;
-    final enabled = widget.onPressed != null;
-
-    final Color bgColor;
-    if (!enabled) {
-      bgColor = Colors.transparent;
-    } else if (widget.selected) {
-      bgColor = colors.primary.withValues(
-        alpha: _pressed
-            ? (isDark ? 0.28 : 0.20)
-            : (_hovered ? (isDark ? 0.24 : 0.16) : (isDark ? 0.18 : 0.12)),
-      );
-    } else if (_pressed) {
-      bgColor = colors.onSurface.withValues(alpha: 0.11);
-    } else if (_hovered) {
-      bgColor = colors.onSurface.withValues(alpha: 0.07);
-    } else {
-      bgColor = Colors.transparent;
-    }
-
-    final Color fgColor = !enabled
-        ? colors.onSurfaceVariant.withValues(alpha: 0.36)
-        : (widget.selected
-            ? colors.primary
-            : (_hovered ? colors.onSurface : colors.onSurfaceVariant));
-
     return ExMindTooltip(
-      message: widget.tooltip,
-      child: Semantics(
-        button: true,
-        enabled: enabled,
-        selected: widget.selected,
-        label: widget.semanticLabel,
-        child: MouseRegion(
-          cursor: enabled ? SystemMouseCursors.click : SystemMouseCursors.basic,
-          onEnter: (_) => setState(() => _hovered = true),
-          onExit: (_) => setState(() {
-            _hovered = false;
-            _pressed = false;
-          }),
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: widget.onPressed,
-            onTapDown: enabled ? (_) => setState(() => _pressed = true) : null,
-            onTapUp: enabled ? (_) => setState(() => _pressed = false) : null,
-            onTapCancel: () => setState(() => _pressed = false),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 110),
-              width: 28,
-              height: 28,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: bgColor,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: AetherIcon(
-                widget.icon,
-                size: 16.5,
-                filled: widget.selected,
-                color: fgColor,
-              ),
-            ),
-          ),
-        ),
+      message: tooltip,
+      child: AetherIconButton(
+        icon: icon,
+        semanticLabel: semanticLabel,
+        size: AetherControlSize.small,
+        flat: true,
+        magneticHover: false,
+        selected: selected,
+        tone: selected ? AetherTone.primary : AetherTone.neutral,
+        onPressed: onPressed,
       ),
     );
   }
 }
 
-/// 透明窗口拖拽与双击最大化响应条。
-class WorkbenchWindowDragStrip extends StatefulWidget {
+/// 透明窗口拖拽与双击最大化响应条（委托给 AUI `AetherWindowDragArea`）。
+class WorkbenchWindowDragStrip extends StatelessWidget {
   const WorkbenchWindowDragStrip({super.key, required this.window});
 
   final AetherWindowController window;
 
   @override
-  State<WorkbenchWindowDragStrip> createState() =>
-      _WorkbenchWindowDragStripState();
-}
-
-class _WorkbenchWindowDragStripState extends State<WorkbenchWindowDragStrip> {
-  Offset? _origin;
-  int? _pointer;
-
-  @override
   Widget build(BuildContext context) {
-    return Listener(
-      behavior: HitTestBehavior.opaque,
-      onPointerDown: (e) {
-        if (e.buttons == 1) {
-          _origin = e.position;
-          _pointer = e.pointer;
-        }
-      },
-      onPointerMove: (e) {
-        if (e.pointer == _pointer &&
-            _origin != null &&
-            (e.position - _origin!).distance >= 4) {
-          _origin = null;
-          unawaited(widget.window.startDrag());
-        }
-      },
-      onPointerUp: (_) => _origin = null,
-      onPointerCancel: (_) => _origin = null,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onDoubleTap: () => unawaited(widget.window.toggleMaximize()),
-      ),
+    return AetherWindowDragArea(
+      onStartDrag: () => unawaited(window.startDrag()),
+      onToggleMaximize: () => unawaited(window.toggleMaximize()),
+      child: const SizedBox.expand(),
     );
   }
 }
 
 /// Windows 11 原生风格右上角最小化 / 最大化 / 关闭按钮组。
+/// 通过 `AetherWindowInteractive` 与 `AetherWindowInteractive.maximizeButton`
+/// 向 `AetherWindowHitScope` 声明热区并原生启用 Windows 11 Snap Layouts。
 class WorkbenchWindowCaptionButtons extends StatelessWidget {
   const WorkbenchWindowCaptionButtons({
     super.key,
     required this.maximized,
-    required this.minKey,
-    required this.maxKey,
-    required this.closeKey,
+    this.minKey,
+    this.maxKey,
+    this.closeKey,
     required this.onMinimize,
     required this.onToggleMaximize,
     required this.onClose,
   });
 
   final bool maximized;
-  final GlobalKey minKey;
-  final GlobalKey maxKey;
-  final GlobalKey closeKey;
+  final GlobalKey? minKey;
+  final GlobalKey? maxKey;
+  final GlobalKey? closeKey;
   final VoidCallback onMinimize;
   final VoidCallback onToggleMaximize;
   final VoidCallback onClose;
@@ -987,24 +837,30 @@ class WorkbenchWindowCaptionButtons extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Expanded(
-          child: _CaptionBtn(
-            key: minKey,
-            kind: 'Minimize',
-            onPressed: onMinimize,
+          child: AetherWindowInteractive(
+            child: _CaptionBtn(
+              key: minKey,
+              kind: 'Minimize',
+              onPressed: onMinimize,
+            ),
           ),
         ),
         Expanded(
-          child: _CaptionBtn(
-            key: maxKey,
-            kind: maximized ? 'Restore' : 'Maximize',
-            onPressed: onToggleMaximize,
+          child: AetherWindowInteractive.maximizeButton(
+            child: _CaptionBtn(
+              key: maxKey,
+              kind: maximized ? 'Restore' : 'Maximize',
+              onPressed: onToggleMaximize,
+            ),
           ),
         ),
         Expanded(
-          child: _CaptionBtn(
-            key: closeKey,
-            kind: 'Close',
-            onPressed: onClose,
+          child: AetherWindowInteractive(
+            child: _CaptionBtn(
+              key: closeKey,
+              kind: 'Close',
+              onPressed: onClose,
+            ),
           ),
         ),
       ],
@@ -1034,12 +890,28 @@ class _CaptionBtnState extends State<_CaptionBtn> {
   Widget build(BuildContext context) {
     final c = AetherTheme.colorsOf(context);
     final isClose = widget.kind == 'Close';
-    final bg = isClose && (_hover || _pressed)
-        ? const Color(0xFFC42B1C).withValues(alpha: _pressed ? 0.85 : 1.0)
-        : c.onSurface.withValues(
-            alpha: _pressed ? 0.12 : (_hover ? 0.08 : 0.0),
-          );
     final fg = isClose && (_hover || _pressed) ? Colors.white : c.onSurface;
+    final glyph = Center(
+      child: CustomPaint(
+        size: const Size.square(10),
+        painter: _CaptionGlyphPainter(widget.kind, fg),
+      ),
+    );
+    final Widget surface = isClose
+        ? ColoredBox(
+            color: (_hover || _pressed)
+                ? const Color(0xFFC42B1C).withValues(
+                    alpha: _pressed ? 0.85 : 1.0,
+                  )
+                : Colors.transparent,
+            child: glyph,
+          )
+        : AetherStateLayer(
+            hovered: _hover,
+            pressed: _pressed,
+            color: c.onSurface,
+            child: glyph,
+          );
     return Semantics(
       button: true,
       label: widget.kind,
@@ -1055,15 +927,7 @@ class _CaptionBtnState extends State<_CaptionBtn> {
           onTapDown: (_) => setState(() => _pressed = true),
           onTapUp: (_) => setState(() => _pressed = false),
           onTapCancel: () => setState(() => _pressed = false),
-          child: ColoredBox(
-            color: bg,
-            child: Center(
-              child: CustomPaint(
-                size: const Size.square(10),
-                painter: _CaptionGlyphPainter(widget.kind, fg),
-              ),
-            ),
-          ),
+          child: surface,
         ),
       ),
     );

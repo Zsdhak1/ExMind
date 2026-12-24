@@ -262,22 +262,19 @@ class ColorSchemeThumbnailCard extends StatelessWidget {
     final darkCanvas = bg.computeLuminance() < 0.45;
     final swatches = palette.previewSwatches;
 
-    return InkWell(
-      onTap: onTap,
+    return AetherCard(
+      compact: true,
+      selected: selected,
+      variant: AetherCardVariant.outlined,
+      magneticHover: false,
+      elevateOnHover: false,
       borderRadius: BorderRadius.circular(8),
-      child: Container(
-        decoration: BoxDecoration(
+      padding: EdgeInsets.all(selected ? 1.5 : 1.0),
+      onPressed: onTap,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(6.5),
+        child: ColoredBox(
           color: bg,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(
-            color: selected
-                ? scheme.primary
-                : scheme.outlineVariant.withValues(alpha: 0.55),
-            width: selected ? 1.8 : 1.0,
-          ),
-        ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(6.5),
           child: Stack(
             children: [
               Positioned.fill(

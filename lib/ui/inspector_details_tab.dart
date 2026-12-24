@@ -423,65 +423,38 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
                 : '网页端支持挂载在线参考链接（本机文件需在桌面端打开）',
           )
         else
-          Column(
-            spacing: 8,
-            children: [
-              for (final att in node.attachments)
-                InkWell(
-                  onTap: () => _openAttachment(att),
-                  borderRadius: BorderRadius.circular(8),
-                  child: Container(
-                    padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
-                    decoration: BoxDecoration(
-                      color: scheme.surfaceContainerHighest
-                          .withValues(alpha: 0.38),
-                      borderRadius: BorderRadius.circular(8),
+          AetherCard(
+            compact: true,
+            variant: AetherCardVariant.filled,
+            padding: const EdgeInsets.all(4),
+            child: Column(
+              children: [
+                for (var i = 0; i < node.attachments.length; i++) ...[
+                  if (i > 0)
+                    const AetherDivider(insetStart: 10, insetEnd: 10),
+                  AetherListItem(
+                    title: node.attachments[i].name,
+                    subtitle: node.attachments[i].localPath ??
+                        node.attachments[i].webFallbackUrl,
+                    leading: AetherIcon(
+                      _iconForAttachment(node.attachments[i]),
+                      size: 16,
+                      color: scheme.primary,
                     ),
-                    child: Row(
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        AetherIcon(
-                          _iconForAttachment(att),
-                          size: 16,
-                          color: scheme.primary,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                att.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              if (att.localPath != null ||
-                                  att.webFallbackUrl != null)
-                                Text(
-                                  att.localPath ?? att.webFallbackUrl!,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    color: scheme.onSurfaceVariant,
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
                         if (_attachmentService.supportsLocalFiles &&
-                            att.localPath != null)
+                            node.attachments[i].localPath != null)
                           ExMindTooltip(
                             message: '在文件夹中定位',
                             child: AetherIconButton(
                               icon: AetherIcons.folderOpen,
                               semanticLabel: '在文件夹中定位',
                               size: AetherControlSize.small,
-                              onPressed: () =>
-                                  _revealAttachment(att.localPath!),
+                              onPressed: () => _revealAttachment(
+                                node.attachments[i].localPath!,
+                              ),
                             ),
                           ),
                         ExMindTooltip(
@@ -491,14 +464,19 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
                             semanticLabel: '移除附件',
                             size: AetherControlSize.small,
                             onPressed: () => widget.controller
-                                .removeNodeAttachment(node.id, att.id),
+                                .removeNodeAttachment(
+                              node.id,
+                              node.attachments[i].id,
+                            ),
                           ),
                         ),
                       ],
                     ),
+                    onPressed: () => _openAttachment(node.attachments[i]),
                   ),
-                ),
-            ],
+                ],
+              ],
+            ),
           ),
         const SizedBox(height: 16),
 

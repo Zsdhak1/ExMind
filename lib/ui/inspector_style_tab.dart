@@ -33,128 +33,6 @@ class _InspectorStyleTabState extends State<InspectorStyleTab> {
   bool _openNumbering = false;
   bool _openEmoji = false;
 
-  late TextEditingController _widthController;
-  final FocusNode _widthFocus = FocusNode();
-
-  @override
-  void initState() {
-    super.initState();
-    _widthController = TextEditingController(
-      text: _formatWidth(widget.node.style.fixedWidth),
-    );
-    _widthFocus.addListener(() {
-      if (!_widthFocus.hasFocus) _commitFixedWidth();
-    });
-  }
-
-  @override
-  void didUpdateWidget(covariant InspectorStyleTab oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.node.id != widget.node.id) {
-      _scheduleCommitFixedWidth(
-        controller: oldWidget.controller,
-        node: oldWidget.node,
-        rawText: _widthController.text,
-      );
-      _widthController.text = _formatWidth(widget.node.style.fixedWidth);
-    } else if (!_widthFocus.hasFocus &&
-        oldWidget.node.style.fixedWidth != widget.node.style.fixedWidth) {
-      _widthController.text = _formatWidth(widget.node.style.fixedWidth);
-    }
-  }
-
-  @override
-  void dispose() {
-    _scheduleCommitFixedWidth(
-      controller: widget.controller,
-      node: widget.node,
-      rawText: _widthController.text,
-    );
-    _widthFocus.dispose();
-    _widthController.dispose();
-    super.dispose();
-  }
-
-  String _formatWidth(double? w) => w == null ? '' : '${w.round()}';
-
-  void _commitFixedWidth() {
-    final raw = _widthController.text.trim();
-    if (raw.isEmpty) {
-      if (widget.node.style.fixedWidth != null) {
-        widget.controller.updateNodeStyle(
-          widget.node.id,
-          (s) => s.copyWith(fixedWidth: null),
-        );
-      }
-      return;
-    }
-    final parsed = double.tryParse(raw);
-    if (parsed == null) return;
-    final clamped = parsed.clamp(96.0, 560.0);
-    widget.controller.updateNodeStyle(
-      widget.node.id,
-      (s) => s.copyWith(fixedWidth: clamped),
-    );
-  }
-
-  void _scheduleCommitFixedWidth({
-    required MindMapController controller,
-    required MindNode node,
-    required String rawText,
-  }) {
-    final raw = rawText.trim();
-    final double? nextWidth;
-    if (raw.isEmpty) {
-      if (node.style.fixedWidth == null) return;
-      nextWidth = null;
-    } else {
-      final parsed = double.tryParse(raw);
-      if (parsed == null) return;
-      final clamped = parsed.clamp(96.0, 560.0);
-      if (node.style.fixedWidth == clamped) return;
-      nextWidth = clamped;
-    }
-
-    Future<void>.microtask(() {
-      try {
-        final current = controller.activeProject?.nodes[node.id];
-        if (current == null) return;
-        if (current.style.fixedWidth == nextWidth) return;
-        controller.updateNodeStyle(
-          node.id,
-          (s) => s.copyWith(fixedWidth: nextWidth),
-        );
-      } catch (_) {
-        // 忽略控制器已释放的情况（如退出应用时）
-      }
-    });
-  }
-
-  Future<void> _pickColor({
-    required String title,
-    required String? currentHex,
-    required ValueChanged<String?> onSelected,
-  }) async {
-    final project = widget.controller.activeProject;
-    final mapScheme = NodePalette.schemeById(
-      project?.canvasStyle.colorSchemeId ?? 'colorful',
-    );
-    final result = await showXMindColorPicker(
-      context,
-      title: title,
-      currentHex: currentHex,
-      schemeColors: mapScheme.previewSwatches,
-      recentHexes: widget.controller.recentColors,
-    );
-    if (result == null) return;
-    if (result.isEmpty) {
-      onSelected(null);
-    } else {
-      widget.controller.recordRecentColor(result);
-      onSelected(result);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -200,6 +78,18 @@ class _InspectorStyleTabState extends State<InspectorStyleTab> {
 
     void update(NodeStyle Function(NodeStyle s) fn) =>
         ctrl.updateNodeStyle(node.id, fn);
+
+    final colorSwatches = buildXMindColorSwatches(
+      cs,
+      recentHexes: ctrl.recentColors,
+    );
+
+    void applyPickedColor(Color color, ValueChanged<String> onHex) {
+      final hex = colorToHexString(color);
+      recordRecentColor(color);
+      ctrl.recordRecentColor(hex);
+      onHex(hex);
+    }
 
     final selectedNodes = ctrl.selectedCount > 1 && project != null
         ? ctrl.selectedNodeIds
@@ -292,32 +182,41 @@ class _InspectorStyleTabState extends State<InspectorStyleTab> {
                 Expanded(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 2),
-                    child: InkWell(
-                      onTap: () => ctrl.applyTopicQuickPreset(node.id, preset.p),
+                    child: AetherCard(
+                      compact: true,
+                      variant: AetherCardVariant.outlined,
+                      magneticHover: false,
+                      elevateOnHover: false,
                       borderRadius: BorderRadius.circular(7),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(vertical: 5),
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
+                      padding: const EdgeInsets.all(1),
+                      onPressed: () =>
+                          ctrl.applyTopicQuickPreset(node.id, preset.p),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(6),
+                        child: ColoredBox(
                           color: preset.p == TopicQuickPreset.crossedOut
                               ? Colors.transparent
                               : preset.color.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(7),
-                          border: Border.all(
-                            color: preset.color.withValues(alpha: 0.55),
-                          ),
-                        ),
-                        child: Text(
-                          preset.label,
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: preset.p == TopicQuickPreset.crossedOut
-                                ? scheme.onSurfaceVariant
-                                : preset.color,
-                            decoration: preset.p == TopicQuickPreset.crossedOut
-                                ? TextDecoration.lineThrough
-                                : null,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 5),
+                            child: Center(
+                              child: Text(
+                                preset.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: preset.p == TopicQuickPreset.crossedOut
+                                      ? scheme.onSurfaceVariant
+                                      : preset.color,
+                                  decoration:
+                                      preset.p == TopicQuickPreset.crossedOut
+                                          ? TextDecoration.lineThrough
+                                          : null,
+                                ),
+                              ),
+                            ),
                           ),
                         ),
                       ),
@@ -359,46 +258,40 @@ class _InspectorStyleTabState extends State<InspectorStyleTab> {
                     builder: (_) {
                       final selected = activeShape == item.s;
                       final fg = selected ? scheme.primary : scheme.onSurface;
-                      return InkWell(
-                        onTap: () => update((s) => s.copyWith(shape: item.s)),
+                      return AetherCard(
+                        compact: true,
+                        selected: selected,
+                        variant: AetherCardVariant.outlined,
+                        magneticHover: false,
+                        elevateOnHover: false,
                         borderRadius: BorderRadius.circular(8),
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: selected
-                                ? scheme.primaryContainer
-                                    .withValues(alpha: 0.55)
-                                : scheme.surfaceContainerHighest
-                                    .withValues(alpha: 0.42),
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(
-                              color: selected
-                                  ? scheme.primary
-                                  : scheme.outlineVariant
-                                      .withValues(alpha: 0.45),
-                              width: selected ? 1.5 : 1.0,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 2,
+                          vertical: 2,
+                        ),
+                        onPressed: () => update((s) => s.copyWith(shape: item.s)),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            ShapeMiniPreview(
+                              shape: item.s,
+                              color: fg,
+                              size: const Size(26, 14),
                             ),
-                          ),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              ShapeMiniPreview(
-                                shape: item.s,
+                            const SizedBox(height: 2),
+                            Text(
+                              item.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: selected
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
                                 color: fg,
-                                size: const Size(26, 14),
                               ),
-                              const SizedBox(height: 2),
-                              Text(
-                                item.label,
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: selected
-                                      ? FontWeight.w700
-                                      : FontWeight.w500,
-                                  color: fg,
-                                ),
-                              ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ),
                       );
                     },
@@ -428,13 +321,17 @@ class _InspectorStyleTabState extends State<InspectorStyleTab> {
                   ),
                   const SizedBox(width: 6),
                   InspectorColorTile(
-                    color: fillPreviewColor,
-                    onTap: () => _pickColor(
-                      title: '填充颜色',
-                      currentHex: node.style.fillColorHex,
-                      onSelected: (hex) =>
-                          update((s) => s.copyWith(fillColorHex: hex)),
+                    value: fillPreviewColor,
+                    swatches: colorSwatches,
+                    isDefault: node.style.fillColorHex == null,
+                    clearLabel: '恢复默认',
+                    tooltip: '填充颜色',
+                    onChanged: (color) => applyPickedColor(
+                      color,
+                      (hex) => update((s) => s.copyWith(fillColorHex: hex)),
                     ),
+                    onClear: () =>
+                        update((s) => s.copyWith(fillColorHex: null)),
                   ),
                 ],
               ),
@@ -464,13 +361,17 @@ class _InspectorStyleTabState extends State<InspectorStyleTab> {
                   ),
                   const SizedBox(width: 6),
                   InspectorColorTile(
-                    color: borderPreviewColor,
-                    onTap: () => _pickColor(
-                      title: '边框颜色',
-                      currentHex: node.style.borderColorHex,
-                      onSelected: (hex) =>
-                          update((s) => s.copyWith(borderColorHex: hex)),
+                    value: borderPreviewColor,
+                    swatches: colorSwatches,
+                    isDefault: node.style.borderColorHex == null,
+                    clearLabel: '恢复默认',
+                    tooltip: '边框颜色',
+                    onChanged: (color) => applyPickedColor(
+                      color,
+                      (hex) => update((s) => s.copyWith(borderColorHex: hex)),
                     ),
+                    onClear: () =>
+                        update((s) => s.copyWith(borderColorHex: null)),
                   ),
                 ],
               ),
@@ -488,37 +389,32 @@ class _InspectorStyleTabState extends State<InspectorStyleTab> {
                 },
               ),
             ),
-            const SizedBox(height: 8),
-            InspectorLabeledRow(
-              label: '宽度',
-              child: Row(
-                children: [
-                  Expanded(
-                    child: AetherTextField(
-                      controller: _widthController,
-                      focusNode: _widthFocus,
-                      keyboardType: TextInputType.number,
-                      size: AetherControlSize.small,
-                      hintText: '自动',
-                      suffix: 'px',
-                      tabularFigures: true,
-                      onSubmitted: (_) => _commitFixedWidth(),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  AetherButton(
-                    label: '适应',
-                    variant: AetherButtonVariant.outlined,
-                    tone: AetherTone.neutral,
-                    size: AetherControlSize.small,
-                    onPressed: () {
-                      _widthController.clear();
-                      update((s) => s.copyWith(fixedWidth: null));
-                    },
-                  ),
-                ],
+            const SizedBox(height: 6),
+            InspectorAetherSwitchRow(
+              label: '固定宽度',
+              fontSize: 12,
+              value: node.style.fixedWidth != null,
+              onChanged: (enabled) => update(
+                (s) => s.copyWith(fixedWidth: enabled ? 220.0 : null),
               ),
             ),
+            if (node.style.fixedWidth != null) ...[
+              const SizedBox(height: 4),
+              InspectorLabeledRow(
+                label: '宽度',
+                child: AetherSpinBox(
+                  key: ValueKey('fixed_width_spin_${node.id}'),
+                  value: node.style.fixedWidth!.round().clamp(120, 520),
+                  from: 120,
+                  to: 520,
+                  stepSize: 10,
+                  suffix: 'px',
+                  onChanged: (v) => update(
+                    (s) => s.copyWith(fixedWidth: v.toDouble()),
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
 
@@ -528,54 +424,59 @@ class _InspectorStyleTabState extends State<InspectorStyleTab> {
           expanded: _openText,
           onToggle: () => setState(() => _openText = !_openText),
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: AetherComboBox<String>(
-                    size: AetherControlSize.small,
-                    items: const ['light', 'regular', 'medium', 'bold'],
-                    value: activeFontWeight,
-                    labelFor: (v) => switch (v) {
-                      'light' => '细体',
-                      'regular' => '常规',
-                      'medium' => '中等',
-                      _ => '加粗',
-                    },
-                    onChanged: (v) {
-                      if (v != null) {
-                        update((s) => s.copyWith(fontWeightName: v));
-                      }
-                    },
+            InspectorLabeledRow(
+              label: '字重',
+              child: Row(
+                children: [
+                  Expanded(
+                    child: AetherComboBox<String>(
+                      size: AetherControlSize.small,
+                      items: const ['light', 'regular', 'medium', 'bold'],
+                      value: activeFontWeight,
+                      labelFor: (v) => switch (v) {
+                        'light' => '细体',
+                        'regular' => '常规',
+                        'medium' => '中等',
+                        _ => '加粗',
+                      },
+                      onChanged: (v) {
+                        if (v != null) {
+                          update((s) => s.copyWith(fontWeightName: v));
+                        }
+                      },
+                    ),
                   ),
-                ),
-                const SizedBox(width: 6),
-                SizedBox(
-                  width: 96,
-                  child: AetherComboBox<double>(
-                    size: AetherControlSize.small,
-                    items: const [12.0, 13.5, 15.0, 15.5, 17.0, 20.0, 24.0],
-                    value: const [12.0, 13.5, 15.0, 15.5, 17.0, 20.0, 24.0]
-                            .contains(activeFontSize)
-                        ? activeFontSize
-                        : 13.5,
-                    labelFor: (v) =>
-                        v == v.roundToDouble() ? '${v.toInt()}' : '$v',
-                    onChanged: (v) {
-                      if (v != null) update((s) => s.copyWith(fontSize: v));
-                    },
+                  const SizedBox(width: 6),
+                  InspectorColorTile(
+                    value: textPreviewColor,
+                    swatches: colorSwatches,
+                    isDefault: node.style.textColorHex == null,
+                    clearLabel: '恢复默认',
+                    tooltip: '文字颜色',
+                    referenceBackground: fillPreviewColor,
+                    onChanged: (color) => applyPickedColor(
+                      color,
+                      (hex) => update((s) => s.copyWith(textColorHex: hex)),
+                    ),
+                    onClear: () =>
+                        update((s) => s.copyWith(textColorHex: null)),
                   ),
-                ),
-                const SizedBox(width: 6),
-                InspectorColorTile(
-                  color: textPreviewColor,
-                  onTap: () => _pickColor(
-                    title: '文字颜色',
-                    currentHex: node.style.textColorHex,
-                    onSelected: (hex) =>
-                        update((s) => s.copyWith(textColorHex: hex)),
-                  ),
-                ),
-              ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+            InspectorLabeledRow(
+              label: '字号',
+              child: AetherSpinBox(
+                key: ValueKey('font_size_spin_${node.id}'),
+                value: activeFontSize.round().clamp(10, 36),
+                from: 10,
+                to: 36,
+                stepSize: 1,
+                suffix: 'px',
+                onChanged: (v) =>
+                    update((s) => s.copyWith(fontSize: v.toDouble())),
+              ),
             ),
             const SizedBox(height: 8),
             // B / I / S / U 连体工具条（对齐 XMind，直接联动 Markdown 符号）
@@ -715,15 +616,24 @@ class _InspectorStyleTabState extends State<InspectorStyleTab> {
                   ),
                   const SizedBox(width: 6),
                   InspectorColorTile(
-                    color: branchPreviewColor,
-                    onTap: () => _pickColor(
-                      title: '分支颜色',
-                      currentHex: node.style.branchColorHex,
-                      onSelected: (hex) => update(
+                    value: branchPreviewColor,
+                    swatches: colorSwatches,
+                    isDefault: node.style.branchColorHex == null,
+                    clearLabel: '恢复默认',
+                    tooltip: '分支颜色',
+                    onChanged: (color) => applyPickedColor(
+                      color,
+                      (hex) => update(
                         (s) => s.copyWith(
                           branchColorHex: hex,
                           accentColorHex: hex,
                         ),
+                      ),
+                    ),
+                    onClear: () => update(
+                      (s) => s.copyWith(
+                        branchColorHex: null,
+                        accentColorHex: null,
                       ),
                     ),
                   ),
@@ -795,28 +705,24 @@ class _InspectorStyleTabState extends State<InspectorStyleTab> {
               runSpacing: 5,
               children: [
                 for (final emoji in NodePalette.quickEmojis)
-                  InkWell(
-                    onTap: () => update(
-                      (s) => s.copyWith(emoji: s.emoji == emoji ? null : emoji),
-                    ),
-                    borderRadius: BorderRadius.circular(8),
-                    child: Container(
-                      width: 32,
-                      height: 30,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: node.style.emoji == emoji
-                            ? scheme.primaryContainer
-                            : scheme.surfaceContainerHighest
-                                .withValues(alpha: 0.4),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
-                          color: node.style.emoji == emoji
-                              ? scheme.primary
-                              : Colors.transparent,
-                        ),
+                  SizedBox(
+                    width: 34,
+                    height: 32,
+                    child: AetherCard(
+                      compact: true,
+                      selected: node.style.emoji == emoji,
+                      variant: AetherCardVariant.outlined,
+                      magneticHover: false,
+                      elevateOnHover: false,
+                      borderRadius: BorderRadius.circular(8),
+                      padding: EdgeInsets.zero,
+                      onPressed: () => update(
+                        (s) =>
+                            s.copyWith(emoji: s.emoji == emoji ? null : emoji),
                       ),
-                      child: Text(emoji, style: const TextStyle(fontSize: 15)),
+                      child: Center(
+                        child: Text(emoji, style: const TextStyle(fontSize: 15)),
+                      ),
                     ),
                   ),
               ],

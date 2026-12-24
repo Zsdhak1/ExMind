@@ -70,14 +70,11 @@ class _WorkbenchPageState extends State<WorkbenchPage>
       CanvasViewportController();
   final AetherOverlayController _paletteController = AetherOverlayController();
   final FocusNode _shortcutFocusNode = FocusNode(debugLabel: 'workbench');
-  late final AetherSpringController _panelSpring = AetherSpringController(
-    spec: AetherMotionTokens.sheetSmooth,
-    value: 0.0,
-  );
-  late final AetherSpringController _leftSidebarSpring = AetherSpringController(
-    spec: AetherMotionTokens.sheetSmooth,
-    value: 0.0,
-  );
+  final AetherSidePanelController _rightPanelController =
+      AetherSidePanelController(initialWidth: _defaultInspectorWidth);
+  final AetherSidePanelController _leftPanelController =
+      AetherSidePanelController(initialWidth: _defaultLeftSidebarWidth);
+  final ValueNotifier<int> _hitRegionNotifier = ValueNotifier<int>(0);
   late final AnimationController _centerOverlayAnim = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 220),
@@ -119,28 +116,16 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   bool? _cmdCacheFloatingTodo;
   bool? _cmdCacheMinimap;
   late final Listenable _sidebarsListenable = Listenable.merge(<Listenable>[
-    _panelSpring,
-    _leftSidebarSpring,
+    _rightPanelController,
+    _leftPanelController,
   ]);
-  final GlobalKey _leftPillKey = GlobalKey();
-  final GlobalKey _centerPillKey = GlobalKey();
-  final GlobalKey _rightPillKey = GlobalKey();
-  final GlobalKey _minBtnKey = GlobalKey();
-  final GlobalKey _maxBtnKey = GlobalKey();
-  final GlobalKey _closeBtnKey = GlobalKey();
-  bool _hitReportPending = false;
-  bool _didReportLoadedHitRegions = false;
   String? _lastReportedProjectName;
   Timer? _resizeHitReportTimer;
   bool _isProjectMenuOpen = false;
   bool _showInspector = false;
   int _inspectorTabIndex = 0;
-  double _inspectorWidth = _defaultInspectorWidth;
-  bool _hoverResizeHandle = false;
   bool _showLeftSidebar = false;
   int _leftTabIndex = 0;
-  double _leftSidebarWidth = _defaultLeftSidebarWidth;
-  bool _hoverLeftResizeHandle = false;
   bool _showFloatingTodoSidebar = false;
   bool _showFindBar = false;
   bool _showMinimap = false;
@@ -252,8 +237,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
       ),
     );
     HardwareKeyboard.instance.addHandler(_handleGlobalKeyEvent);
-    _panelSpring.addListener(_onPanelSpringTick);
-    _leftSidebarSpring.addListener(_onLeftSidebarSpringTick);
+    _rightPanelController.addListener(_onRightPanelTick);
+    _leftPanelController.addListener(_onLeftPanelTick);
     _centerOverlayAnim.addStatusListener(_onCenterOverlayAnimStatus);
     widget.controller.uiScaleListenable.addListener(_onUiScaleChanged);
     widget.windowController?.addListener(_onWindowStateChanged);
@@ -262,10 +247,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final reduce = AetherTheme.motionOf(context).reduceMotion;
-    _reduceMotion = reduce;
-    _panelSpring.reduceMotion = reduce;
-    _leftSidebarSpring.reduceMotion = reduce;
+    _reduceMotion = AetherTheme.motionOf(context).reduceMotion;
     _scheduleHitRegionsReport();
   }
 
@@ -275,12 +257,13 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     widget.controller.uiScaleListenable.removeListener(_onUiScaleChanged);
     widget.windowController?.removeListener(_onWindowStateChanged);
     _resizeHitReportTimer?.cancel();
-    _panelSpring
-      ..removeListener(_onPanelSpringTick)
+    _rightPanelController
+      ..removeListener(_onRightPanelTick)
       ..dispose();
-    _leftSidebarSpring
-      ..removeListener(_onLeftSidebarSpringTick)
+    _leftPanelController
+      ..removeListener(_onLeftPanelTick)
       ..dispose();
+    _hitRegionNotifier.dispose();
     _centerOverlayAnim.removeStatusListener(_onCenterOverlayAnimStatus);
     _centerOverlayCurve.dispose();
     _centerOverlayAnim.dispose();
@@ -295,7 +278,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     final next = (
       show: _showMinimap,
       rightInset: _showMinimap
-          ? (_showInspector ? _inspectorWidth + 16.0 : 16.0)
+          ? (_showInspector ? _rightPanelController.width + 16.0 : 16.0)
           : 16.0,
     );
     if (_minimapNotifier.value != next) {
@@ -383,20 +366,18 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     });
   }
 
-  void _onPanelSpringTick() {
+  void _onRightPanelTick() {
     if (!mounted) return;
-    // 仅在弹簧着陆静止时上报一次 Windows 顶栏热区，彻底消除动画期间每帧 60~120 次 FFI 通道调用
-    if (!_panelSpring.isAnimating) {
+    // 仅在侧栏弹簧着陆静止时触发 AetherWindowHitScope 刷新，彻底避免动画期间每帧 FFI 上报
+    if (!_rightPanelController.isAnimating) {
       _scheduleHitRegionsReport();
-      setState(() {});
     }
   }
 
-  void _onLeftSidebarSpringTick() {
+  void _onLeftPanelTick() {
     if (!mounted) return;
-    if (!_leftSidebarSpring.isAnimating) {
+    if (!_leftPanelController.isAnimating) {
       _scheduleHitRegionsReport();
-      setState(() {});
     }
   }
 
@@ -404,7 +385,6 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     if (_showInspector == visible) return;
     setState(() => _showInspector = visible);
     _syncMinimapState();
-    _panelSpring.animateTo(visible ? 1.0 : 0.0);
     _scheduleHitRegionsReport();
   }
 
@@ -415,56 +395,12 @@ class _WorkbenchPageState extends State<WorkbenchPage>
       _showLeftSidebar = visible;
       if (tabIndex != null) _leftTabIndex = tabIndex;
     });
-    _leftSidebarSpring.animateTo(visible ? 1.0 : 0.0);
     _scheduleHitRegionsReport();
   }
 
   void _scheduleHitRegionsReport() {
-    final window = widget.windowController;
-    if (window == null || _hitReportPending || _hasModalAbove) return;
-    _hitReportPending = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _hitReportPending = false;
-      if (!mounted || _hasModalAbove) return;
-      final dpr = View.of(context).devicePixelRatio;
-      final uiScale = widget.controller.uiScale;
-      final rects = <Rect>[];
-      Rect maxRect = Rect.zero;
-      final keysToReport = _renderedCenterOverlay != null
-          ? <GlobalKey>[_minBtnKey, _maxBtnKey, _closeBtnKey]
-          : <GlobalKey>[
-              _leftPillKey,
-              _centerPillKey,
-              _rightPillKey,
-              _minBtnKey,
-              _maxBtnKey,
-              _closeBtnKey,
-            ];
-      for (final key in keysToReport) {
-        final box = key.currentContext?.findRenderObject() as RenderBox?;
-        if (box == null || !box.hasSize) continue;
-        // 通过完整变换矩阵换算到真实窗口逻辑坐标，精确兼容任意 uiScale 缩放
-        final rect = MatrixUtils.transformRect(
-          box.getTransformTo(null),
-          Offset.zero & box.size,
-        );
-        if (key == _maxBtnKey) maxRect = rect;
-        rects.add(rect);
-      }
-      if (rects.isNotEmpty) {
-        _didReportLoadedHitRegions = true;
-      }
-      unawaited(
-        window.setHitRegions(
-          AetherWindowHitGeometry(
-            titleBarHeight: 48.0 * uiScale,
-            maximizeButtonRect: maxRect,
-            interactiveRects: rects,
-            dpr: dpr,
-          ),
-        ),
-      );
-    });
+    if (widget.windowController == null || !mounted || _hasModalAbove) return;
+    _hitRegionNotifier.value++;
   }
 
   bool get _hasModalAbove => ModalRoute.of(context)?.isCurrent != true;
@@ -2093,7 +2029,6 @@ class _WorkbenchPageState extends State<WorkbenchPage>
       _inspectorTabIndex = tabIndex;
     });
     _syncMinimapState();
-    _panelSpring.animateTo(1.0);
     _scheduleHitRegionsReport();
   }
 
@@ -2157,10 +2092,11 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         final window = widget.windowController;
         if (window != null &&
             !ctrl.isLoading &&
-            (!_didReportLoadedHitRegions ||
-                _lastReportedProjectName != project?.name)) {
+            _lastReportedProjectName != project?.name) {
           _lastReportedProjectName = project?.name;
-          _scheduleHitRegionsReport();
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _scheduleHitRegionsReport();
+          });
         }
 
         final runningHarnessCount = project == null
@@ -2169,9 +2105,10 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                 .where((n) => n.harness?.status == 'running')
                 .length;
 
-        final leftPill = RepaintBoundary(
-          child: KeyedSubtree(
-            key: _leftPillKey,
+        final topPillsInteractive = _renderedCenterOverlay == null;
+        final leftPill = AetherWindowInteractive(
+          enabled: topPillsInteractive,
+          child: RepaintBoundary(
             child: WorkbenchLeftHeaderPill(
               controller: ctrl,
               showLeftSidebar: _showLeftSidebar,
@@ -2190,9 +2127,9 @@ class _WorkbenchPageState extends State<WorkbenchPage>
             ),
           ),
         );
-        final centerPill = RepaintBoundary(
-          child: KeyedSubtree(
-            key: _centerPillKey,
+        final centerPill = AetherWindowInteractive(
+          enabled: topPillsInteractive,
+          child: RepaintBoundary(
             child: WorkbenchCenterToolbarPill(
               controller: ctrl,
               onSearch: _openQuickSearch,
@@ -2207,9 +2144,9 @@ class _WorkbenchPageState extends State<WorkbenchPage>
             ),
           ),
         );
-        final rightPill = RepaintBoundary(
-          child: KeyedSubtree(
-            key: _rightPillKey,
+        final rightPill = AetherWindowInteractive(
+          enabled: topPillsInteractive,
+          child: RepaintBoundary(
             child: WorkbenchRightHeaderPill(
               controller: ctrl,
               showInspector: _showInspector,
@@ -2272,210 +2209,57 @@ class _WorkbenchPageState extends State<WorkbenchPage>
           ),
         );
 
-        Widget buildLeftSidebar() => RepaintBoundary(
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: colors.surfaceContainerLow,
-              border: Border(
-                right: BorderSide(
-                  color: colors.outlineVariant.withValues(alpha: 0.55),
-                ),
+        final leftSidebarContent = Column(
+          children: [
+            if (window != null)
+              SizedBox(
+                height: 40,
+                child: WorkbenchWindowDragStrip(window: window),
+              ),
+            Expanded(
+              child: LeftGlobalSidebar(
+                controller: ctrl,
+                tabIndex: _leftTabIndex,
+                onTabChanged: (index) => setState(() => _leftTabIndex = index),
+                onClose: () => _setLeftSidebarVisible(false),
+                onFocusNode: _focusAndRevealNode,
+                onStartEditNode: (nodeId) {
+                  _focusAndRevealNode(nodeId);
+                  ctrl.startEditing(nodeId);
+                },
+                onOpenNodeDetails: (nodeId) {
+                  _focusAndRevealNode(nodeId);
+                  _openInspectorFor(nodeId, tabIndex: 2);
+                },
+                onJumpBackHarness: (nodeId) =>
+                    unawaited(_handleTapHarnessChip(nodeId)),
+                onOpenMcpSettings: () => _openSettings(focusMcpSection: true),
+                onOpenDeliverablesHub: _openDeliverablesHub,
               ),
             ),
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                if (constraints.maxHeight < 96) {
-                  return const SizedBox.shrink();
-                }
-                return Stack(
-                  children: [
-                    Column(
-                      children: [
-                        if (window != null)
-                          SizedBox(
-                            height: 40,
-                            child: WorkbenchWindowDragStrip(window: window),
-                          ),
-                        Expanded(
-                          child: LeftGlobalSidebar(
-                            controller: ctrl,
-                            tabIndex: _leftTabIndex,
-                            onTabChanged: (index) =>
-                                setState(() => _leftTabIndex = index),
-                            onClose: () => _setLeftSidebarVisible(false),
-                            onFocusNode: _focusAndRevealNode,
-                            onStartEditNode: (nodeId) {
-                              _focusAndRevealNode(nodeId);
-                              ctrl.startEditing(nodeId);
-                            },
-                            onOpenNodeDetails: (nodeId) {
-                              _focusAndRevealNode(nodeId);
-                              _openInspectorFor(nodeId, tabIndex: 2);
-                            },
-                            onJumpBackHarness: (nodeId) =>
-                                unawaited(_handleTapHarnessChip(nodeId)),
-                            onOpenMcpSettings: () =>
-                                _openSettings(focusMcpSection: true),
-                            onOpenDeliverablesHub: _openDeliverablesHub,
-                          ),
-                        ),
-                      ],
-                    ),
-                    // 右侧边缘拖拽调宽手柄（双击恢复默认宽度）
-                    Positioned(
-                      right: 0,
-                      top: window != null ? 40 : 0,
-                      bottom: 0,
-                      width: 8,
-                      child: MouseRegion(
-                        cursor: SystemMouseCursors.resizeColumn,
-                        onEnter: (_) =>
-                            setState(() => _hoverLeftResizeHandle = true),
-                        onExit: (_) =>
-                            setState(() => _hoverLeftResizeHandle = false),
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.translucent,
-                          onDoubleTap: () {
-                            setState(
-                              () =>
-                                  _leftSidebarWidth = _defaultLeftSidebarWidth,
-                            );
-                            _scheduleHitRegionsReport();
-                          },
-                          onHorizontalDragUpdate: (d) {
-                            setState(() {
-                              _leftSidebarWidth =
-                                  (_leftSidebarWidth + d.delta.dx).clamp(
-                                    _minLeftSidebarWidth,
-                                    _maxLeftSidebarWidth,
-                                  );
-                            });
-                            _scheduleHitRegionsReport();
-                          },
-                          onHorizontalDragEnd: (_) =>
-                              _scheduleHitRegionsReport(),
-                          child: Center(
-                            child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 120),
-                              width: _hoverLeftResizeHandle ? 3 : 0,
-                              height: _hoverLeftResizeHandle ? 40 : 0,
-                              decoration: BoxDecoration(
-                                color: colors.primary,
-                                borderRadius: BorderRadius.circular(2),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                );
-              },
-            ),
-          ),
+          ],
         );
 
-        Widget buildRightPanel() => RepaintBoundary(
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: colors.surfaceContainerLow,
-              border: Border(
-                left: BorderSide(
-                  color: colors.outlineVariant.withValues(alpha: 0.55),
-                ),
+        final rightPanelContent = Column(
+          children: [
+            if (window != null)
+              SizedBox(
+                height: 40,
+                child: WorkbenchWindowDragStrip(window: window),
+              ),
+            Expanded(
+              child: NodeInspector(
+                controller: ctrl,
+                tabIndex: _inspectorTabIndex,
+                onTabChanged: (index) =>
+                    setState(() => _inspectorTabIndex = index),
+                onClose: () => _setInspectorVisible(false),
+                onOpenAiSettings: () => _openSettings(focusAiSection: true),
+                onOpenMcpSettings: () => _openSettings(focusMcpSection: true),
               ),
             ),
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                // 窗口最小化瞬间高度可能缩至几十像素，直接收起避免溢出报错
-                if (constraints.maxHeight < 96) {
-                  return const SizedBox.shrink();
-                }
-                return Stack(
-                  children: [
-                    Column(
-                      children: [
-                        if (window != null)
-                          SizedBox(
-                            height: 40,
-                            child: WorkbenchWindowDragStrip(window: window),
-                          ),
-                        Expanded(
-                          child: NodeInspector(
-                            controller: ctrl,
-                            tabIndex: _inspectorTabIndex,
-                            onTabChanged: (index) =>
-                                setState(() => _inspectorTabIndex = index),
-                            onClose: () => _setInspectorVisible(false),
-                            onOpenAiSettings: () =>
-                                _openSettings(focusAiSection: true),
-                            onOpenMcpSettings: () =>
-                                _openSettings(focusMcpSection: true),
-                          ),
-                        ),
-                      ],
-                    ),
-                    // 左侧边缘拖拽调宽手柄（双击恢复默认宽度）
-                    Positioned(
-                      left: 0,
-                      top: window != null ? 40 : 0,
-                      bottom: 0,
-                      width: 8,
-                      child: MouseRegion(
-                        cursor: SystemMouseCursors.resizeColumn,
-                        onEnter: (_) =>
-                            setState(() => _hoverResizeHandle = true),
-                        onExit: (_) =>
-                            setState(() => _hoverResizeHandle = false),
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.translucent,
-                          onDoubleTap: () {
-                            setState(
-                              () => _inspectorWidth = _defaultInspectorWidth,
-                            );
-                            _syncMinimapState();
-                            _scheduleHitRegionsReport();
-                          },
-                          onHorizontalDragUpdate: (d) {
-                            setState(() {
-                              _inspectorWidth = (_inspectorWidth - d.delta.dx)
-                                  .clamp(
-                                    _minInspectorWidth,
-                                    _maxInspectorWidth,
-                                  );
-                            });
-                            _syncMinimapState();
-                            _scheduleHitRegionsReport();
-                          },
-                          onHorizontalDragEnd: (_) =>
-                              _scheduleHitRegionsReport(),
-                          child: Center(
-                            child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 120),
-                              width: _hoverResizeHandle ? 3 : 0,
-                              height: _hoverResizeHandle ? 40 : 0,
-                              decoration: BoxDecoration(
-                                color: colors.primary,
-                                borderRadius: BorderRadius.circular(2),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                );
-              },
-            ),
-          ),
+          ],
         );
-
-        final leftSidebarVisible =
-            _showLeftSidebar || _leftSidebarSpring.isAnimating || _leftSidebarSpring.value > 0.001;
-        final rightPanelVisible =
-            _showInspector || _panelSpring.isAnimating || _panelSpring.value > 0.001;
-        final cachedLeftSidebar = leftSidebarVisible ? buildLeftSidebar() : null;
-        final cachedPanel = rightPanelVisible ? buildRightPanel() : null;
 
         return AetherCommandPalette(
           controller: _paletteController,
@@ -2485,427 +2269,455 @@ class _WorkbenchPageState extends State<WorkbenchPage>
             focusNode: _shortcutFocusNode,
             autofocus: true,
             child: Scaffold(
-              body: NotificationListener<SizeChangedLayoutNotification>(
-                onNotification: (_) {
-                  _scheduleDebouncedHitRegionsReport();
-                  return false;
+              body: AetherWindowHitScope(
+                enabled: window != null && !ctrl.isLoading,
+                titleBarHeight: 48.0,
+                repaints: _hitRegionNotifier,
+                onHitRegionsChanged: (titleBarHeight, maxRect, rects, dpr) {
+                  if (window == null) return;
+                  unawaited(
+                    window.setHitRegions(
+                      AetherWindowHitGeometry(
+                        titleBarHeight: titleBarHeight,
+                        maximizeButtonRect: maxRect,
+                        interactiveRects: rects,
+                        dpr: dpr,
+                      ),
+                    ),
+                  );
                 },
-                child: SizeChangedLayoutNotifier(
-                  child: ctrl.isLoading
-                      ? const Center(child: AetherBusyIndicator(size: 28))
-                      : ListenableBuilder(
-                          listenable: _sidebarsListenable,
-                          builder: (context, _) {
-                            final rt = _panelSpring.value.clamp(0.0, 1.0);
-                            final lt = _leftSidebarSpring.value.clamp(0.0, 1.0);
-                            final panelVisible = _showInspector ||
-                                _panelSpring.isAnimating ||
-                                rt > 0.001;
-                            final leftVisible = _showLeftSidebar ||
-                                _leftSidebarSpring.isAnimating ||
-                                lt > 0.001;
-                            final rightOffset = _inspectorWidth * rt;
-                            final leftOffset = _leftSidebarWidth * lt;
-                            final minTopRight = window != null ? 148.0 : 16.0;
-                            final topRightInset = rightOffset + 16.0 >
-                                    minTopRight
-                                ? rightOffset + 16.0
-                                : minTopRight;
+                child: ctrl.isLoading
+                    ? const Center(child: AetherBusyIndicator(size: 28))
+                    : Stack(
+                        children: [
+                          // 1–5. 随左右侧栏平移让位的无限画布与全部浮岛（仅这一层订阅侧栏进度，AetherSidePanel 自身独立 GPU 合成）
+                          Positioned.fill(
+                            child: ListenableBuilder(
+                              listenable: _sidebarsListenable,
+                              builder: (context, _) {
+                                final rt =
+                                    _rightPanelController.value.clamp(0.0, 1.0);
+                                final lt =
+                                    _leftPanelController.value.clamp(0.0, 1.0);
+                                final rightOffset =
+                                    _rightPanelController.width * rt;
+                                final leftOffset =
+                                    _leftPanelController.width * lt;
+                                final minTopRight =
+                                    window != null ? 148.0 : 16.0;
+                                final topRightInset =
+                                    rightOffset + 16.0 > minTopRight
+                                        ? rightOffset + 16.0
+                                        : minTopRight;
 
-                            return Stack(
-                              children: [
-                                // 1. 无限画布层：保持固定子树结构（永不触发 GlobalKey 重挂），切画布时执行方向感知左右滑动 + 光学横向高斯模糊
-                                Positioned.fill(
-                                  child: Transform.translate(
-                                    offset: Offset(
-                                      (leftOffset - rightOffset) * 0.5,
-                                      0,
-                                    ),
-                                    child: Builder(
-                                      builder: (ctx) {
-                                        final isDark =
-                                            Theme.of(ctx).brightness ==
-                                                Brightness.dark;
-                                        final cs = project?.canvasStyle;
-                                        final schemePalette = cs == null
-                                            ? null
-                                            : NodePalette.schemeById(
-                                                cs.colorSchemeId,
-                                              );
-                                        final backdropBg = (cs == null
+                                return Stack(
+                                  children: [
+                                    // 1. 无限画布层：保持固定子树结构（永不触发 GlobalKey 重挂），切画布时执行方向感知左右滑动 + 光学横向高斯模糊
+                                    Positioned.fill(
+                                      child: Transform.translate(
+                                        offset: Offset(
+                                          (leftOffset - rightOffset) * 0.5,
+                                          0,
+                                        ),
+                                        child: Builder(
+                                          builder: (ctx) {
+                                            final isDark =
+                                                Theme.of(ctx).brightness ==
+                                                    Brightness.dark;
+                                            final cs = project?.canvasStyle;
+                                            final schemePalette = cs == null
                                                 ? null
-                                                : NodePalette.parseHex(
-                                                    cs.backgroundColorHex,
-                                                  )) ??
-                                            (schemePalette == null
-                                                ? colors.surface
-                                                : (isDark
-                                                    ? schemePalette.canvasBgDark
-                                                    : schemePalette
-                                                        .canvasBgLight));
+                                                : NodePalette.schemeById(
+                                                    cs.colorSchemeId,
+                                                  );
+                                            final backdropBg = (cs == null
+                                                    ? null
+                                                    : NodePalette.parseHex(
+                                                        cs.backgroundColorHex,
+                                                      )) ??
+                                                (schemePalette == null
+                                                    ? colors.surface
+                                                    : (isDark
+                                                        ? schemePalette
+                                                            .canvasBgDark
+                                                        : schemePalette
+                                                            .canvasBgLight));
 
-                                        return AnimatedBuilder(
-                                          animation: _sheetTransitionAnim,
-                                          child: _stableCanvas,
-                                          builder: (context, canvasChild) {
-                                            final active =
-                                                _sheetTransitionAnim.isAnimating;
-                                            final t = active
-                                                ? _sheetTransitionAnim.value
-                                                    .clamp(0.0, 1.0)
-                                                : 1.0;
-                                            final slideT = Curves.easeOutCubic
-                                                .transform(t);
-                                            const travel = 54.0;
-                                            final dir =
-                                                _sheetTransitionDirection;
+                                            return AnimatedBuilder(
+                                              animation: _sheetTransitionAnim,
+                                              child: _stableCanvas,
+                                              builder: (context, canvasChild) {
+                                                final active =
+                                                    _sheetTransitionAnim
+                                                        .isAnimating;
+                                                final t = active
+                                                    ? _sheetTransitionAnim.value
+                                                        .clamp(0.0, 1.0)
+                                                    : 1.0;
+                                                final slideT = Curves
+                                                    .easeOutCubic
+                                                    .transform(t);
+                                                const travel = 54.0;
+                                                final dir =
+                                                    _sheetTransitionDirection;
 
-                                            // 单层轻量化横向动感高斯模糊：仅前 ~135ms 生效，后段彻底关闭滤镜锐利着陆
-                                            final blurPhase = active
-                                                ? (1.0 - (t / 0.62))
-                                                    .clamp(0.0, 1.0)
-                                                : 0.0;
-                                            final blurCurve =
-                                                blurPhase * blurPhase;
-                                            final inSigmaX = 4.5 * blurCurve;
-                                            final inSigmaY = 1.4 * blurCurve;
-                                            final inOpacity = active
-                                                ? (0.24 + 0.76 * slideT)
-                                                : 1.0;
+                                                // 单层轻量化横向动感高斯模糊：仅前 ~135ms 生效，后段彻底关闭滤镜锐利着陆
+                                                final blurPhase = active
+                                                    ? (1.0 - (t / 0.62))
+                                                        .clamp(0.0, 1.0)
+                                                    : 0.0;
+                                                final blurCurve =
+                                                    blurPhase * blurPhase;
+                                                final inSigmaX =
+                                                    4.5 * blurCurve;
+                                                final inSigmaY =
+                                                    1.4 * blurCurve;
+                                                final inOpacity = active
+                                                    ? (0.24 + 0.76 * slideT)
+                                                    : 1.0;
 
-                                            return ClipRect(
-                                              child: ColoredBox(
-                                                color: backdropBg,
-                                                child: Transform.translate(
-                                                  offset: active
-                                                      ? Offset(
-                                                          dir *
-                                                              travel *
-                                                              (1.0 - slideT),
-                                                          0,
-                                                        )
-                                                      : Offset.zero,
-                                                  child: Opacity(
-                                                    opacity: inOpacity,
-                                                    child: ImageFiltered(
-                                                      enabled: inSigmaX > 0.15,
-                                                      imageFilter:
-                                                          ui.ImageFilter.blur(
-                                                        sigmaX: inSigmaX,
-                                                        sigmaY: inSigmaY,
-                                                        tileMode:
-                                                            ui.TileMode.clamp,
+                                                return ClipRect(
+                                                  child: ColoredBox(
+                                                    color: backdropBg,
+                                                    child: Transform.translate(
+                                                      offset: active
+                                                          ? Offset(
+                                                              dir *
+                                                                  travel *
+                                                                  (1.0 -
+                                                                      slideT),
+                                                              0,
+                                                            )
+                                                          : Offset.zero,
+                                                      child: Opacity(
+                                                        opacity: inOpacity,
+                                                        child: ImageFiltered(
+                                                          enabled:
+                                                              inSigmaX > 0.15,
+                                                          imageFilter: ui
+                                                              .ImageFilter.blur(
+                                                            sigmaX: inSigmaX,
+                                                            sigmaY: inSigmaY,
+                                                            tileMode: ui
+                                                                .TileMode.clamp,
+                                                          ),
+                                                          child: canvasChild!,
+                                                        ),
                                                       ),
-                                                      child: canvasChild!,
                                                     ),
                                                   ),
-                                                ),
-                                              ),
+                                                );
+                                              },
                                             );
                                           },
-                                        );
-                                      },
-                                    ),
-                                  ),
-                                ),
-                                // 2. Windows 顶部 52px 透明拖拽/双击最大化带（位于浮岛下方、画布上方）
-                                if (window != null)
-                                  Positioned(
-                                    top: 0,
-                                    left: leftOffset,
-                                    right: rightOffset,
-                                    height: 52,
-                                    child: WorkbenchWindowDragStrip(
-                                      window: window,
-                                    ),
-                                  ),
-                                // 3. 画布顶部三组浮岛（随左右侧栏同步平滑让位，严格留在可见画布区内）
-                                Positioned(
-                                  top: 8,
-                                  left: leftOffset + 16,
-                                  right: topRightInset,
-                                  height: 36,
-                                  child: Row(
-                                    children: [
-                                      Flexible(
-                                        child: Align(
-                                          alignment: Alignment.centerLeft,
-                                          child: SingleChildScrollView(
-                                            scrollDirection: Axis.horizontal,
-                                            child: leftPill,
-                                          ),
                                         ),
                                       ),
-                                      const SizedBox(width: 8),
-                                      centerPill,
-                                      const SizedBox(width: 8),
-                                      Flexible(
-                                        child: Align(
-                                          alignment: Alignment.centerRight,
-                                          child: SingleChildScrollView(
-                                            scrollDirection: Axis.horizontal,
-                                            child: rightPill,
-                                          ),
+                                    ),
+                                    // 2. Windows 顶部 52px 透明拖拽/双击最大化带（位于浮岛下方、画布上方）
+                                    if (window != null)
+                                      Positioned(
+                                        top: 0,
+                                        left: leftOffset,
+                                        right: rightOffset,
+                                        height: 52,
+                                        child: WorkbenchWindowDragStrip(
+                                          window: window,
                                         ),
                                       ),
-                                    ],
-                                  ),
-                                ),
-                                // 4. 画布左下角多画布标签条 + 极简排布胶囊（随左侧栏同步右移）
-                                Positioned(
-                                  left: leftOffset + 16,
-                                  bottom: 16,
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      bottomLeftPill,
-                                      if (project != null) ...[
-                                        const SizedBox(width: 8),
-                                        WorkbenchSheetTabsPill(
-                                          sheets: project.resolvedSheets,
-                                          activeSheetId: project.activeSheetId,
-                                          onSelectSheet: _handleSelectSheet,
-                                          onAddSheet: _handleAddSheet,
-                                          onRenameSheet: (sheet) => unawaited(
-                                            _promptRenameSheet(sheet),
-                                          ),
-                                          onDeleteSheet: _handleDeleteSheet,
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                ),
-                                // 4.5 左侧独立项目级 Todo 悬浮侧栏（自动贴靠左侧全局栏外侧避让，不遮挡顶栏与底栏）
-                                Positioned(
-                                  left: leftOffset + 16,
-                                  top: 56,
-                                  bottom: _showFloatingTodoSidebar ? 64 : null,
-                                  child: ProjectTodoFloatingSidebar(
-                                    controller: ctrl,
-                                    expanded: _showFloatingTodoSidebar,
-                                    onToggleExpanded: () => setState(
-                                      () => _showFloatingTodoSidebar =
-                                          !_showFloatingTodoSidebar,
-                                    ),
-                                    onFocusNode: _focusAndRevealNode,
-                                  ),
-                                ),
-                                // 4.6 专注当前分支（Drill Down）顶部居中面包屑导航条
-                                if (ctrl.isDrilledDown)
-                                  Positioned(
-                                    top: 56,
-                                    left: leftOffset + 16,
-                                    right: rightOffset + 16,
-                                    child: Center(
-                                      child: DrillDownBreadcrumbBar(
-                                        breadcrumb: ctrl.drillDownBreadcrumb(),
-                                        onSelectAncestor: (id) =>
-                                            ctrl.exitDrillDown(toAncestorId: id),
-                                        onExit: ctrl.exitDrillDown,
-                                      ),
-                                    ),
-                                  ),
-                                // 4.7 画布右上角轻量查找、筛选与批量替换条（Ctrl+F）
-                                if (_showFindBar)
-                                  Positioned(
-                                    top: 56,
-                                    right: rightOffset + 16,
-                                    child: CanvasFindBar(
-                                      controller: ctrl,
-                                      onJumpToNode: _focusAndRevealNode,
-                                      onClose: () {
-                                        setState(() => _showFindBar = false);
-                                        ctrl.clearSearchHighlights();
-                                      },
-                                      onReplacedToast: (msg) =>
-                                          AetherToastManager.of(context).show(
-                                        msg,
-                                        tone: AetherFeedbackTone.success,
-                                      ),
-                                    ),
-                                  ),
-                                // 5. 画布右下角主题计数 + 缩放胶囊（随右侧栏同步左移）
-                                Positioned(
-                                  right: rightOffset + 16,
-                                  bottom: 16,
-                                  child: bottomRightPill,
-                                ),
-                                // 6. 左侧滑入全局导航栏（大纲 / AI 监视 / 资料）：纯 GPU Transform.translate
-                                if (leftVisible && cachedLeftSidebar != null)
-                                  Positioned(
-                                    top: 0,
-                                    bottom: 0,
-                                    left: 0,
-                                    width: _leftSidebarWidth,
-                                    child: IgnorePointer(
-                                      ignoring: !_showLeftSidebar,
-                                      child: Transform.translate(
-                                        offset: Offset(
-                                          -_leftSidebarWidth * (1 - lt),
-                                          0,
-                                        ),
-                                        child: cachedLeftSidebar,
-                                      ),
-                                    ),
-                                  ),
-                                // 7. 右侧滑入检视面板：纯 GPU Transform.translate 滑入/滑出
-                                if (panelVisible && cachedPanel != null)
-                                  Positioned(
-                                    top: 0,
-                                    bottom: 0,
-                                    right: 0,
-                                    width: _inspectorWidth,
-                                    child: IgnorePointer(
-                                      ignoring: !_showInspector,
-                                      child: Transform.translate(
-                                        offset: Offset(
-                                          _inspectorWidth * (1 - rt),
-                                          0,
-                                        ),
-                                        child: cachedPanel,
-                                      ),
-                                    ),
-                                  ),
-                                // 8. 画布中央悬浮层（设置 / 跨项目成果汇总）：保留底层画布上下文不切页
-                                if (_renderedCenterOverlay != null)
-                                  Positioned.fill(
-                                    child: WorkbenchCenterOverlay(
-                                      animation: _centerOverlayCurve,
-                                      isActive: _activeCenterOverlay != null,
-                                      maxWidth: _renderedCenterOverlay ==
-                                              _CenterOverlayKind.deliverables
-                                          ? 1120.0
-                                          : 880.0,
-                                      maxHeight: _renderedCenterOverlay ==
-                                              _CenterOverlayKind.deliverables
-                                          ? 820.0
-                                          : 780.0,
-                                      topClearance:
-                                          window != null ? 52.0 : 28.0,
-                                      onDismiss: () => _closeCenterOverlay(
-                                        forceDismissAll: true,
-                                      ),
-                                      child: AnimatedSwitcher(
-                                        duration: _reduceMotion
-                                            ? Duration.zero
-                                            : const Duration(milliseconds: 160),
-                                        switchInCurve: Curves.easeOutCubic,
-                                        switchOutCurve: Curves.easeInCubic,
-                                        child: switch (_renderedCenterOverlay!) {
-                                          _CenterOverlayKind.deliverables =>
-                                            DeliverablesHubPage(
-                                              key: const ValueKey(
-                                                'center_overlay_deliverables',
+                                    // 3. 画布顶部三组浮岛（随左右侧栏同步平滑让位，严格留在可见画布区内）
+                                    Positioned(
+                                      top: 8,
+                                      left: leftOffset + 16,
+                                      right: topRightInset,
+                                      height: 36,
+                                      child: Row(
+                                        children: [
+                                          Flexible(
+                                            child: Align(
+                                              alignment: Alignment.centerLeft,
+                                              child: SingleChildScrollView(
+                                                scrollDirection:
+                                                    Axis.horizontal,
+                                                child: leftPill,
                                               ),
-                                              controller: ctrl,
-                                              onOpenAiSettings: () =>
-                                                  _openSettings(
-                                                focusAiSection: true,
-                                                returnToDeliverables: true,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          centerPill,
+                                          const SizedBox(width: 8),
+                                          Flexible(
+                                            child: Align(
+                                              alignment: Alignment.centerRight,
+                                              child: SingleChildScrollView(
+                                                scrollDirection:
+                                                    Axis.horizontal,
+                                                child: rightPill,
                                               ),
-                                              onClose: _closeCenterOverlay,
-                                              onJumpToDeliverable: (jump) =>
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    // 4. 画布左下角多画布标签条 + 极简排布胶囊（随左侧栏同步右移）
+                                    Positioned(
+                                      left: leftOffset + 16,
+                                      bottom: 16,
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          bottomLeftPill,
+                                          if (project != null) ...[
+                                            const SizedBox(width: 8),
+                                            WorkbenchSheetTabsPill(
+                                              sheets: project.resolvedSheets,
+                                              activeSheetId:
+                                                  project.activeSheetId,
+                                              onSelectSheet: _handleSelectSheet,
+                                              onAddSheet: _handleAddSheet,
+                                              onRenameSheet: (sheet) =>
                                                   unawaited(
-                                                _handleDeliverableJump(jump),
+                                                _promptRenameSheet(sheet),
                                               ),
+                                              onDeleteSheet: _handleDeleteSheet,
                                             ),
-                                          _CenterOverlayKind.mediaLightbox =>
-                                            () {
-                                              final target =
-                                                  _lightboxNodeId == null
-                                                      ? null
-                                                      : ctrl.activeProject
-                                                          ?.nodes[_lightboxNodeId!];
-                                              if (target == null) {
-                                                return const SizedBox.shrink();
-                                              }
-                                              return MediaLightboxSheet(
-                                                key: ValueKey(
-                                                  'center_overlay_lightbox_${target.id}',
-                                                ),
-                                                node: target,
-                                                onClose: _closeCenterOverlay,
-                                                onOpenExternal: () => unawaited(
-                                                  _handleOpenFileNodeExternal(
-                                                    target.id,
-                                                  ),
-                                                ),
-                                                onChangePage: (
-                                                  page, {
-                                                  int? pageCount,
-                                                  double? aspectRatio,
-                                                }) =>
-                                                    ctrl.setFileNodePreviewPage(
-                                                  target.id,
-                                                  page,
-                                                  pageCount: pageCount,
-                                                  aspectRatio: aspectRatio,
-                                                ),
-                                              );
-                                            }(),
-                                          _CenterOverlayKind.shortcuts =>
-                                            ShortcutsCheatsheetSheet(
-                                              key: const ValueKey(
-                                                'center_overlay_shortcuts',
-                                              ),
-                                              onClose: _closeCenterOverlay,
-                                            ),
-                                          _CenterOverlayKind.settings =>
-                                            SettingsPage(
-                                              key: ValueKey(
-                                                'center_overlay_settings_$_settingsOverlayEpoch',
-                                              ),
-                                              controller: ctrl,
-                                              focusAiSection: _settingsFocusAi,
-                                              focusMcpSection:
-                                                  _settingsFocusMcp,
-                                              focusCloudSyncSection:
-                                                  _settingsFocusCloudSync,
-                                              onClose: _closeCenterOverlay,
-                                            ),
-                                        },
+                                          ],
+                                        ],
                                       ),
                                     ),
-                                  ),
-                                // 9. 浮层开启时保留 Windows 顶部窗口拖拽带，方便直接移动或最大化窗口
-                                if (window != null &&
-                                    _renderedCenterOverlay != null)
-                                  Positioned(
-                                    top: 0,
-                                    left: 0,
-                                    right: 138,
-                                    height: 44,
-                                    child: WorkbenchWindowDragStrip(
-                                      window: window,
-                                    ),
-                                  ),
-                                // 10. Windows 原生右上角窗口控制键（最小化 / 最大化 / 关闭）
-                                if (window != null)
-                                  Positioned(
-                                    top: 0,
-                                    right: 0,
-                                    width: 138,
-                                    height: 40,
-                                    child: ListenableBuilder(
-                                      listenable: window,
-                                      builder: (_, _) =>
-                                          WorkbenchWindowCaptionButtons(
-                                        maximized: window.state.maximized,
-                                        minKey: _minBtnKey,
-                                        maxKey: _maxBtnKey,
-                                        closeKey: _closeBtnKey,
-                                        onMinimize: window.minimize,
-                                        onToggleMaximize:
-                                            window.toggleMaximize,
-                                        onClose: window.close,
+                                    // 4.5 左侧独立项目级 Todo 悬浮侧栏（自动贴靠左侧全局栏外侧避让，不遮挡顶栏与底栏）
+                                    Positioned(
+                                      left: leftOffset + 16,
+                                      top: 56,
+                                      bottom:
+                                          _showFloatingTodoSidebar ? 64 : null,
+                                      child: ProjectTodoFloatingSidebar(
+                                        controller: ctrl,
+                                        expanded: _showFloatingTodoSidebar,
+                                        onToggleExpanded: () => setState(
+                                          () => _showFloatingTodoSidebar =
+                                              !_showFloatingTodoSidebar,
+                                        ),
+                                        onFocusNode: _focusAndRevealNode,
                                       ),
                                     ),
-                                  ),
-                              ],
-                            );
-                          },
-                        ),
-                ),
+                                    // 4.6 专注当前分支（Drill Down）顶部居中面包屑导航条
+                                    if (ctrl.isDrilledDown)
+                                      Positioned(
+                                        top: 56,
+                                        left: leftOffset + 16,
+                                        right: rightOffset + 16,
+                                        child: Center(
+                                          child: DrillDownBreadcrumbBar(
+                                            breadcrumb:
+                                                ctrl.drillDownBreadcrumb(),
+                                            onSelectAncestor: (id) => ctrl
+                                                .exitDrillDown(
+                                                    toAncestorId: id),
+                                            onExit: ctrl.exitDrillDown,
+                                          ),
+                                        ),
+                                      ),
+                                    // 4.7 画布右上角轻量查找、筛选与批量替换条（Ctrl+F）
+                                    if (_showFindBar)
+                                      Positioned(
+                                        top: 56,
+                                        right: rightOffset + 16,
+                                        child: CanvasFindBar(
+                                          controller: ctrl,
+                                          onJumpToNode: _focusAndRevealNode,
+                                          onClose: () {
+                                            setState(
+                                              () => _showFindBar = false,
+                                            );
+                                            ctrl.clearSearchHighlights();
+                                          },
+                                          onReplacedToast: (msg) =>
+                                              AetherToastManager.of(context)
+                                                  .show(
+                                            msg,
+                                            tone: AetherFeedbackTone.success,
+                                          ),
+                                        ),
+                                      ),
+                                    // 5. 画布右下角主题计数 + 缩放胶囊（随右侧栏同步左移）
+                                    Positioned(
+                                      right: rightOffset + 16,
+                                      bottom: 16,
+                                      child: bottomRightPill,
+                                    ),
+                                  ],
+                                );
+                              },
+                            ),
+                          ),
+                          // 6. 左侧滑入全局导航栏（基于 AUI 原生 AetherSidePanel，GPU 平移 + 可拖拽调宽 + 双击复原）
+                          Positioned(
+                            top: 0,
+                            bottom: 0,
+                            left: 0,
+                            child: AetherSidePanel(
+                              open: _showLeftSidebar,
+                              edge: AetherSidePanelEdge.left,
+                              width: _defaultLeftSidebarWidth,
+                              resizable: true,
+                              minWidth: _minLeftSidebarWidth,
+                              maxWidth: _maxLeftSidebarWidth,
+                              minContentHeight: 96,
+                              slideOnly: true,
+                              controller: _leftPanelController,
+                              onWidthChanged: (_) =>
+                                  _scheduleDebouncedHitRegionsReport(),
+                              child: leftSidebarContent,
+                            ),
+                          ),
+                          // 7. 右侧滑入检视面板（基于 AUI 原生 AetherSidePanel，GPU 平移 + 可拖拽调宽 + 双击复原）
+                          Positioned(
+                            top: 0,
+                            bottom: 0,
+                            right: 0,
+                            child: AetherSidePanel(
+                              open: _showInspector,
+                              edge: AetherSidePanelEdge.right,
+                              width: _defaultInspectorWidth,
+                              resizable: true,
+                              minWidth: _minInspectorWidth,
+                              maxWidth: _maxInspectorWidth,
+                              minContentHeight: 96,
+                              slideOnly: true,
+                              controller: _rightPanelController,
+                              onWidthChanged: (_) {
+                                _syncMinimapState();
+                                _scheduleDebouncedHitRegionsReport();
+                              },
+                              child: rightPanelContent,
+                            ),
+                          ),
+                          // 8. 画布中央悬浮层（设置 / 跨项目成果汇总）：保留底层画布上下文不切页
+                          if (_renderedCenterOverlay != null)
+                            Positioned.fill(
+                              child: WorkbenchCenterOverlay(
+                                animation: _centerOverlayCurve,
+                                isActive: _activeCenterOverlay != null,
+                                maxWidth: _renderedCenterOverlay ==
+                                        _CenterOverlayKind.deliverables
+                                    ? 1120.0
+                                    : 880.0,
+                                maxHeight: _renderedCenterOverlay ==
+                                        _CenterOverlayKind.deliverables
+                                    ? 820.0
+                                    : 780.0,
+                                topClearance: window != null ? 52.0 : 28.0,
+                                onDismiss: () => _closeCenterOverlay(
+                                  forceDismissAll: true,
+                                ),
+                                child: AnimatedSwitcher(
+                                  duration: _reduceMotion
+                                      ? Duration.zero
+                                      : const Duration(milliseconds: 160),
+                                  switchInCurve: Curves.easeOutCubic,
+                                  switchOutCurve: Curves.easeInCubic,
+                                  child: switch (_renderedCenterOverlay!) {
+                                    _CenterOverlayKind.deliverables =>
+                                      DeliverablesHubPage(
+                                        key: const ValueKey(
+                                          'center_overlay_deliverables',
+                                        ),
+                                        controller: ctrl,
+                                        onOpenAiSettings: () => _openSettings(
+                                          focusAiSection: true,
+                                          returnToDeliverables: true,
+                                        ),
+                                        onClose: _closeCenterOverlay,
+                                        onJumpToDeliverable: (jump) =>
+                                            unawaited(
+                                          _handleDeliverableJump(jump),
+                                        ),
+                                      ),
+                                    _CenterOverlayKind.mediaLightbox => () {
+                                        final target = _lightboxNodeId == null
+                                            ? null
+                                            : ctrl.activeProject
+                                                ?.nodes[_lightboxNodeId!];
+                                        if (target == null) {
+                                          return const SizedBox.shrink();
+                                        }
+                                        return MediaLightboxSheet(
+                                          key: ValueKey(
+                                            'center_overlay_lightbox_${target.id}',
+                                          ),
+                                          node: target,
+                                          onClose: _closeCenterOverlay,
+                                          onOpenExternal: () => unawaited(
+                                            _handleOpenFileNodeExternal(
+                                              target.id,
+                                            ),
+                                          ),
+                                          onChangePage: (
+                                            page, {
+                                            int? pageCount,
+                                            double? aspectRatio,
+                                          }) =>
+                                              ctrl.setFileNodePreviewPage(
+                                            target.id,
+                                            page,
+                                            pageCount: pageCount,
+                                            aspectRatio: aspectRatio,
+                                          ),
+                                        );
+                                      }(),
+                                    _CenterOverlayKind.shortcuts =>
+                                      ShortcutsCheatsheetSheet(
+                                        key: const ValueKey(
+                                          'center_overlay_shortcuts',
+                                        ),
+                                        onClose: _closeCenterOverlay,
+                                      ),
+                                    _CenterOverlayKind.settings => SettingsPage(
+                                        key: ValueKey(
+                                          'center_overlay_settings_$_settingsOverlayEpoch',
+                                        ),
+                                        controller: ctrl,
+                                        focusAiSection: _settingsFocusAi,
+                                        focusMcpSection: _settingsFocusMcp,
+                                        focusCloudSyncSection:
+                                            _settingsFocusCloudSync,
+                                        onClose: _closeCenterOverlay,
+                                      ),
+                                  },
+                                ),
+                              ),
+                            ),
+                          // 9. 浮层开启时保留 Windows 顶部窗口拖拽带，方便直接移动或最大化窗口
+                          if (window != null && _renderedCenterOverlay != null)
+                            Positioned(
+                              top: 0,
+                              left: 0,
+                              right: 138,
+                              height: 44,
+                              child: WorkbenchWindowDragStrip(
+                                window: window,
+                              ),
+                            ),
+                          // 10. Windows 原生右上角窗口控制键（最小化 / 最大化 / 关闭）
+                          if (window != null)
+                            Positioned(
+                              top: 0,
+                              right: 0,
+                              width: 138,
+                              height: 40,
+                              child: ListenableBuilder(
+                                listenable: window,
+                                builder: (_, _) =>
+                                    WorkbenchWindowCaptionButtons(
+                                  maximized: window.state.maximized,
+                                  onMinimize: window.minimize,
+                                  onToggleMaximize: window.toggleMaximize,
+                                  onClose: window.close,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
               ),
             ),
           ),
