@@ -640,6 +640,50 @@ class _SettingsPageState extends State<SettingsPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        // 顶部简短面包屑：设置 › 分组 › 当前分类
+        Wrap(
+          key: const ValueKey('settings_category_breadcrumb'),
+          spacing: 4,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              '设置',
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w500,
+                color: colors.onSurfaceVariant.withValues(alpha: 0.78),
+              ),
+            ),
+            AetherIcon(
+              AetherIcons.chevronRight,
+              size: 13,
+              color: colors.onSurfaceVariant.withValues(alpha: 0.48),
+            ),
+            Text(
+              item.group,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w500,
+                color: colors.onSurfaceVariant.withValues(alpha: 0.78),
+              ),
+            ),
+            AetherIcon(
+              AetherIcons.chevronRight,
+              size: 13,
+              color: colors.onSurfaceVariant.withValues(alpha: 0.48),
+            ),
+            Text(
+              item.label,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: colors.onSurface,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
         Wrap(
           spacing: 8,
           runSpacing: 6,

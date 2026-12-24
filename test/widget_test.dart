@@ -1639,7 +1639,14 @@ void main() {
     final contentRect = tester.getRect(contentScroll);
     expect(navRect.right, lessThanOrEqualTo(contentRect.left + 0.5));
 
-    // 默认选中“外观与布局”，显示对应真实设置项而不混入其他分类项
+    // 默认选中“外观与布局”，显示对应真实设置项及顶部面包屑而不混入其他分类项
+    final breadcrumb =
+        find.byKey(const ValueKey('settings_category_breadcrumb'));
+    expect(breadcrumb, findsOneWidget);
+    expect(
+      find.descendant(of: breadcrumb, matching: find.text('外观与布局')),
+      findsOneWidget,
+    );
     expect(find.text('明暗主题'), findsOneWidget);
     expect(find.text('界面整体缩放'), findsOneWidget);
     expect(find.text('强调色'), findsOneWidget);
@@ -1648,6 +1655,10 @@ void main() {
     // 切换到“光影与手感”，先滚动一段再切换分类确认滚动归零、不残留旧内容
     await tester.tap(find.byKey(const ValueKey('settings_nav_surface')));
     await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: breadcrumb, matching: find.text('光影与手感')),
+      findsOneWidget,
+    );
     expect(find.text('开启立体光影质感'), findsOneWidget);
     expect(find.text('实时手感试玩区'), findsOneWidget);
     expect(find.text('明暗主题'), findsNothing);
@@ -1658,6 +1669,10 @@ void main() {
     // 切换到“AI 模型”
     await tester.tap(find.byKey(const ValueKey('settings_nav_ai')));
     await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: breadcrumb, matching: find.text('AI 模型')),
+      findsOneWidget,
+    );
     expect(find.text('接口地址 (Base URL)'), findsOneWidget);
     expect(find.text('测试连接'), findsOneWidget);
     expect(find.text('开启立体光影质感'), findsNothing);
@@ -1669,6 +1684,10 @@ void main() {
     // 切换到“本地 MCP”
     await tester.tap(find.byKey(const ValueKey('settings_nav_mcp')));
     await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: breadcrumb, matching: find.text('本地 MCP')),
+      findsOneWidget,
+    );
     expect(find.text('复制接入配置'), findsOneWidget);
     expect(find.text('模拟上报到当前节点'), findsOneWidget);
     expect(find.text('接口地址 (Base URL)'), findsNothing);
