@@ -1653,11 +1653,12 @@ extension MindMapControllerNodes on MindMapController {
     _safeNotify();
   }
 
-  /// 更新节点的扩展载荷（用于调整图片/预览宽度、重新绑定失效本地路径、补全尺寸等）。
+  /// 更新节点的扩展载荷（用于调整图片/预览宽度、重新绑定失效本地路径、补全尺寸或编辑功能节点内容）。
   void updateNodePayload(
     String nodeId,
     NodePayload payload, {
     String? title,
+    String? note,
     bool recordUndo = true,
   }) {
     final project = _activeProject;
@@ -1669,6 +1670,7 @@ extension MindMapControllerNodes on MindMapController {
     final nodes = Map<String, MindNode>.from(project.nodes);
     nodes[nodeId] = node.copyWith(
       title: title ?? node.title,
+      note: note ?? node.note,
       payload: payload,
       updatedAt: now,
     );
@@ -1680,6 +1682,344 @@ extension MindMapControllerNodes on MindMapController {
       _scheduleSave();
       _safeNotify();
     }
+  }
+
+  /// 勾选/取消勾选微型清单节点（`NodeKind.checklist`）中的单条待办，一步可撤销。
+  void toggleChecklistItem(String nodeId, String itemId) {
+    final project = _activeProject;
+    if (project == null) return;
+    final node = project.nodes[nodeId];
+    if (node == null || node.kind != NodeKind.checklist) return;
+    final p = node.payload;
+    if (p == null || p.checklistItems.isEmpty) return;
+
+    var changed = false;
+    final nextItems = <NodeChecklistItem>[
+      for (final item in p.checklistItems)
+        if (item.id == itemId)
+          () {
+            changed = true;
+            return item.copyWith(isDone: !item.isDone);
+          }()
+        else
+          item,
+    ];
+    if (!changed) return;
+
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    nodes[nodeId] = node.copyWith(
+      payload: p.copyWith(checklistItems: nextItems),
+      updatedAt: now,
+    );
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+  }
+
+  /// 按模板（单节点或整棵子树结构）一键插入到指定父节点下或画布空白处，一步可撤销。
+  String? insertNodeTemplate(
+    NodeTemplate template, {
+    String? parentId,
+    Offset? floatingRelativeToRoot,
+  }) {
+    final project = _activeProject;
+    final root = project?.rootNode;
+    if (project == null || root == null) return null;
+
+    final isFloating = parentId == null && floatingRelativeToRoot != null;
+    final targetParentId = parentId ?? root.id;
+    final parent = project.nodes[targetParentId];
+    if (parent == null) return null;
+
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+
+    String materialize(
+      NodeTemplateNodeSpec spec,
+      String pid, {
+      Offset? freePos,
+      bool detached = false,
+    }) {
+      final id = 'node_${MindMapController._uuid.v4().substring(0, 8)}';
+      final childIds = <String>[];
+      for (final c in spec.children) {
+        childIds.add(materialize(c, id));
+      }
+      final nextStyle = detached
+          ? spec.style.copyWith(edgeStyle: EdgeStyle.none)
+          : spec.style;
+      nodes[id] = MindNode(
+        id: id,
+        parentId: pid,
+        childrenIds: childIds,
+        title: spec.title,
+        kind: spec.kind,
+        payload: spec.payload,
+        isTask: spec.isTask,
+        isDeliverable: spec.isDeliverable,
+        note: spec.note,
+        freePosition: freePos,
+        style: nextStyle,
+        createdAt: now,
+        updatedAt: now,
+      );
+      return id;
+    }
+
+    final createdRootId = materialize(
+      template.rootSpec,
+      targetParentId,
+      freePos: isFloating ? floatingRelativeToRoot : null,
+      detached: isFloating,
+    );
+    nodes[targetParentId] = parent.copyWith(
+      childrenIds: <String>[...parent.childrenIds, createdRootId],
+      isCollapsed: false,
+      updatedAt: now,
+    );
+
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+    _setSingleSelectionInternal(createdRootId);
+    _safeNotify();
+    return createdRootId;
+  }
+
+  /// 将现有节点无损转换为目标类型（保留 id、父子层级、备注、属性、交付物与 Harness，一步可撤销）。
+  bool convertNodeKind(String nodeId, NodeKind targetKind) {
+    final project = _activeProject;
+    if (project == null) return false;
+    final node = project.nodes[nodeId];
+    if (node == null || node.kind == targetKind) return false;
+
+    final oldPayload = node.payload;
+    var nextTitle = node.title;
+    var nextNote = node.note;
+    var nextAttachments = List<AttachmentRef>.from(node.attachments);
+    NodePayload? nextPayload;
+
+    void appendNoteBlock(String block) {
+      final trimmed = block.trim();
+      if (trimmed.isEmpty) return;
+      if (nextNote.trim().isEmpty) {
+        nextNote = trimmed;
+      } else if (!nextNote.contains(trimmed)) {
+        nextNote = '${nextNote.trimRight()}\n\n$trimmed';
+      }
+    }
+
+    // 1. 先把旧类型的特有数据无损沉降，防止切换类型时丢数据
+    if (node.kind == NodeKind.checklist &&
+        targetKind != NodeKind.checklist &&
+        oldPayload != null &&
+        oldPayload.checklistItems.isNotEmpty) {
+      final lines = oldPayload.checklistItems
+          .map((e) => '- [${e.isDone ? 'x' : ' '}] ${e.text}')
+          .join('\n');
+      appendNoteBlock(lines);
+    } else if (node.kind == NodeKind.code &&
+        targetKind != NodeKind.code &&
+        (oldPayload?.codeContent?.trim().isNotEmpty ?? false)) {
+      final lang = oldPayload?.codeLanguage?.trim() ?? '';
+      appendNoteBlock('```$lang\n${oldPayload!.codeContent!}\n```');
+    } else if (node.kind == NodeKind.link &&
+        targetKind != NodeKind.link &&
+        (oldPayload?.linkUrl?.trim().isNotEmpty ?? false)) {
+      appendNoteBlock(oldPayload!.linkUrl!.trim());
+    } else if (node.kind == NodeKind.file &&
+        targetKind != NodeKind.file &&
+        oldPayload?.fileRef != null) {
+      final ref = oldPayload!.fileRef!;
+      if (!nextAttachments.any((a) => a.id == ref.id || a.localPath == ref.localPath)) {
+        nextAttachments.add(ref);
+      }
+    } else if (node.kind == NodeKind.image &&
+        targetKind != NodeKind.image &&
+        oldPayload?.effectiveImageLocalPath != null) {
+      final path = oldPayload!.effectiveImageLocalPath!;
+      if (!nextAttachments.any((a) => a.localPath == path)) {
+        nextAttachments.add(
+          AttachmentRef(
+            id: 'att_${MindMapController._uuid.v4().substring(0, 8)}',
+            name: node.title,
+            localPath: path,
+            webFallbackUrl: oldPayload.imageWebUrl,
+          ),
+        );
+      }
+    } else if (node.kind == NodeKind.metric &&
+        targetKind != NodeKind.metric &&
+        (oldPayload?.metricValue?.trim().isNotEmpty ?? false)) {
+      final summary =
+          '指标：${oldPayload!.metricValue}${oldPayload.metricUnit ?? ''}'
+          '${(oldPayload.metricTarget?.isNotEmpty ?? false) ? ' / 目标 ${oldPayload.metricTarget}' : ''}';
+      appendNoteBlock(summary);
+    }
+
+    // 2. 按目标类型做语义提取构造新载荷
+    switch (targetKind) {
+      case NodeKind.topic:
+        nextPayload = null;
+      case NodeKind.checklist:
+        final lines = <String>[
+          ...node.title.replaceAll('\r\n', '\n').split('\n'),
+          ...node.note.replaceAll('\r\n', '\n').split('\n'),
+        ].map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
+        final bulletReg = RegExp(r'^(?:[-*+]\s*(?:\[([ xX])\]\s*)?|\d+\.\s*)');
+        final items = <NodeChecklistItem>[];
+        if (lines.length > 1) {
+          nextTitle = lines.first.replaceFirst(bulletReg, '').trim();
+          for (var i = 1; i < lines.length; i++) {
+            final raw = lines[i];
+            final m = bulletReg.firstMatch(raw);
+            final done = (m?.group(1)?.toLowerCase() == 'x');
+            final clean = raw.replaceFirst(bulletReg, '').trim();
+            if (clean.isNotEmpty) {
+              items.add(
+                NodeChecklistItem(
+                  id: 'c_${i}_${MindMapController._uuid.v4().substring(0, 4)}',
+                  text: clean,
+                  isDone: done,
+                ),
+              );
+            }
+          }
+        }
+        if (items.isEmpty) {
+          items.add(
+            NodeChecklistItem(
+              id: 'c_1',
+              text: extractPlainFirstLine(node.title),
+              isDone: node.isDone,
+            ),
+          );
+        }
+        nextPayload = NodePayload(checklistItems: items);
+      case NodeKind.code:
+        final combined = '${node.title}\n${node.note}';
+        final fence = RegExp(r'```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```')
+            .firstMatch(combined);
+        nextPayload = NodePayload(
+          codeLanguage: (fence?.group(1)?.trim().isNotEmpty ?? false)
+              ? fence!.group(1)!.trim()
+              : 'text',
+          codeContent: fence?.group(2)?.trim() ??
+              (node.note.trim().isNotEmpty ? node.note.trim() : node.title),
+          displayWidth: 276,
+        );
+        nextTitle = extractPlainFirstLine(node.title);
+      case NodeKind.link:
+        final urlMatch = RegExp(r'https?://[^\s<>")]+')
+            .firstMatch('${node.title}\n${node.note}');
+        final foundUrl = urlMatch?.group(0) ?? '';
+        final host = Uri.tryParse(foundUrl)?.host ?? '';
+        nextPayload = NodePayload(
+          linkUrl: foundUrl,
+          linkDomain: host.isEmpty ? null : host,
+          linkDescription: node.note.trim().isEmpty ? null : node.note.trim(),
+        );
+        if (nextTitle.trim() == foundUrl && host.isNotEmpty) {
+          nextTitle = host;
+        }
+      case NodeKind.metric:
+        final numMatch = RegExp(r'-?\d+(?:\.\d+)?').firstMatch(node.title);
+        nextPayload = NodePayload(
+          metricValue: numMatch?.group(0) ?? '0',
+          metricUnit: node.title.contains('%') ? '%' : '',
+          metricProgress: node.isDone ? 1.0 : 0.0,
+        );
+      case NodeKind.callout:
+        nextPayload = NodePayload(calloutTone: 'decision');
+      case NodeKind.file:
+        final promoted = nextAttachments.isNotEmpty
+            ? nextAttachments.first
+            : AttachmentRef(
+                id: 'file_${MindMapController._uuid.v4().substring(0, 6)}',
+                name: extractPlainFirstLine(node.title),
+              );
+        nextPayload = NodePayload(
+          fileRef: promoted,
+          fileDisplayMode: FileNodeDisplayMode.badgeCard,
+        );
+        nextTitle = promoted.name;
+      case NodeKind.image:
+        final imgAtt = nextAttachments.firstWhere(
+          (a) => (a.mimeType ?? '').startsWith('image/'),
+          orElse: () => nextAttachments.isNotEmpty
+              ? nextAttachments.first
+              : AttachmentRef(id: node.id, name: node.title),
+        );
+        nextPayload = NodePayload(
+          imageLocalPath: imgAtt.localPath,
+          imageWebUrl: imgAtt.webFallbackUrl,
+          displayWidth: 248,
+        );
+    }
+
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    nodes[nodeId] = node.copyWith(
+      title: nextTitle,
+      kind: targetKind,
+      payload: nextPayload,
+      isContentCollapsed: false,
+      note: nextNote,
+      attachments: nextAttachments,
+      updatedAt: now,
+    );
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+    return true;
+  }
+
+  /// 将任意节点（含其子树）保存为用户自定义模板并持久化到本机。
+  NodeTemplate? saveNodeAsCustomTemplate(String nodeId, String templateName) {
+    final project = _activeProject;
+    if (project == null) return null;
+    final node = project.nodes[nodeId];
+    if (node == null) return null;
+
+    NodeTemplateNodeSpec capture(String id, Set<String> visited) {
+      visited.add(id);
+      final n = project.nodes[id]!;
+      return NodeTemplateNodeSpec(
+        title: n.title,
+        kind: n.kind,
+        payload: n.payload,
+        isTask: n.isTask,
+        isDeliverable: n.isDeliverable,
+        note: n.note,
+        style: n.style,
+        children: <NodeTemplateNodeSpec>[
+          for (final cid in n.childrenIds)
+            if (project.nodes.containsKey(cid) && !visited.contains(cid))
+              capture(cid, visited),
+        ],
+      );
+    }
+
+    final cleanName = templateName.trim().isEmpty
+        ? extractPlainFirstLine(node.title)
+        : templateName.trim();
+    final tpl = NodeTemplate(
+      id: 'tpl_user_${MindMapController._uuid.v4().substring(0, 8)}',
+      name: cleanName,
+      description: node.hasChildren
+          ? '自定义子树模板（${node.kind.label}）'
+          : '自定义${node.kind.label}模板',
+      category: NodeTemplateCategory.custom,
+      primaryKind: node.kind,
+      rootSpec: capture(nodeId, <String>{}),
+    );
+    _customTemplates = <NodeTemplate>[tpl, ..._customTemplates];
+    _scheduleAppearanceSave();
+    _safeNotify();
+    return tpl;
+  }
+
+  void deleteCustomTemplate(String templateId) {
+    final next = _customTemplates.where((e) => e.id != templateId).toList();
+    if (next.length == _customTemplates.length) return;
+    _customTemplates = next;
+    _scheduleAppearanceSave();
+    _safeNotify();
   }
 }
 

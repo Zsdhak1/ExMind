@@ -61,6 +61,9 @@ extension MindMapControllerAppearance on MindMapController {
           savedMcpPort <= 65535) {
         _mcpPort = savedMcpPort;
       }
+      _customTemplates = NodeTemplate.decodeCustomList(
+        prefs.getString(MindMapController._prefCustomTemplates),
+      );
       _bumpAppearanceRevision();
     } catch (_) {
       // 忽略偏好读取异常，回退默认外观设置。
@@ -116,6 +119,10 @@ extension MindMapControllerAppearance on MindMapController {
       );
       await prefs.setBool(MindMapController._prefMcpEnabled, _mcpEnabled);
       await prefs.setInt(MindMapController._prefMcpPort, _mcpPort);
+      await prefs.setString(
+        MindMapController._prefCustomTemplates,
+        NodeTemplate.encodeCustomList(_customTemplates),
+      );
     } catch (_) {
       // 忽略偏好写入异常，不影响导图主流程。
     }

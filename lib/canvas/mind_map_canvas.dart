@@ -89,6 +89,12 @@ class MindMapCanvas extends StatefulWidget {
     this.onPasteNodes,
     this.onInsertImageNode,
     this.onInsertFileNode,
+    this.onInsertFromTemplate,
+    this.onConvertNodeKind,
+    this.onSaveNodeAsTemplate,
+    this.onEditRichNodeContent,
+    this.onOpenLinkNodeExternal,
+    this.onCodeCopied,
     this.onOpenMediaLightbox,
     this.onOpenFileNodeExternal,
     this.onRelocateNodeMedia,
@@ -112,6 +118,13 @@ class MindMapCanvas extends StatefulWidget {
       onInsertImageNode;
   final void Function(String? targetParentId, Offset? floatingRelativeToRoot)?
       onInsertFileNode;
+  final void Function(String? targetParentId, Offset? floatingRelativeToRoot)?
+      onInsertFromTemplate;
+  final ValueChanged<String>? onConvertNodeKind;
+  final ValueChanged<String>? onSaveNodeAsTemplate;
+  final ValueChanged<String>? onEditRichNodeContent;
+  final ValueChanged<String>? onOpenLinkNodeExternal;
+  final VoidCallback? onCodeCopied;
   final ValueChanged<String>? onOpenMediaLightbox;
   final ValueChanged<String>? onOpenFileNodeExternal;
   final ValueChanged<String>? onRelocateNodeMedia;
@@ -602,6 +615,17 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
           ctrl.addFloatingNodeAt(pos);
         },
       ),
+      if (widget.onInsertFromTemplate != null)
+        AetherMenuItem(
+          '在此从模板插入...',
+          icon: AetherIcons.dashboard,
+          shortcut: 'Ctrl+Shift+N',
+          onPressed: () {
+            final pos =
+                _blankMenuRelativeToRoot ?? _viewportCenterRelativeToRoot();
+            widget.onInsertFromTemplate!(null, pos);
+          },
+        ),
       if (widget.onInsertImageNode != null)
         AetherMenuItem(
           '在此插入图片节点',
@@ -841,12 +865,20 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         ctrl.addSiblingNode(nodeId, insertBefore: true);
       case NodeContextAction.insertParent:
         ctrl.insertParentNode(nodeId);
+      case NodeContextAction.insertFromTemplate:
+        widget.onInsertFromTemplate?.call(nodeId, null);
       case NodeContextAction.insertImageChild:
         widget.onInsertImageNode?.call(nodeId, null);
       case NodeContextAction.insertFileChild:
         widget.onInsertFileNode?.call(nodeId, null);
       case NodeContextAction.rename:
         ctrl.startEditing(nodeId);
+      case NodeContextAction.editRichContent:
+        widget.onEditRichNodeContent?.call(nodeId);
+      case NodeContextAction.convertNodeKind:
+        widget.onConvertNodeKind?.call(nodeId);
+      case NodeContextAction.saveAsTemplate:
+        widget.onSaveNodeAsTemplate?.call(nodeId);
       case NodeContextAction.toggleContentCollapse:
         ctrl.toggleNodeContentCollapsed(nodeId);
       case NodeContextAction.toggleFileDisplayMode:
@@ -1054,6 +1086,15 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                       recordUndo: false,
                     );
                   },
+                  onToggleChecklistItem: (itemId) => widget.controller
+                      .toggleChecklistItem(entry.key, itemId),
+                  onEditRichContent: widget.onEditRichNodeContent == null
+                      ? null
+                      : () => widget.onEditRichNodeContent!(entry.key),
+                  onOpenLinkExternal: widget.onOpenLinkNodeExternal == null
+                      ? null
+                      : () => widget.onOpenLinkNodeExternal!(entry.key),
+                  onCodeCopied: widget.onCodeCopied,
                   onDragStart: (globalPos) =>
                       _handleNodeDragStart(entry.key, globalPos),
                   onDragUpdate: (details) =>

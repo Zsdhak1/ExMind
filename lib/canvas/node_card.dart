@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/mind_map_project.dart';
 import '../models/mind_node.dart';
 import '../theme/node_palette.dart';
+import 'functional_node_bodies.dart';
 import 'markdown_node_content.dart';
 import 'rich_node_body.dart';
 
@@ -16,9 +17,13 @@ enum NodeContextAction {
   addSibling,
   addSiblingAbove,
   insertParent,
+  insertFromTemplate,
   insertImageChild,
   insertFileChild,
   rename,
+  editRichContent,
+  convertNodeKind,
+  saveAsTemplate,
   toggleContentCollapse,
   toggleFileDisplayMode,
   openMediaLightbox,
@@ -70,6 +75,10 @@ class NodeCard extends StatefulWidget {
     this.onOpenMediaLightbox,
     this.onRelocateMedia,
     this.onResizeRichWidth,
+    this.onToggleChecklistItem,
+    this.onEditRichContent,
+    this.onOpenLinkExternal,
+    this.onCodeCopied,
     required this.onDragStart,
     required this.onDragUpdate,
     required this.onDragEnd,
@@ -106,6 +115,10 @@ class NodeCard extends StatefulWidget {
   final VoidCallback? onOpenMediaLightbox;
   final VoidCallback? onRelocateMedia;
   final ValueChanged<double?>? onResizeRichWidth;
+  final ValueChanged<String>? onToggleChecklistItem;
+  final VoidCallback? onEditRichContent;
+  final VoidCallback? onOpenLinkExternal;
+  final VoidCallback? onCodeCopied;
 
   final ValueChanged<Offset> onDragStart;
   final ValueChanged<DragUpdateDetails> onDragUpdate;
@@ -274,6 +287,13 @@ class _NodeCardState extends State<NodeCard> {
         onPressed: () => widget.onContextAction(NodeContextAction.addChild),
       ),
       AetherMenuItem(
+        '从模板插入子节点...',
+        icon: AetherIcons.dashboard,
+        shortcut: 'Ctrl+Shift+N',
+        onPressed: () =>
+            widget.onContextAction(NodeContextAction.insertFromTemplate),
+      ),
+      AetherMenuItem(
         '插入图片子节点',
         icon: AetherIcons.gridView,
         onPressed: () =>
@@ -287,6 +307,17 @@ class _NodeCardState extends State<NodeCard> {
       ),
       if (widget.node.supportsContentCollapse) ...[
         const AetherMenuSeparator(),
+        if (widget.node.kind == NodeKind.checklist ||
+            widget.node.kind == NodeKind.code ||
+            widget.node.kind == NodeKind.link ||
+            widget.node.kind == NodeKind.metric ||
+            widget.node.kind == NodeKind.callout)
+          AetherMenuItem(
+            '编辑${widget.node.kind.label}内容',
+            icon: AetherIcons.tune,
+            onPressed: () =>
+                widget.onContextAction(NodeContextAction.editRichContent),
+          ),
         AetherMenuItem(
           widget.node.isContentCollapsed ? '展开节点内容' : '收起节点内容',
           icon: widget.node.isContentCollapsed
@@ -317,6 +348,19 @@ class _NodeCardState extends State<NodeCard> {
                 widget.onContextAction(NodeContextAction.openMediaLightbox),
           ),
       ],
+      const AetherMenuSeparator(),
+      AetherMenuItem(
+        '转换节点类型...',
+        icon: AetherIcons.swapHoriz,
+        onPressed: () =>
+            widget.onContextAction(NodeContextAction.convertNodeKind),
+      ),
+      AetherMenuItem(
+        '保存为我的模板',
+        icon: AetherIcons.bookmark,
+        onPressed: () =>
+            widget.onContextAction(NodeContextAction.saveAsTemplate),
+      ),
       if (!isRoot) ...[
         AetherMenuItem(
           '下方插入同级节点',
@@ -648,6 +692,53 @@ class _NodeCardState extends State<NodeCard> {
         onOpenLightbox: widget.onOpenMediaLightbox ?? () {},
         onRelocateMedia: widget.onRelocateMedia ?? () {},
       );
+    } else if (isRichNonEditing && widget.node.kind == NodeKind.checklist) {
+      primaryBody = ChecklistNodeBody(
+        node: widget.node,
+        accentColor: accent,
+        textColor: textColor,
+        isInverted: isSolid,
+        onToggleContentCollapsed: widget.onToggleContentCollapsed ?? () {},
+        onToggleItem: widget.onToggleChecklistItem ?? (_) {},
+        onEditContent: widget.onEditRichContent ?? () {},
+      );
+    } else if (isRichNonEditing && widget.node.kind == NodeKind.code) {
+      primaryBody = CodeNodeBody(
+        node: widget.node,
+        accentColor: accent,
+        textColor: textColor,
+        isInverted: isSolid,
+        onToggleContentCollapsed: widget.onToggleContentCollapsed ?? () {},
+        onEditContent: widget.onEditRichContent ?? () {},
+        onCopiedToast: widget.onCodeCopied ?? () {},
+      );
+    } else if (isRichNonEditing && widget.node.kind == NodeKind.link) {
+      primaryBody = LinkNodeBody(
+        node: widget.node,
+        accentColor: accent,
+        textColor: textColor,
+        isInverted: isSolid,
+        onToggleContentCollapsed: widget.onToggleContentCollapsed ?? () {},
+        onOpenLink: widget.onOpenLinkExternal ?? () {},
+        onEditContent: widget.onEditRichContent ?? () {},
+      );
+    } else if (isRichNonEditing && widget.node.kind == NodeKind.metric) {
+      primaryBody = MetricNodeBody(
+        node: widget.node,
+        accentColor: accent,
+        textColor: textColor,
+        isInverted: isSolid,
+        onToggleContentCollapsed: widget.onToggleContentCollapsed ?? () {},
+        onEditContent: widget.onEditRichContent ?? () {},
+      );
+    } else if (isRichNonEditing && widget.node.kind == NodeKind.callout) {
+      primaryBody = CalloutNodeBody(
+        node: widget.node,
+        textColor: textColor,
+        isInverted: isSolid,
+        onToggleContentCollapsed: widget.onToggleContentCollapsed ?? () {},
+        onEditContent: widget.onEditRichContent ?? () {},
+      );
     } else {
       primaryBody = contentChild;
     }
@@ -655,7 +746,9 @@ class _NodeCardState extends State<NodeCard> {
     final bool richNeedsExpand = isRichNonEditing &&
         !widget.node.isContentCollapsed &&
         (widget.node.kind == NodeKind.image ||
-            widget.node.kind == NodeKind.file);
+            widget.node.kind == NodeKind.file ||
+            widget.node.kind == NodeKind.checklist ||
+            widget.node.kind == NodeKind.code);
 
     final innerBody = Padding(
       padding: EdgeInsets.symmetric(

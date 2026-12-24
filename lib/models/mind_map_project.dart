@@ -218,6 +218,11 @@ class MindMapProject {
 
     var done = 0;
     var total = 0;
+    if (node.kind == NodeKind.checklist) {
+      final items = node.payload?.checklistItems ?? const <NodeChecklistItem>[];
+      total += items.length;
+      done += items.where((e) => e.isDone).length;
+    }
     for (final childId in node.childrenIds) {
       final child = nodes[childId];
       if (child == null) continue;

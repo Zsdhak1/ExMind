@@ -11,6 +11,7 @@ import '../models/ai_config.dart';
 import '../models/mind_map_project.dart';
 import '../models/mind_node.dart';
 import '../models/node_chat.dart';
+import '../models/node_template.dart';
 import '../models/project_index.dart';
 import '../services/ai_service.dart';
 import '../services/harness_bridge_service.dart';
@@ -59,6 +60,7 @@ class MindMapController extends ChangeNotifier {
   static const String _prefAiTemperature = 'exmind.ai.temperature';
   static const String _prefMcpEnabled = 'exmind.mcp.enabled';
   static const String _prefMcpPort = 'exmind.mcp.port';
+  static const String _prefCustomTemplates = 'exmind.templates.custom';
   static const Color _defaultAccentSeed = Color(0xFF3B6EF5);
   static const double _freeDragActivationThreshold = 3.0;
 
@@ -96,6 +98,10 @@ class MindMapController extends ChangeNotifier {
   final Set<String> _loadedChatKeys = <String>{};
   bool _mcpEnabled = true;
   int _mcpPort = HarnessBridgeService.defaultPort;
+  List<NodeTemplate> _customTemplates = const <NodeTemplate>[];
+
+  List<NodeTemplate> get customTemplates =>
+      List<NodeTemplate>.unmodifiable(_customTemplates);
 
   bool isLoading = true;
   bool isSaving = false;

@@ -10,6 +10,7 @@ import '../canvas/mind_map_canvas.dart';
 import '../canvas/rich_node_body.dart';
 import '../models/mind_map_project.dart';
 import '../models/mind_node.dart';
+import '../models/node_template.dart';
 import '../services/ai_service.dart';
 import '../services/attachment_service.dart';
 import '../services/media_preview_service.dart';
@@ -19,6 +20,7 @@ import 'deliverables_hub_page.dart';
 import 'harness_widgets.dart';
 import 'left_global_sidebar.dart';
 import 'node_inspector.dart';
+import 'node_template_dialogs.dart';
 import 'settings_page.dart';
 import 'workbench_center_overlay.dart';
 import 'workbench_chrome.dart';
@@ -359,6 +361,17 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         _setLeftSidebarVisible(!_showLeftSidebar);
         return true;
       }
+      if (isShift && key == LogicalKeyboardKey.keyN) {
+        unawaited(
+          _handleInsertFromTemplate(
+            targetParentId: ctrl.selectedNodeId,
+            floatingRelativeToRoot: ctrl.selectedNodeId == null
+                ? _viewportController.viewportCenterRelativeToRoot()
+                : null,
+          ),
+        );
+        return true;
+      }
       return false;
     }
 
@@ -561,6 +574,32 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     }
 
     if (trimmed.isEmpty) return;
+
+    // 单条 http(s) 网址直接智能生成网页书签节点
+    final singleUrlUri = (!trimmed.contains('\n') && !trimmed.contains(' '))
+        ? Uri.tryParse(trimmed)
+        : null;
+    if (singleUrlUri != null &&
+        (singleUrlUri.scheme == 'http' || singleUrlUri.scheme == 'https') &&
+        singleUrlUri.host.isNotEmpty) {
+      ctrl.addRichNode(
+        parentId: resolvedParentId,
+        floatingRelativeToRoot: resolvedFloatingPos,
+        kind: NodeKind.link,
+        title: singleUrlUri.host,
+        payload: NodePayload(
+          linkUrl: trimmed,
+          linkDomain: singleUrlUri.host,
+        ),
+      );
+      if (mounted) {
+        AetherToastManager.of(context).show(
+          '已识别网址并创建网页书签节点',
+          tone: AetherFeedbackTone.success,
+        );
+      }
+      return;
+    }
 
     if (shouldPromptMarkdownPasteChoice(clipText)) {
       final drafts = parseMarkdownOutlineForPaste(clipText);
@@ -884,6 +923,120 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     }
   }
 
+  Future<void> _handleInsertFromTemplate({
+    String? targetParentId,
+    Offset? floatingRelativeToRoot,
+  }) async {
+    final ctrl = widget.controller;
+    if (ctrl.activeProject == null || _hasModalAbove) return;
+    final tpl = await showDialog<NodeTemplate>(
+      context: context,
+      builder: (_) => NodeTemplatePickerDialog(
+        customTemplates: ctrl.customTemplates,
+        onDeleteCustomTemplate: ctrl.deleteCustomTemplate,
+      ),
+    );
+    if (!mounted || tpl == null) return;
+    if (tpl.requiresImagePicker) {
+      await _handleInsertImageNode(
+        targetParentId: targetParentId,
+        floatingRelativeToRoot: floatingRelativeToRoot,
+      );
+      return;
+    }
+    if (tpl.requiresFilePicker) {
+      await _handleInsertFileNode(
+        targetParentId: targetParentId,
+        floatingRelativeToRoot: floatingRelativeToRoot,
+      );
+      return;
+    }
+    final createdId = ctrl.insertNodeTemplate(
+      tpl,
+      parentId: targetParentId,
+      floatingRelativeToRoot: floatingRelativeToRoot,
+    );
+    if (createdId != null && mounted) {
+      AetherToastManager.of(context).show(
+        '已从模板插入「${tpl.name}」',
+        tone: AetherFeedbackTone.success,
+      );
+    }
+  }
+
+  Future<void> _handleConvertNodeKind(String nodeId) async {
+    final ctrl = widget.controller;
+    final node = ctrl.activeProject?.nodes[nodeId];
+    if (node == null || _hasModalAbove) return;
+    final target = await showDialog<NodeKind>(
+      context: context,
+      builder: (_) => ConvertNodeKindDialog(currentKind: node.kind),
+    );
+    if (!mounted || target == null) return;
+    final ok = ctrl.convertNodeKind(nodeId, target);
+    if (ok && mounted) {
+      AetherToastManager.of(context).show(
+        '已转换为${target.label}（Ctrl+Z 可撤销）',
+        tone: AetherFeedbackTone.success,
+      );
+    }
+  }
+
+  Future<void> _handleSaveNodeAsTemplate(String nodeId) async {
+    final ctrl = widget.controller;
+    final node = ctrl.activeProject?.nodes[nodeId];
+    if (node == null || _hasModalAbove) return;
+    final name = await showDialog<String>(
+      context: context,
+      builder: (dialogCtx) => _SimpleNamePromptDialog(
+        title: '保存为我的模板',
+        label: '模板名称',
+        initialValue: extractPlainFirstLine(node.title),
+      ),
+    );
+    if (!mounted || name == null || name.trim().isEmpty) return;
+    ctrl.saveNodeAsCustomTemplate(nodeId, name);
+    AetherToastManager.of(context).show(
+      '已保存自定义模板「${name.trim()}」',
+      tone: AetherFeedbackTone.success,
+    );
+  }
+
+  Future<void> _handleEditRichNodeContent(String nodeId) async {
+    final ctrl = widget.controller;
+    final node = ctrl.activeProject?.nodes[nodeId];
+    if (node == null || _hasModalAbove) return;
+    final edited = await showDialog<RichNodeEditResult>(
+      context: context,
+      builder: (_) => RichNodeEditorDialog(node: node),
+    );
+    if (!mounted || edited == null) return;
+    ctrl.updateNodePayload(
+      nodeId,
+      edited.payload,
+      title: edited.title,
+      note: edited.note,
+      recordUndo: true,
+    );
+  }
+
+  Future<void> _handleOpenLinkNodeExternal(String nodeId) async {
+    final node = widget.controller.activeProject?.nodes[nodeId];
+    final url = node?.payload?.linkUrl?.trim() ?? '';
+    if (url.isEmpty) {
+      await _handleEditRichNodeContent(nodeId);
+      return;
+    }
+    final res = await AttachmentService.instance.openAttachment(
+      AttachmentRef(id: node!.id, name: node.title, webFallbackUrl: url),
+    );
+    if (!mounted) return;
+    AetherToastManager.of(context).show(
+      res.message ?? (res.ok ? '已在浏览器打开链接' : '打开链接失败'),
+      tone: res.ok ? AetherFeedbackTone.info : AetherFeedbackTone.warning,
+    );
+  }
+
   void _closeCenterOverlay({bool forceDismissAll = false}) {
     if (_activeCenterOverlay == null) return;
     FocusManager.instance.primaryFocus?.unfocus();
@@ -1192,6 +1345,31 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         shortcut: 'Ctrl+A',
         onPressed: ctrl.selectAllVisibleNodes,
       ),
+      AetherCommandItem(
+        '从模板插入节点...',
+        group: '节点内容',
+        subtitle: '选择单节点形态（清单 / 代码 / 书签 / 指标 / 标注）或常用子树结构模板',
+        keywords: 'template insert checklist code link metric callout 模板 插入 清单 代码 书签 指标 决策',
+        icon: AetherIcons.dashboard,
+        shortcut: 'Ctrl+Shift+N',
+        onPressed: () => unawaited(
+          _handleInsertFromTemplate(
+            targetParentId: ctrl.selectedNodeId,
+            floatingRelativeToRoot: ctrl.selectedNodeId == null
+                ? _viewportController.viewportCenterRelativeToRoot()
+                : null,
+          ),
+        ),
+      ),
+      if (ctrl.selectedNodeId != null)
+        AetherCommandItem(
+          '转换当前节点类型...',
+          group: '节点内容',
+          subtitle: '无损切换为清单 / 代码 / 书签 / 指标 / 标注 / 文件 / 图片或普通主题',
+          keywords: 'convert kind transform 转换 类型 格式',
+          icon: AetherIcons.swapHoriz,
+          onPressed: () => unawaited(_handleConvertNodeKind(ctrl.selectedNodeId!)),
+        ),
       AetherCommandItem(
         '插入图片节点',
         group: '节点内容',
@@ -1512,6 +1690,23 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                 targetParentId: parentId,
                 floatingRelativeToRoot: floatingPos,
               ),
+            ),
+            onInsertFromTemplate: (parentId, floatingPos) => unawaited(
+              _handleInsertFromTemplate(
+                targetParentId: parentId,
+                floatingRelativeToRoot: floatingPos,
+              ),
+            ),
+            onConvertNodeKind: (id) => unawaited(_handleConvertNodeKind(id)),
+            onSaveNodeAsTemplate: (id) =>
+                unawaited(_handleSaveNodeAsTemplate(id)),
+            onEditRichNodeContent: (id) =>
+                unawaited(_handleEditRichNodeContent(id)),
+            onOpenLinkNodeExternal: (id) =>
+                unawaited(_handleOpenLinkNodeExternal(id)),
+            onCodeCopied: () => AetherToastManager.of(context).show(
+              '已复制代码片段到剪贴板',
+              tone: AetherFeedbackTone.success,
             ),
             onOpenMediaLightbox: _openMediaLightbox,
             onOpenFileNodeExternal: (id) =>
@@ -1987,6 +2182,57 @@ class _WorkbenchPageState extends State<WorkbenchPage>
           ),
         );
       },
+    );
+  }
+}
+
+class _SimpleNamePromptDialog extends StatefulWidget {
+  const _SimpleNamePromptDialog({
+    required this.title,
+    required this.label,
+    required this.initialValue,
+  });
+
+  final String title;
+  final String label;
+  final String initialValue;
+
+  @override
+  State<_SimpleNamePromptDialog> createState() =>
+      _SimpleNamePromptDialogState();
+}
+
+class _SimpleNamePromptDialogState extends State<_SimpleNamePromptDialog> {
+  late final TextEditingController _ctrl = TextEditingController(
+    text: widget.initialValue,
+  );
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: TextField(
+        controller: _ctrl,
+        autofocus: true,
+        decoration: InputDecoration(labelText: widget.label),
+        onSubmitted: (v) => Navigator.of(context).pop(v),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_ctrl.text),
+          child: const Text('保存'),
+        ),
+      ],
     );
   }
 }
