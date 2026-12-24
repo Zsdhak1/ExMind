@@ -1,7 +1,6 @@
 import 'package:aether_ui/aether_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'exmind_dialog.dart';
 import 'exmind_tooltip.dart';
 
 /// 检查器内可折叠分组容器。
@@ -209,9 +208,13 @@ class InspectorCustomPropsSection extends StatelessWidget {
     String? initialKey,
     String? initialValue,
   }) async {
-    final result = await showExMindDialog<({String key, String value})>(
+    final isEdit = initialKey != null;
+    final result = await showAetherDialog<({String key, String value})>(
       context: context,
+      width: 400,
+      header: Text(isEdit ? '编辑属性「$initialKey」' : '添加自定义属性'),
       builder: (_) => _CustomPropEditorDialog(
+        key: const ValueKey('custom_prop_editor_dialog'),
         initialKey: initialKey,
         initialValue: initialValue,
       ),
@@ -363,6 +366,7 @@ class InspectorCustomPropsSection extends StatelessWidget {
 
 class _CustomPropEditorDialog extends StatefulWidget {
   const _CustomPropEditorDialog({
+    super.key,
     this.initialKey,
     this.initialValue,
   });
@@ -400,46 +404,47 @@ class _CustomPropEditorDialogState extends State<_CustomPropEditorDialog> {
   @override
   Widget build(BuildContext context) {
     final isEdit = widget.initialKey != null;
-    return ExMindDialog(
-      titleText: isEdit ? '编辑属性「${widget.initialKey}」' : '添加自定义属性',
-      width: 400,
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: 12,
-        children: [
-          AetherTextField(
-            controller: _keyCtrl,
-            autofocus: !isEdit,
-            size: AetherControlSize.small,
-            label: '属性名（Key）',
-            hintText: '例如：指标、负责人、技术栈、优先级',
-            clearOnEscape: false,
-          ),
-          AetherTextField(
-            controller: _valueCtrl,
-            autofocus: isEdit,
-            size: AetherControlSize.small,
-            label: '属性值（Value）',
-            hintText: '例如：首屏提速 3x / Flutter + Rust',
-            clearOnEscape: false,
-            onSubmitted: (_) => _submit(),
-          ),
-        ],
-      ),
-      actions: [
-        AetherButton(
-          label: '取消',
-          variant: AetherButtonVariant.text,
-          tone: AetherTone.neutral,
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 12,
+      children: [
+        AetherTextField(
+          controller: _keyCtrl,
+          autofocus: !isEdit,
           size: AetherControlSize.small,
-          onPressed: () => Navigator.of(context).pop(),
+          label: '属性名（Key）',
+          hintText: '例如：指标、负责人、技术栈、优先级',
+          clearOnEscape: false,
         ),
-        AetherButton(
-          label: '保存',
-          variant: AetherButtonVariant.filled,
+        AetherTextField(
+          controller: _valueCtrl,
+          autofocus: isEdit,
           size: AetherControlSize.small,
-          onPressed: _submit,
+          label: '属性值（Value）',
+          hintText: '例如：首屏提速 3x / Flutter + Rust',
+          clearOnEscape: false,
+          onSubmitted: (_) => _submit(),
+        ),
+        const SizedBox(height: 4),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          spacing: 8,
+          children: [
+            AetherButton(
+              label: '取消',
+              variant: AetherButtonVariant.text,
+              tone: AetherTone.neutral,
+              size: AetherControlSize.small,
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+            AetherButton(
+              label: '保存',
+              variant: AetherButtonVariant.filled,
+              size: AetherControlSize.small,
+              onPressed: _submit,
+            ),
+          ],
         ),
       ],
     );

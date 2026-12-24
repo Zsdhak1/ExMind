@@ -163,7 +163,9 @@ class InspectorCanvasTab extends StatelessWidget {
           value: cs.showGrid,
           onChanged: (v) => update((c) => c.copyWith(showGrid: v)),
         ),
-        const Divider(height: 18),
+        const SizedBox(height: 9),
+        const AetherDivider(),
+        const SizedBox(height: 9),
 
         const InspectorSectionLabel('全局样式'),
         const SizedBox(height: 8),
@@ -223,7 +225,9 @@ class InspectorCanvasTab extends StatelessWidget {
           ),
           const SizedBox(height: 8),
         ],
-        const Divider(height: 18),
+        const SizedBox(height: 9),
+        const AetherDivider(),
+        const SizedBox(height: 9),
 
         const InspectorSectionLabel('导图显示'),
         InspectorAetherSwitchRow(
@@ -241,7 +245,9 @@ class InspectorCanvasTab extends StatelessWidget {
           value: cs.showAllNotes,
           onChanged: (v) => update((c) => c.copyWith(showAllNotes: v)),
         ),
-        const Divider(height: 22),
+        const SizedBox(height: 11),
+        const AetherDivider(),
+        const SizedBox(height: 11),
 
         InspectorCustomPropsSection(
           title: '项目级自定义属性',

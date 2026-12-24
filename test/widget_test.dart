@@ -11,7 +11,6 @@ import 'package:exmind/models/node_chat.dart';
 import 'package:exmind/models/project_index.dart';
 import 'package:exmind/services/ai_service.dart';
 import 'package:exmind/storage/storage_repository.dart';
-import 'package:exmind/ui/exmind_dialog.dart';
 import 'package:exmind/ui/left_global_sidebar.dart';
 import 'package:exmind/ui/node_inspector.dart';
 import 'package:flutter/gestures.dart';
@@ -541,14 +540,14 @@ void main() {
     await tester.tap(findExMindTooltip('添加在线链接或手动粘贴路径'));
     await tester.pumpAndSettle();
     final dialogFields = find.descendant(
-      of: find.byType(ExMindDialog),
+      of: find.byKey(const ValueKey('add_attachment_dialog')),
       matching: find.byType(EditableText),
     );
     await tester.enterText(dialogFields.at(0), 'https://docs.flutter.dev/ui');
     await tester.enterText(dialogFields.at(1), 'Flutter 设计文档');
     await tester.tap(
       find.descendant(
-        of: find.byType(ExMindDialog),
+        of: find.byKey(const ValueKey('add_attachment_dialog')),
         matching: find.text('添加'),
       ),
     );
@@ -703,7 +702,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(
       find.descendant(
-        of: find.byType(ExMindDialog),
+        of: find.byKey(const ValueKey('ai_generate_project_dialog')),
         matching: find.byType(EditableText),
       ),
       '三个月做出独立效率应用并上线',
@@ -1404,7 +1403,7 @@ void main() {
     await tester.tap(findExMindTooltip('添加在线链接或手动粘贴路径'));
     await tester.pumpAndSettle();
     final dialogFields = find.descendant(
-      of: find.byType(ExMindDialog),
+      of: find.byKey(const ValueKey('add_attachment_dialog')),
       matching: find.byType(EditableText),
     );
     await tester.enterText(dialogFields.first, 'https://example.com/spec');
@@ -1498,7 +1497,7 @@ void main() {
     await tester.tap(find.text('+ 指标'));
     await tester.pumpAndSettle();
     final propFields = find.descendant(
-      of: find.byType(ExMindDialog),
+      of: find.byKey(const ValueKey('custom_prop_editor_dialog')),
       matching: find.byType(EditableText),
     );
     await tester.enterText(propFields.last, '提速 100x');

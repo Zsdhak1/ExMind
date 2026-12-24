@@ -971,40 +971,18 @@ class _MissingMediaBox extends StatelessWidget {
   Widget build(BuildContext context) {
     return Center(
       child: Padding(
-        padding: const EdgeInsets.all(10),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            AetherIcon(AetherIcons.warning, size: 18, color: fg),
-            const SizedBox(height: 4),
-            Text(
-              label,
-              textAlign: TextAlign.center,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 11, color: fg),
-            ),
-            const SizedBox(height: 6),
-            InkWell(
-              onTap: onRelocate,
-              borderRadius: BorderRadius.circular(6),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: accentColor.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  '重新定位',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: accentColor,
-                  ),
-                ),
-              ),
-            ),
-          ],
+        padding: const EdgeInsets.all(8),
+        child: AetherInlineAlert(
+          tone: AetherFeedbackTone.warning,
+          message: label,
+          action: AetherButton(
+            label: '重新定位',
+            variant: AetherButtonVariant.tonal,
+            tone: AetherTone.warning,
+            size: AetherControlSize.small,
+            pill: false,
+            onPressed: onRelocate,
+          ),
         ),
       ),
     );

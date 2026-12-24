@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:aether_ui/aether_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// 双向联动 Markdown 格式开关（对应右侧面板 `B / I / S / U` 按钮）。
@@ -879,10 +880,10 @@ class MarkdownNodeContent extends StatelessWidget {
               width: _kListIndent,
               height: 16,
               child: Center(
-                child: Icon(
+                child: AetherIcon(
                   isChecked
-                      ? Icons.check_box_rounded
-                      : Icons.check_box_outline_blank_rounded,
+                      ? AetherIcons.checkBox
+                      : AetherIcons.checkBoxOutlineBlank,
                   size: 13.5,
                   color: isInverted
                       ? Colors.white

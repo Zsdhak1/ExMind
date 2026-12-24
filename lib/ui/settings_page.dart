@@ -12,6 +12,7 @@ import '../services/github_sync_service.dart';
 import '../services/harness_bridge_service.dart';
 import '../state/mind_map_controller.dart';
 import '../theme/app_theme.dart';
+import 'exmind_tooltip.dart';
 import 'github_auth_dialog.dart';
 
 /// 设置页左侧分类导航枚举。
@@ -432,25 +433,24 @@ class _SettingsPageState extends State<SettingsPage> {
   Color _mutedDangerColor(bool isDark) =>
       isDark ? const Color(0xFFF87171) : const Color(0xFFBE123C);
 
-  Color? _navStatusDotColor(
+  AetherTone? _navStatusDotTone(
     SettingsCategory category,
     MindMapController ctrl,
-    bool isDark,
   ) {
     switch (category) {
       case SettingsCategory.aiModel:
-        return ctrl.isAiConfigured ? _mutedPositiveColor(isDark) : null;
+        return ctrl.isAiConfigured ? AetherTone.success : null;
       case SettingsCategory.localMcp:
         return switch (ctrl.mcpServerState) {
-          HarnessServerState.running => _mutedPositiveColor(isDark),
-          HarnessServerState.error => _mutedDangerColor(isDark),
+          HarnessServerState.running => AetherTone.success,
+          HarnessServerState.error => AetherTone.danger,
           _ => null,
         };
       case SettingsCategory.cloudSync:
-        if (ctrl.hasPendingSyncConflict) return _mutedDangerColor(isDark);
+        if (ctrl.hasPendingSyncConflict) return AetherTone.danger;
         return (ctrl.githubSyncConfig.enabled &&
                 ctrl.githubSyncConfig.isConfigured)
-            ? _mutedPositiveColor(isDark)
+            ? AetherTone.success
             : null;
       default:
         return null;
@@ -537,7 +537,7 @@ class _SettingsPageState extends State<SettingsPage> {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    AetherTooltip(
+                    ExMindTooltip(
                       message: '关闭 (Esc)',
                       child: AetherIconButton(
                         key: const ValueKey('close_settings_overlay_btn'),
@@ -572,11 +572,13 @@ class _SettingsPageState extends State<SettingsPage> {
                             border: Border(right: BorderSide(color: hairline)),
                           ),
                           child: ListView(
-                            padding: const EdgeInsets.all(12),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 12,
+                            ),
                             children: _buildGroupedNavWidgets(
                               ctrl: ctrl,
                               scheme: scheme,
-                              isDark: isDark,
                             ),
                           ),
                         ),
@@ -668,7 +670,6 @@ class _SettingsPageState extends State<SettingsPage> {
   List<Widget> _buildGroupedNavWidgets({
     required MindMapController ctrl,
     required ColorScheme scheme,
-    required bool isDark,
   }) {
     final widgets = <Widget>[];
     String? lastGroup;
@@ -680,7 +681,7 @@ class _SettingsPageState extends State<SettingsPage> {
         }
         widgets.add(
           Padding(
-            padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+            padding: const EdgeInsets.fromLTRB(10, 4, 8, 6),
             child: Text(
               item.group,
               maxLines: 1,
@@ -698,63 +699,30 @@ class _SettingsPageState extends State<SettingsPage> {
       }
 
       final selected = _selectedCategory == item.category;
-      final statusDot = _navStatusDotColor(item.category, ctrl, isDark);
-      final activeBg = isDark
-          ? scheme.onSurface.withValues(alpha: 0.08)
-          : scheme.onSurface.withValues(alpha: 0.06);
+      final statusTone = _navStatusDotTone(item.category, ctrl);
 
       widgets.add(
         Padding(
-          padding: const EdgeInsets.only(bottom: 4),
-          child: Material(
-            color: selected ? activeBg : Colors.transparent,
-            borderRadius: BorderRadius.circular(8),
-            child: InkWell(
-              key: ValueKey(item.keyName),
-              borderRadius: BorderRadius.circular(8),
-              onTap: () => _selectCategory(item.category),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 8,
-                  vertical: 8,
-                ),
-                child: Row(
-                  children: [
-                    AetherIcon(
-                      item.icon,
-                      size: 16,
-                      color: selected
-                          ? scheme.primary
-                          : scheme.onSurfaceVariant.withValues(alpha: 0.85),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        item.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight:
-                              selected ? FontWeight.w600 : FontWeight.w400,
-                          color: selected ? scheme.onSurface : scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                    if (statusDot != null)
-                      Container(
-                        width: 6,
-                        height: 6,
-                        margin: const EdgeInsets.only(left: 8),
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: statusDot,
-                        ),
-                      ),
-                  ],
-                ),
-              ),
+          padding: const EdgeInsets.only(bottom: 2),
+          child: AetherListItem(
+            key: ValueKey(item.keyName),
+            title: item.label,
+            selected: selected,
+            leading: AetherIcon(
+              item.icon,
+              size: 16,
+              color: selected
+                  ? scheme.primary
+                  : scheme.onSurfaceVariant.withValues(alpha: 0.85),
             ),
+            trailing: statusTone == null
+                ? null
+                : AetherBadge(
+                    dot: true,
+                    tone: statusTone,
+                    bordered: false,
+                  ),
+            onPressed: () => _selectCategory(item.category),
           ),
         ),
       );
@@ -965,35 +933,6 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  /// 统一的设置行列表卡片：保留 AetherSettingRow 语义与控件手感，统一 L1 中性底与 0.06 细分隔线。
-  Widget _buildSettingRowsCard({
-    required AetherColorPalette colors,
-    required bool isDark,
-    required List<AetherSettingRow> rows,
-  }) {
-    final dividerColor = _hairlineColor(colors.scheme, isDark);
-    return _buildSectionCard(
-      colors: colors,
-      isDark: isDark,
-      padding: const EdgeInsets.all(4),
-      child: Column(
-        children: [
-          for (int i = 0; i < rows.length; i++) ...[
-            if (i > 0)
-              Divider(
-                height: 1,
-                thickness: 1,
-                indent: 12,
-                endIndent: 12,
-                color: dividerColor,
-              ),
-            rows[i],
-          ],
-        ],
-      ),
-    );
-  }
-
   Widget _buildSubSectionLabel(String title, AetherColorPalette colors) {
     return Padding(
       padding: const EdgeInsets.only(left: 4, bottom: 8),
@@ -1010,40 +949,18 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _buildScaleValueChip({
     required double uiScale,
-    required AetherColorPalette colors,
-    required bool isDark,
     required VoidCallback onReset,
   }) {
     final percentText = '${(uiScale * 100).round()}%';
-    return AetherTooltip(
+    return ExMindTooltip(
       message: '点击恢复 100%',
-      child: Material(
-        color: _insetBg(colors, isDark),
-        borderRadius: BorderRadius.circular(8),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(8),
-          onTap: onReset,
-          child: Container(
-            width: 56,
-            height: 30,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(
-                color: _hairlineColor(colors.scheme, isDark),
-              ),
-            ),
-            child: Text(
-              percentText,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: colors.onSurface,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-          ),
-        ),
+      child: AetherButton(
+        label: percentText,
+        variant: AetherButtonVariant.outlined,
+        tone: AetherTone.neutral,
+        size: AetherControlSize.small,
+        pill: false,
+        onPressed: onReset,
       ),
     );
   }
@@ -1059,10 +976,8 @@ class _SettingsPageState extends State<SettingsPage> {
     final scaleWidth = compact ? 200.0 : 240.0;
     final densityWidth = compact ? 176.0 : 204.0;
 
-    return _buildSettingRowsCard(
-      colors: colors,
-      isDark: isDark,
-      rows: [
+    return AetherSettingGroup(
+      children: [
         AetherSettingRow(
           title: '明暗主题',
           subtitle: '切换浅色、深色或跟随系统外观',
@@ -1107,8 +1022,6 @@ class _SettingsPageState extends State<SettingsPage> {
                   const SizedBox(width: 8),
                   _buildScaleValueChip(
                     uiScale: uiScale,
-                    colors: colors,
-                    isDark: isDark,
                     onReset: () => ctrl.setUiScale(1.0),
                   ),
                 ],
@@ -1143,7 +1056,7 @@ class _SettingsPageState extends State<SettingsPage> {
             runSpacing: 8,
             children: [
               for (final preset in AppTheme.accentPresets)
-                AetherTooltip(
+                ExMindTooltip(
                   message: preset.name,
                   child: GestureDetector(
                     onTap: () => ctrl.setAccentSeed(preset.color),
@@ -1197,10 +1110,8 @@ class _SettingsPageState extends State<SettingsPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _buildSettingRowsCard(
-          colors: colors,
-          isDark: isDark,
-          rows: [
+        AetherSettingGroup(
+          children: [
             AetherSettingRow(
               title: '开启立体光影质感',
               subtitle: '启用按钮、滑块与开关的边缘高光与柔和投影',
@@ -1428,11 +1339,7 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ],
           ),
-          Divider(
-            height: 1,
-            thickness: 1,
-            color: _hairlineColor(colors.scheme, isDark),
-          ),
+          const AetherDivider(),
           Row(
             children: [
               Builder(
@@ -1445,24 +1352,15 @@ class _SettingsPageState extends State<SettingsPage> {
                       _testingAi ? null : () => _runAiConnectionTest(toastCtx),
                 ),
               ),
-              const SizedBox(width: 12),
-              if (_aiTestResult != null)
-                Expanded(
-                  child: Text(
-                    _aiTestResult!,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: _aiTestSuccess
-                          ? _mutedPositiveColor(isDark)
-                          : _mutedDangerColor(isDark),
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ),
             ],
           ),
+          if (_aiTestResult != null)
+            AetherInlineAlert(
+              tone: _aiTestSuccess
+                  ? AetherFeedbackTone.success
+                  : AetherFeedbackTone.danger,
+              message: _aiTestResult!,
+            ),
         ],
       ),
     );
@@ -1531,11 +1429,7 @@ class _SettingsPageState extends State<SettingsPage> {
                         ),
                       ],
                     ),
-                    Divider(
-                      height: 1,
-                      thickness: 1,
-                      color: _hairlineColor(colors.scheme, isDark),
-                    ),
+                    const AetherDivider(),
                     Wrap(
                       spacing: 8,
                       runSpacing: 8,
@@ -1571,29 +1465,18 @@ class _SettingsPageState extends State<SettingsPage> {
                       ],
                     ),
                     if (ctrl.mcpServerError != null)
-                      Text(
-                        ctrl.mcpServerError!,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: _mutedDangerColor(isDark),
-                        ),
+                      AetherInlineAlert(
+                        tone: AetherFeedbackTone.danger,
+                        message: ctrl.mcpServerError!,
                       ),
                   ],
                 ),
               ),
               const SizedBox(height: 16),
             ] else ...[
-              _buildSectionCard(
-                colors: colors,
-                isDark: isDark,
-                padding: const EdgeInsets.all(16),
-                child: Text(
-                  '网页端不支持本机监听，仅只读展示桌面端同步的联动快照。',
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
+              const AetherInlineAlert(
+                tone: AetherFeedbackTone.info,
+                message: '网页端不支持本机监听，仅只读展示桌面端同步的联动快照。',
               ),
               const SizedBox(height: 16),
             ],
@@ -1674,7 +1557,6 @@ class _SettingsPageState extends State<SettingsPage> {
   }) {
     final gh = ctrl.githubSyncConfig;
     final positive = _mutedPositiveColor(isDark);
-    final danger = _mutedDangerColor(isDark);
     final conflict = ctrl.pendingSyncConflict;
 
     return Builder(
@@ -1791,10 +1673,8 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ),
           const SizedBox(height: 16),
-          _buildSettingRowsCard(
-            colors: colors,
-            isDark: isDark,
-            rows: [
+          AetherSettingGroup(
+            children: [
               AetherSettingRow(
                 title: '启用 GitHub 私有库同步',
                 subtitle: '所有导图以明文 JSON 同步到你自己的私有仓库，支持多台电脑无缝接力',
@@ -1927,22 +1807,18 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
                 if (_githubTestResult != null) ...[
                   const SizedBox(height: 10),
-                  Text(
-                    _githubTestResult!,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: _githubTestSuccess ? positive : danger,
-                    ),
+                  AetherInlineAlert(
+                    tone: _githubTestSuccess
+                        ? AetherFeedbackTone.success
+                        : AetherFeedbackTone.danger,
+                    message: _githubTestResult!,
                   ),
                 ],
                 if (gh.lastSyncMessage != null) ...[
                   const SizedBox(height: 8),
-                  Text(
-                    '最近同步状态：${gh.lastSyncMessage}',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: colors.onSurfaceVariant,
-                    ),
+                  AetherInlineAlert(
+                    tone: AetherFeedbackTone.info,
+                    message: '最近同步状态：${gh.lastSyncMessage}',
                   ),
                 ],
                 const SizedBox(height: 14),
@@ -2021,74 +1897,49 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           if (conflict != null) ...[
             const SizedBox(height: 16),
-            Container(
+            AetherInlineAlert(
               key: const ValueKey('gh_conflict_card'),
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                color: danger.withValues(alpha: isDark ? 0.14 : 0.08),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: danger.withValues(alpha: 0.42)),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              tone: AetherFeedbackTone.warning,
+              title: '检测到云端版本冲突 (SHA 不一致)',
+              message: conflict.message,
+              action: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                spacing: 6,
                 children: [
-                  Text(
-                    '检测到云端版本冲突 (SHA 不一致)',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: danger,
+                  if (conflict.remoteProject != null)
+                    AetherButton(
+                      key: const ValueKey('gh_accept_remote_btn'),
+                      label: '采用云端版本',
+                      variant: AetherButtonVariant.tonal,
+                      size: AetherControlSize.small,
+                      onPressed: () async {
+                        final ok = await ctrl.acceptRemoteConflictVersion();
+                        if (!toastCtx.mounted || !ok) return;
+                        AetherToastManager.of(toastCtx).show(
+                          '已采用云端最新版本',
+                          tone: AetherFeedbackTone.success,
+                        );
+                      },
                     ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    conflict.message,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: colors.onSurface,
-                      height: 1.45,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      if (conflict.remoteProject != null)
-                        AetherButton(
-                          key: const ValueKey('gh_accept_remote_btn'),
-                          label: '采用云端版本',
-                          variant: AetherButtonVariant.tonal,
-                          size: AetherControlSize.small,
-                          onPressed: () async {
-                            final ok = await ctrl.acceptRemoteConflictVersion();
-                            if (!toastCtx.mounted || !ok) return;
-                            AetherToastManager.of(toastCtx).show(
-                              '已采用云端最新版本',
-                              tone: AetherFeedbackTone.success,
-                            );
-                          },
-                        ),
-                      AetherButton(
-                        key: const ValueKey('gh_force_push_btn'),
-                        label: '强制以本地覆盖云端',
-                        variant: AetherButtonVariant.outlined,
-                        tone: AetherTone.danger,
-                        size: AetherControlSize.small,
-                        onPressed: () async {
-                          final res = await ctrl.pushActiveProjectToGitHub(
-                            forceOverwrite: true,
-                          );
-                          if (!toastCtx.mounted) return;
-                          AetherToastManager.of(toastCtx).show(
-                            res.message,
-                            tone: res.outcome == GitHubPushOutcome.synced
-                                ? AetherFeedbackTone.success
-                                : AetherFeedbackTone.danger,
-                          );
-                        },
-                      ),
-                    ],
+                  AetherButton(
+                    key: const ValueKey('gh_force_push_btn'),
+                    label: '强制以本地覆盖云端',
+                    variant: AetherButtonVariant.outlined,
+                    tone: AetherTone.danger,
+                    size: AetherControlSize.small,
+                    onPressed: () async {
+                      final res = await ctrl.pushActiveProjectToGitHub(
+                        forceOverwrite: true,
+                      );
+                      if (!toastCtx.mounted) return;
+                      AetherToastManager.of(toastCtx).show(
+                        res.message,
+                        tone: res.outcome == GitHubPushOutcome.synced
+                            ? AetherFeedbackTone.success
+                            : AetherFeedbackTone.danger,
+                      );
+                    },
                   ),
                 ],
               ),

@@ -6,7 +6,6 @@ import '../models/mind_node.dart';
 import '../services/attachment_service.dart';
 import '../state/mind_map_controller.dart';
 import '../theme/node_palette.dart';
-import 'exmind_dialog.dart';
 import 'exmind_tooltip.dart';
 import 'harness_widgets.dart';
 import 'inspector_shared.dart';
@@ -181,9 +180,13 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
   }
 
   Future<void> _promptAddManualAttachment() async {
-    final result = await showExMindDialog<({String name, String target})>(
+    final result = await showAetherDialog<({String name, String target})>(
       context: context,
-      builder: (_) => const _AddAttachmentDialog(),
+      width: 400,
+      header: const Text('添加链接或文件路径'),
+      builder: (_) => const _AddAttachmentDialog(
+        key: ValueKey('add_attachment_dialog'),
+      ),
     );
     if (result == null || !mounted) return;
     final target = result.target.trim();
@@ -416,18 +419,11 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
         ),
         const SizedBox(height: 8),
         if (node.attachments.isEmpty)
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: scheme.surfaceContainerHighest.withValues(alpha: 0.36),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Text(
-              _attachmentService.supportsLocalFiles
-                  ? '可挂载本机文档、代码或资料，点击用默认程序打开'
-                  : '网页端支持挂载在线参考链接（本机文件需在桌面端打开）',
-              style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
-            ),
+          AetherInlineAlert(
+            tone: AetherFeedbackTone.info,
+            message: _attachmentService.supportsLocalFiles
+                ? '可挂载本机文档、代码或资料，点击用默认程序打开'
+                : '网页端支持挂载在线参考链接（本机文件需在桌面端打开）',
           )
         else
           Column(
@@ -617,7 +613,7 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
 }
 
 class _AddAttachmentDialog extends StatefulWidget {
-  const _AddAttachmentDialog();
+  const _AddAttachmentDialog({super.key});
 
   @override
   State<_AddAttachmentDialog> createState() => _AddAttachmentDialogState();
@@ -642,38 +638,41 @@ class _AddAttachmentDialogState extends State<_AddAttachmentDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return ExMindDialog(
-      titleText: '添加链接或文件路径',
-      width: 400,
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          AetherTextField(
-            controller: _targetCtrl,
-            hintText: '粘贴 https://... 链接或本机路径 C:\\...',
-            size: AetherControlSize.small,
-          ),
-          const SizedBox(height: 10),
-          AetherTextField(
-            controller: _nameCtrl,
-            hintText: '显示名称（留空则自动提取）',
-            size: AetherControlSize.small,
-            onSubmitted: (_) => _submit(),
-          ),
-        ],
-      ),
-      actions: [
-        AetherButton(
-          label: '取消',
-          variant: AetherButtonVariant.text,
-          tone: AetherTone.neutral,
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 10,
+      children: [
+        AetherTextField(
+          controller: _targetCtrl,
+          autofocus: true,
+          hintText: '粘贴 https://... 链接或本机路径 C:\\...',
           size: AetherControlSize.small,
-          onPressed: () => Navigator.of(context).pop(),
         ),
-        AetherButton(
-          label: '添加',
+        AetherTextField(
+          controller: _nameCtrl,
+          hintText: '显示名称（留空则自动提取）',
           size: AetherControlSize.small,
-          onPressed: _submit,
+          onSubmitted: (_) => _submit(),
+        ),
+        const SizedBox(height: 6),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          spacing: 8,
+          children: [
+            AetherButton(
+              label: '取消',
+              variant: AetherButtonVariant.text,
+              tone: AetherTone.neutral,
+              size: AetherControlSize.small,
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+            AetherButton(
+              label: '添加',
+              size: AetherControlSize.small,
+              onPressed: _submit,
+            ),
+          ],
         ),
       ],
     );
@@ -688,25 +687,11 @@ class _MdChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(6),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3.5),
-        decoration: BoxDecoration(
-          color: scheme.surfaceContainerHighest.withValues(alpha: 0.5),
-          borderRadius: BorderRadius.circular(6),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w600,
-            color: scheme.onSurface,
-          ),
-        ),
-      ),
+    return AetherTag(
+      label: label,
+      size: AetherControlSize.small,
+      outlined: true,
+      onPressed: onTap,
     );
   }
 }

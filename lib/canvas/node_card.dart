@@ -1341,8 +1341,8 @@ class _TaskCheckbox extends StatelessWidget {
           ),
         ),
         child: checked
-            ? Icon(
-                Icons.check_rounded,
+            ? AetherIcon(
+                AetherIcons.check,
                 size: 13,
                 color: accentColor.computeLuminance() > 0.65
                     ? Colors.black87

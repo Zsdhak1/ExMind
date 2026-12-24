@@ -256,6 +256,7 @@ class _CanvasFindBarState extends State<CanvasFindBar> {
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: Row(
+                  spacing: 5,
                   children: [
                     for (final entry in const <(CanvasNodeFilter, String)>[
                       (CanvasNodeFilter.all, '全部'),
@@ -264,49 +265,16 @@ class _CanvasFindBarState extends State<CanvasFindBar> {
                       (CanvasNodeFilter.media, '图片/文件'),
                       (CanvasNodeFilter.floating, '自由节点'),
                     ])
-                      Padding(
-                        padding: const EdgeInsets.only(right: 5),
-                        child: GestureDetector(
-                          key: ValueKey('canvas_filter_${entry.$1.name}'),
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () {
-                            setState(() => _filter = entry.$1);
-                            _recomputeMatches(jumpToActive: true);
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 7,
-                              vertical: 2.5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: _filter == entry.$1
-                                  ? scheme.primary.withValues(
-                                      alpha: isDark ? 0.24 : 0.12,
-                                    )
-                                  : scheme.onSurface.withValues(
-                                      alpha: isDark ? 0.06 : 0.05,
-                                    ),
-                              borderRadius: BorderRadius.circular(6),
-                              border: Border.all(
-                                color: _filter == entry.$1
-                                    ? scheme.primary.withValues(alpha: 0.45)
-                                    : Colors.transparent,
-                              ),
-                            ),
-                            child: Text(
-                              entry.$2,
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: _filter == entry.$1
-                                    ? FontWeight.w600
-                                    : FontWeight.w500,
-                                color: _filter == entry.$1
-                                    ? scheme.primary
-                                    : scheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ),
-                        ),
+                      AetherTag(
+                        key: ValueKey('canvas_filter_${entry.$1.name}'),
+                        label: entry.$2,
+                        checked: _filter == entry.$1,
+                        showCheckmark: false,
+                        size: AetherControlSize.small,
+                        onChanged: (_) {
+                          setState(() => _filter = entry.$1);
+                          _recomputeMatches(jumpToActive: true);
+                        },
                       ),
                   ],
                 ),
@@ -314,7 +282,7 @@ class _CanvasFindBarState extends State<CanvasFindBar> {
               // 第三行（可选展开）：替换输入 + 单个替换 / 全部替换
               if (_showReplace) ...[
                 const SizedBox(height: 6),
-                Divider(height: 1, color: hairline),
+                const AetherDivider(),
                 const SizedBox(height: 6),
                 Row(
                   children: [

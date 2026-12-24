@@ -13,7 +13,6 @@ import '../models/mind_map_project.dart';
 import '../models/mind_node.dart';
 import '../state/mind_map_controller.dart';
 import '../theme/node_palette.dart';
-import '../ui/exmind_dialog.dart';
 import '../ui/exmind_tooltip.dart';
 import 'annotations_painter.dart';
 import 'canvas_quick_bars.dart';
@@ -657,83 +656,86 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       (label: '石板', hex: '#64748B', color: Color(0xFF64748B)),
     ];
 
-    await showExMindDialog<void>(
+    await showAetherDialog<void>(
       context: context,
+      width: 360,
+      header: Text(dialogTitle),
       builder: (dialogCtx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => ExMindDialog(
-          titleText: dialogTitle,
-          width: 360,
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              AetherTextField(
-                controller: textCtrl,
-                autofocus: true,
-                label: '文字标签',
-                hintText: '输入说明文字',
-                size: AetherControlSize.small,
-                clearOnEscape: false,
-                onSubmitted: (_) {
-                  onSave(textCtrl.text, selectedHex);
-                  Navigator.of(dialogCtx).pop();
-                },
-              ),
-              const SizedBox(height: 14),
-              const Text('配色', style: TextStyle(fontSize: 12)),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                children: [
-                  for (final item in palette)
-                    GestureDetector(
-                      onTap: () =>
-                          setDialogState(() => selectedHex = item.hex),
-                      child: Container(
-                        width: 24,
-                        height: 24,
-                        decoration: BoxDecoration(
-                          color: item.color,
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: selectedHex == item.hex
-                                ? Theme.of(ctx).colorScheme.onSurface
-                                : Colors.transparent,
-                            width: 2.2,
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ],
-          ),
-          actions: [
-            AetherButton(
-              label: '删除',
-              variant: AetherButtonVariant.text,
-              tone: AetherTone.danger,
+        builder: (ctx, setDialogState) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            AetherTextField(
+              controller: textCtrl,
+              autofocus: true,
+              label: '文字标签',
+              hintText: '输入说明文字',
               size: AetherControlSize.small,
-              onPressed: () {
-                onDelete();
-                Navigator.of(dialogCtx).pop();
-              },
-            ),
-            AetherButton(
-              label: '取消',
-              variant: AetherButtonVariant.text,
-              tone: AetherTone.neutral,
-              size: AetherControlSize.small,
-              onPressed: () => Navigator.of(dialogCtx).pop(),
-            ),
-            AetherButton(
-              label: '保存',
-              variant: AetherButtonVariant.filled,
-              size: AetherControlSize.small,
-              onPressed: () {
+              clearOnEscape: false,
+              onSubmitted: (_) {
                 onSave(textCtrl.text, selectedHex);
                 Navigator.of(dialogCtx).pop();
               },
+            ),
+            const SizedBox(height: 14),
+            const Text('配色', style: TextStyle(fontSize: 12)),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              children: [
+                for (final item in palette)
+                  GestureDetector(
+                    onTap: () =>
+                        setDialogState(() => selectedHex = item.hex),
+                    child: Container(
+                      width: 24,
+                      height: 24,
+                      decoration: BoxDecoration(
+                        color: item.color,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: selectedHex == item.hex
+                              ? Theme.of(ctx).colorScheme.onSurface
+                              : Colors.transparent,
+                          width: 2.2,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 18),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              spacing: 8,
+              children: [
+                AetherButton(
+                  label: '删除',
+                  variant: AetherButtonVariant.text,
+                  tone: AetherTone.danger,
+                  size: AetherControlSize.small,
+                  onPressed: () {
+                    onDelete();
+                    Navigator.of(dialogCtx).pop();
+                  },
+                ),
+                AetherButton(
+                  label: '取消',
+                  variant: AetherButtonVariant.text,
+                  tone: AetherTone.neutral,
+                  size: AetherControlSize.small,
+                  onPressed: () => Navigator.of(dialogCtx).pop(),
+                ),
+                AetherButton(
+                  label: '保存',
+                  variant: AetherButtonVariant.filled,
+                  size: AetherControlSize.small,
+                  onPressed: () {
+                    onSave(textCtrl.text, selectedHex);
+                    Navigator.of(dialogCtx).pop();
+                  },
+                ),
+              ],
             ),
           ],
         ),
@@ -3319,12 +3321,12 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(
+                            AetherIcon(
                               _dropTarget == null
-                                  ? Icons.drag_indicator
+                                  ? AetherIcons.dragIndicator
                                   : (_dropTarget!.zone == DropZone.inside
-                                      ? Icons.subdirectory_arrow_right
-                                      : Icons.swap_vert_rounded),
+                                      ? AetherIcons.subdirectoryArrowRight
+                                      : AetherIcons.swapVert),
                               size: 16,
                               color: scheme.onPrimaryContainer,
                             ),
@@ -4219,8 +4221,8 @@ class _QuickAddDotButtonState extends State<_QuickAddDotButton> {
                   ),
                 ],
               ),
-              child: const Icon(
-                Icons.add_rounded,
+              child: const AetherIcon(
+                AetherIcons.add,
                 size: 12,
                 color: Colors.white,
               ),
@@ -4331,8 +4333,8 @@ class _QuickConnectParentButtonState extends State<_QuickConnectParentButton> {
                   ),
                 ],
               ),
-              child: Icon(
-                Icons.link_rounded,
+              child: AetherIcon(
+                AetherIcons.link,
                 size: 12,
                 color: widget.accentColor,
               ),

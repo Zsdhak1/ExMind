@@ -351,46 +351,68 @@ class _ProjectTodoFloatingSidebarState
                   spacing: 6,
                   runSpacing: 6,
                   children: [
-                    _TodoFilterPill(
+                    AetherTag(
                       label: '全部',
-                      selected: _filter == _TodoFilter.all,
-                      onTap: () => setState(() => _filter = _TodoFilter.all),
+                      checked: _filter == _TodoFilter.all,
+                      onChanged: (_) =>
+                          setState(() => _filter = _TodoFilter.all),
+                      showCheckmark: false,
+                      size: AetherControlSize.small,
                     ),
-                    _TodoFilterPill(
+                    AetherTag(
                       label: '未完成',
-                      selected: _filter == _TodoFilter.undone,
-                      onTap: () => setState(() => _filter = _TodoFilter.undone),
+                      checked: _filter == _TodoFilter.undone,
+                      onChanged: (_) =>
+                          setState(() => _filter = _TodoFilter.undone),
+                      showCheckmark: false,
+                      size: AetherControlSize.small,
                     ),
-                    _TodoFilterPill(
+                    AetherTag(
                       label: '已完成',
-                      selected: _filter == _TodoFilter.done,
-                      onTap: () => setState(() => _filter = _TodoFilter.done),
+                      checked: _filter == _TodoFilter.done,
+                      onChanged: (_) =>
+                          setState(() => _filter = _TodoFilter.done),
+                      showCheckmark: false,
+                      size: AetherControlSize.small,
                     ),
-                    _TodoFilterPill(
+                    AetherTag(
                       label: '截止日',
-                      selected: _filter == _TodoFilter.withDue,
-                      onTap: () =>
+                      checked: _filter == _TodoFilter.withDue,
+                      onChanged: (_) =>
                           setState(() => _filter = _TodoFilter.withDue),
+                      showCheckmark: false,
+                      size: AetherControlSize.small,
                     ),
-                    _TodoFilterPill(
+                    AetherTag(
                       label: '含 AI',
-                      selected: _includeHarness,
-                      onTap: () =>
+                      checked: _includeHarness,
+                      onChanged: (_) =>
                           setState(() => _includeHarness = !_includeHarness),
+                      showCheckmark: false,
+                      size: AetherControlSize.small,
                     ),
                   ],
                 ),
               ),
-              Divider(height: 1, color: hairline),
+              const AetherDivider(),
               // 待办列表
               Expanded(
                 child: filtered.isEmpty
                     ? Center(
-                        child: Text(
-                          totalCount == 0 ? '当前项目暂无待办' : '没有符合条件的待办',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: scheme.onSurfaceVariant,
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.all(20),
+                          child: AetherEmptyState(
+                            illustration: AetherIcon(
+                              AetherIcons.taskAlt,
+                              size: 30,
+                              color: scheme.onSurfaceVariant
+                                  .withValues(alpha: 0.55),
+                            ),
+                            title:
+                                totalCount == 0 ? '当前项目暂无待办' : '没有符合条件的待办',
+                            description: totalCount == 0
+                                ? '在下方输入框回车，即可快速创建可勾选的任务节点。'
+                                : '尝试切换筛选状态或清空搜索关键词。',
                           ),
                         ),
                       )
@@ -405,6 +427,10 @@ class _ProjectTodoFloatingSidebarState
                           final item = filtered[idx];
                           final isSelected =
                               widget.controller.selectedNodeId == item.nodeId;
+                          final canToggle =
+                              item.kind == _TodoEntryKind.taskNode ||
+                                  (item.kind == _TodoEntryKind.checklistItem &&
+                                      item.itemId != null);
                           return Material(
                             color: isSelected
                                 ? scheme.primary
@@ -417,61 +443,38 @@ class _ProjectTodoFloatingSidebarState
                               onTap: () => widget.onFocusNode(item.nodeId),
                               child: Padding(
                                 padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 7,
+                                  horizontal: 6,
+                                  vertical: 5,
                                 ),
                                 child: Row(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    GestureDetector(
-                                      behavior: HitTestBehavior.opaque,
-                                      onTap: () {
-                                        if (item.kind ==
-                                            _TodoEntryKind.taskNode) {
-                                          widget.controller
-                                              .toggleDone(item.nodeId);
-                                        } else if (item.kind ==
-                                                _TodoEntryKind.checklistItem &&
-                                            item.itemId != null) {
-                                          widget.controller.toggleChecklistItem(
-                                            item.nodeId,
-                                            item.itemId!,
-                                          );
-                                        }
-                                      },
-                                      child: Padding(
-                                        padding: const EdgeInsets.only(
-                                          top: 1,
-                                          right: 8,
+                                    Padding(
+                                      padding: const EdgeInsets.only(right: 4),
+                                      child: AetherCheckBox(
+                                        key: ValueKey(
+                                          'todo_check_${item.key}',
                                         ),
-                                        child: Container(
-                                          key: ValueKey(
-                                            'todo_check_${item.key}',
-                                          ),
-                                          width: 15,
-                                          height: 15,
-                                          decoration: BoxDecoration(
-                                            color: item.isDone
-                                                ? scheme.primary
-                                                : Colors.transparent,
-                                            borderRadius:
-                                                BorderRadius.circular(4),
-                                            border: Border.all(
-                                              color: item.isDone
-                                                  ? scheme.primary
-                                                  : scheme.onSurfaceVariant
-                                                      .withValues(alpha: 0.65),
-                                              width: 1.3,
-                                            ),
-                                          ),
-                                          child: item.isDone
-                                              ? const Icon(
-                                                  Icons.check,
-                                                  size: 11,
-                                                  color: Colors.white,
-                                                )
-                                              : null,
-                                        ),
+                                        value: item.isDone,
+                                        size: AetherControlSize.small,
+                                        onChanged: canToggle
+                                            ? (_) {
+                                                if (item.kind ==
+                                                    _TodoEntryKind.taskNode) {
+                                                  widget.controller
+                                                      .toggleDone(item.nodeId);
+                                                } else if (item.kind ==
+                                                        _TodoEntryKind
+                                                            .checklistItem &&
+                                                    item.itemId != null) {
+                                                  widget.controller
+                                                      .toggleChecklistItem(
+                                                    item.nodeId,
+                                                    item.itemId!,
+                                                  );
+                                                }
+                                              }
+                                            : null,
                                       ),
                                     ),
                                     Expanded(
@@ -573,7 +576,7 @@ class _ProjectTodoFloatingSidebarState
                         },
                       ),
               ),
-              Divider(height: 1, color: hairline),
+              const AetherDivider(),
               // 底部快速新增待办
               Padding(
                 padding: const EdgeInsets.all(8),
@@ -599,45 +602,6 @@ class _ProjectTodoFloatingSidebarState
                 ),
               ),
             ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _TodoFilterPill extends StatelessWidget {
-  const _TodoFilterPill({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final isDark = scheme.brightness == Brightness.dark;
-    return Material(
-      color: selected
-          ? scheme.primary.withValues(alpha: isDark ? 0.18 : 0.12)
-          : scheme.onSurface.withValues(alpha: isDark ? 0.06 : 0.05),
-      borderRadius: BorderRadius.circular(6),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(6),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-              color: selected ? scheme.primary : scheme.onSurfaceVariant,
-            ),
           ),
         ),
       ),

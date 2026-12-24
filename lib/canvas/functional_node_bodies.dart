@@ -157,8 +157,8 @@ class ChecklistNodeBody extends StatelessWidget {
                             ),
                           ),
                           child: item.isDone
-                              ? Icon(
-                                  Icons.check,
+                              ? AetherIcon(
+                                  AetherIcons.check,
                                   size: 10,
                                   color: isInverted
                                       ? scheme.surface

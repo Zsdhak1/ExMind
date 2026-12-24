@@ -5,9 +5,25 @@ import '../canvas/functional_node_bodies.dart';
 import '../canvas/rich_node_body.dart';
 import '../models/mind_node.dart';
 import '../models/node_template.dart';
-import 'exmind_dialog.dart';
 
-/// 节点模板选择器弹窗（内置单节点形态 + 常用子树结构 + 我的自定义模板）。
+/// 弹出「从模板插入节点」模态框（基于官方 `showAetherDialog`）。
+Future<NodeTemplate?> showNodeTemplatePickerDialog(
+  BuildContext context, {
+  required List<NodeTemplate> customTemplates,
+  required ValueChanged<String> onDeleteCustomTemplate,
+}) {
+  return showAetherDialog<NodeTemplate>(
+    context: context,
+    width: 560,
+    header: const Text('从模板插入节点'),
+    builder: (_) => NodeTemplatePickerDialog(
+      customTemplates: customTemplates,
+      onDeleteCustomTemplate: onDeleteCustomTemplate,
+    ),
+  );
+}
+
+/// 节点模板选择器弹窗内容体（内置单节点形态 + 常用子树结构 + 我的自定义模板）。
 class NodeTemplatePickerDialog extends StatefulWidget {
   const NodeTemplatePickerDialog({
     super.key,
@@ -60,88 +76,90 @@ class _NodeTemplatePickerDialogState extends State<NodeTemplatePickerDialog> {
         .toList();
     final custom = _customList.where(_matches).toList();
 
-    return ExMindDialog(
+    return Column(
       key: const ValueKey('node_template_picker_dialog'),
-      titleText: '从模板插入节点',
-      width: 560,
-      content: SizedBox(
-        height: 440,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            AetherTextField(
-              controller: _searchController,
-              size: AetherControlSize.small,
-              hintText: '搜索模板名称或类型...',
-              leadingIcon: AetherIcons.search,
-              onChanged: (v) => setState(() => _query = v),
-            ),
-            const SizedBox(height: 12),
-            Expanded(
-              child: ListView(
-                children: [
-                  if (single.isNotEmpty) ...[
-                    _sectionLabel('单节点形态', scheme),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (final tpl in single) _buildCard(tpl, scheme),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                  ],
-                  if (subtree.isNotEmpty) ...[
-                    _sectionLabel('常用子树结构', scheme),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (final tpl in subtree) _buildCard(tpl, scheme),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                  ],
-                  if (custom.isNotEmpty) ...[
-                    _sectionLabel('我的自定义模板', scheme),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (final tpl in custom)
-                          _buildCard(tpl, scheme, allowDelete: true),
-                      ],
-                    ),
-                  ],
-                  if (single.isEmpty && subtree.isEmpty && custom.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 40),
-                      child: Center(
-                        child: Text(
-                          '没有匹配的模板',
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: scheme.onSurfaceVariant,
-                          ),
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 12,
+      children: [
+        AetherTextField(
+          controller: _searchController,
+          size: AetherControlSize.small,
+          hintText: '搜索模板名称或类型...',
+          leadingIcon: AetherIcons.search,
+          onChanged: (v) => setState(() => _query = v),
+        ),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 400),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (single.isNotEmpty) ...[
+                  _sectionLabel('单节点形态', scheme),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final tpl in single) _buildCard(tpl, scheme),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                ],
+                if (subtree.isNotEmpty) ...[
+                  _sectionLabel('常用子树结构', scheme),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final tpl in subtree) _buildCard(tpl, scheme),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                ],
+                if (custom.isNotEmpty) ...[
+                  _sectionLabel('我的自定义模板', scheme),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final tpl in custom)
+                        _buildCard(tpl, scheme, allowDelete: true),
+                    ],
+                  ),
+                ],
+                if (single.isEmpty && subtree.isEmpty && custom.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 40),
+                    child: Center(
+                      child: Text(
+                        '没有匹配的模板',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: scheme.onSurfaceVariant,
                         ),
                       ),
                     ),
-                ],
-              ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            AetherButton(
+              label: '取消',
+              variant: AetherButtonVariant.text,
+              tone: AetherTone.neutral,
+              size: AetherControlSize.small,
+              onPressed: () => Navigator.of(context).pop(),
             ),
           ],
-        ),
-      ),
-      actions: [
-        AetherButton(
-          label: '取消',
-          variant: AetherButtonVariant.text,
-          tone: AetherTone.neutral,
-          size: AetherControlSize.small,
-          onPressed: () => Navigator.of(context).pop(),
         ),
       ],
     );
@@ -256,7 +274,20 @@ class _NodeTemplatePickerDialogState extends State<NodeTemplatePickerDialog> {
   }
 }
 
-/// 现有节点无损类型转换弹窗。
+/// 弹出「转换节点类型」模态框（基于官方 `showAetherDialog`）。
+Future<NodeKind?> showConvertNodeKindDialog(
+  BuildContext context, {
+  required NodeKind currentKind,
+}) {
+  return showAetherDialog<NodeKind>(
+    context: context,
+    width: 480,
+    header: const Text('转换节点类型'),
+    builder: (_) => ConvertNodeKindDialog(currentKind: currentKind),
+  );
+}
+
+/// 现有节点无损类型转换弹窗内容体。
 class ConvertNodeKindDialog extends StatelessWidget {
   const ConvertNodeKindDialog({
     super.key,
@@ -279,83 +310,84 @@ class ConvertNodeKindDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return ExMindDialog(
+    return Column(
       key: const ValueKey('convert_node_kind_dialog'),
-      titleText: '转换节点类型',
-      width: 480,
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final opt in _options)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: Material(
-                color: opt.kind == currentKind
-                    ? scheme.primary.withValues(alpha: 0.12)
-                    : Colors.transparent,
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final opt in _options)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Material(
+              color: opt.kind == currentKind
+                  ? scheme.primary.withValues(alpha: 0.12)
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(8),
+              child: InkWell(
+                key: ValueKey('convert_kind_${opt.kind.name}'),
                 borderRadius: BorderRadius.circular(8),
-                child: InkWell(
-                  key: ValueKey('convert_kind_${opt.kind.name}'),
-                  borderRadius: BorderRadius.circular(8),
-                  onTap: opt.kind == currentKind
-                      ? null
-                      : () => Navigator.of(context).pop(opt.kind),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 8,
-                    ),
-                    child: Row(
-                      children: [
-                        AetherIcon(
-                          iconForNodeKind(opt.kind),
-                          size: 16,
-                          color: opt.kind == currentKind
-                              ? scheme.primary
-                              : scheme.onSurfaceVariant,
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                opt.kind == currentKind
-                                    ? '${opt.kind.label}（当前）'
-                                    : opt.kind.label,
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: opt.kind == currentKind
-                                      ? scheme.primary
-                                      : scheme.onSurface,
-                                ),
+                onTap: opt.kind == currentKind
+                    ? null
+                    : () => Navigator.of(context).pop(opt.kind),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  child: Row(
+                    children: [
+                      AetherIcon(
+                        iconForNodeKind(opt.kind),
+                        size: 16,
+                        color: opt.kind == currentKind
+                            ? scheme.primary
+                            : scheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              opt.kind == currentKind
+                                  ? '${opt.kind.label}（当前）'
+                                  : opt.kind.label,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: opt.kind == currentKind
+                                    ? scheme.primary
+                                    : scheme.onSurface,
                               ),
-                              Text(
-                                opt.hint,
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: scheme.onSurfaceVariant,
-                                ),
+                            ),
+                            Text(
+                              opt.hint,
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: scheme.onSurfaceVariant,
                               ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
               ),
             ),
-        ],
-      ),
-      actions: [
-        AetherButton(
-          label: '取消',
-          variant: AetherButtonVariant.text,
-          tone: AetherTone.neutral,
-          size: AetherControlSize.small,
-          onPressed: () => Navigator.of(context).pop(),
+          ),
+        const SizedBox(height: 8),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            AetherButton(
+              label: '取消',
+              variant: AetherButtonVariant.text,
+              tone: AetherTone.neutral,
+              size: AetherControlSize.small,
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+          ],
         ),
       ],
     );
@@ -375,7 +407,20 @@ class RichNodeEditResult {
   final String? note;
 }
 
-/// 统一功能节点内容编辑弹窗（StatefulWidget 内部托管 Controller 生命周期，杜绝退出动画期间释放报错）。
+/// 弹出功能性节点内容编辑模态框（基于官方 `showAetherDialog`）。
+Future<RichNodeEditResult?> showRichNodeEditorDialog(
+  BuildContext context, {
+  required MindNode node,
+}) {
+  return showAetherDialog<RichNodeEditResult>(
+    context: context,
+    width: 480,
+    header: Text('编辑${node.kind.label}'),
+    builder: (_) => RichNodeEditorDialog(node: node),
+  );
+}
+
+/// 统一功能节点内容编辑弹窗内容体（StatefulWidget 内部托管 Controller 生命周期，杜绝退出动画期间释放报错）。
 class RichNodeEditorDialog extends StatefulWidget {
   const RichNodeEditorDialog({
     super.key,
@@ -528,168 +573,169 @@ class _RichNodeEditorDialogState extends State<RichNodeEditorDialog> {
   Widget build(BuildContext context) {
     final n = widget.node;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    return ExMindDialog(
+    return Column(
       key: const ValueKey('rich_node_editor_dialog'),
-      titleText: '编辑${n.kind.label}',
-      width: 480,
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: 12,
-        children: [
-          AetherTextField(
-            controller: _titleCtrl,
-            hintText: '节点标题',
-          ),
-          if (n.kind == NodeKind.checklist) ...[
-            Row(
-              children: [
-                Expanded(
-                  child: AetherTextField(
-                    controller: _newItemCtrl,
-                    hintText: '输入新清单项并按回车添加...',
-                    onSubmitted: (_) => _addChecklistItem(),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                AetherButton(
-                  label: '添加',
-                  size: AetherControlSize.small,
-                  onPressed: _addChecklistItem,
-                ),
-              ],
-            ),
-            for (var i = 0; i < _items.length; i++)
-              Row(
-                children: [
-                  AetherCheckBox(
-                    value: _items[i].isDone,
-                    size: AetherControlSize.small,
-                    onChanged: (v) => setState(() {
-                      _items[i] = _items[i].copyWith(isDone: v ?? false);
-                    }),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(child: Text(_items[i].text)),
-                  AetherIconButton(
-                    icon: AetherIcons.delete,
-                    semanticLabel: '删除清单项',
-                    size: AetherControlSize.small,
-                    onPressed: () => setState(() => _items.removeAt(i)),
-                  ),
-                ],
-              ),
-          ],
-          if (n.kind == NodeKind.code) ...[
-            AetherTextField(
-              controller: _field1Ctrl,
-              label: '语言标识',
-              hintText: 'dart / bash / sql / json',
-            ),
-            AetherTextField(
-              controller: _field2Ctrl,
-              label: '代码或命令片段',
-              monospace: true,
-              minLines: 4,
-              maxLines: 8,
-              hintText: '输入代码或命令片段...',
-              clearOnEscape: false,
-            ),
-          ],
-          if (n.kind == NodeKind.link) ...[
-            AetherTextField(
-              controller: _field1Ctrl,
-              hintText: 'https://...',
-              leadingIcon: AetherIcons.link,
-            ),
-            AetherTextField(
-              controller: _field2Ctrl,
-              hintText: '简短摘要或用途说明（可选）',
-            ),
-          ],
-          if (n.kind == NodeKind.metric) ...[
-            Row(
-              children: [
-                Expanded(
-                  child: AetherTextField(
-                    controller: _field1Ctrl,
-                    hintText: '当前值（如 98.5）',
-                  ),
-                ),
-                const SizedBox(width: 8),
-                SizedBox(
-                  width: 100,
-                  child: AetherTextField(
-                    controller: _field3Ctrl,
-                    hintText: '单位（%）',
-                  ),
-                ),
-              ],
-            ),
-            AetherTextField(
-              controller: _field2Ctrl,
-              hintText: '目标值（如 99.9，可选）',
-            ),
-            Row(
-              children: [
-                const Text('达成进度', style: TextStyle(fontSize: 12)),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: AetherSlider(
-                    value: _metricProgress,
-                    min: 0,
-                    max: 1,
-                    size: AetherControlSize.small,
-                    onChanged: (v) => setState(() => _metricProgress = v),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  '${(_metricProgress * 100).round()}%',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ],
-            ),
-          ],
-          if (n.kind == NodeKind.callout) ...[
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final tone in const ['decision', 'risk', 'blocked', 'idea'])
-                  AetherTag(
-                    label: describeCalloutTone(tone, isDark).label,
-                    checked: _calloutTone == tone,
-                    onPressed: () => setState(() => _calloutTone = tone),
-                  ),
-              ],
-            ),
-            AetherTextField(
-              controller: _field1Ctrl,
-              minLines: 3,
-              maxLines: 5,
-              hintText: '输入决策依据、风险点或待确认事项...',
-              clearOnEscape: false,
-            ),
-          ],
-        ],
-      ),
-      actions: [
-        AetherButton(
-          label: '取消',
-          variant: AetherButtonVariant.text,
-          tone: AetherTone.neutral,
-          size: AetherControlSize.small,
-          onPressed: () => Navigator.of(context).pop(),
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 12,
+      children: [
+        AetherTextField(
+          controller: _titleCtrl,
+          hintText: '节点标题',
         ),
-        AetherButton(
-          label: '保存',
-          variant: AetherButtonVariant.filled,
-          size: AetherControlSize.small,
-          onPressed: _save,
+        if (n.kind == NodeKind.checklist) ...[
+          Row(
+            children: [
+              Expanded(
+                child: AetherTextField(
+                  controller: _newItemCtrl,
+                  hintText: '输入新清单项并按回车添加...',
+                  onSubmitted: (_) => _addChecklistItem(),
+                ),
+              ),
+              const SizedBox(width: 8),
+              AetherButton(
+                label: '添加',
+                size: AetherControlSize.small,
+                onPressed: _addChecklistItem,
+              ),
+            ],
+          ),
+          for (var i = 0; i < _items.length; i++)
+            Row(
+              children: [
+                AetherCheckBox(
+                  value: _items[i].isDone,
+                  size: AetherControlSize.small,
+                  onChanged: (v) => setState(() {
+                    _items[i] = _items[i].copyWith(isDone: v ?? false);
+                  }),
+                ),
+                const SizedBox(width: 8),
+                Expanded(child: Text(_items[i].text)),
+                AetherIconButton(
+                  icon: AetherIcons.delete,
+                  semanticLabel: '删除清单项',
+                  size: AetherControlSize.small,
+                  onPressed: () => setState(() => _items.removeAt(i)),
+                ),
+              ],
+            ),
+        ],
+        if (n.kind == NodeKind.code) ...[
+          AetherTextField(
+            controller: _field1Ctrl,
+            label: '语言标识',
+            hintText: 'dart / bash / sql / json',
+          ),
+          AetherTextField(
+            controller: _field2Ctrl,
+            label: '代码或命令片段',
+            monospace: true,
+            minLines: 4,
+            maxLines: 8,
+            hintText: '输入代码或命令片段...',
+            clearOnEscape: false,
+          ),
+        ],
+        if (n.kind == NodeKind.link) ...[
+          AetherTextField(
+            controller: _field1Ctrl,
+            hintText: 'https://...',
+            leadingIcon: AetherIcons.link,
+          ),
+          AetherTextField(
+            controller: _field2Ctrl,
+            hintText: '简短摘要或用途说明（可选）',
+          ),
+        ],
+        if (n.kind == NodeKind.metric) ...[
+          Row(
+            children: [
+              Expanded(
+                child: AetherTextField(
+                  controller: _field1Ctrl,
+                  hintText: '当前值（如 98.5）',
+                ),
+              ),
+              const SizedBox(width: 8),
+              SizedBox(
+                width: 100,
+                child: AetherTextField(
+                  controller: _field3Ctrl,
+                  hintText: '单位（%）',
+                ),
+              ),
+            ],
+          ),
+          AetherTextField(
+            controller: _field2Ctrl,
+            hintText: '目标值（如 99.9，可选）',
+          ),
+          Row(
+            children: [
+              const Text('达成进度', style: TextStyle(fontSize: 12)),
+              const SizedBox(width: 10),
+              Expanded(
+                child: AetherSlider(
+                  value: _metricProgress,
+                  min: 0,
+                  max: 1,
+                  size: AetherControlSize.small,
+                  onChanged: (v) => setState(() => _metricProgress = v),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                '${(_metricProgress * 100).round()}%',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
+        ],
+        if (n.kind == NodeKind.callout) ...[
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final tone in const ['decision', 'risk', 'blocked', 'idea'])
+                AetherTag(
+                  label: describeCalloutTone(tone, isDark).label,
+                  checked: _calloutTone == tone,
+                  onPressed: () => setState(() => _calloutTone = tone),
+                ),
+            ],
+          ),
+          AetherTextField(
+            controller: _field1Ctrl,
+            minLines: 3,
+            maxLines: 5,
+            hintText: '输入决策依据、风险点或待确认事项...',
+            clearOnEscape: false,
+          ),
+        ],
+        const SizedBox(height: 4),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          spacing: 8,
+          children: [
+            AetherButton(
+              label: '取消',
+              variant: AetherButtonVariant.text,
+              tone: AetherTone.neutral,
+              size: AetherControlSize.small,
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+            AetherButton(
+              label: '保存',
+              variant: AetherButtonVariant.filled,
+              size: AetherControlSize.small,
+              onPressed: _save,
+            ),
+          ],
         ),
       ],
     );

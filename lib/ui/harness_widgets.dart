@@ -7,7 +7,6 @@ import 'package:material_ui/material_ui.dart';
 import '../models/mind_node.dart';
 import '../services/harness_bridge_service.dart';
 import '../state/mind_map_controller.dart';
-import 'exmind_dialog.dart';
 import 'exmind_tooltip.dart';
 
 /// 执行本机终端恢复命令前的二次确认弹窗。
@@ -20,55 +19,56 @@ Future<bool> confirmHarnessTerminalCommand(
   if (cmd == null) return true;
 
   final workspace = (binding.workspacePath ?? '').trim();
-  final result = await showExMindDialog<bool>(
+  final result = await showAetherDialog<bool>(
     context: context,
+    width: 460,
+    header: const Text('确认执行终端恢复命令'),
     builder: (dialogContext) {
       final theme = Theme.of(dialogContext);
       final scheme = theme.colorScheme;
-      return ExMindDialog(
-        titleText: '确认执行终端恢复命令',
-        width: 460,
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+      return Column(
+        key: const ValueKey('confirm_harness_cmd_dialog'),
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 12,
+        children: [
+          const AetherInlineAlert(
+            tone: AetherFeedbackTone.warning,
+            message: '点击后将在本机终端执行以下外部会话恢复命令，请确认命令安全可信：',
+          ),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: scheme.outlineVariant.withValues(alpha: 0.5),
+              ),
+            ),
+            child: SelectableText(
+              cmd,
+              style: theme.textTheme.bodySmall?.copyWith(
+                fontFamily: 'monospace',
+                height: 1.45,
+              ),
+            ),
+          ),
+          if (workspace.isNotEmpty)
             Text(
-              '点击后将在本机终端执行以下外部会话恢复命令，请确认命令安全可信：',
-              style: theme.textTheme.bodyMedium?.copyWith(
+              '工作目录：$workspace',
+              style: theme.textTheme.bodySmall?.copyWith(
                 color: scheme.onSurfaceVariant,
               ),
             ),
-            const SizedBox(height: 12),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(
-                  color: scheme.outlineVariant.withValues(alpha: 0.5),
-                ),
-              ),
-              child: SelectableText(
-                cmd,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  fontFamily: 'monospace',
-                  height: 1.45,
-                ),
-              ),
-            ),
-            if (workspace.isNotEmpty) ...[
-              const SizedBox(height: 10),
-              Text(
-                '工作目录：$workspace',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ],
-        ),
-        actions: [
+        ],
+      );
+    },
+    footer: Builder(
+      builder: (dialogContext) => Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        spacing: 8,
+        children: [
           AetherButton(
             label: '取消',
             variant: AetherButtonVariant.text,
@@ -84,8 +84,8 @@ Future<bool> confirmHarnessTerminalCommand(
             onPressed: () => Navigator.of(dialogContext).pop(true),
           ),
         ],
-      );
-    },
+      ),
+    ),
   );
   return result == true;
 }
@@ -113,8 +113,10 @@ class NodeHarnessSection extends StatelessWidget {
   }
 
   Future<void> _openBindDialog(BuildContext context) async {
-    final saved = await showExMindDialog<bool>(
+    final saved = await showAetherDialog<bool>(
       context: context,
+      width: 460,
+      header: const Text('关联外部 AI Harness 会话'),
       builder: (_) => HarnessBindDialog(controller: controller, node: node),
     );
     if (saved == true && context.mounted) {
@@ -226,51 +228,44 @@ class NodeHarnessSection extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         if (binding == null)
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: scheme.surfaceContainerHighest.withValues(alpha: 0.36),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: 8,
-              children: [
-                Text(
-                  controller.supportsLocalMcpServer
-                      ? (controller.mcpServerState == HarnessServerState.running
-                          ? '本地 MCP 已就绪（:${controller.mcpActivePort}），支持 Antigravity / Codex CLI / DeepSeek Harness 自动回传进度。'
-                          : '本地 MCP 服务未启动，可在设置页开启或先手动绑定会话。')
-                      : '网页端以只读快照展示桌面端同步来的外部 AI 进度。',
-                  style: TextStyle(
-                    fontSize: 11,
-                    height: 1.45,
-                    color: scheme.onSurfaceVariant,
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 8,
+            children: [
+              AetherInlineAlert(
+                tone: controller.supportsLocalMcpServer
+                    ? (controller.mcpServerState == HarnessServerState.running
+                        ? AetherFeedbackTone.success
+                        : AetherFeedbackTone.warning)
+                    : AetherFeedbackTone.info,
+                message: controller.supportsLocalMcpServer
+                    ? (controller.mcpServerState == HarnessServerState.running
+                        ? '本地 MCP 已就绪（:${controller.mcpActivePort}），支持 Antigravity / Codex CLI / DeepSeek Harness 自动回传进度。'
+                        : '本地 MCP 服务未启动，可在设置页开启或先手动绑定会话。')
+                    : '网页端以只读快照展示桌面端同步来的外部 AI 进度。',
+              ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  AetherButton(
+                    label: '关联会话',
+                    leadingIcon: AetherIcons.hub,
+                    variant: AetherButtonVariant.tonal,
+                    size: AetherControlSize.small,
+                    onPressed: () => unawaited(_openBindDialog(context)),
                   ),
-                ),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    AetherButton(
-                      label: '关联会话',
-                      leadingIcon: AetherIcons.hub,
-                      variant: AetherButtonVariant.tonal,
-                      size: AetherControlSize.small,
-                      onPressed: () => unawaited(_openBindDialog(context)),
-                    ),
-                    AetherButton(
-                      label: '复制节点 ID',
-                      leadingIcon: AetherIcons.contentCopy,
-                      variant: AetherButtonVariant.outlined,
-                      tone: AetherTone.neutral,
-                      size: AetherControlSize.small,
-                      onPressed: () => unawaited(_copyNodeId(context)),
-                    ),
-                  ],
-                ),
-              ],
-            ),
+                  AetherButton(
+                    label: '复制节点 ID',
+                    leadingIcon: AetherIcons.contentCopy,
+                    variant: AetherButtonVariant.outlined,
+                    tone: AetherTone.neutral,
+                    size: AetherControlSize.small,
+                    onPressed: () => unawaited(_copyNodeId(context)),
+                  ),
+                ],
+              ),
+            ],
           )
         else
           Container(
@@ -590,103 +585,102 @@ class _HarnessBindDialogState extends State<HarnessBindDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = AetherTheme.colorsOf(context);
-    return ExMindDialog(
-      titleText: '关联外部 AI Harness 会话',
-      width: 460,
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: 10,
-        children: [
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (final preset in _presetHarnesses)
-                AetherTag(
-                  label: preset,
-                  checked: _nameCtrl.text.trim() == preset,
-                  onPressed: () {
-                    setState(() {
-                      _nameCtrl.text = preset;
-                      if (preset == 'Codex CLI' &&
-                          _resumeCtrl.text.trim().isEmpty &&
-                          _sessionCtrl.text.trim().isNotEmpty) {
-                        _resumeCtrl.text =
-                            'codex resume ${_sessionCtrl.text.trim()}';
-                      }
-                    });
-                  },
-                ),
-            ],
-          ),
-          AetherTextField(
-            controller: _nameCtrl,
-            hintText: 'Harness 名称（如 Antigravity / Codex CLI）',
-            size: AetherControlSize.small,
-            onChanged: (_) => setState(() {}),
-          ),
-          AetherTextField(
-            controller: _titleCtrl,
-            hintText: '本地对话标题（如：ExMind 项目开发）',
-            size: AetherControlSize.small,
-          ),
-          AetherTextField(
-            controller: _sessionCtrl,
-            hintText: '会话 ID（留空将自动生成）',
-            size: AetherControlSize.small,
-          ),
-          AetherSegmentedControl<String>(
-            size: AetherControlSize.small,
-            value: _status,
-            onChanged: (v) => setState(() => _status = v),
-            segments: const [
-              AetherSegment(value: 'running', label: '执行中'),
-              AetherSegment(value: 'waiting', label: '待确认'),
-              AetherSegment(value: 'done', label: '已完成'),
-              AetherSegment(value: 'error', label: '异常'),
-            ],
-          ),
-          AetherTextField(
-            controller: _workspaceCtrl,
-            hintText: '工作区目录（可选，如 G:\\Projects\\MyRepo）',
-            size: AetherControlSize.small,
-          ),
-          AetherTextField(
-            controller: _resumeCtrl,
-            hintText: '反向跳转命令或链接（可选，如 codex resume <id>）',
-            size: AetherControlSize.small,
-          ),
-          AetherTextField(
-            controller: _summaryCtrl,
-            hintText: '一句话当前进展摘要（可选）',
-            size: AetherControlSize.small,
-            minLines: 1,
-            maxLines: 2,
-          ),
-          Text(
-            '提示：正常使用无需手动填写，外部 AI 通过本地 MCP 工具 bind_harness_session 会自动绑定并刷新 TodoList。',
-            style: TextStyle(
-              fontSize: 11,
-              color: colors.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        AetherButton(
-          label: '取消',
-          variant: AetherButtonVariant.text,
-          tone: AetherTone.neutral,
-          size: AetherControlSize.small,
-          onPressed: () => Navigator.of(context).pop(false),
+    return Column(
+      key: const ValueKey('harness_bind_dialog'),
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 10,
+      children: [
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final preset in _presetHarnesses)
+              AetherTag(
+                label: preset,
+                checked: _nameCtrl.text.trim() == preset,
+                onPressed: () {
+                  setState(() {
+                    _nameCtrl.text = preset;
+                    if (preset == 'Codex CLI' &&
+                        _resumeCtrl.text.trim().isEmpty &&
+                        _sessionCtrl.text.trim().isNotEmpty) {
+                      _resumeCtrl.text =
+                          'codex resume ${_sessionCtrl.text.trim()}';
+                    }
+                  });
+                },
+              ),
+          ],
         ),
-        AetherButton(
-          label: '保存绑定',
-          variant: AetherButtonVariant.filled,
+        AetherTextField(
+          controller: _nameCtrl,
+          hintText: 'Harness 名称（如 Antigravity / Codex CLI）',
           size: AetherControlSize.small,
-          onPressed: _submit,
+          onChanged: (_) => setState(() {}),
+        ),
+        AetherTextField(
+          controller: _titleCtrl,
+          hintText: '本地对话标题（如：ExMind 项目开发）',
+          size: AetherControlSize.small,
+        ),
+        AetherTextField(
+          controller: _sessionCtrl,
+          hintText: '会话 ID（留空将自动生成）',
+          size: AetherControlSize.small,
+        ),
+        AetherSegmentedControl<String>(
+          size: AetherControlSize.small,
+          value: _status,
+          onChanged: (v) => setState(() => _status = v),
+          segments: const [
+            AetherSegment(value: 'running', label: '执行中'),
+            AetherSegment(value: 'waiting', label: '待确认'),
+            AetherSegment(value: 'done', label: '已完成'),
+            AetherSegment(value: 'error', label: '异常'),
+          ],
+        ),
+        AetherTextField(
+          controller: _workspaceCtrl,
+          hintText: '工作区目录（可选，如 G:\\Projects\\MyRepo）',
+          size: AetherControlSize.small,
+        ),
+        AetherTextField(
+          controller: _resumeCtrl,
+          hintText: '反向跳转命令或链接（可选，如 codex resume <id>）',
+          size: AetherControlSize.small,
+        ),
+        AetherTextField(
+          controller: _summaryCtrl,
+          hintText: '一句话当前进展摘要（可选）',
+          size: AetherControlSize.small,
+          minLines: 1,
+          maxLines: 2,
+        ),
+        const AetherInlineAlert(
+          tone: AetherFeedbackTone.info,
+          message:
+              '正常使用无需手动填写，外部 AI 通过本地 MCP 工具 bind_harness_session 会自动绑定并刷新 TodoList。',
+        ),
+        const SizedBox(height: 4),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          spacing: 8,
+          children: [
+            AetherButton(
+              label: '取消',
+              variant: AetherButtonVariant.text,
+              tone: AetherTone.neutral,
+              size: AetherControlSize.small,
+              onPressed: () => Navigator.of(context).pop(false),
+            ),
+            AetherButton(
+              label: '保存绑定',
+              variant: AetherButtonVariant.filled,
+              size: AetherControlSize.small,
+              onPressed: _submit,
+            ),
+          ],
         ),
       ],
     );

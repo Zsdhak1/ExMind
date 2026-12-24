@@ -61,6 +61,61 @@ class ShortcutsCheatsheetSheet extends StatelessWidget {
     ),
   ];
 
+  static final RegExp _trailingPlusPattern = RegExp(r'^(.*?)\s*\+\s*\+$');
+
+  Widget _buildKeycaps(BuildContext context, String keys) {
+    final colors = AetherTheme.colorsOf(context);
+    final parts = keys
+        .split(' / ')
+        .map((p) => p.trim())
+        .where((p) => p.isNotEmpty)
+        .toList();
+
+    Widget renderChord(String chord) {
+      if (chord == '+') {
+        return const AetherKbd('+', small: true);
+      }
+      final trailingPlus = _trailingPlusPattern.firstMatch(chord);
+      if (trailingPlus != null) {
+        final prefix = trailingPlus.group(1)?.trim() ?? '';
+        return Wrap(
+          spacing: 4,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            if (prefix.isNotEmpty) AetherKbd(prefix, small: true),
+            const AetherKbd('+', small: true),
+          ],
+        );
+      }
+      return AetherKbd(chord, small: true);
+    }
+
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 260),
+      child: Wrap(
+        spacing: 5,
+        runSpacing: 4,
+        alignment: WrapAlignment.end,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          for (var i = 0; i < parts.length; i++) ...[
+            if (i > 0)
+              Text(
+                '/',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500,
+                  color: colors.onSurfaceVariant.withValues(alpha: 0.65),
+                ),
+              ),
+            renderChord(parts[i]),
+          ],
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = AetherTheme.colorsOf(context);
@@ -137,12 +192,7 @@ class ShortcutsCheatsheetSheet extends StatelessWidget {
                       children: [
                         for (var i = 0; i < sec.items.length; i++) ...[
                           if (i > 0)
-                            Divider(
-                              height: 1,
-                              indent: 12,
-                              endIndent: 12,
-                              color: hairline,
-                            ),
+                            const AetherDivider(insetStart: 12, insetEnd: 12),
                           Padding(
                             padding: const EdgeInsets.symmetric(
                               horizontal: 14,
@@ -160,33 +210,7 @@ class ShortcutsCheatsheetSheet extends StatelessWidget {
                                   ),
                                 ),
                                 const SizedBox(width: 12),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 3,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: scheme.onSurface
-                                        .withValues(alpha: isDark ? 0.08 : 0.06),
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: Text(
-                                    sec.items[i].keys,
-                                    style: TextStyle(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w600,
-                                      fontFamily: 'Consolas',
-                                      fontFamilyFallback: const [
-                                        'JetBrains Mono',
-                                        'monospace',
-                                      ],
-                                      color: colors.onSurface,
-                                      fontFeatures: const [
-                                        FontFeature.tabularFigures(),
-                                      ],
-                                    ),
-                                  ),
-                                ),
+                                _buildKeycaps(context, sec.items[i].keys),
                               ],
                             ),
                           ),

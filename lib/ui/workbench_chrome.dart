@@ -9,7 +9,6 @@ import '../models/mind_map_project.dart';
 import '../services/github_oauth_helper.dart';
 import '../services/github_sync_service.dart';
 import '../state/mind_map_controller.dart';
-import 'exmind_dialog.dart';
 import 'exmind_tooltip.dart';
 
 /// 顶部左侧全局导航开关、项目切换与本地保存状态胶囊。
@@ -1110,17 +1109,18 @@ class _CaptionGlyphPainter extends CustomPainter {
       old.kind != kind || old.color != color;
 }
 
-/// 悬浮工具栏内部分隔细线。
+/// 悬浮工具栏内部分隔细线（基于 AUI `AetherDivider`）。
 class WorkbenchToolbarDivider extends StatelessWidget {
   const WorkbenchToolbarDivider({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: 1,
-      height: 15,
-      margin: const EdgeInsets.symmetric(horizontal: 5),
-      color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.6),
+    return const Padding(
+      padding: EdgeInsets.symmetric(horizontal: 5),
+      child: SizedBox(
+        height: 15,
+        child: AetherDivider(axis: Axis.vertical),
+      ),
     );
   }
 }
@@ -1131,7 +1131,24 @@ enum MarkdownPasteMode {
   raw,
 }
 
-/// 粘贴多行 Markdown 时的拆分 / 原文选择对话框。
+/// 弹出多行 Markdown 剪贴板拆分 / 原文选择对话框（官方 `showAetherDialog`）。
+Future<MarkdownPasteMode?> showMarkdownPasteChoiceDialog(
+  BuildContext context, {
+  required String rawText,
+  required int splitNodeCount,
+}) {
+  return showAetherDialog<MarkdownPasteMode>(
+    context: context,
+    width: 460,
+    header: const Text('选择 Markdown 粘贴方式'),
+    builder: (dialogCtx) => MarkdownPasteChoiceDialog(
+      rawText: rawText,
+      splitNodeCount: splitNodeCount,
+    ),
+  );
+}
+
+/// 粘贴多行 Markdown 时的拆分 / 原文选择对话框主体。
 class MarkdownPasteChoiceDialog extends StatelessWidget {
   const MarkdownPasteChoiceDialog({
     super.key,
@@ -1153,73 +1170,76 @@ class MarkdownPasteChoiceDialog extends StatelessWidget {
         .take(6)
         .join('\n');
 
-    return ExMindDialog(
-      titleText: '选择 Markdown 粘贴方式',
-      width: 460,
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            '检测到剪贴板包含多行文本或 Markdown 结构，请选择粘贴方式：',
-            style: theme.textTheme.bodyMedium?.copyWith(
-              color: scheme.onSurfaceVariant,
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          '检测到剪贴板包含多行文本或 Markdown 结构，请选择粘贴方式：',
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: scheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: 12),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: scheme.outlineVariant.withValues(alpha: 0.5),
             ),
           ),
-          const SizedBox(height: 12),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(
-                color: scheme.outlineVariant.withValues(alpha: 0.5),
-              ),
-            ),
-            child: Text(
-              previewLines,
-              maxLines: 6,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall?.copyWith(
-                fontFamily: 'monospace',
-                height: 1.4,
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Text(
-            '• 自动分段粘贴：按标题与缩进层级拆分为 $splitNodeCount 个节点\n'
-            '• 按原文粘贴：将完整 Markdown 保留在单个节点内渲染',
+          child: Text(
+            previewLines,
+            maxLines: 6,
+            overflow: TextOverflow.ellipsis,
             style: theme.textTheme.bodySmall?.copyWith(
-              color: scheme.onSurfaceVariant,
-              height: 1.5,
+              fontFamily: 'monospace',
+              height: 1.4,
             ),
           ),
-        ],
-      ),
-      actions: [
-        AetherButton(
-          label: '取消',
-          variant: AetherButtonVariant.text,
-          tone: AetherTone.neutral,
-          size: AetherControlSize.small,
-          onPressed: () => Navigator.of(context).pop(),
         ),
-        AetherButton(
-          key: const ValueKey('paste_markdown_raw_btn'),
-          label: '按原文粘贴',
-          variant: AetherButtonVariant.outlined,
-          tone: AetherTone.neutral,
-          size: AetherControlSize.small,
-          onPressed: () => Navigator.of(context).pop(MarkdownPasteMode.raw),
+        const SizedBox(height: 12),
+        Text(
+          '• 自动分段粘贴：按标题与缩进层级拆分为 $splitNodeCount 个节点\n'
+          '• 按原文粘贴：将完整 Markdown 保留在单个节点内渲染',
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: scheme.onSurfaceVariant,
+            height: 1.5,
+          ),
         ),
-        AetherButton(
-          key: const ValueKey('paste_markdown_split_btn'),
-          label: '自动分段粘贴（$splitNodeCount 个节点）',
-          variant: AetherButtonVariant.filled,
-          size: AetherControlSize.small,
-          onPressed: () => Navigator.of(context).pop(MarkdownPasteMode.split),
+        const SizedBox(height: 18),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          spacing: 8,
+          children: [
+            AetherButton(
+              label: '取消',
+              variant: AetherButtonVariant.text,
+              tone: AetherTone.neutral,
+              size: AetherControlSize.small,
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+            AetherButton(
+              key: const ValueKey('paste_markdown_raw_btn'),
+              label: '按原文粘贴',
+              variant: AetherButtonVariant.outlined,
+              tone: AetherTone.neutral,
+              size: AetherControlSize.small,
+              onPressed: () =>
+                  Navigator.of(context).pop(MarkdownPasteMode.raw),
+            ),
+            AetherButton(
+              key: const ValueKey('paste_markdown_split_btn'),
+              label: '自动分段粘贴（$splitNodeCount 个节点）',
+              variant: AetherButtonVariant.filled,
+              size: AetherControlSize.small,
+              onPressed: () =>
+                  Navigator.of(context).pop(MarkdownPasteMode.split),
+            ),
+          ],
         ),
       ],
     );

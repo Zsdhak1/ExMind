@@ -79,10 +79,7 @@ class LeftGlobalSidebar extends StatelessWidget {
               ],
             ),
           ),
-          Divider(
-            height: 1,
-            color: colors.onSurface.withValues(alpha: 0.06),
-          ),
+          const AetherDivider(),
           Expanded(
             child: project == null
                 ? const Center(child: AetherBusyIndicator(size: 24))
@@ -108,10 +105,7 @@ class LeftGlobalSidebar extends StatelessWidget {
                       ),
                   },
           ),
-          Divider(
-            height: 1,
-            color: colors.onSurface.withValues(alpha: 0.06),
-          ),
+          const AetherDivider(),
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
             child: SizedBox(
@@ -254,31 +248,52 @@ class _OutlineTabState extends State<_OutlineTab> {
           padding: const EdgeInsets.fromLTRB(12, 0, 8, 8),
           child: Row(
             children: [
-              _MiniFilterChip(
-                label: '全部',
-                selected: _filter == _OutlineFilter.all,
-                onTap: () => setState(() => _filter = _OutlineFilter.all),
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      AetherTag(
+                        label: '全部',
+                        checked: _filter == _OutlineFilter.all,
+                        onChanged: (_) =>
+                            setState(() => _filter = _OutlineFilter.all),
+                        showCheckmark: false,
+                        size: AetherControlSize.small,
+                      ),
+                      const SizedBox(width: 4),
+                      AetherTag(
+                        label: '任务',
+                        checked: _filter == _OutlineFilter.tasks,
+                        onChanged: (_) =>
+                            setState(() => _filter = _OutlineFilter.tasks),
+                        showCheckmark: false,
+                        size: AetherControlSize.small,
+                      ),
+                      const SizedBox(width: 4),
+                      AetherTag(
+                        label: '待办',
+                        checked: _filter == _OutlineFilter.undone,
+                        onChanged: (_) =>
+                            setState(() => _filter = _OutlineFilter.undone),
+                        showCheckmark: false,
+                        size: AetherControlSize.small,
+                      ),
+                      const SizedBox(width: 4),
+                      AetherTag(
+                        label: '交付物',
+                        checked: _filter == _OutlineFilter.deliverables,
+                        onChanged: (_) => setState(
+                          () => _filter = _OutlineFilter.deliverables,
+                        ),
+                        showCheckmark: false,
+                        size: AetherControlSize.small,
+                      ),
+                    ],
+                  ),
+                ),
               ),
               const SizedBox(width: 4),
-              _MiniFilterChip(
-                label: '任务',
-                selected: _filter == _OutlineFilter.tasks,
-                onTap: () => setState(() => _filter = _OutlineFilter.tasks),
-              ),
-              const SizedBox(width: 4),
-              _MiniFilterChip(
-                label: '待办',
-                selected: _filter == _OutlineFilter.undone,
-                onTap: () => setState(() => _filter = _OutlineFilter.undone),
-              ),
-              const SizedBox(width: 4),
-              _MiniFilterChip(
-                label: '交付物',
-                selected: _filter == _OutlineFilter.deliverables,
-                onTap: () =>
-                    setState(() => _filter = _OutlineFilter.deliverables),
-              ),
-              const Spacer(),
               ExMindTooltip(
                 message: '展开全部节点',
                 child: AetherIconButton(
@@ -300,18 +315,22 @@ class _OutlineTabState extends State<_OutlineTab> {
             ],
           ),
         ),
-        const Divider(height: 1),
+        const AetherDivider(),
         Expanded(
           child: rows.isEmpty
               ? Center(
-                  child: Padding(
+                  child: SingleChildScrollView(
                     padding: const EdgeInsets.all(20),
-                    child: Text(
-                      isFiltering ? '没有匹配的节点' : '暂无节点',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        color: scheme.onSurfaceVariant,
+                    child: AetherEmptyState(
+                      illustration: AetherIcon(
+                        AetherIcons.accountTree,
+                        size: 30,
+                        color: scheme.onSurfaceVariant.withValues(alpha: 0.55),
                       ),
+                      title: isFiltering ? '没有匹配的节点' : '暂无节点',
+                      description: isFiltering
+                          ? '尝试调整筛选条件或清空搜索关键词。'
+                          : '在画布中添加主题节点后，大纲结构将自动同步展示。',
                     ),
                   ),
                 )
@@ -693,34 +712,44 @@ class _AiMonitorTabState extends State<_AiMonitorTab> {
               scrollDirection: Axis.horizontal,
               child: Row(
                 children: [
-                  _MiniFilterChip(
+                  AetherTag(
                     label: '全部 (${allBound.length})',
-                    selected: _statusFilter == 'all',
-                    onTap: () => setState(() => _statusFilter = 'all'),
+                    checked: _statusFilter == 'all',
+                    onChanged: (_) => setState(() => _statusFilter = 'all'),
+                    showCheckmark: false,
+                    size: AetherControlSize.small,
                   ),
                   const SizedBox(width: 4),
-                  _MiniFilterChip(
+                  AetherTag(
                     label: '运行中',
-                    selected: _statusFilter == 'running',
-                    onTap: () => setState(() => _statusFilter = 'running'),
+                    checked: _statusFilter == 'running',
+                    onChanged: (_) => setState(() => _statusFilter = 'running'),
+                    showCheckmark: false,
+                    size: AetherControlSize.small,
                   ),
                   const SizedBox(width: 4),
-                  _MiniFilterChip(
+                  AetherTag(
                     label: '等待',
-                    selected: _statusFilter == 'waiting',
-                    onTap: () => setState(() => _statusFilter = 'waiting'),
+                    checked: _statusFilter == 'waiting',
+                    onChanged: (_) => setState(() => _statusFilter = 'waiting'),
+                    showCheckmark: false,
+                    size: AetherControlSize.small,
                   ),
                   const SizedBox(width: 4),
-                  _MiniFilterChip(
+                  AetherTag(
                     label: '已完成',
-                    selected: _statusFilter == 'done',
-                    onTap: () => setState(() => _statusFilter = 'done'),
+                    checked: _statusFilter == 'done',
+                    onChanged: (_) => setState(() => _statusFilter = 'done'),
+                    showCheckmark: false,
+                    size: AetherControlSize.small,
                   ),
                   const SizedBox(width: 4),
-                  _MiniFilterChip(
+                  AetherTag(
                     label: '异常',
-                    selected: _statusFilter == 'error',
-                    onTap: () => setState(() => _statusFilter = 'error'),
+                    checked: _statusFilter == 'error',
+                    onChanged: (_) => setState(() => _statusFilter = 'error'),
+                    showCheckmark: false,
+                    size: AetherControlSize.small,
                   ),
                 ],
               ),
@@ -729,49 +758,28 @@ class _AiMonitorTabState extends State<_AiMonitorTab> {
         Expanded(
           child: filtered.isEmpty
               ? Center(
-                  child: Padding(
+                  child: SingleChildScrollView(
                     padding: const EdgeInsets.all(20),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        AetherIcon(
-                          AetherIcons.hub,
-                          size: 28,
-                          color: scheme.onSurfaceVariant.withValues(alpha: 0.6),
-                        ),
-                        const SizedBox(height: 10),
-                        Text(
-                          allBound.isEmpty
-                              ? '当前项目暂无正在联动的外部 AI 会话'
-                              : '该状态下暂无外部 AI 会话',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                            color: scheme.onSurface,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
+                    child: AetherEmptyState(
+                      illustration: AetherIcon(
+                        AetherIcons.hub,
+                        size: 30,
+                        color: scheme.onSurfaceVariant.withValues(alpha: 0.6),
+                      ),
+                      title: allBound.isEmpty
+                          ? '当前项目暂无正在联动的外部 AI 会话'
+                          : '该状态下暂无外部 AI 会话',
+                      description:
                           '接入 Antigravity / Codex / DeepSeek Harness 后，节点执行进度会实时汇总在此处。',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color: scheme.onSurfaceVariant,
-                            height: 1.4,
-                          ),
-                        ),
-                        if (allBound.isEmpty) ...[
-                          const SizedBox(height: 12),
-                          AetherButton(
-                            label: '查看 MCP 接入配置',
-                            leadingIcon: AetherIcons.settings,
-                            variant: AetherButtonVariant.tonal,
-                            size: AetherControlSize.small,
-                            onPressed: widget.onOpenMcpSettings,
-                          ),
-                        ],
-                      ],
+                      primaryAction: allBound.isEmpty
+                          ? AetherButton(
+                              label: '查看 MCP 接入配置',
+                              leadingIcon: AetherIcons.settings,
+                              variant: AetherButtonVariant.tonal,
+                              size: AetherControlSize.small,
+                              onPressed: widget.onOpenMcpSettings,
+                            )
+                          : null,
                     ),
                   ),
                 )
@@ -1191,69 +1199,64 @@ class _MaterialsTabState extends State<_MaterialsTab> {
           padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
           child: Row(
             children: [
-              _MiniFilterChip(
+              AetherTag(
                 label: '全部',
-                selected: _filter == _MaterialFilter.all,
-                onTap: () => setState(() => _filter = _MaterialFilter.all),
+                checked: _filter == _MaterialFilter.all,
+                onChanged: (_) =>
+                    setState(() => _filter = _MaterialFilter.all),
+                showCheckmark: false,
+                size: AetherControlSize.small,
               ),
               const SizedBox(width: 4),
-              _MiniFilterChip(
+              AetherTag(
                 label: '本地',
-                selected: _filter == _MaterialFilter.local,
-                onTap: () => setState(() => _filter = _MaterialFilter.local),
+                checked: _filter == _MaterialFilter.local,
+                onChanged: (_) =>
+                    setState(() => _filter = _MaterialFilter.local),
+                showCheckmark: false,
+                size: AetherControlSize.small,
               ),
               const SizedBox(width: 4),
-              _MiniFilterChip(
+              AetherTag(
                 label: '链接',
-                selected: _filter == _MaterialFilter.web,
-                onTap: () => setState(() => _filter = _MaterialFilter.web),
+                checked: _filter == _MaterialFilter.web,
+                onChanged: (_) =>
+                    setState(() => _filter = _MaterialFilter.web),
+                showCheckmark: false,
+                size: AetherControlSize.small,
               ),
-              const Spacer(),
-              Text(
-                '${allItems.length} 份 / $distinctNodes 节点',
-                style: TextStyle(
-                  fontSize: 10.5,
-                  color: scheme.onSurfaceVariant,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  '${allItems.length} 份 / $distinctNodes 节点',
+                  textAlign: TextAlign.right,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    color: scheme.onSurfaceVariant,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
                 ),
               ),
             ],
           ),
         ),
-        const Divider(height: 1),
+        const AetherDivider(),
         Expanded(
           child: filtered.isEmpty
               ? Center(
-                  child: Padding(
+                  child: SingleChildScrollView(
                     padding: const EdgeInsets.all(20),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        AetherIcon(
-                          AetherIcons.folderOpen,
-                          size: 28,
-                          color: scheme.onSurfaceVariant.withValues(alpha: 0.6),
-                        ),
-                        const SizedBox(height: 10),
-                        Text(
-                          allItems.isEmpty ? '当前项目还没有挂载资料' : '没有匹配的资料附件',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                            color: scheme.onSurface,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
+                    child: AetherEmptyState(
+                      illustration: AetherIcon(
+                        AetherIcons.folderOpen,
+                        size: 30,
+                        color: scheme.onSurfaceVariant.withValues(alpha: 0.6),
+                      ),
+                      title: allItems.isEmpty ? '当前项目还没有挂载资料' : '没有匹配的资料附件',
+                      description:
                           '在任意节点的右侧「详情 → 文件附件」中添加本地文件或网址后，会自动汇总到这里。',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color: scheme.onSurfaceVariant,
-                            height: 1.4,
-                          ),
-                        ),
-                      ],
                     ),
                   ),
                 )
@@ -1394,45 +1397,6 @@ class _MaterialsTabState extends State<_MaterialsTab> {
                 ),
         ),
       ],
-    );
-  }
-}
-
-class _MiniFilterChip extends StatelessWidget {
-  const _MiniFilterChip({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final isDark = scheme.brightness == Brightness.dark;
-    return Material(
-      color: selected
-          ? scheme.primary.withValues(alpha: isDark ? 0.18 : 0.12)
-          : scheme.surfaceContainerHighest.withValues(alpha: 0.45),
-      borderRadius: BorderRadius.circular(6),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(6),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-              color: selected ? scheme.primary : scheme.onSurfaceVariant,
-            ),
-          ),
-        ),
-      ),
     );
   }
 }

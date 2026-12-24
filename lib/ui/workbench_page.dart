@@ -12,7 +12,6 @@ import '../canvas/mind_map_canvas.dart';
 import '../canvas/rich_node_body.dart';
 import '../models/mind_map_project.dart';
 import '../models/mind_node.dart';
-import '../models/node_template.dart';
 import '../services/ai_service.dart';
 import '../services/attachment_service.dart';
 import '../services/export_file_service.dart';
@@ -936,12 +935,10 @@ class _WorkbenchPageState extends State<WorkbenchPage>
       final splitCount = countDraftNodes(drafts);
       if (splitCount <= 0) return;
 
-      final choice = await showExMindDialog<MarkdownPasteMode>(
-        context: context,
-        builder: (_) => MarkdownPasteChoiceDialog(
-          rawText: clipText,
-          splitNodeCount: splitCount,
-        ),
+      final choice = await showMarkdownPasteChoiceDialog(
+        context,
+        rawText: clipText,
+        splitNodeCount: splitCount,
       );
       if (choice == null || !mounted) return;
 
@@ -1296,43 +1293,46 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     String fileName,
   ) async {
     final badge = describeFileType(fileName);
-    return showExMindDialog<FileNodeDisplayMode>(
+    return showAetherDialog<FileNodeDisplayMode>(
       context: context,
-      builder: (dialogCtx) => ExMindDialog(
-        titleText: '选择文件节点呈现方式',
-        width: 440,
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '文件：$fileName（${badge.shortLabel}）\n插入后仍可随时按 Alt+P 或点击节点按钮切换形态。',
-              style: const TextStyle(fontSize: 13, height: 1.45),
-            ),
-          ],
-        ),
-        actions: [
-          AetherButton(
-            label: '取消',
-            variant: AetherButtonVariant.text,
-            tone: AetherTone.neutral,
-            size: AetherControlSize.small,
-            onPressed: () => Navigator.of(dialogCtx).pop(),
+      width: 440,
+      header: const Text('选择文件节点呈现方式'),
+      builder: (dialogCtx) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 16,
+        children: [
+          Text(
+            '文件：$fileName（${badge.shortLabel}）\n插入后仍可随时按 Alt+P 或点击节点按钮切换形态。',
+            style: const TextStyle(fontSize: 13, height: 1.45),
           ),
-          AetherButton(
-            label: '文件类型与文件名',
-            variant: AetherButtonVariant.outlined,
-            tone: AetherTone.neutral,
-            size: AetherControlSize.small,
-            onPressed: () =>
-                Navigator.of(dialogCtx).pop(FileNodeDisplayMode.badgeCard),
-          ),
-          AetherButton(
-            label: '直接显示内容预览',
-            variant: AetherButtonVariant.filled,
-            size: AetherControlSize.small,
-            onPressed: () =>
-                Navigator.of(dialogCtx).pop(FileNodeDisplayMode.inlinePreview),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            spacing: 8,
+            children: [
+              AetherButton(
+                label: '取消',
+                variant: AetherButtonVariant.text,
+                tone: AetherTone.neutral,
+                size: AetherControlSize.small,
+                onPressed: () => Navigator.of(dialogCtx).pop(),
+              ),
+              AetherButton(
+                label: '文件类型与文件名',
+                variant: AetherButtonVariant.outlined,
+                tone: AetherTone.neutral,
+                size: AetherControlSize.small,
+                onPressed: () =>
+                    Navigator.of(dialogCtx).pop(FileNodeDisplayMode.badgeCard),
+              ),
+              AetherButton(
+                label: '直接显示内容预览',
+                variant: AetherButtonVariant.filled,
+                size: AetherControlSize.small,
+                onPressed: () => Navigator.of(dialogCtx)
+                    .pop(FileNodeDisplayMode.inlinePreview),
+              ),
+            ],
           ),
         ],
       ),
@@ -1554,12 +1554,10 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   }) async {
     final ctrl = widget.controller;
     if (ctrl.activeProject == null || _hasModalAbove) return;
-    final tpl = await showExMindDialog<NodeTemplate>(
-      context: context,
-      builder: (_) => NodeTemplatePickerDialog(
-        customTemplates: ctrl.customTemplates,
-        onDeleteCustomTemplate: ctrl.deleteCustomTemplate,
-      ),
+    final tpl = await showNodeTemplatePickerDialog(
+      context,
+      customTemplates: ctrl.customTemplates,
+      onDeleteCustomTemplate: ctrl.deleteCustomTemplate,
     );
     if (!mounted || tpl == null) return;
     if (tpl.requiresImagePicker) {
@@ -1593,9 +1591,9 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     final ctrl = widget.controller;
     final node = ctrl.activeProject?.nodes[nodeId];
     if (node == null || _hasModalAbove) return;
-    final target = await showExMindDialog<NodeKind>(
-      context: context,
-      builder: (_) => ConvertNodeKindDialog(currentKind: node.kind),
+    final target = await showConvertNodeKindDialog(
+      context,
+      currentKind: node.kind,
     );
     if (!mounted || target == null) return;
     final ok = ctrl.convertNodeKind(nodeId, target);
@@ -1630,9 +1628,9 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     final ctrl = widget.controller;
     final node = ctrl.activeProject?.nodes[nodeId];
     if (node == null || _hasModalAbove) return;
-    final edited = await showExMindDialog<RichNodeEditResult>(
-      context: context,
-      builder: (_) => RichNodeEditorDialog(node: node),
+    final edited = await showRichNodeEditorDialog(
+      context,
+      node: node,
     );
     if (!mounted || edited == null) return;
     ctrl.updateNodePayload(
@@ -1739,12 +1737,10 @@ class _WorkbenchPageState extends State<WorkbenchPage>
 
   Future<void> _promptAiGenerateProject() async {
     if (_hasModalAbove) return;
-    final createdName = await showExMindDialog<String>(
-      context: context,
-      builder: (_) => AiGenerateProjectDialog(
-        controller: widget.controller,
-        onOpenAiSettings: () => _openSettings(focusAiSection: true),
-      ),
+    final createdName = await showAiGenerateProjectDialog(
+      context,
+      controller: widget.controller,
+      onOpenAiSettings: () => _openSettings(focusAiSection: true),
     );
     if (createdName != null && mounted) {
       WidgetsBinding.instance.addPostFrameCallback((_) {

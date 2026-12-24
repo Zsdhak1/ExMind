@@ -33,7 +33,6 @@ class NodeInspector extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = AetherTheme.colorsOf(context);
-    final scheme = colors.scheme;
     final node = controller.selectedNode;
 
     return Material(
@@ -72,26 +71,26 @@ class NodeInspector extends StatelessWidget {
               ],
             ),
           ),
-          const Divider(height: 1),
+          const AetherDivider(),
           Expanded(
             child: switch (tabIndex) {
               1 => InspectorCanvasTab(controller: controller),
               2 => node == null
-                  ? _emptySelection(scheme)
+                  ? _emptySelection(colors)
                   : InspectorDetailsTab(
                       controller: controller,
                       node: node,
                       onOpenMcpSettings: onOpenMcpSettings,
                     ),
               3 => node == null
-                  ? _emptySelection(scheme)
+                  ? _emptySelection(colors)
                   : NodeAiChatTab(
                       controller: controller,
                       node: node,
                       onOpenAiSettings: onOpenAiSettings,
                     ),
               _ => node == null
-                  ? _emptySelection(scheme)
+                  ? _emptySelection(colors)
                   : InspectorStyleTab(controller: controller, node: node),
             },
           ),
@@ -100,11 +99,19 @@ class NodeInspector extends StatelessWidget {
     );
   }
 
-  Widget _emptySelection(ColorScheme scheme) {
+  Widget _emptySelection(AetherColorPalette colors) {
     return Center(
-      child: Text(
-        '先选中一个节点再调整样式或详情',
-        style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        child: AetherEmptyState(
+          illustration: AetherIcon(
+            AetherIcons.touchApp,
+            size: 36,
+            color: colors.onSurfaceVariant.withValues(alpha: 0.7),
+          ),
+          title: '未选中节点',
+          description: '先选中一个节点再调整样式或详情',
+        ),
       ),
     );
   }
