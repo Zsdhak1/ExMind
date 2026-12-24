@@ -234,14 +234,34 @@ def _render_result_html(
 (function() {{
   var payload = {safe_payload};
   var targetOrigin = ({safe_origin}).o;
+  var delivered = false;
+  try {{
+    if (typeof BroadcastChannel !== 'undefined') {{
+      var ch = new BroadcastChannel('exmind_github_oauth');
+      ch.postMessage(payload);
+      setTimeout(function() {{ try {{ ch.close(); }} catch (_) {{}} }}, 300);
+      delivered = true;
+    }}
+  }} catch (_) {{}}
+  try {{
+    var nonceKey = 'exmind_github_oauth_result_' + (payload.nonce || 'latest');
+    window.localStorage.setItem(nonceKey, JSON.stringify(payload));
+    setTimeout(function() {{
+      try {{ window.localStorage.removeItem(nonceKey); }} catch (_) {{}}
+    }}, 15000);
+    delivered = true;
+  }} catch (_) {{}}
   try {{
     if (window.opener && !window.opener.closed) {{
       window.opener.postMessage(payload, targetOrigin);
-      if (payload.ok) {{
-        setTimeout(function() {{ window.close(); }}, 150);
-      }}
+      delivered = true;
     }}
   }} catch (_) {{}}
+  if (payload.ok && delivered) {{
+    setTimeout(function() {{
+      try {{ window.close(); }} catch (_) {{}}
+    }}, 250);
+  }}
 }})();
 </script>"""
 

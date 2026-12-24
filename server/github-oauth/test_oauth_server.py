@@ -119,6 +119,8 @@ class OAuthServerTest(unittest.TestCase):
             self.assertIn("gho_test_token_123", html_text)
             self.assertIn(nonce, html_text)
             self.assertIn("https://exmind.hljup.cn", html_text)
+            self.assertIn("BroadcastChannel('exmind_github_oauth')", html_text)
+            self.assertIn("exmind_github_oauth_result_", html_text)
             self.assertIn("window.opener.postMessage", html_text)
             self.assertNotIn("'*'", html_text)
         finally:
