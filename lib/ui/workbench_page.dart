@@ -943,6 +943,92 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     );
   }
 
+  static const Set<String> _droppedImageExts = <String>{
+    'png',
+    'jpg',
+    'jpeg',
+    'webp',
+    'gif',
+    'bmp',
+  };
+
+  Future<void> _handleExternalFilesDropped(
+    List<String> filePaths, {
+    String? targetParentId,
+    Offset? floatingRelativeToRoot,
+  }) async {
+    final ctrl = widget.controller;
+    if (ctrl.activeProject == null || filePaths.isEmpty) return;
+
+    var imgCount = 0;
+    var fileCount = 0;
+    for (var i = 0; i < filePaths.length; i++) {
+      final path = filePaths[i].trim();
+      if (path.isEmpty) continue;
+      final normalized = path.replaceAll('\\', '/');
+      final name = normalized.contains('/')
+          ? normalized.substring(normalized.lastIndexOf('/') + 1)
+          : normalized;
+      if (name.isEmpty) continue;
+      final dotIdx = name.lastIndexOf('.');
+      final ext = dotIdx >= 0 ? name.substring(dotIdx + 1).toLowerCase() : '';
+      final pos = floatingRelativeToRoot == null
+          ? null
+          : floatingRelativeToRoot + Offset(0, i * 165.0);
+
+      if (_droppedImageExts.contains(ext)) {
+        final dims =
+            await MediaPreviewService.instance.probeImageFileDimensions(path);
+        if (!mounted) return;
+        ctrl.addRichNode(
+          parentId: targetParentId,
+          floatingRelativeToRoot: pos,
+          kind: NodeKind.image,
+          title: name,
+          payload: NodePayload(
+            imageLocalPath: path,
+            imageNaturalWidth: dims?.width,
+            imageNaturalHeight: dims?.height,
+            displayWidth: 260.0,
+          ),
+        );
+        imgCount++;
+      } else {
+        final stat = await MediaPreviewService.instance.statLocalFile(path);
+        if (!mounted) return;
+        final badge = describeFileType(name);
+        ctrl.addRichNode(
+          parentId: targetParentId,
+          floatingRelativeToRoot: pos,
+          kind: NodeKind.file,
+          title: name,
+          payload: NodePayload(
+            fileRef: AttachmentRef(
+              id: 'drop_${DateTime.now().microsecondsSinceEpoch}_$i',
+              name: name,
+              localPath: path,
+            ),
+            fileDisplayMode: FileNodeDisplayMode.badgeCard,
+            fileSizeBytes: stat.sizeBytes,
+            previewAspectRatio: badge.defaultAspectRatio,
+          ),
+        );
+        fileCount++;
+      }
+    }
+
+    final total = imgCount + fileCount;
+    if (total == 0 || !mounted) return;
+    final msg = imgCount > 0 && fileCount == 0
+        ? (imgCount > 1 ? '已拖入 $imgCount 个图片节点' : '已拖入图片节点')
+        : (fileCount > 0 && imgCount == 0
+            ? (fileCount > 1
+                ? '已拖入 $fileCount 个文件节点（按 Alt+P 可切换内容预览）'
+                : '已拖入文件节点（按 Alt+P 可切换内容预览）')
+            : '已拖入 $imgCount 张图片与 $fileCount 个文件');
+    AetherToastManager.of(context).show(msg, tone: AetherFeedbackTone.success);
+  }
+
   Future<void> _handleOpenFileNodeExternal(String nodeId) async {
     final node = widget.controller.activeProject?.nodes[nodeId];
     if (node == null) return;
@@ -1832,6 +1918,14 @@ class _WorkbenchPageState extends State<WorkbenchPage>
             onStylePasted: (count) => AetherToastManager.of(context).show(
               count > 1 ? '已将样式粘贴到 $count 个节点' : '已粘贴节点样式',
               tone: AetherFeedbackTone.success,
+            ),
+            onExternalFilesDropped: (paths, parentId, floatingPos) =>
+                unawaited(
+              _handleExternalFilesDropped(
+                paths,
+                targetParentId: parentId,
+                floatingRelativeToRoot: floatingPos,
+              ),
             ),
             onSaveNodeAsTemplate: (id) =>
                 unawaited(_handleSaveNodeAsTemplate(id)),
