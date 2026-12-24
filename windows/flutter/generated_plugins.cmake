@@ -4,6 +4,7 @@
 
 list(APPEND FLUTTER_PLUGIN_LIST
   aether_window
+  desktop_drop
   url_launcher_windows
 )
 
