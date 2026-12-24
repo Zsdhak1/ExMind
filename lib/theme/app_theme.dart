@@ -67,12 +67,15 @@ class AppTheme {
         density: density,
       );
 
-  /// 现代无衬线中英文字体栈（优先清晰几何/新无衬线，杜绝系统默认粗糙字体）。
+  /// 应用内置主字体（小米官方 MiSans，含 400/500/600/700 四个静态字重）。
+  static const String primaryFontFamily = 'MiSans';
+
+  /// 现代无衬线中英文字体栈（内置 MiSans 优先，缺字平滑回退）。
   static const List<String> modernSansFallback = <String>[
+    primaryFontFamily,
     'Plus Jakarta Sans',
     'Inter',
     'Segoe UI',
-    'MiSans',
     'PingFang SC',
     'Microsoft YaHei UI',
     'HarmonyOS Sans SC',
@@ -80,10 +83,11 @@ class AppTheme {
     'sans-serif',
   ];
 
-  /// 保留 Aether 配色、底色、字体与 ThemeExtension，同时统一现代字体栈与克制圆角阶梯。
+  /// 保留 Aether 配色、底色、字体与 ThemeExtension，同时统一 MiSans 字体与克制圆角阶梯。
   static ThemeData enhanceMaterialTheme(ThemeData base) {
     final isDark = base.brightness == Brightness.dark;
     final refinedTextTheme = base.textTheme.apply(
+      fontFamily: primaryFontFamily,
       fontFamilyFallback: modernSansFallback,
     );
     return base.copyWith(
@@ -105,6 +109,7 @@ class AppTheme {
         textStyle: const TextStyle(
           color: Color(0xFFFAFAFA),
           fontSize: 12,
+          fontFamily: primaryFontFamily,
           fontFamilyFallback: modernSansFallback,
         ),
       ),

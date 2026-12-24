@@ -768,6 +768,8 @@ class TreeLayoutEngine {
     final textAlign = NodePalette.resolveTextAlign(node.style.textAlign);
     final fontWeight =
         NodePalette.resolveFontWeight(node.style.fontWeightName, isRoot: isRoot);
+    final fontFamily =
+        NodePalette.resolveFontFamily(canvasStyle.globalFontFamily);
     final fontFallback =
         NodePalette.resolveFontFallback(canvasStyle.globalFontFamily);
 
@@ -815,6 +817,7 @@ class TreeLayoutEngine {
       maxTextWidth: effectiveMaxTextW,
       baseFontSize: fontSize,
       baseWeight: fontWeight,
+      fontFamily: fontFamily,
       fontFamilyFallback: fontFallback,
       textAlign: textAlign,
     );

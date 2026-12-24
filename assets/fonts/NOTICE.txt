@@ -1,0 +1,12 @@
+MiSans Font Family Notice
+=========================
+
+Source: Xiaomi HyperOS Official Font Download (https://hyperos.mi.com/font/download)
+Files bundled in this directory:
+- MiSans-Regular.ttf (400)
+- MiSans-Medium.ttf (500)
+- MiSans-Semibold.ttf (600)
+- MiSans-Bold.ttf (700)
+
+License: MiSans is provided by Xiaomi Corporation for free personal and commercial use
+under the Xiaomi MiSans Font License Agreement. Font files are bundled unmodified.

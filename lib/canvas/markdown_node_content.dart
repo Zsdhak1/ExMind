@@ -547,6 +547,7 @@ TextSpan _buildInlineSpan(
           style: baseStyle.copyWith(
             fontWeight: seg.bold ? FontWeight.w700 : baseStyle.fontWeight,
             fontStyle: seg.italic ? FontStyle.italic : baseStyle.fontStyle,
+            fontFamily: seg.code ? _kMonoFallback.first : baseStyle.fontFamily,
             fontFamilyFallback:
                 seg.code ? _kMonoFallback : baseStyle.fontFamilyFallback,
             fontSize: seg.code
@@ -590,6 +591,7 @@ Size measureNodeMarkdown(
   required double maxTextWidth,
   required double baseFontSize,
   required FontWeight baseWeight,
+  String? fontFamily,
   List<String>? fontFamilyFallback,
   TextAlign textAlign = TextAlign.left,
 }) {
@@ -598,12 +600,14 @@ Size measureNodeMarkdown(
     fontSize: baseFontSize,
     fontWeight: baseWeight,
     height: 1.35,
+    fontFamily: fontFamily,
     fontFamilyFallback: fontFamilyFallback,
   );
   final codeStyle = TextStyle(
     fontSize: math.max(10.5, baseFontSize - 1.5),
     fontWeight: FontWeight.w400,
     height: 1.35,
+    fontFamily: _kMonoFallback.first,
     fontFamilyFallback: _kMonoFallback,
   );
 

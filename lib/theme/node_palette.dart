@@ -444,6 +444,14 @@ class NodePalette {
     };
   }
 
+  static String? resolveFontFamily(String globalFontFamily) {
+    return switch (globalFontFamily) {
+      'serif' => 'SimSun',
+      'mono' => 'Consolas',
+      _ => 'MiSans',
+    };
+  }
+
   static List<String> resolveFontFallback(String globalFontFamily) {
     return switch (globalFontFamily) {
       'serif' => const <String>['SimSun', 'Songti SC', 'Georgia', 'serif'],
@@ -454,8 +462,8 @@ class NodePalette {
           'monospace',
         ],
       _ => const <String>[
+          'MiSans',
           'Microsoft YaHei UI',
-          'Microsoft YaHei',
           'PingFang SC',
           'Segoe UI',
           'sans-serif',

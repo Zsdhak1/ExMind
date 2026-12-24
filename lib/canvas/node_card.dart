@@ -398,6 +398,8 @@ class _NodeCardState extends State<NodeCard> {
     final fontWeight =
         NodePalette.resolveFontWeight(style.fontWeightName, isRoot: isRoot);
     final textAlign = NodePalette.resolveTextAlign(style.textAlign);
+    final fontFamily =
+        NodePalette.resolveFontFamily(widget.canvasStyle.globalFontFamily);
     final fontFallback =
         NodePalette.resolveFontFallback(widget.canvasStyle.globalFontFamily);
     final cardRadius = style.borderRadius ?? (isRoot ? 16.0 : 10.0);
@@ -433,6 +435,7 @@ class _NodeCardState extends State<NodeCard> {
       fontWeight: fontWeight,
       color: textColor,
       decoration: widget.node.isDone ? TextDecoration.lineThrough : null,
+      fontFamily: fontFamily,
       fontFamilyFallback: fontFallback,
     );
 
