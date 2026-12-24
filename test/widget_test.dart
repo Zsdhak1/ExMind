@@ -11,6 +11,7 @@ import 'package:exmind/models/node_chat.dart';
 import 'package:exmind/models/project_index.dart';
 import 'package:exmind/services/ai_service.dart';
 import 'package:exmind/storage/storage_repository.dart';
+import 'package:exmind/ui/left_global_sidebar.dart';
 import 'package:exmind/ui/node_inspector.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -1358,6 +1359,96 @@ void main() {
     await tester.pumpAndSettle();
     final stage2Card = tester.widget<NodeCard>(cardFor('阶段二：AI 差异化闭环'));
     expect(stage2Card.node.note, '直接关闭面板也保留的备注');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('左侧可收起全局导航栏支持大纲筛选定位、AI 监视汇总与资料库聚合及 Ctrl+\\ 开关',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(ExMindApp(storage: _FakeStorage()));
+    await tester.pumpAndSettle();
+
+    // 1. 先给节点挂载一条模拟 Harness 与一条在线链接附件，便于测试 AI 监视与资料页
+    await tester.tap(find.byTooltip('外观与光影设置'));
+    await tester.pumpAndSettle();
+    final settingsScroll = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(
+      find.text('模拟上报到当前节点'),
+      280,
+      scrollable: settingsScroll,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('模拟上报到当前节点'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('返回工作台'));
+    await tester.pumpAndSettle();
+
+    // 打开右侧详情页添加一个在线资料链接
+    await tester.tap(find.byTooltip('展开右侧样式与详情面板'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('详情'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('添加在线链接或手动粘贴路径'));
+    await tester.pumpAndSettle();
+    final dialogFields = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.byType(EditableText),
+    );
+    await tester.enterText(dialogFields.first, 'https://example.com/spec');
+    await tester.enterText(dialogFields.last, '架构设计规范');
+    await tester.tap(find.text('添加'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('收起右侧面板'));
+    await tester.pumpAndSettle();
+
+    // 2. 点击左上角按钮展开左侧全局导航栏，验证「大纲」筛选与单击定位
+    await tester.tap(find.byKey(const ValueKey('toggle_left_sidebar_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('outline_search_field')), findsOneWidget);
+
+    await tester.enterText(
+      find.byKey(const ValueKey('outline_search_field')),
+      '内置本地 MCP',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find
+          .descendant(
+            of: find.byType(LeftGlobalSidebar),
+            matching: find.text('内置本地 MCP 与 Hook 服务'),
+          )
+          .first,
+    );
+    await tester.pumpAndSettle();
+
+    // 3. 切到「AI 监视」标签，能看到实时绑定的 Antigravity 会话与 Todo 进度
+    await tester.tap(find.text('AI 监视'));
+    await tester.pumpAndSettle();
+    expect(find.text('ExMind 阶段二联调对话'), findsWidgets);
+    expect(find.text('1/3'), findsWidgets);
+
+    // 4. 切到「资料」标签，能汇总看到刚才挂载的“架构设计规范”
+    await tester.tap(find.text('资料'));
+    await tester.pumpAndSettle();
+    expect(find.text('架构设计规范'), findsOneWidget);
+
+    // 5. 点击关闭按钮收起左侧栏，再用 Ctrl+\ 重新展开
+    await tester.tap(find.byKey(const ValueKey('close_left_sidebar_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('close_left_sidebar_btn')), findsNothing);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.backslash);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('close_left_sidebar_btn')), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
 }

@@ -7,11 +7,14 @@ import 'package:material_ui/material_ui.dart';
 import '../canvas/mind_map_canvas.dart';
 import '../state/mind_map_controller.dart';
 
-/// 顶部左侧项目切换与本地保存状态胶囊。
+/// 顶部左侧全局导航开关、项目切换与本地保存状态胶囊。
 class WorkbenchLeftHeaderPill extends StatelessWidget {
   const WorkbenchLeftHeaderPill({
     super.key,
     required this.controller,
+    required this.showLeftSidebar,
+    required this.runningHarnessCount,
+    required this.onToggleLeftSidebar,
     required this.onProjectMenuChanged,
     required this.onCreateProject,
     required this.onAiGenerateProject,
@@ -20,6 +23,9 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
   });
 
   final MindMapController controller;
+  final bool showLeftSidebar;
+  final int runningHarnessCount;
+  final VoidCallback onToggleLeftSidebar;
   final ValueChanged<bool> onProjectMenuChanged;
   final VoidCallback onCreateProject;
   final VoidCallback onAiGenerateProject;
@@ -37,8 +43,40 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
       height: 36,
       elevation: 1,
       spacing: 0,
-      padding: const EdgeInsets.symmetric(horizontal: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 6),
       children: [
+        Stack(
+          clipBehavior: Clip.none,
+          children: [
+            WorkbenchToolbarIconButton(
+              key: const ValueKey('toggle_left_sidebar_btn'),
+              icon: AetherIcons.dockToLeft,
+              semanticLabel:
+                  showLeftSidebar ? '收起左侧全局导航栏' : '展开左侧全局导航栏',
+              tooltip: showLeftSidebar
+                  ? '收起左侧全局导航栏 (Ctrl+\\)'
+                  : '展开左侧全局导航栏：大纲 / AI 监视 / 资料 (Ctrl+\\)',
+              selected: showLeftSidebar,
+              onPressed: onToggleLeftSidebar,
+            ),
+            if (runningHarnessCount > 0 && !showLeftSidebar)
+              Positioned(
+                right: 2,
+                top: 2,
+                child: IgnorePointer(
+                  child: Container(
+                    width: 6.5,
+                    height: 6.5,
+                    decoration: const BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: Color(0xFF10B981),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(width: 4),
         Container(
           width: 22,
           height: 22,

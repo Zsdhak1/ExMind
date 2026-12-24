@@ -12,6 +12,7 @@ import '../services/ai_service.dart';
 import '../state/mind_map_controller.dart';
 import 'ai_assistant_widgets.dart';
 import 'harness_widgets.dart';
+import 'left_global_sidebar.dart';
 import 'node_inspector.dart';
 import 'settings_page.dart';
 import 'workbench_chrome.dart';
@@ -35,6 +36,9 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
   static const double _defaultInspectorWidth = 288.0;
   static const double _minInspectorWidth = 252.0;
   static const double _maxInspectorWidth = 400.0;
+  static const double _defaultLeftSidebarWidth = 272.0;
+  static const double _minLeftSidebarWidth = 224.0;
+  static const double _maxLeftSidebarWidth = 380.0;
 
   final CanvasViewportController _viewportController =
       CanvasViewportController();
@@ -44,6 +48,14 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     spec: AetherMotionTokens.sheetSmooth,
     value: 0.0,
   );
+  late final AetherSpringController _leftSidebarSpring = AetherSpringController(
+    spec: AetherMotionTokens.sheetSmooth,
+    value: 0.0,
+  );
+  late final Listenable _sidebarsListenable = Listenable.merge(<Listenable>[
+    _panelSpring,
+    _leftSidebarSpring,
+  ]);
   final GlobalKey _leftPillKey = GlobalKey();
   final GlobalKey _centerPillKey = GlobalKey();
   final GlobalKey _rightPillKey = GlobalKey();
@@ -59,12 +71,17 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
   int _inspectorTabIndex = 0;
   double _inspectorWidth = _defaultInspectorWidth;
   bool _hoverResizeHandle = false;
+  bool _showLeftSidebar = false;
+  int _leftTabIndex = 0;
+  double _leftSidebarWidth = _defaultLeftSidebarWidth;
+  bool _hoverLeftResizeHandle = false;
 
   @override
   void initState() {
     super.initState();
     HardwareKeyboard.instance.addHandler(_handleGlobalKeyEvent);
     _panelSpring.addListener(_onPanelSpringTick);
+    _leftSidebarSpring.addListener(_onLeftSidebarSpringTick);
     widget.controller.uiScaleListenable.addListener(_onUiScaleChanged);
     widget.windowController?.addListener(_onWindowStateChanged);
   }
@@ -72,7 +89,9 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _panelSpring.reduceMotion = AetherTheme.motionOf(context).reduceMotion;
+    final reduce = AetherTheme.motionOf(context).reduceMotion;
+    _panelSpring.reduceMotion = reduce;
+    _leftSidebarSpring.reduceMotion = reduce;
     _scheduleHitRegionsReport();
   }
 
@@ -84,6 +103,9 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     _resizeHitReportTimer?.cancel();
     _panelSpring
       ..removeListener(_onPanelSpringTick)
+      ..dispose();
+    _leftSidebarSpring
+      ..removeListener(_onLeftSidebarSpringTick)
       ..dispose();
     _viewportController.dispose();
     _shortcutFocusNode.dispose();
@@ -117,10 +139,29 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     }
   }
 
+  void _onLeftSidebarSpringTick() {
+    if (!mounted) return;
+    _scheduleHitRegionsReport();
+    if (!_leftSidebarSpring.isAnimating) {
+      setState(() {});
+    }
+  }
+
   void _setInspectorVisible(bool visible) {
     if (_showInspector == visible) return;
     setState(() => _showInspector = visible);
     _panelSpring.animateTo(visible ? 1.0 : 0.0);
+    _scheduleHitRegionsReport();
+  }
+
+  void _setLeftSidebarVisible(bool visible, {int? tabIndex}) {
+    final tabChanged = tabIndex != null && tabIndex != _leftTabIndex;
+    if (_showLeftSidebar == visible && !tabChanged) return;
+    setState(() {
+      _showLeftSidebar = visible;
+      if (tabIndex != null) _leftTabIndex = tabIndex;
+    });
+    _leftSidebarSpring.animateTo(visible ? 1.0 : 0.0);
     _scheduleHitRegionsReport();
   }
 
@@ -250,6 +291,10 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
               key == LogicalKeyboardKey.numpadDivide) &&
           ctrl.selectedNodeId != null) {
         ctrl.toggleCollapse(ctrl.selectedNodeId!);
+        return true;
+      }
+      if (key == LogicalKeyboardKey.backslash) {
+        _setLeftSidebarVisible(!_showLeftSidebar);
         return true;
       }
       return false;
@@ -727,6 +772,30 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
         onPressed: ctrl.collapseToLevelOne,
       ),
       AetherCommandItem(
+        _showLeftSidebar ? '收起左侧全局导航栏' : '展开左侧全局导航栏（大纲 / AI 监视 / 资料）',
+        group: '快捷操作',
+        keywords: 'sidebar outline monitor materials 左侧 导航栏 大纲 监视 资料',
+        icon: AetherIcons.dockToLeft,
+        shortcut: 'Ctrl+\\',
+        onPressed: () => _setLeftSidebarVisible(!_showLeftSidebar),
+      ),
+      AetherCommandItem(
+        '打开左侧「AI 监视」面板',
+        group: 'AI 助手',
+        subtitle: '集中查看当前项目全部外部 AI Harness 会话状态与 TodoList',
+        keywords: 'ai monitor harness watch 监视 外部 会话',
+        icon: AetherIcons.hub,
+        onPressed: () => _setLeftSidebarVisible(true, tabIndex: 1),
+      ),
+      AetherCommandItem(
+        '打开左侧「资料库」面板',
+        group: '快捷操作',
+        subtitle: '集中检索、直开与定位全项目挂载的本地文件与在线链接',
+        keywords: 'materials files attachments 资料 附件 文件',
+        icon: AetherIcons.folderOpen,
+        onPressed: () => _setLeftSidebarVisible(true, tabIndex: 2),
+      ),
+      AetherCommandItem(
         '全选当前可见节点',
         group: '快捷操作',
         keywords: 'select all 全选 节点',
@@ -878,11 +947,21 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
           _scheduleHitRegionsReport();
         }
 
+        final runningHarnessCount = project == null
+            ? 0
+            : project.nodes.values
+                .where((n) => n.harness?.status == 'running')
+                .length;
+
         final leftPill = RepaintBoundary(
           child: KeyedSubtree(
             key: _leftPillKey,
             child: WorkbenchLeftHeaderPill(
               controller: ctrl,
+              showLeftSidebar: _showLeftSidebar,
+              runningHarnessCount: runningHarnessCount,
+              onToggleLeftSidebar: () =>
+                  _setLeftSidebarVisible(!_showLeftSidebar),
               onProjectMenuChanged: (open) => _isProjectMenuOpen = open,
               onCreateProject: _promptCreateProject,
               onAiGenerateProject: _promptAiGenerateProject,
@@ -991,6 +1070,109 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
               ),
             ),
             onAiGenerateProject: _promptAiGenerateProject,
+          ),
+        );
+
+        final cachedLeftSidebar = RepaintBoundary(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: colors.surfaceContainerLow,
+              border: Border(
+                right: BorderSide(
+                  color: colors.outlineVariant.withValues(alpha: 0.55),
+                ),
+              ),
+            ),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                if (constraints.maxHeight < 96) {
+                  return const SizedBox.shrink();
+                }
+                return Stack(
+                  children: [
+                    Column(
+                      children: [
+                        if (window != null)
+                          SizedBox(
+                            height: 40,
+                            child: WorkbenchWindowDragStrip(window: window),
+                          ),
+                        Expanded(
+                          child: LeftGlobalSidebar(
+                            controller: ctrl,
+                            tabIndex: _leftTabIndex,
+                            onTabChanged: (index) =>
+                                setState(() => _leftTabIndex = index),
+                            onClose: () => _setLeftSidebarVisible(false),
+                            onFocusNode: (nodeId) =>
+                                _viewportController.centerOnNode(nodeId),
+                            onStartEditNode: (nodeId) {
+                              _viewportController.centerOnNode(nodeId);
+                              ctrl.startEditing(nodeId);
+                            },
+                            onOpenNodeDetails: (nodeId) {
+                              _viewportController.centerOnNode(nodeId);
+                              _openInspectorFor(nodeId, tabIndex: 2);
+                            },
+                            onJumpBackHarness: (nodeId) =>
+                                unawaited(_handleTapHarnessChip(nodeId)),
+                            onOpenMcpSettings: () =>
+                                unawaited(_openSettings(focusMcpSection: true)),
+                          ),
+                        ),
+                      ],
+                    ),
+                    // 右侧边缘拖拽调宽手柄（双击恢复默认宽度）
+                    Positioned(
+                      right: 0,
+                      top: window != null ? 40 : 0,
+                      bottom: 0,
+                      width: 8,
+                      child: MouseRegion(
+                        cursor: SystemMouseCursors.resizeColumn,
+                        onEnter: (_) =>
+                            setState(() => _hoverLeftResizeHandle = true),
+                        onExit: (_) =>
+                            setState(() => _hoverLeftResizeHandle = false),
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.translucent,
+                          onDoubleTap: () {
+                            setState(
+                              () =>
+                                  _leftSidebarWidth = _defaultLeftSidebarWidth,
+                            );
+                            _scheduleHitRegionsReport();
+                          },
+                          onHorizontalDragUpdate: (d) {
+                            setState(() {
+                              _leftSidebarWidth =
+                                  (_leftSidebarWidth + d.delta.dx).clamp(
+                                    _minLeftSidebarWidth,
+                                    _maxLeftSidebarWidth,
+                                  );
+                            });
+                            _scheduleHitRegionsReport();
+                          },
+                          onHorizontalDragEnd: (_) =>
+                              _scheduleHitRegionsReport(),
+                          child: Center(
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 120),
+                              width: _hoverLeftResizeHandle ? 3 : 0,
+                              height: _hoverLeftResizeHandle ? 40 : 0,
+                              decoration: BoxDecoration(
+                                color: colors.primary,
+                                borderRadius: BorderRadius.circular(2),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
           ),
         );
 
@@ -1104,25 +1286,33 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                   child: ctrl.isLoading
                       ? const Center(child: CircularProgressIndicator())
                       : ListenableBuilder(
-                          listenable: _panelSpring,
+                          listenable: _sidebarsListenable,
                           builder: (context, _) {
-                            final t = _panelSpring.value.clamp(0.0, 1.0);
+                            final rt = _panelSpring.value.clamp(0.0, 1.0);
+                            final lt = _leftSidebarSpring.value.clamp(0.0, 1.0);
                             final panelVisible = _showInspector ||
                                 _panelSpring.isAnimating ||
-                                t > 0.001;
-                            final panelOffset = _inspectorWidth * t;
+                                rt > 0.001;
+                            final leftVisible = _showLeftSidebar ||
+                                _leftSidebarSpring.isAnimating ||
+                                lt > 0.001;
+                            final rightOffset = _inspectorWidth * rt;
+                            final leftOffset = _leftSidebarWidth * lt;
                             final minTopRight = window != null ? 148.0 : 16.0;
-                            final topRightInset = panelOffset + 16.0 >
+                            final topRightInset = rightOffset + 16.0 >
                                     minTopRight
-                                ? panelOffset + 16.0
+                                ? rightOffset + 16.0
                                 : minTopRight;
 
                             return Stack(
                               children: [
-                                // 1. 无限画布层：仅通过 GPU Transform 平移左移，展开/收回零重排
+                                // 1. 无限画布层：双侧栏均通过纯 GPU Transform 平移，展开/收回零重排
                                 Positioned.fill(
                                   child: Transform.translate(
-                                    offset: Offset(-panelOffset * 0.5, 0),
+                                    offset: Offset(
+                                      (leftOffset - rightOffset) * 0.5,
+                                      0,
+                                    ),
                                     child: cachedCanvas,
                                   ),
                                 ),
@@ -1130,17 +1320,17 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                                 if (window != null)
                                   Positioned(
                                     top: 0,
-                                    left: 0,
-                                    right: panelOffset,
+                                    left: leftOffset,
+                                    right: rightOffset,
                                     height: 52,
                                     child: WorkbenchWindowDragStrip(
                                       window: window,
                                     ),
                                   ),
-                                // 3. 画布顶部三组浮岛（随画布一起平滑左移，严格留在侧栏左侧）
+                                // 3. 画布顶部三组浮岛（随左右侧栏同步平滑让位，严格留在可见画布区内）
                                 Positioned(
                                   top: 8,
-                                  left: 16,
+                                  left: leftOffset + 16,
                                   right: topRightInset,
                                   height: 36,
                                   child: Row(
@@ -1163,19 +1353,37 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                                     ],
                                   ),
                                 ),
-                                // 4. 画布左下角极简排布胶囊
+                                // 4. 画布左下角极简排布胶囊（随左侧栏同步右移）
                                 Positioned(
-                                  left: 16,
+                                  left: leftOffset + 16,
                                   bottom: 16,
                                   child: bottomLeftPill,
                                 ),
-                                // 5. 画布右下角主题计数 + 缩放胶囊（随侧栏同步左移）
+                                // 5. 画布右下角主题计数 + 缩放胶囊（随右侧栏同步左移）
                                 Positioned(
-                                  right: panelOffset + 16,
+                                  right: rightOffset + 16,
                                   bottom: 16,
                                   child: bottomRightPill,
                                 ),
-                                // 6. 右侧滑入检视面板：纯 GPU Transform.translate 滑入/滑出
+                                // 6. 左侧滑入全局导航栏（大纲 / AI 监视 / 资料）：纯 GPU Transform.translate
+                                if (leftVisible)
+                                  Positioned(
+                                    top: 0,
+                                    bottom: 0,
+                                    left: 0,
+                                    width: _leftSidebarWidth,
+                                    child: IgnorePointer(
+                                      ignoring: !_showLeftSidebar,
+                                      child: Transform.translate(
+                                        offset: Offset(
+                                          -_leftSidebarWidth * (1 - lt),
+                                          0,
+                                        ),
+                                        child: cachedLeftSidebar,
+                                      ),
+                                    ),
+                                  ),
+                                // 7. 右侧滑入检视面板：纯 GPU Transform.translate 滑入/滑出
                                 if (panelVisible)
                                   Positioned(
                                     top: 0,
@@ -1186,7 +1394,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                                       ignoring: !_showInspector,
                                       child: Transform.translate(
                                         offset: Offset(
-                                          _inspectorWidth * (1 - t),
+                                          _inspectorWidth * (1 - rt),
                                           0,
                                         ),
                                         child: cachedPanel,
