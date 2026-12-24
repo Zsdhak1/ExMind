@@ -64,6 +64,9 @@ extension MindMapControllerAppearance on MindMapController {
       _customTemplates = NodeTemplate.decodeCustomList(
         prefs.getString(MindMapController._prefCustomTemplates),
       );
+      _githubSyncConfig = GitHubSyncConfig.decodeJson(
+        prefs.getString(MindMapController._prefGitHubSyncConfig),
+      );
       _bumpAppearanceRevision();
     } catch (_) {
       // 忽略偏好读取异常，回退默认外观设置。
@@ -122,6 +125,10 @@ extension MindMapControllerAppearance on MindMapController {
       await prefs.setString(
         MindMapController._prefCustomTemplates,
         NodeTemplate.encodeCustomList(_customTemplates),
+      );
+      await prefs.setString(
+        MindMapController._prefGitHubSyncConfig,
+        _githubSyncConfig.encodeJson(),
       );
     } catch (_) {
       // 忽略偏好写入异常，不影响导图主流程。

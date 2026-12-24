@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/ai_config.dart';
 import '../models/mind_node.dart';
+import '../services/github_sync_service.dart';
 import '../services/harness_bridge_service.dart';
 import '../state/mind_map_controller.dart';
 import '../theme/app_theme.dart';
@@ -17,6 +18,7 @@ enum SettingsCategory {
   surface,
   aiModel,
   localMcp,
+  cloudSync,
 }
 
 class _SettingsNavItem {
@@ -99,6 +101,14 @@ class _SettingsPageState extends State<SettingsPage> {
       icon: AetherIcons.hub,
       keyName: 'settings_nav_mcp',
     ),
+    _SettingsNavItem(
+      category: SettingsCategory.cloudSync,
+      group: '数据与同步',
+      label: '云端同步',
+      subtitle: 'GitHub 私有库直连备份、自动防抖提交与 SHA 冲突检测',
+      icon: AetherIcons.upload,
+      keyName: 'settings_nav_cloud_sync',
+    ),
   ];
 
   late SettingsCategory _selectedCategory;
@@ -110,6 +120,9 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _testingAi = false;
   String? _aiTestResult;
   bool _aiTestSuccess = false;
+  bool _testingGitHub = false;
+  String? _githubTestResult;
+  bool _githubTestSuccess = false;
 
   final TextEditingController _previewField = TextEditingController(
     text: 'ExMind 工作台',
@@ -118,6 +131,11 @@ class _SettingsPageState extends State<SettingsPage> {
   late final TextEditingController _aiApiKeyField;
   late final TextEditingController _aiModelField;
   late final TextEditingController _mcpPortField;
+  late final TextEditingController _ghOwnerField;
+  late final TextEditingController _ghRepoField;
+  late final TextEditingController _ghBranchField;
+  late final TextEditingController _ghBasePathField;
+  late final TextEditingController _ghTokenField;
 
   @override
   void initState() {
@@ -133,6 +151,12 @@ class _SettingsPageState extends State<SettingsPage> {
     _mcpPortField = TextEditingController(
       text: widget.controller.mcpConfiguredPort.toString(),
     );
+    final gh = widget.controller.githubSyncConfig;
+    _ghOwnerField = TextEditingController(text: gh.owner);
+    _ghRepoField = TextEditingController(text: gh.repo);
+    _ghBranchField = TextEditingController(text: gh.branch);
+    _ghBasePathField = TextEditingController(text: gh.basePath);
+    _ghTokenField = TextEditingController(text: gh.token);
   }
 
   @override
@@ -153,7 +177,65 @@ class _SettingsPageState extends State<SettingsPage> {
     _aiApiKeyField.dispose();
     _aiModelField.dispose();
     _mcpPortField.dispose();
+    _ghOwnerField.dispose();
+    _ghRepoField.dispose();
+    _ghBranchField.dispose();
+    _ghBasePathField.dispose();
+    _ghTokenField.dispose();
     super.dispose();
+  }
+
+  void _syncGitHubConfig() {
+    final cur = widget.controller.githubSyncConfig;
+    widget.controller.updateGitHubSyncConfig(
+      cur.copyWith(
+        owner: _ghOwnerField.text.trim(),
+        repo: _ghRepoField.text.trim(),
+        branch: _ghBranchField.text.trim().isEmpty
+            ? 'main'
+            : _ghBranchField.text.trim(),
+        basePath: _ghBasePathField.text.trim(),
+        token: _ghTokenField.text.trim(),
+      ),
+    );
+  }
+
+  Future<void> _runGitHubConnectionTest(BuildContext toastCtx) async {
+    if (_testingGitHub) return;
+    _syncGitHubConfig();
+    setState(() {
+      _testingGitHub = true;
+      _githubTestResult = null;
+    });
+    try {
+      final msg = await widget.controller.testGitHubSyncConnection();
+      if (!mounted) return;
+      setState(() {
+        _githubTestSuccess = true;
+        _githubTestResult = msg;
+      });
+      if (toastCtx.mounted) {
+        AetherToastManager.of(toastCtx).show(
+          msg,
+          tone: AetherFeedbackTone.success,
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      final msg = e.toString();
+      setState(() {
+        _githubTestSuccess = false;
+        _githubTestResult = msg;
+      });
+      if (toastCtx.mounted) {
+        AetherToastManager.of(toastCtx).show(
+          msg,
+          tone: AetherFeedbackTone.danger,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _testingGitHub = false);
+    }
   }
 
   SettingsCategory _resolveInitialCategory({
@@ -325,6 +407,12 @@ class _SettingsPageState extends State<SettingsPage> {
           HarnessServerState.error => _mutedDangerColor(isDark),
           _ => null,
         };
+      case SettingsCategory.cloudSync:
+        if (ctrl.hasPendingSyncConflict) return _mutedDangerColor(isDark);
+        return (ctrl.githubSyncConfig.enabled &&
+                ctrl.githubSyncConfig.isConfigured)
+            ? _mutedPositiveColor(isDark)
+            : null;
       default:
         return null;
     }
@@ -507,6 +595,12 @@ class _SettingsPageState extends State<SettingsPage> {
                                             ),
                                           SettingsCategory.localMcp =>
                                             _buildLocalMcpSection(
+                                              ctrl,
+                                              colors,
+                                              isDark: isDark,
+                                            ),
+                                          SettingsCategory.cloudSync =>
+                                            _buildCloudSyncSection(
                                               ctrl,
                                               colors,
                                               isDark: isDark,
@@ -714,6 +808,24 @@ class _SettingsPageState extends State<SettingsPage> {
         dotColor: toneColor,
         textColor: toneColor,
         backgroundColor: bgColor,
+      );
+    } else if (item.category == SettingsCategory.cloudSync) {
+      final hasConflict = ctrl.hasPendingSyncConflict;
+      final ready = ctrl.githubSyncConfig.enabled &&
+          ctrl.githubSyncConfig.isConfigured;
+      badge = _buildStatusPill(
+        label: hasConflict ? '存在冲突' : (ready ? '已启用' : '未启用'),
+        dotColor: hasConflict
+            ? danger
+            : (ready ? positive : colors.onSurfaceVariant),
+        textColor: hasConflict
+            ? danger
+            : (ready ? positive : colors.onSurfaceVariant),
+        backgroundColor: hasConflict
+            ? danger.withValues(alpha: isDark ? 0.14 : 0.10)
+            : (ready
+                ? positive.withValues(alpha: isDark ? 0.14 : 0.10)
+                : neutralBg),
       );
     }
 
@@ -1513,6 +1625,329 @@ class _SettingsPageState extends State<SettingsPage> {
           ],
         );
       },
+    );
+  }
+
+  Widget _buildCloudSyncSection(
+    MindMapController ctrl,
+    AetherColorPalette colors, {
+    required bool isDark,
+  }) {
+    final gh = ctrl.githubSyncConfig;
+    final positive = _mutedPositiveColor(isDark);
+    final danger = _mutedDangerColor(isDark);
+    final conflict = ctrl.pendingSyncConflict;
+
+    return Builder(
+      builder: (toastCtx) => Column(
+        key: const ValueKey('settings_section_cloud_sync'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildSettingRowsCard(
+            colors: colors,
+            isDark: isDark,
+            rows: [
+              AetherSettingRow(
+                title: '启用 GitHub 私有库同步',
+                subtitle: '所有导图以明文 JSON 同步到你自己的私有仓库，支持多台电脑无缝接力',
+                icon: AetherIcons.upload,
+                trailing: AetherSwitch(
+                  key: const ValueKey('github_sync_enabled_switch'),
+                  value: gh.enabled,
+                  onChanged: (v) {
+                    _syncGitHubConfig();
+                    ctrl.updateGitHubSyncConfig(
+                      ctrl.githubSyncConfig.copyWith(enabled: v),
+                    );
+                  },
+                ),
+              ),
+              AetherSettingRow(
+                title: '保存后自动防抖推送',
+                subtitle: '每次编辑落盘 6 秒后静默合并提交；若检测到远端冲突则暂停并提示',
+                icon: AetherIcons.restartAlt,
+                trailing: AetherSwitch(
+                  value: gh.autoSyncOnSave,
+                  onChanged: (v) {
+                    _syncGitHubConfig();
+                    ctrl.updateGitHubSyncConfig(
+                      ctrl.githubSyncConfig.copyWith(autoSyncOnSave: v),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          _buildSectionCard(
+            colors: colors,
+            isDark: isDark,
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  '仓库与访问令牌 (PAT)',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: colors.onSurface,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _buildFieldLabel('仓库所有者 (Owner)', colors),
+                          const SizedBox(height: 6),
+                          AetherTextField(
+                            key: const ValueKey('gh_owner_input'),
+                            controller: _ghOwnerField,
+                            hintText: '例如 Zsdhak1',
+                            onChanged: (_) => _syncGitHubConfig(),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _buildFieldLabel('私有仓库名 (Repo)', colors),
+                          const SizedBox(height: 6),
+                          AetherTextField(
+                            key: const ValueKey('gh_repo_input'),
+                            controller: _ghRepoField,
+                            hintText: '例如 exmind-vault',
+                            onChanged: (_) => _syncGitHubConfig(),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _buildFieldLabel('分支 (Branch)', colors),
+                          const SizedBox(height: 6),
+                          AetherTextField(
+                            controller: _ghBranchField,
+                            hintText: 'main',
+                            onChanged: (_) => _syncGitHubConfig(),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _buildFieldLabel('仓库子目录', colors),
+                          const SizedBox(height: 6),
+                          AetherTextField(
+                            controller: _ghBasePathField,
+                            hintText: 'exmind-data',
+                            onChanged: (_) => _syncGitHubConfig(),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                _buildFieldLabel(
+                  'Personal Access Token (需具备 Contents 读写权限)',
+                  colors,
+                ),
+                const SizedBox(height: 6),
+                AetherTextField(
+                  key: const ValueKey('gh_token_input'),
+                  controller: _ghTokenField,
+                  leadingIcon: AetherIcons.key,
+                  hintText: 'github_pat_... 或 ghp_...',
+                  onChanged: (_) => _syncGitHubConfig(),
+                ),
+                if (_githubTestResult != null) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    _githubTestResult!,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: _githubTestSuccess ? positive : danger,
+                    ),
+                  ),
+                ],
+                if (gh.lastSyncMessage != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    '最近同步状态：${gh.lastSyncMessage}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 14),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    AetherButton(
+                      key: const ValueKey('gh_test_btn'),
+                      label: _testingGitHub ? '测试中...' : '测试仓库连接',
+                      leadingIcon: AetherIcons.link,
+                      variant: AetherButtonVariant.outlined,
+                      tone: AetherTone.neutral,
+                      size: AetherControlSize.small,
+                      onPressed: _testingGitHub
+                          ? null
+                          : () => unawaited(_runGitHubConnectionTest(toastCtx)),
+                    ),
+                    AetherButton(
+                      key: const ValueKey('gh_push_btn'),
+                      label: ctrl.isSyncingGitHub ? '同步中...' : '立即推送当前项目',
+                      leadingIcon: AetherIcons.upload,
+                      variant: AetherButtonVariant.tonal,
+                      size: AetherControlSize.small,
+                      onPressed: ctrl.isSyncingGitHub
+                          ? null
+                          : () async {
+                              _syncGitHubConfig();
+                              final res =
+                                  await ctrl.pushActiveProjectToGitHub();
+                              if (!toastCtx.mounted) return;
+                              AetherToastManager.of(toastCtx).show(
+                                res.message,
+                                tone: switch (res.outcome) {
+                                  GitHubPushOutcome.synced =>
+                                    AetherFeedbackTone.success,
+                                  GitHubPushOutcome.conflict =>
+                                    AetherFeedbackTone.warning,
+                                  GitHubPushOutcome.failed =>
+                                    AetherFeedbackTone.danger,
+                                },
+                              );
+                            },
+                    ),
+                    AetherButton(
+                      key: const ValueKey('gh_pull_btn'),
+                      label: '从 GitHub 拉取全部',
+                      leadingIcon: AetherIcons.download,
+                      variant: AetherButtonVariant.outlined,
+                      tone: AetherTone.neutral,
+                      size: AetherControlSize.small,
+                      onPressed: ctrl.isSyncingGitHub
+                          ? null
+                          : () async {
+                              _syncGitHubConfig();
+                              try {
+                                final n = await ctrl.pullProjectsFromGitHub();
+                                if (!toastCtx.mounted) return;
+                                AetherToastManager.of(toastCtx).show(
+                                  '已从 GitHub 拉取 $n 个项目',
+                                  tone: AetherFeedbackTone.success,
+                                );
+                              } catch (e) {
+                                if (!toastCtx.mounted) return;
+                                AetherToastManager.of(toastCtx).show(
+                                  '拉取失败：$e',
+                                  tone: AetherFeedbackTone.danger,
+                                );
+                              }
+                            },
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          if (conflict != null) ...[
+            const SizedBox(height: 16),
+            Container(
+              key: const ValueKey('gh_conflict_card'),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: danger.withValues(alpha: isDark ? 0.14 : 0.08),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: danger.withValues(alpha: 0.42)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '检测到云端版本冲突 (SHA 不一致)',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: danger,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    conflict.message,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: colors.onSurface,
+                      height: 1.45,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      if (conflict.remoteProject != null)
+                        AetherButton(
+                          key: const ValueKey('gh_accept_remote_btn'),
+                          label: '采用云端版本',
+                          variant: AetherButtonVariant.tonal,
+                          size: AetherControlSize.small,
+                          onPressed: () async {
+                            final ok = await ctrl.acceptRemoteConflictVersion();
+                            if (!toastCtx.mounted || !ok) return;
+                            AetherToastManager.of(toastCtx).show(
+                              '已采用云端最新版本',
+                              tone: AetherFeedbackTone.success,
+                            );
+                          },
+                        ),
+                      AetherButton(
+                        key: const ValueKey('gh_force_push_btn'),
+                        label: '强制以本地覆盖云端',
+                        variant: AetherButtonVariant.outlined,
+                        tone: AetherTone.danger,
+                        size: AetherControlSize.small,
+                        onPressed: () async {
+                          final res = await ctrl.pushActiveProjectToGitHub(
+                            forceOverwrite: true,
+                          );
+                          if (!toastCtx.mounted) return;
+                          AetherToastManager.of(toastCtx).show(
+                            res.message,
+                            tone: res.outcome == GitHubPushOutcome.synced
+                                ? AetherFeedbackTone.success
+                                : AetherFeedbackTone.danger,
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

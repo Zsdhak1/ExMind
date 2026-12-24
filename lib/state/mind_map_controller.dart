@@ -8,12 +8,14 @@ import 'package:uuid/uuid.dart';
 
 import '../canvas/markdown_node_content.dart';
 import '../models/ai_config.dart';
+import '../models/github_sync_config.dart';
 import '../models/mind_map_project.dart';
 import '../models/mind_node.dart';
 import '../models/node_chat.dart';
 import '../models/node_template.dart';
 import '../models/project_index.dart';
 import '../services/ai_service.dart';
+import '../services/github_sync_service.dart';
 import '../services/harness_bridge_service.dart';
 import '../storage/storage_repository.dart';
 import '../theme/node_palette.dart';
@@ -22,6 +24,7 @@ part 'mind_map_controller_appearance.dart';
 part 'mind_map_controller_ai.dart';
 part 'mind_map_controller_harness.dart';
 part 'mind_map_controller_nodes.dart';
+part 'mind_map_controller_sync.dart';
 
 /// 自动排版模式下，拖放目标卡片的落点区域。
 enum DropZone {
@@ -47,11 +50,13 @@ class MindMapController extends ChangeNotifier {
     AiService? aiService,
     AiConfig? initialAiConfig,
     HarnessBridgeService? harnessBridge,
+    GitHubSyncService? githubSyncService,
     this.persistAppearance = true,
     this.enableLocalBridge = false,
   })  : _aiService = aiService ?? HttpAiService(),
         _aiConfig = initialAiConfig ?? const AiConfig(),
-        _harnessBridge = harnessBridge ?? createHarnessBridgeService();
+        _harnessBridge = harnessBridge ?? createHarnessBridgeService(),
+        _githubSyncService = githubSyncService ?? GitHubSyncService();
 
   static const int _maxHistoryLength = 100;
   static const Duration _saveDebounceDuration = Duration(milliseconds: 500);
@@ -70,6 +75,7 @@ class MindMapController extends ChangeNotifier {
   static const String _prefMcpEnabled = 'exmind.mcp.enabled';
   static const String _prefMcpPort = 'exmind.mcp.port';
   static const String _prefCustomTemplates = 'exmind.templates.custom';
+  static const String _prefGitHubSyncConfig = 'exmind.github.syncConfig';
   static const Color _defaultAccentSeed = Color(0xFF3B6EF5);
   static const double _freeDragActivationThreshold = 3.0;
 
@@ -80,6 +86,7 @@ class MindMapController extends ChangeNotifier {
   final ProjectStorageRepository _storage;
   final AiService _aiService;
   final HarnessBridgeService _harnessBridge;
+  final GitHubSyncService _githubSyncService;
   final bool persistAppearance;
   final bool enableLocalBridge;
 
@@ -127,6 +134,16 @@ class MindMapController extends ChangeNotifier {
   bool _mcpEnabled = true;
   int _mcpPort = HarnessBridgeService.defaultPort;
   List<NodeTemplate> _customTemplates = const <NodeTemplate>[];
+  GitHubSyncConfig _githubSyncConfig = const GitHubSyncConfig();
+  bool _isSyncingGitHub = false;
+  GitHubPushResult? _pendingSyncConflict;
+  Timer? _autoSyncTimer;
+
+  GitHubSyncConfig get githubSyncConfig => _githubSyncConfig;
+  bool get isSyncingGitHub => _isSyncingGitHub;
+  GitHubPushResult? get pendingSyncConflict => _pendingSyncConflict;
+  bool get _hasPendingSyncConflict => _pendingSyncConflict != null;
+  bool get hasPendingSyncConflict => _pendingSyncConflict != null;
 
   List<NodeTemplate> get customTemplates =>
       List<NodeTemplate>.unmodifiable(_customTemplates);
@@ -848,6 +865,7 @@ class MindMapController extends ChangeNotifier {
           await _storage.saveIndex(indexToSave);
           lastSaveError = null;
           lastSavedAt = DateTime.now();
+          _scheduleAutoGitHubSync();
         } catch (error) {
           _hasDirtyChanges = true;
           lastSaveError = error.toString();
@@ -871,7 +889,9 @@ class MindMapController extends ChangeNotifier {
     _disposed = true;
     _saveTimer?.cancel();
     _appearanceSaveTimer?.cancel();
+    _autoSyncTimer?.cancel();
     _aiService.close();
+    _githubSyncService.close();
     unawaited(_harnessBridge.stop());
     appearanceRevision.dispose();
     uiScaleListenable.dispose();
