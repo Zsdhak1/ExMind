@@ -109,21 +109,94 @@
     });
   }
 
+  function readStreamToArrayBuffer(response, key, kind, fallbackBytes) {
+    if (!response || !response.ok) {
+      return Promise.resolve({
+        ok: false,
+        status: response ? response.status : 500,
+        statusText: response ? response.statusText : 'Error',
+        headers: response ? response.headers : undefined,
+        buffer: new ArrayBuffer(0)
+      });
+    }
+    if (!response.body || typeof ReadableStream === 'undefined') {
+      return response.arrayBuffer().then(function (buf) {
+        return {
+          ok: true,
+          status: response.status,
+          statusText: response.statusText,
+          headers: response.headers,
+          buffer: buf
+        };
+      });
+    }
+    var cl = parseInt(response.headers.get('content-length') || '0', 10);
+    var entry = tracked[key] || { loaded: 0, total: cl > 0 ? cl : fallbackBytes, kind: kind };
+    if (cl > 0) entry.total = cl;
+    tracked[key] = entry;
+
+    var reader = response.body.getReader();
+    var chunks = [];
+    var totalLen = 0;
+
+    function pump() {
+      return reader.read().then(function (result) {
+        if (result.done) {
+          if (entry.loaded > entry.total) entry.total = entry.loaded;
+          refreshDownloadProgress();
+          var merged = new Uint8Array(totalLen);
+          var offset = 0;
+          for (var i = 0; i < chunks.length; i++) {
+            merged.set(chunks[i], offset);
+            offset += chunks[i].byteLength;
+          }
+          return {
+            ok: true,
+            status: response.status,
+            statusText: response.statusText,
+            headers: response.headers,
+            buffer: merged.buffer
+          };
+        }
+        chunks.push(result.value);
+        totalLen += result.value.byteLength;
+        entry.loaded += result.value.byteLength;
+        if (entry.loaded > entry.total) entry.total = entry.loaded;
+        refreshDownloadProgress();
+        return pump();
+      });
+    }
+
+    return pump();
+  }
+
   window.fetch = function (input, init) {
     if (!bootFetchActive) return nativeFetch(input, init);
     var url = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+    var isGet = !init || !init.method || init.method.toUpperCase() === 'GET';
+    var isManifest = /(^|\/)assets\/(FontManifest\.json|AssetManifest\.[^/?#]+)(\?|$)/i.test(url);
     var isFont = /\.subset\.ttf(\?|$)/i.test(url) || /MiSans.*\.ttf(\?|$)/i.test(url);
     var isWasm = /canvaskit\.wasm(\?|$)/i.test(url);
 
-    if (isFont && (!init || !init.method || init.method.toUpperCase() === 'GET')) {
-      if (inflightFontFetches[url]) {
-        return inflightFontFetches[url].then(function (res) { return res.clone(); });
+    // 强制绕过旧版浏览器可能残留的 immutable 磁盘缓存，并用服务端最新的 no-cache 响应刷新缓存
+    if (isManifest && isGet) {
+      var manifestInit = Object.assign({}, init || {}, { cache: 'reload' });
+      return nativeFetch(input, manifestInit);
+    }
+
+    if (isFont && isGet) {
+      if (!inflightFontFetches[url]) {
+        inflightFontFetches[url] = nativeFetch(input, init).then(function (res) {
+          return readStreamToArrayBuffer(res, url, 'font', 1650 * 1024);
+        });
       }
-      var fontPromise = nativeFetch(input, init).then(function (res) {
-        return wrapStreamProgress(res, url, 'font', 1650 * 1024);
+      return inflightFontFetches[url].then(function (cached) {
+        return new Response(cached.buffer, {
+          status: cached.status,
+          statusText: cached.statusText,
+          headers: cached.headers
+        });
       });
-      inflightFontFetches[url] = fontPromise;
-      return fontPromise.then(function (res) { return res.clone(); });
     }
 
     if (isWasm) {

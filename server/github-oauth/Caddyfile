@@ -13,6 +13,34 @@ exmind.hljup.cn {
 		reverse_proxy 127.0.0.1:8788
 	}
 
+	handle /assets/* {
+		root * /srv/exmind-web
+
+		@mutable_manifest {
+			path /assets/FontManifest.json /assets/AssetManifest.json /assets/AssetManifest.bin /assets/AssetManifest.bin.json
+		}
+		header @mutable_manifest Cache-Control "no-cache"
+
+		@static_assets {
+			file
+			path /assets/assets/fonts/* /assets/fonts/* /assets/packages/* /assets/shaders/*
+		}
+		header @static_assets Cache-Control "public, max-age=2592000, immutable"
+
+		file_server
+	}
+
+	handle /canvaskit/* {
+		root * /srv/exmind-web
+
+		@existing_canvaskit {
+			file
+		}
+		header @existing_canvaskit Cache-Control "public, max-age=2592000, immutable"
+
+		file_server
+	}
+
 	handle {
 		root * /srv/exmind-web
 
@@ -22,14 +50,9 @@ exmind.hljup.cn {
 		header @version_manifest Cache-Control "no-store, no-cache, must-revalidate"
 
 		@mutable {
-			path / /index.html /flutter_bootstrap.js /main.dart.js /flutter_service_worker.js /manifest.json /assets/FontManifest.json /assets/AssetManifest.json /assets/AssetManifest.bin /assets/AssetManifest.bin.json
+			path / /index.html /flutter_bootstrap.js /main.dart.js /flutter_service_worker.js /manifest.json
 		}
 		header @mutable Cache-Control "no-cache"
-
-		@static_assets {
-			path /assets/assets/fonts/* /assets/fonts/* /assets/packages/* /assets/shaders/* /canvaskit/*
-		}
-		header @static_assets Cache-Control "public, max-age=2592000, immutable"
 
 		try_files {path} /index.html
 		file_server
