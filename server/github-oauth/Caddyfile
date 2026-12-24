@@ -22,12 +22,12 @@ exmind.hljup.cn {
 		header @version_manifest Cache-Control "no-store, no-cache, must-revalidate"
 
 		@mutable {
-			path / /index.html /flutter_bootstrap.js /main.dart.js /flutter_service_worker.js /manifest.json
+			path / /index.html /flutter_bootstrap.js /main.dart.js /flutter_service_worker.js /manifest.json /assets/FontManifest.json /assets/AssetManifest.json /assets/AssetManifest.bin /assets/AssetManifest.bin.json
 		}
 		header @mutable Cache-Control "no-cache"
 
 		@static_assets {
-			path /assets/* /canvaskit/*
+			path /assets/assets/fonts/* /assets/fonts/* /assets/packages/* /assets/shaders/* /canvaskit/*
 		}
 		header @static_assets Cache-Control "public, max-age=2592000, immutable"
 

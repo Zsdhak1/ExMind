@@ -135,24 +135,55 @@
     return nativeFetch(input, init);
   };
 
-  _flutter.loader.load({
-    config: {
-      // 直接从自有同源 /canvaskit/ 加载并享受 30 天 immutable 强缓存，避免跨境访问 gstatic.com
-      canvasKitBaseUrl: 'canvaskit/'
-    },
-    onEntrypointLoaded: async function (engineInitializer) {
-      boot.update(64, '正在初始化 CanvasKit 图形引擎...', '编译 WebAssembly 并载入字体清单', 2);
-      var appRunner = await engineInitializer.initializeEngine({
-        canvasKitBaseUrl: 'canvaskit/'
+  function cleanupLegacyServiceWorkers() {
+    if (!('serviceWorker' in navigator)) return Promise.resolve();
+    return navigator.serviceWorker.getRegistrations().then(function (regs) {
+      var legacy = regs.filter(function (r) {
+        var scriptUrl = (r.active && r.active.scriptURL) ||
+          (r.waiting && r.waiting.scriptURL) ||
+          (r.installing && r.installing.scriptURL) || '';
+        return scriptUrl.indexOf('flutter_service_worker.js') !== -1;
       });
-      engineDone = true;
-      boot.update(86, '正在挂载工作台与恢复项目...', '准备渲染导图画布', 3);
-      await appRunner.runApp();
-      boot.update(95, '正在绘制首帧画布...', '即将进入工作台', 3);
-      // 兜底：若 4 秒内未收到 Dart 首帧事件仍自动淡出，绝不阻塞交互
-      setTimeout(function () {
-        boot.dismiss();
-      }, 4000);
-    }
+      if (!legacy.length) return;
+      var tasks = legacy.map(function (r) {
+        return r.unregister().catch(function () {});
+      });
+      if ('caches' in window && window.caches && typeof window.caches.keys === 'function') {
+        tasks.push(
+          window.caches.keys().then(function (keys) {
+            return Promise.all(keys.map(function (k) {
+              if (k.indexOf('flutter-') === 0) {
+                return window.caches.delete(k).catch(function () {});
+              }
+              return Promise.resolve();
+            }));
+          }).catch(function () {})
+        );
+      }
+      return Promise.all(tasks);
+    }).catch(function () {});
+  }
+
+  cleanupLegacyServiceWorkers().finally(function () {
+    _flutter.loader.load({
+      config: {
+        // 直接从自有同源 /canvaskit/ 加载并享受 30 天 immutable 强缓存，避免跨境访问 gstatic.com
+        canvasKitBaseUrl: 'canvaskit/'
+      },
+      onEntrypointLoaded: async function (engineInitializer) {
+        boot.update(64, '正在初始化 CanvasKit 图形引擎...', '编译 WebAssembly 并载入字体清单', 2);
+        var appRunner = await engineInitializer.initializeEngine({
+          canvasKitBaseUrl: 'canvaskit/'
+        });
+        engineDone = true;
+        boot.update(86, '正在挂载工作台与恢复项目...', '准备渲染导图画布', 3);
+        await appRunner.runApp();
+        boot.update(95, '正在绘制首帧画布...', '即将进入工作台', 3);
+        // 兜底：若 4 秒内未收到 Dart 首帧事件仍自动淡出，绝不阻塞交互
+        setTimeout(function () {
+          boot.dismiss();
+        }, 4000);
+      }
+    });
   });
 })();
