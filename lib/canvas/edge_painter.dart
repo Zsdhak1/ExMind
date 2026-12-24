@@ -150,6 +150,7 @@ class MindMapEdgePainter extends CustomPainter {
     required this.selectedPathIds,
     required this.focusedIds,
     required this.dropTarget,
+    this.selectedEdgeChildId,
   });
 
   final List<LayoutEdge> edges;
@@ -161,6 +162,50 @@ class MindMapEdgePainter extends CustomPainter {
   final Set<String> selectedPathIds;
   final Set<String> focusedIds;
   final DropPreviewTarget? dropTarget;
+  final String? selectedEdgeChildId;
+
+  /// 在世界坐标下沿所有可见连线的实际几何路径做精确命中检测，返回距离光标最近的连线。
+  static LayoutEdge? hitTestEdge(
+    List<LayoutEdge> edges,
+    Offset worldPoint, {
+    double tolerance = 11.0,
+  }) {
+    LayoutEdge? bestEdge;
+    var bestDist = tolerance;
+
+    for (final edge in edges) {
+      if (edge.style == EdgeStyle.none) continue;
+      final bbox = Rect.fromPoints(edge.start, edge.end).inflate(tolerance + 32);
+      if (!bbox.contains(worldPoint)) continue;
+
+      final path = buildEdgePath(edge);
+      for (final metric in path.computeMetrics()) {
+        final len = metric.length;
+        if (len <= 0) continue;
+        final steps = math.max(8, (len / 8.0).ceil());
+        for (var i = 0; i <= steps; i++) {
+          final tangent = metric.getTangentForOffset(len * i / steps);
+          if (tangent == null) continue;
+          final d = (tangent.position - worldPoint).distance;
+          if (d < bestDist) {
+            bestDist = d;
+            bestEdge = edge;
+          }
+        }
+      }
+    }
+    return bestEdge;
+  }
+
+  /// 计算指定连线在世界坐标中的曲线中点，用于锚定悬浮连线样式调节条。
+  static Offset edgeMidpoint(LayoutEdge edge) {
+    final path = buildEdgePath(edge);
+    for (final metric in path.computeMetrics()) {
+      final tangent = metric.getTangentForOffset(metric.length * 0.5);
+      if (tangent != null) return tangent.position;
+    }
+    return (edge.start + edge.end) * 0.5;
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -173,20 +218,38 @@ class MindMapEdgePainter extends CustomPainter {
     for (final edge in edges) {
       if (edge.style == EdgeStyle.none) continue;
 
-      final isOnSelectedPath = selectedPathIds.contains(edge.parentId) &&
-          selectedPathIds.contains(edge.childId);
-      final isFocused = !hasFocusFilter ||
+      final isEdgeSelected = selectedEdgeChildId == edge.childId;
+      final isOnSelectedPath = isEdgeSelected ||
+          (selectedPathIds.contains(edge.parentId) &&
+              selectedPathIds.contains(edge.childId));
+      final isFocused = isEdgeSelected ||
+          !hasFocusFilter ||
           (focusedIds.contains(edge.parentId) &&
               focusedIds.contains(edge.childId));
 
       final baseColor = edge.color ?? edgeColor;
-      final strokeColor =
-          isOnSelectedPath ? (edge.color ?? activeEdgeColor) : baseColor;
-      final effectiveWidth =
-          isOnSelectedPath ? edge.strokeWidth + 0.8 : edge.strokeWidth;
+      final strokeColor = isEdgeSelected
+          ? (edge.color ?? activeEdgeColor)
+          : (isOnSelectedPath ? (edge.color ?? activeEdgeColor) : baseColor);
+      final effectiveWidth = isEdgeSelected
+          ? edge.strokeWidth + 1.2
+          : (isOnSelectedPath ? edge.strokeWidth + 0.8 : edge.strokeWidth);
       final resolvedColor = strokeColor.withValues(
         alpha: isFocused ? (isOnSelectedPath ? 0.98 : 0.72) : 0.14,
       );
+
+      final path = buildEdgePath(edge);
+
+      // 连线被直接选中时绘制柔和外发光轨道与起止端点标识
+      if (isEdgeSelected) {
+        final haloPaint = Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round
+          ..strokeWidth = effectiveWidth + 7.0
+          ..color = activeEdgeColor.withValues(alpha: 0.22);
+        canvas.drawPath(path, haloPaint);
+      }
 
       final paint = Paint()
         ..style = PaintingStyle.stroke
@@ -195,7 +258,6 @@ class MindMapEdgePainter extends CustomPainter {
         ..strokeWidth = effectiveWidth
         ..color = resolvedColor;
 
-      final path = _buildEdgePath(edge);
       if (edge.style == EdgeStyle.dashed) {
         _drawDashedPath(canvas, path, paint, 6, 4);
       } else {
@@ -213,6 +275,18 @@ class MindMapEdgePainter extends CustomPainter {
           resolvedColor,
           effectiveWidth,
         );
+      }
+
+      if (isEdgeSelected) {
+        final dotFill = Paint()..color = const Color(0xFFFFFFFF);
+        final dotStroke = Paint()
+          ..color = activeEdgeColor
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.8;
+        for (final pt in <Offset>[edge.start, edge.end]) {
+          canvas.drawCircle(pt, 4.2, dotFill);
+          canvas.drawCircle(pt, 4.2, dotStroke);
+        }
       }
     }
 
@@ -320,7 +394,7 @@ class MindMapEdgePainter extends CustomPainter {
     }
   }
 
-  Path _buildEdgePath(LayoutEdge edge) {
+  static Path buildEdgePath(LayoutEdge edge) {
     final path = Path()..moveTo(edge.start.dx, edge.start.dy);
 
     if (edge.isVertical) {
@@ -503,6 +577,7 @@ class MindMapEdgePainter extends CustomPainter {
         oldDelegate.dropAccentColor != dropAccentColor ||
         oldDelegate.selectedPathIds != selectedPathIds ||
         oldDelegate.focusedIds != focusedIds ||
+        oldDelegate.selectedEdgeChildId != selectedEdgeChildId ||
         oldDelegate.dropTarget?.targetId != dropTarget?.targetId ||
         oldDelegate.dropTarget?.zone != dropTarget?.zone ||
         oldDelegate.dropTarget?.targetRect != dropTarget?.targetRect;

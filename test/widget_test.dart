@@ -228,7 +228,12 @@ void main() {
     expect(find.text('详情'), findsOneWidget);
     await tester.tap(find.text('菱形'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('B'));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NodeInspector),
+        matching: find.text('B'),
+      ),
+    );
     await tester.pumpAndSettle();
 
     // 2. 画布页：切换配色方案为“晨曦”，结构依次切换“括号图”与“组织结构图”
@@ -1159,7 +1164,7 @@ void main() {
 
     // 5. 空白处短按右键弹出画布菜单并可执行“折叠到一级分支”
     final rightClick = await tester.startGesture(
-      const Offset(80, 180),
+      const Offset(80, 420),
       buttons: kSecondaryMouseButton,
     );
     await rightClick.up();

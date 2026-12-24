@@ -13,6 +13,7 @@ import '../models/mind_node.dart';
 import '../state/mind_map_controller.dart';
 import '../theme/node_palette.dart';
 import 'annotations_painter.dart';
+import 'canvas_quick_bars.dart';
 import 'edge_painter.dart';
 import 'node_card.dart';
 import 'tree_layout_engine.dart';
@@ -37,6 +38,7 @@ class CanvasViewportController extends ChangeNotifier {
   bool Function(String sourceNodeId)? _onStartAddRelationship;
   bool Function()? _onCancelAddRelationship;
   bool Function()? _isAddingRelationship;
+  bool Function()? _onClearEdgeSelection;
   Future<Uint8List?> Function({double pixelRatio})? _onCaptureScenePng;
 
   void _attach({
@@ -56,6 +58,7 @@ class CanvasViewportController extends ChangeNotifier {
     required bool Function(String sourceNodeId) onStartAddRelationship,
     required bool Function() onCancelAddRelationship,
     required bool Function() isAddingRelationship,
+    required bool Function() onClearEdgeSelection,
     required Future<Uint8List?> Function({double pixelRatio})
         onCaptureScenePng,
   }) {
@@ -74,6 +77,7 @@ class CanvasViewportController extends ChangeNotifier {
     _onStartAddRelationship = onStartAddRelationship;
     _onCancelAddRelationship = onCancelAddRelationship;
     _isAddingRelationship = isAddingRelationship;
+    _onClearEdgeSelection = onClearEdgeSelection;
     _onCaptureScenePng = onCaptureScenePng;
   }
 
@@ -93,6 +97,7 @@ class CanvasViewportController extends ChangeNotifier {
     _onStartAddRelationship = null;
     _onCancelAddRelationship = null;
     _isAddingRelationship = null;
+    _onClearEdgeSelection = null;
     _onCaptureScenePng = null;
   }
 
@@ -123,6 +128,7 @@ class CanvasViewportController extends ChangeNotifier {
       _onStartAddRelationship?.call(sourceNodeId) ?? false;
   bool cancelAddRelationship() => _onCancelAddRelationship?.call() ?? false;
   bool get isAddingRelationship => _isAddingRelationship?.call() ?? false;
+  bool clearEdgeSelection() => _onClearEdgeSelection?.call() ?? false;
   Future<Uint8List?> captureScenePngBytes({double pixelRatio = 2.0}) =>
       _onCaptureScenePng?.call(pixelRatio: pixelRatio) ??
       Future<Uint8List?>.value(null);
@@ -386,6 +392,15 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
   Offset? _draggingRelLiveOffset;
   Offset? _draggingRelStartGlobal;
 
+  // 连线直接选中状态（以子节点 ID 唯一标识父子分支连线）
+  String? _selectedEdgeChildId;
+
+  bool _clearEdgeSelection() {
+    if (_selectedEdgeChildId == null) return false;
+    setState(() => _selectedEdgeChildId = null);
+    return true;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -405,6 +420,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       onStartAddRelationship: _startAddRelationship,
       onCancelAddRelationship: _cancelAddRelationship,
       isAddingRelationship: () => _isAddingRelationship,
+      onClearEdgeSelection: _clearEdgeSelection,
       onCaptureScenePng: _captureScenePngBytes,
     );
   }
@@ -430,6 +446,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         onStartAddRelationship: _startAddRelationship,
         onCancelAddRelationship: _cancelAddRelationship,
         isAddingRelationship: () => _isAddingRelationship,
+        onClearEdgeSelection: _clearEdgeSelection,
         onCaptureScenePng: _captureScenePngBytes,
       );
     }
@@ -1869,6 +1886,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                     selectedPathIds: selectedPathIds,
                     focusedIds: effectiveFocusedIds,
                     dropTarget: _dropTarget,
+                    selectedEdgeChildId: _selectedEdgeChildId,
                   ),
                 ),
               ),
@@ -1911,6 +1929,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                       (layout.branchSides[entry.key] ?? 1) < 0,
                   onTap: () {
                     if (_isMultiTouchActive || _suppressTouchAfterPinch) return;
+                    if (_selectedEdgeChildId != null) {
+                      setState(() => _selectedEdgeChildId = null);
+                    }
                     if (_isAddingRelationship) {
                       if (_isValidRelationshipTarget(entry.key)) {
                         _completeAddRelationship(entry.key);
@@ -2474,6 +2495,25 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                       if (widget.controller.isEditing) {
                         FocusManager.instance.primaryFocus?.unfocus();
                       }
+                      // 优先检测是否直接点中某条分支连线：命中则选中连线并弹出连线样式条
+                      final worldTap =
+                          (details.localPosition - _panOffset) / _scale;
+                      final hitEdge = MindMapEdgePainter.hitTestEdge(
+                        _latestLayout.edges,
+                        worldTap,
+                        tolerance: 12.0 / _scale,
+                      );
+                      if (hitEdge != null &&
+                          project.nodes.containsKey(hitEdge.childId)) {
+                        _lastBlankTapAt = null;
+                        _lastBlankTapLocal = null;
+                        widget.controller.clearSelection();
+                        setState(() => _selectedEdgeChildId = hitEdge.childId);
+                        return;
+                      }
+                      if (_selectedEdgeChildId != null) {
+                        setState(() => _selectedEdgeChildId = null);
+                      }
                       final now = DateTime.now();
                       final prevAt = _lastBlankTapAt;
                       final prevLocal = _lastBlankTapLocal;
@@ -2938,6 +2978,202 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                   ),
                 ),
               ),
+              // 7. 节点上方 XMind 风格快捷编辑栏（选中节点且非编辑/拖拽/连线状态时自动弹出，智能防裁切）
+              if (selectedNode != null &&
+                  selectedRect != null &&
+                  !widget.controller.isEditing &&
+                  _draggingNodeId == null &&
+                  _resizingNodeId == null &&
+                  !_isConnectingToParent &&
+                  !_isAddingRelationship &&
+                  _selectedEdgeChildId == null &&
+                  !_viewportSize.isEmpty)
+                Positioned.fill(
+                  key: const ValueKey('node_quick_bar_layer'),
+                  child: ListenableBuilder(
+                    listenable: _camera,
+                    builder: (context, _) {
+                      final capsuleReserve = selectedNode.harness != null
+                          ? TreeLayoutEngine.harnessCapsuleReserve
+                          : 0.0;
+                      final nodeCenterX =
+                          selectedRect.center.dx * _scale + _panOffset.dx;
+                      final nodeTopY =
+                          selectedRect.top * _scale + _panOffset.dy;
+                      final nodeBottomY =
+                          (selectedRect.bottom - capsuleReserve) * _scale +
+                              _panOffset.dy;
+
+                      const double estBarW = 340.0;
+                      const double barH = 36.0;
+                      final maxLeft =
+                          math.max(12.0, _viewportSize.width - estBarW - 12.0);
+                      final left =
+                          (nodeCenterX - estBarW * 0.5).clamp(12.0, maxLeft);
+                      final preferredTop = nodeTopY - barH - 16.0;
+                      final bool flipBelow = preferredTop < 56.0;
+                      final double top = flipBelow
+                          ? (nodeBottomY + 26.0)
+                              .clamp(
+                                56.0,
+                                math.max(56.0, _viewportSize.height - 68.0),
+                              )
+                              .toDouble()
+                          : preferredTop;
+
+                      return Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          Positioned(
+                            left: left,
+                            top: top,
+                            child: ConstrainedBox(
+                              constraints: BoxConstraints(
+                                maxWidth: math.max(240.0, _viewportSize.width - 24.0),
+                              ),
+                              child: CanvasNodeQuickBar(
+                                node: selectedNode,
+                                selectedCount: widget.controller.selectedCount,
+                                onAddChild: () =>
+                                    widget.controller.addChildNode(selectedNode.id),
+                                onToggleTask: () =>
+                                    widget.controller.toggleTask(selectedNode.id),
+                                onToggleDeliverable: () => widget.controller
+                                    .toggleDeliverable(selectedNode.id),
+                                onToggleFormat: (fmt) => widget.controller
+                                    .toggleNodeMarkdownFormat(selectedNode.id, fmt),
+                                onApplyQuickFill: (hex) => widget.controller
+                                    .updateNodeStyle(
+                                  selectedNode.id,
+                                  (s) => s.copyWith(
+                                    fillMode: hex == null
+                                        ? null
+                                        : NodeFillMode.solid,
+                                    fillColorHex: hex,
+                                  ),
+                                ),
+                                onApplyShape: (shape) => widget.controller
+                                    .updateNodeStyle(
+                                  selectedNode.id,
+                                  (s) => s.copyWith(shape: shape),
+                                ),
+                                onToggleContentCollapse:
+                                    selectedNode.supportsContentCollapse
+                                        ? () => widget.controller
+                                            .toggleNodeContentCollapsed(
+                                              selectedNode.id,
+                                            )
+                                        : null,
+                                onAddRelationship: () =>
+                                    _startAddRelationship(selectedNode.id),
+                                onAddBoundary: () {
+                                  final targets =
+                                      widget.controller.selectedCount > 1
+                                          ? widget.controller.selectedNodeIds
+                                          : <String>[selectedNode.id];
+                                  widget.controller.addBoundaryForNodes(targets);
+                                },
+                                onEditNote: () =>
+                                    widget.onEditNote(selectedNode.id),
+                                onOpenStylePanel: () =>
+                                    widget.onEditStyle(selectedNode.id),
+                              ),
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+              // 7.5 选中分支连线时的悬浮样式调节条（线型 / 粗细 / 终点箭头 / 颜色 / 断连 / 重置）
+              if (_selectedEdgeChildId != null &&
+                  project.nodes.containsKey(_selectedEdgeChildId!) &&
+                  !_viewportSize.isEmpty)
+                () {
+                  LayoutEdge? activeEdge;
+                  for (final e in layout.edges) {
+                    if (e.childId == _selectedEdgeChildId) {
+                      activeEdge = e;
+                      break;
+                    }
+                  }
+                  if (activeEdge == null) return const SizedBox.shrink();
+                  final edgeChild = project.nodes[_selectedEdgeChildId!]!;
+                  final midWorld = MindMapEdgePainter.edgeMidpoint(activeEdge);
+                  return Positioned.fill(
+                    key: const ValueKey('edge_quick_bar_layer'),
+                    child: ListenableBuilder(
+                      listenable: _camera,
+                      builder: (context, _) {
+                        final midVp = Offset(
+                          midWorld.dx * _scale + _panOffset.dx,
+                          midWorld.dy * _scale + _panOffset.dy,
+                        );
+                        const double estW = 460.0;
+                        final maxLeft =
+                            math.max(12.0, _viewportSize.width - estW - 12.0);
+                        final left = (midVp.dx - estW * 0.5)
+                            .clamp(12.0, maxLeft)
+                            .toDouble();
+                        final top = (midVp.dy - 54.0)
+                            .clamp(
+                              56.0,
+                              math.max(56.0, _viewportSize.height - 68.0),
+                            )
+                            .toDouble();
+                        return Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            Positioned(
+                              left: left,
+                              top: top,
+                              child: CanvasEdgeQuickBar(
+                                childNode: edgeChild,
+                                canvasStyle: cs,
+                                onChangeEdgeStyle: (style) => widget.controller
+                                    .updateNodeStyle(
+                                  edgeChild.id,
+                                  (s) => s.copyWith(edgeStyle: style),
+                                ),
+                                onChangeWeight: (weight) => widget.controller
+                                    .updateNodeStyle(
+                                  edgeChild.id,
+                                  (s) => s.copyWith(branchLineWeight: weight),
+                                ),
+                                onChangeEndpoint: (ep) => widget.controller
+                                    .updateNodeStyle(
+                                  edgeChild.id,
+                                  (s) => s.copyWith(branchEndpoint: ep),
+                                ),
+                                onChangeColor: (hex) => widget.controller
+                                    .updateNodeStyle(
+                                  edgeChild.id,
+                                  (s) => s.copyWith(branchColorHex: hex),
+                                ),
+                                onDetach: () {
+                                  final cid = edgeChild.id;
+                                  setState(() => _selectedEdgeChildId = null);
+                                  _detachFromParent(cid);
+                                },
+                                onResetEdgeStyle: () => widget.controller
+                                    .updateNodeStyle(
+                                  edgeChild.id,
+                                  (s) => s.copyWith(
+                                    edgeStyle: null,
+                                    branchLineWeight: null,
+                                    branchEndpoint: null,
+                                    branchColorHex: null,
+                                  ),
+                                ),
+                                onClose: _clearEdgeSelection,
+                              ),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
+                  );
+                }(),
               // 8. 可折叠实时画布小地图（Minimap，纯 GPU _camera 驱动，支持点击/拖动快速定位）
               if (widget.showMinimap &&
                   !_viewportSize.isEmpty &&

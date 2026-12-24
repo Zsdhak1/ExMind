@@ -540,6 +540,9 @@ class _WorkbenchPageState extends State<WorkbenchPage>
       if (_viewportController.cancelConnectToParent()) {
         return true;
       }
+      if (_viewportController.clearEdgeSelection()) {
+        return true;
+      }
       if (ctrl.exitDrillDown()) {
         return true;
       }
