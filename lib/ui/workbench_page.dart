@@ -1530,7 +1530,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                       maxWidth: _renderedCenterOverlay ==
                                               _CenterOverlayKind.deliverables
                                           ? 1120.0
-                                          : 820.0,
+                                          : 880.0,
                                       maxHeight: _renderedCenterOverlay ==
                                               _CenterOverlayKind.deliverables
                                           ? 820.0

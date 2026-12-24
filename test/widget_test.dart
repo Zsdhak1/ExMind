@@ -433,8 +433,10 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
 
-    // 打开设置页并切换“开启立体光影质感”开关
+    // 打开设置页并切换到“光影与手感”分类测试“开启立体光影质感”开关
     await tester.tap(find.byTooltip('外观与光影设置'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('settings_nav_surface')));
     await tester.pumpAndSettle();
     expect(find.text('开启立体光影质感'), findsOneWidget);
 
@@ -667,15 +669,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 1. 打开设置页测试 AI 模型连通性
+    // 1. 打开设置页并点击左侧“AI 模型”分类测试连通性
     await tester.tap(find.byTooltip('外观与光影设置'));
     await tester.pumpAndSettle();
-    final settingsScroll = find.byType(Scrollable).first;
-    await tester.scrollUntilVisible(
-      find.text('测试连接'),
-      260,
-      scrollable: settingsScroll,
-    );
+    await tester.tap(find.byKey(const ValueKey('settings_nav_ai')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('测试连接'));
     await tester.pumpAndSettle();
@@ -826,15 +823,10 @@ void main() {
     await tester.pumpWidget(ExMindApp(storage: _FakeStorage()));
     await tester.pumpAndSettle();
 
-    // 1. 进入设置页，找到“本地 MCP 与 Hook 服务”并点击“模拟上报到当前节点”
+    // 1. 进入设置页，点击左侧“本地 MCP”分类并点击“模拟上报到当前节点”
     await tester.tap(find.byTooltip('外观与光影设置'));
     await tester.pumpAndSettle();
-    final settingsScroll = find.byType(Scrollable).first;
-    await tester.scrollUntilVisible(
-      find.text('模拟上报到当前节点'),
-      280,
-      scrollable: settingsScroll,
-    );
+    await tester.tap(find.byKey(const ValueKey('settings_nav_mcp')));
     await tester.pumpAndSettle();
     expect(find.text('复制接入配置'), findsOneWidget);
 
@@ -1383,12 +1375,7 @@ void main() {
     // 1. 先给节点挂载一条模拟 Harness 与一条在线链接附件，便于测试 AI 监视与资料页
     await tester.tap(find.byTooltip('外观与光影设置'));
     await tester.pumpAndSettle();
-    final settingsScroll = find.byType(Scrollable).first;
-    await tester.scrollUntilVisible(
-      find.text('模拟上报到当前节点'),
-      280,
-      scrollable: settingsScroll,
-    );
+    await tester.tap(find.byKey(const ValueKey('settings_nav_mcp')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('模拟上报到当前节点'));
     await tester.pumpAndSettle();
@@ -1627,6 +1614,82 @@ void main() {
       true,
     );
     expect(tester.widget<NodeCard>(stage2Finder).isSelected, true);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('设置浮层具备左侧分组分类导航与右侧内容两栏结构，切换分类归零且窄窗不溢出',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(ExMindApp(storage: _FakeStorage()));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('外观与光影设置'));
+    await tester.pumpAndSettle();
+
+    final navSidebar = find.byKey(const ValueKey('settings_category_sidebar'));
+    final contentScroll = find.byKey(const ValueKey('settings_content_scroll'));
+    expect(navSidebar, findsOneWidget);
+    expect(contentScroll, findsOneWidget);
+    expect(find.byType(MindMapCanvas), findsOneWidget);
+
+    // 验证两栏几何关系（左栏在右侧内容区左边且不重叠）
+    final navRect = tester.getRect(navSidebar);
+    final contentRect = tester.getRect(contentScroll);
+    expect(navRect.right, lessThanOrEqualTo(contentRect.left + 0.5));
+
+    // 默认选中“外观与布局”，显示对应真实设置项而不混入其他分类项
+    expect(find.text('明暗主题'), findsOneWidget);
+    expect(find.text('界面整体缩放'), findsOneWidget);
+    expect(find.text('强调色'), findsOneWidget);
+    expect(find.text('测试连接'), findsNothing);
+
+    // 切换到“光影与手感”，先滚动一段再切换分类确认滚动归零、不残留旧内容
+    await tester.tap(find.byKey(const ValueKey('settings_nav_surface')));
+    await tester.pumpAndSettle();
+    expect(find.text('开启立体光影质感'), findsOneWidget);
+    expect(find.text('实时手感试玩区'), findsOneWidget);
+    expect(find.text('明暗主题'), findsNothing);
+
+    await tester.drag(contentScroll, const Offset(0, -180));
+    await tester.pumpAndSettle();
+
+    // 切换到“AI 模型”
+    await tester.tap(find.byKey(const ValueKey('settings_nav_ai')));
+    await tester.pumpAndSettle();
+    expect(find.text('接口地址 (Base URL)'), findsOneWidget);
+    expect(find.text('测试连接'), findsOneWidget);
+    expect(find.text('开启立体光影质感'), findsNothing);
+    final scrollPos = tester.widget<SingleChildScrollView>(contentScroll)
+        .controller!
+        .offset;
+    expect(scrollPos, 0.0);
+
+    // 切换到“本地 MCP”
+    await tester.tap(find.byKey(const ValueKey('settings_nav_mcp')));
+    await tester.pumpAndSettle();
+    expect(find.text('复制接入配置'), findsOneWidget);
+    expect(find.text('模拟上报到当前节点'), findsOneWidget);
+    expect(find.text('接口地址 (Base URL)'), findsNothing);
+
+    // 窄窗口适配验证（700x560）：两栏布局仍成立，切换全部 4 类均零溢出异常
+    await tester.binding.setSurfaceSize(const Size(700, 560));
+    await tester.pumpAndSettle();
+    for (final navKey in const <String>[
+      'settings_nav_appearance',
+      'settings_nav_surface',
+      'settings_nav_ai',
+      'settings_nav_mcp',
+    ]) {
+      await tester.tap(find.byKey(ValueKey(navKey)));
+      await tester.pumpAndSettle();
+      final narrowNav = tester.getRect(navSidebar);
+      final narrowContent = tester.getRect(contentScroll);
+      expect(narrowNav.width, greaterThanOrEqualTo(140));
+      expect(narrowContent.width, greaterThanOrEqualTo(360));
+      expect(narrowNav.right, lessThanOrEqualTo(narrowContent.left + 0.5));
+    }
     expect(tester.takeException(), isNull);
   });
 }
