@@ -144,6 +144,28 @@ void main() {
       findsOneWidget,
     );
 
+    // 连续新增「画布 3」并模拟动画中途快速连续切换（3 -> 1 -> 2 -> 3），验证无异常、零重挂报错
+    await tester.tap(find.byKey(const ValueKey('add_sheet_btn')));
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(ctrl.activeProjectSheets.length, 3);
+    await tester.tap(find.text('画布 1'));
+    await tester.pump(const Duration(milliseconds: 80));
+    await tester.tap(find.text('画布 2'));
+    await tester.pump(const Duration(milliseconds: 80));
+    await tester.tap(find.text('画布 3'));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byType(MindMapCanvas),
+        matching: find.text('画布 3'),
+      ),
+      findsOneWidget,
+    );
+
+    // 切回「画布 1」继续后续小地图测试
+    await tester.tap(find.text('画布 1'));
+    await tester.pumpAndSettle();
+
     // 双击当前激活的「画布 1」标签应弹出重命名画布弹窗
     final tab1Center = tester.getCenter(find.text('画布 1'));
     await tester.tapAt(tab1Center);

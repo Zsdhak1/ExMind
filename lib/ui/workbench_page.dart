@@ -20,6 +20,7 @@ import '../services/export_file_service.dart';
 import '../services/media_preview_service.dart';
 import '../services/mind_map_io_codec.dart';
 import '../state/mind_map_controller.dart';
+import '../theme/node_palette.dart';
 import 'ai_assistant_widgets.dart';
 import 'canvas_find_bar.dart';
 import 'deliverables_hub_page.dart';
@@ -91,7 +92,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   );
   late final AnimationController _sheetTransitionAnim = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 340),
+    duration: const Duration(milliseconds: 290),
   );
   final GlobalKey _canvasBoundaryKey = GlobalKey();
   ui.Image? _outgoingSheetSnapshot;
@@ -207,8 +208,10 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         ro.hasSize &&
         !ro.size.isEmpty) {
       try {
-        final dpr = MediaQuery.devicePixelRatioOf(context).clamp(1.0, 2.0);
-        snapshot = ro.toImageSync(pixelRatio: dpr);
+        final dpr = MediaQuery.devicePixelRatioOf(context);
+        // 离场快照本身将叠加高斯动态模糊，采用 0.6x 像素比可减少 60%+ GPU 像素吞吐且观感一致
+        final snapRatio = (dpr * 0.6).clamp(0.75, 1.0);
+        snapshot = ro.toImageSync(pixelRatio: snapRatio);
       } catch (_) {
         snapshot = null;
       }
@@ -2470,107 +2473,158 @@ class _WorkbenchPageState extends State<WorkbenchPage>
 
                             return Stack(
                               children: [
-                                // 1. 无限画布层：双侧栏均通过纯 GPU Transform 平移，切画布时附加方向感知左右滑动 + 高斯模糊
+                                // 1. 无限画布层：保持固定子树结构（永不触发 GlobalKey 重挂），切画布时执行方向感知左右滑动 + 光学横向高斯模糊
                                 Positioned.fill(
                                   child: Transform.translate(
                                     offset: Offset(
                                       (leftOffset - rightOffset) * 0.5,
                                       0,
                                     ),
-                                    child: AnimatedBuilder(
-                                      animation: _sheetTransitionAnim,
-                                      child: cachedCanvas,
-                                      builder: (context, canvasChild) {
-                                        final animating =
-                                            _sheetTransitionAnim.isAnimating;
-                                        final outgoing = _outgoingSheetSnapshot;
-                                        if (!animating && outgoing == null) {
-                                          return canvasChild!;
-                                        }
-                                        final t = _sheetTransitionAnim.value
-                                            .clamp(0.0, 1.0);
-                                        final slideT = Curves.easeOutQuart
-                                            .transform(t);
-                                        final outT = Curves.easeOutCubic
-                                            .transform(t);
-                                        const travel = 96.0;
-                                        final dir = _sheetTransitionDirection;
+                                    child: Builder(
+                                      builder: (ctx) {
+                                        final isDark =
+                                            Theme.of(ctx).brightness ==
+                                                Brightness.dark;
+                                        final cs = project?.canvasStyle;
+                                        final schemePalette = cs == null
+                                            ? null
+                                            : NodePalette.schemeById(
+                                                cs.colorSchemeId,
+                                              );
+                                        final backdropBg = (cs == null
+                                                ? null
+                                                : NodePalette.parseHex(
+                                                    cs.backgroundColorHex,
+                                                  )) ??
+                                            (schemePalette == null
+                                                ? colors.surface
+                                                : (isDark
+                                                    ? schemePalette.canvasBgDark
+                                                    : schemePalette
+                                                        .canvasBgLight));
 
-                                        final inBlurFactor =
-                                            (1.0 - outT).clamp(0.0, 1.0);
-                                        final inSigmaX = 11.0 * inBlurFactor;
-                                        final inSigmaY = 5.5 * inBlurFactor;
-                                        final inOpacity =
-                                            (t / 0.52).clamp(0.0, 1.0);
+                                        return AnimatedBuilder(
+                                          animation: _sheetTransitionAnim,
+                                          child: cachedCanvas,
+                                          builder: (context, canvasChild) {
+                                            final animating =
+                                                _sheetTransitionAnim.isAnimating;
+                                            final outgoing =
+                                                _outgoingSheetSnapshot;
+                                            final active =
+                                                animating || outgoing != null;
+                                            final t = active
+                                                ? _sheetTransitionAnim.value
+                                                    .clamp(0.0, 1.0)
+                                                : 1.0;
+                                            final slideT = Curves.easeOutCubic
+                                                .transform(t);
+                                            final outT = Curves.easeOutQuad
+                                                .transform(t);
+                                            const travel = 68.0;
+                                            final dir =
+                                                _sheetTransitionDirection;
 
-                                        Widget incomingLayer = Transform.translate(
-                                          offset: Offset(
-                                            dir * travel * (1.0 - slideT),
-                                            0,
-                                          ),
-                                          child: Transform.scale(
-                                            scale: 0.985 + 0.015 * slideT,
-                                            child: Opacity(
-                                              opacity: inOpacity,
-                                              child: canvasChild!,
-                                            ),
-                                          ),
-                                        );
-                                        if (inSigmaX > 0.08) {
-                                          incomingLayer = ImageFiltered(
-                                            imageFilter: ui.ImageFilter.blur(
-                                              sigmaX: inSigmaX,
-                                              sigmaY: inSigmaY,
-                                              tileMode: TileMode.decal,
-                                            ),
-                                            child: incomingLayer,
-                                          );
-                                        }
+                                            // 入场曲线：前 75% 从轻微横向动感模糊聚焦至锐利，后 25% 彻底关闭滤镜零开销着陆
+                                            final inBlurCurve = active
+                                                ? ((1.0 - slideT) *
+                                                        (1.0 - slideT))
+                                                    .clamp(0.0, 1.0)
+                                                : 0.0;
+                                            final inSigmaX = 6.5 * inBlurCurve;
+                                            final inSigmaY = 2.2 * inBlurCurve;
+                                            final inOpacity = active
+                                                ? Curves.easeOut.transform(
+                                                    (t / 0.58).clamp(0.0, 1.0),
+                                                  )
+                                                : 1.0;
 
-                                        final outOpacity =
-                                            (1.0 - t / 0.72).clamp(0.0, 1.0);
-                                        final outSigmaX = 12.0 * outT;
-                                        final outSigmaY = 6.0 * outT;
+                                            final outOpacity = active
+                                                ? (1.0 - t / 0.68)
+                                                    .clamp(0.0, 1.0)
+                                                : 0.0;
+                                            final outSigmaX =
+                                                active ? 7.0 * outT : 0.0;
+                                            final outSigmaY =
+                                                active ? 2.4 * outT : 0.0;
 
-                                        return ClipRect(
-                                          child: Stack(
-                                            fit: StackFit.expand,
-                                            children: [
-                                              incomingLayer,
-                                              if (outgoing != null &&
-                                                  outOpacity > 0.005)
-                                                IgnorePointer(
-                                                  child: ImageFiltered(
-                                                    imageFilter:
-                                                        ui.ImageFilter.blur(
-                                                      sigmaX: outSigmaX,
-                                                      sigmaY: outSigmaY,
-                                                      tileMode: TileMode.decal,
-                                                    ),
-                                                    child: Transform.translate(
-                                                      offset: Offset(
-                                                        -dir *
-                                                            travel *
-                                                            0.85 *
-                                                            outT,
-                                                        0,
-                                                      ),
-                                                      child: Transform.scale(
-                                                        scale: 1.0 -
-                                                            0.025 * outT,
-                                                        child: Opacity(
-                                                          opacity: outOpacity,
-                                                          child: RawImage(
-                                                            image: outgoing,
-                                                            fit: BoxFit.fill,
+                                            return ClipRect(
+                                              child: ColoredBox(
+                                                color: backdropBg,
+                                                child: Stack(
+                                                  fit: StackFit.expand,
+                                                  children: [
+                                                    Transform.translate(
+                                                      offset: active
+                                                          ? Offset(
+                                                              dir *
+                                                                  travel *
+                                                                  (1.0 -
+                                                                      slideT),
+                                                              0,
+                                                            )
+                                                          : Offset.zero,
+                                                      child: Opacity(
+                                                        opacity: inOpacity,
+                                                        child: ImageFiltered(
+                                                          enabled:
+                                                              inSigmaX > 0.15,
+                                                          imageFilter:
+                                                              ui.ImageFilter
+                                                                  .blur(
+                                                            sigmaX: inSigmaX,
+                                                            sigmaY: inSigmaY,
+                                                            tileMode: ui
+                                                                .TileMode.clamp,
                                                           ),
+                                                          child: canvasChild!,
                                                         ),
                                                       ),
                                                     ),
-                                                  ),
+                                                    if (outgoing != null &&
+                                                        outOpacity > 0.005)
+                                                      IgnorePointer(
+                                                        child:
+                                                            Transform.translate(
+                                                          offset: Offset(
+                                                            -dir *
+                                                                travel *
+                                                                0.75 *
+                                                                outT,
+                                                            0,
+                                                          ),
+                                                          child: Opacity(
+                                                            opacity: outOpacity,
+                                                            child:
+                                                                ImageFiltered(
+                                                              enabled:
+                                                                  outSigmaX >
+                                                                      0.15,
+                                                              imageFilter:
+                                                                  ui.ImageFilter
+                                                                      .blur(
+                                                                sigmaX:
+                                                                    outSigmaX,
+                                                                sigmaY:
+                                                                    outSigmaY,
+                                                                tileMode: ui
+                                                                    .TileMode
+                                                                    .clamp,
+                                                              ),
+                                                              child: RawImage(
+                                                                image: outgoing,
+                                                                fit:
+                                                                    BoxFit.cover,
+                                                              ),
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      ),
+                                                  ],
                                                 ),
-                                            ],
-                                          ),
+                                              ),
+                                            );
+                                          },
                                         );
                                       },
                                     ),
