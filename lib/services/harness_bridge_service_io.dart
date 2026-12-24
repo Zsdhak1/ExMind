@@ -246,6 +246,36 @@ class IoHarnessBridgeService implements HarnessBridgeService {
       return;
     }
 
+    if (method == 'POST' && path == '/api/hook/nodes') {
+      final body = await _readJsonBody(request);
+      if (body == null) {
+        await _writeJson(
+          response,
+          HttpStatus.badRequest,
+          <String, dynamic>{'ok': false, 'error': 'Invalid JSON body'},
+        );
+        return;
+      }
+      final result = callbacks.addChildNodes(body);
+      await _writeJson(
+        response,
+        result['ok'] == true ? HttpStatus.ok : HttpStatus.badRequest,
+        result,
+      );
+      return;
+    }
+
+    if (method == 'POST' && path == '/api/hook/unbind') {
+      final body = await _readJsonBody(request) ?? const <String, dynamic>{};
+      final result = callbacks.unbindSession(body);
+      await _writeJson(
+        response,
+        result['ok'] == true ? HttpStatus.ok : HttpStatus.badRequest,
+        result,
+      );
+      return;
+    }
+
     await _writeJson(
       response,
       HttpStatus.notFound,

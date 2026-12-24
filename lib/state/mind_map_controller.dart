@@ -440,8 +440,10 @@ class MindMapController extends ChangeNotifier {
       listProjects: listProjectsPayload,
       getNodeContext: getNodeContextPayload,
       bindSession: _handleBridgeBindSession,
+      unbindSession: _handleBridgeUnbindSession,
       updateTodos: _handleBridgeUpdateTodos,
       reportResult: _handleBridgeReportResult,
+      addChildNodes: _handleBridgeAddChildNodes,
     );
   }
 
@@ -872,6 +874,101 @@ class MindMapController extends ChangeNotifier {
       'ok': ok,
       'nodeId': targetId,
       'harness': _activeProject?.nodes[targetId]?.harness?.toJson(),
+    };
+  }
+
+  Map<String, dynamic> _handleBridgeUnbindSession(Map<String, dynamic> args) {
+    final targetId = _resolveHarnessTargetNodeId(args['nodeId'] as String?);
+    if (targetId == null) {
+      return <String, dynamic>{'ok': false, 'error': '未找到目标节点'};
+    }
+    final project = _activeProject;
+    final node = project?.nodes[targetId];
+    if (project == null || node == null) {
+      return <String, dynamic>{'ok': false, 'error': '未找到目标节点'};
+    }
+    if (node.harness != null) {
+      _applyLiveHarnessMutation(
+        targetId,
+        node.copyWith(harness: null, updatedAt: DateTime.now().toUtc()),
+      );
+    }
+    return <String, dynamic>{'ok': true, 'nodeId': targetId};
+  }
+
+  Map<String, dynamic> _handleBridgeAddChildNodes(Map<String, dynamic> args) {
+    final parentId = _resolveHarnessTargetNodeId(
+      (args['parentNodeId'] ?? args['nodeId']) as String?,
+    );
+    final project = _activeProject;
+    final parent = parentId == null ? null : project?.nodes[parentId];
+    if (project == null || parentId == null || parent == null) {
+      return <String, dynamic>{'ok': false, 'error': '未找到目标父节点'};
+    }
+    final rawList = args['nodes'];
+    if (rawList is! List || rawList.isEmpty) {
+      return <String, dynamic>{'ok': false, 'error': '缺少待新增的 nodes 列表'};
+    }
+
+    final now = DateTime.now().toUtc();
+    final updatedNodes = Map<String, MindNode>.from(project.nodes);
+    final existingDirectTitles = parent.childrenIds
+        .map((id) => updatedNodes[id]?.title.trim())
+        .whereType<String>()
+        .toSet();
+    final createdIds = <String>[];
+
+    String? insertNode(Object? raw, String pid, {required bool dedupDirect}) {
+      if (raw is! Map<String, dynamic>) return null;
+      final title = (raw['title'] ?? '').toString().trim();
+      if (title.isEmpty) return null;
+      if (dedupDirect && existingDirectTitles.contains(title)) return null;
+      if (dedupDirect) existingDirectTitles.add(title);
+
+      final id = 'node_${_uuid.v4().substring(0, 8)}';
+      final rawChildren = raw['children'];
+      final childIds = <String>[];
+      if (rawChildren is List) {
+        for (final child in rawChildren) {
+          final cid = insertNode(child, id, dedupDirect: false);
+          if (cid != null) childIds.add(cid);
+        }
+      }
+      final isDone = raw['isDone'] == true;
+      final isTask = raw['isTask'] is bool ? raw['isTask'] as bool : isDone;
+      updatedNodes[id] = MindNode(
+        id: id,
+        parentId: pid,
+        title: title,
+        note: (raw['note'] ?? '').toString().trim(),
+        isTask: isTask,
+        isDone: isDone,
+        childrenIds: childIds,
+        createdAt: now,
+        updatedAt: now,
+      );
+      return id;
+    }
+
+    for (final item in rawList) {
+      final newId = insertNode(item, parentId, dedupDirect: true);
+      if (newId != null) createdIds.add(newId);
+    }
+
+    if (createdIds.isNotEmpty) {
+      updatedNodes[parentId] = parent.copyWith(
+        isCollapsed: false,
+        childrenIds: <String>[...parent.childrenIds, ...createdIds],
+        updatedAt: now,
+      );
+      _commitMutation(project.copyWith(nodes: updatedNodes, updatedAt: now));
+    }
+
+    return <String, dynamic>{
+      'ok': true,
+      'parentNodeId': parentId,
+      'addedCount': createdIds.length,
+      'createdNodeIds': createdIds,
     };
   }
 

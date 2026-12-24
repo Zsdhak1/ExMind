@@ -18,15 +18,19 @@ class HarnessBridgeCallbacks {
     required this.listProjects,
     required this.getNodeContext,
     required this.bindSession,
+    required this.unbindSession,
     required this.updateTodos,
     required this.reportResult,
+    required this.addChildNodes,
   });
 
   final Map<String, dynamic> Function() listProjects;
   final Map<String, dynamic> Function(String? nodeId) getNodeContext;
   final Map<String, dynamic> Function(Map<String, dynamic> args) bindSession;
+  final Map<String, dynamic> Function(Map<String, dynamic> args) unbindSession;
   final Map<String, dynamic> Function(Map<String, dynamic> args) updateTodos;
   final Map<String, dynamic> Function(Map<String, dynamic> args) reportResult;
+  final Map<String, dynamic> Function(Map<String, dynamic> args) addChildNodes;
 }
 
 /// 反向跳转现场的执行结果。
@@ -221,6 +225,49 @@ class ExMindMcpProtocol {
           },
         },
       },
+      <String, dynamic>{
+        'name': 'add_child_nodes',
+        'description':
+            '在指定父节点下批量新增子节点或可执行任务（支持递归 children、isTask、isDone、note，并自动跳过同名重复子节点）。',
+        'inputSchema': <String, dynamic>{
+          'type': 'object',
+          'required': <String>['nodes'],
+          'properties': <String, dynamic>{
+            'parentNodeId': <String, dynamic>{
+              'type': 'string',
+              'description': '目标父节点 ID（可选，默认当前选中节点）',
+            },
+            'nodes': <String, dynamic>{
+              'type': 'array',
+              'description': '待新增的子节点列表',
+              'items': <String, dynamic>{
+                'type': 'object',
+                'required': <String>['title'],
+                'properties': <String, dynamic>{
+                  'title': <String, dynamic>{'type': 'string'},
+                  'note': <String, dynamic>{'type': 'string'},
+                  'isTask': <String, dynamic>{'type': 'boolean'},
+                  'isDone': <String, dynamic>{'type': 'boolean'},
+                  'children': <String, dynamic>{'type': 'array'},
+                },
+              },
+            },
+          },
+        },
+      },
+      <String, dynamic>{
+        'name': 'unbind_harness_session',
+        'description': '解除指定节点上绑定的外部 AI Harness 会话胶囊。',
+        'inputSchema': <String, dynamic>{
+          'type': 'object',
+          'properties': <String, dynamic>{
+            'nodeId': <String, dynamic>{
+              'type': 'string',
+              'description': '目标节点 ID（可选，默认当前选中节点）',
+            },
+          },
+        },
+      },
     ];
   }
 
@@ -289,8 +336,10 @@ class ExMindMcpProtocol {
             args['nodeId'] as String?,
           ),
         'bind_harness_session' => callbacks.bindSession(args),
+        'unbind_harness_session' => callbacks.unbindSession(args),
         'update_harness_todos' => callbacks.updateTodos(args),
         'report_harness_result' => callbacks.reportResult(args),
+        'add_child_nodes' => callbacks.addChildNodes(args),
         _ => throw ArgumentError('Unknown tool: $toolName'),
       };
       final isError = payload['ok'] == false;

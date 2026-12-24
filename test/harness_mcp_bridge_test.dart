@@ -240,6 +240,33 @@ void main() {
         'waiting',
       );
 
+      // 5.5 通过 MCP 新增子节点（自动去重）并解绑旧会话
+      final addPayload = await callTool(7, 'add_child_nodes', <String, dynamic>{
+        'parentNodeId': rootId,
+        'nodes': <Map<String, dynamic>>[
+          <String, dynamic>{
+            'title': 'MCP 自动补建的目标',
+            'isTask': true,
+            'isDone': false,
+            'note': '由外部 Harness 自举写入',
+          },
+          <String, dynamic>{
+            'title': 'MCP 自动补建的目标',
+            'isTask': true,
+          },
+        ],
+      });
+      expect(addPayload['ok'], true);
+      expect(addPayload['addedCount'], 1);
+
+      final unbindPayload = await callTool(
+        8,
+        'unbind_harness_session',
+        <String, dynamic>{'nodeId': rootId},
+      );
+      expect(unbindPayload['ok'], true);
+      expect(controller.activeProject!.nodes[rootId]!.harness, isNull);
+
       // 6. 停止服务并确认状态恢复 stopped
       await controller.stopLocalMcpServer();
       expect(controller.mcpServerState, HarnessServerState.stopped);
