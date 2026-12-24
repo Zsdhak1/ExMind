@@ -16,7 +16,13 @@ import 'harness_widgets.dart';
 import 'left_global_sidebar.dart';
 import 'node_inspector.dart';
 import 'settings_page.dart';
+import 'workbench_center_overlay.dart';
 import 'workbench_chrome.dart';
+
+enum _CenterOverlayKind {
+  settings,
+  deliverables,
+}
 
 /// XMind 风格全画布沉浸工作台：单层悬浮标题/工具胶囊 + 右侧图形检视器 + 底部轻量胶囊。
 class WorkbenchPage extends StatefulWidget {
@@ -33,7 +39,8 @@ class WorkbenchPage extends StatefulWidget {
   State<WorkbenchPage> createState() => _WorkbenchPageState();
 }
 
-class _WorkbenchPageState extends State<WorkbenchPage> {
+class _WorkbenchPageState extends State<WorkbenchPage>
+    with SingleTickerProviderStateMixin {
   static const double _defaultInspectorWidth = 288.0;
   static const double _minInspectorWidth = 252.0;
   static const double _maxInspectorWidth = 400.0;
@@ -52,6 +59,16 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
   late final AetherSpringController _leftSidebarSpring = AetherSpringController(
     spec: AetherMotionTokens.sheetSmooth,
     value: 0.0,
+  );
+  late final AnimationController _centerOverlayAnim = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 220),
+    reverseDuration: const Duration(milliseconds: 160),
+  );
+  late final CurvedAnimation _centerOverlayCurve = CurvedAnimation(
+    parent: _centerOverlayAnim,
+    curve: Curves.easeOutCubic,
+    reverseCurve: Curves.easeInCubic,
   );
   late final Listenable _sidebarsListenable = Listenable.merge(<Listenable>[
     _panelSpring,
@@ -76,6 +93,14 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
   int _leftTabIndex = 0;
   double _leftSidebarWidth = _defaultLeftSidebarWidth;
   bool _hoverLeftResizeHandle = false;
+  bool _reduceMotion = false;
+
+  _CenterOverlayKind? _activeCenterOverlay;
+  _CenterOverlayKind? _renderedCenterOverlay;
+  bool _settingsFocusAi = false;
+  bool _settingsFocusMcp = false;
+  int _settingsOverlayEpoch = 0;
+  bool _returnToDeliverablesAfterSettings = false;
 
   @override
   void initState() {
@@ -83,6 +108,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     HardwareKeyboard.instance.addHandler(_handleGlobalKeyEvent);
     _panelSpring.addListener(_onPanelSpringTick);
     _leftSidebarSpring.addListener(_onLeftSidebarSpringTick);
+    _centerOverlayAnim.addStatusListener(_onCenterOverlayAnimStatus);
     widget.controller.uiScaleListenable.addListener(_onUiScaleChanged);
     widget.windowController?.addListener(_onWindowStateChanged);
   }
@@ -91,6 +117,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final reduce = AetherTheme.motionOf(context).reduceMotion;
+    _reduceMotion = reduce;
     _panelSpring.reduceMotion = reduce;
     _leftSidebarSpring.reduceMotion = reduce;
     _scheduleHitRegionsReport();
@@ -108,9 +135,25 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     _leftSidebarSpring
       ..removeListener(_onLeftSidebarSpringTick)
       ..dispose();
+    _centerOverlayAnim.removeStatusListener(_onCenterOverlayAnimStatus);
+    _centerOverlayCurve.dispose();
+    _centerOverlayAnim.dispose();
     _viewportController.dispose();
     _shortcutFocusNode.dispose();
     super.dispose();
+  }
+
+  void _onCenterOverlayAnimStatus(AnimationStatus status) {
+    if (!mounted) return;
+    if (status == AnimationStatus.dismissed && _activeCenterOverlay == null) {
+      if (_renderedCenterOverlay != null) {
+        setState(() {
+          _renderedCenterOverlay = null;
+          _returnToDeliverablesAfterSettings = false;
+        });
+      }
+      _scheduleHitRegionsReport();
+    }
   }
 
   void _onWindowStateChanged() {
@@ -177,14 +220,17 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       final uiScale = widget.controller.uiScale;
       final rects = <Rect>[];
       Rect maxRect = Rect.zero;
-      for (final key in [
-        _leftPillKey,
-        _centerPillKey,
-        _rightPillKey,
-        _minBtnKey,
-        _maxBtnKey,
-        _closeBtnKey,
-      ]) {
+      final keysToReport = _renderedCenterOverlay != null
+          ? <GlobalKey>[_minBtnKey, _maxBtnKey, _closeBtnKey]
+          : <GlobalKey>[
+              _leftPillKey,
+              _centerPillKey,
+              _rightPillKey,
+              _minBtnKey,
+              _maxBtnKey,
+              _closeBtnKey,
+            ];
+      for (final key in keysToReport) {
         final box = key.currentContext?.findRenderObject() as RenderBox?;
         if (box == null || !box.hasSize) continue;
         // 通过完整变换矩阵换算到真实窗口逻辑坐标，精确兼容任意 uiScale 缩放
@@ -223,8 +269,17 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
 
   bool _handleGlobalKeyEvent(KeyEvent event) {
     if (!mounted || event is! KeyDownEvent) return false;
-    if (_hasModalAbove ||
-        _isProjectMenuOpen ||
+    if (_hasModalAbove) return false;
+
+    if (_activeCenterOverlay != null) {
+      if (event.logicalKey == LogicalKeyboardKey.escape) {
+        _closeCenterOverlay();
+        return true;
+      }
+      return false;
+    }
+
+    if (_isProjectMenuOpen ||
         _paletteController.isOpen ||
         widget.controller.isEditing ||
         _isTextInputFocused()) {
@@ -507,78 +562,94 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
   }
 
   void _openQuickSearch() {
-    if (_hasModalAbove || widget.controller.activeProject == null) return;
+    if (_hasModalAbove ||
+        _activeCenterOverlay != null ||
+        widget.controller.activeProject == null) {
+      return;
+    }
     _paletteController.open();
   }
 
-  Future<void> _openSettings({
+  void _openSettings({
     bool focusAiSection = false,
     bool focusMcpSection = false,
-  }) async {
+    bool returnToDeliverables = false,
+  }) {
     if (_hasModalAbove) return;
-    final window = widget.windowController;
-    if (window != null) {
-      // 进入二级设置页时清空工作台标题栏热区，避免顶部返回/恢复默认按钮被窗口拖拽或最大化热区拦截
-      unawaited(
-        window.setHitRegions(
-          AetherWindowHitGeometry(
-            titleBarHeight: 0,
-            maximizeButtonRect: Rect.zero,
-            interactiveRects: const <Rect>[],
-            dpr: View.of(context).devicePixelRatio,
-          ),
-        ),
-      );
+    if (widget.controller.isEditing) {
+      FocusManager.instance.primaryFocus?.unfocus();
     }
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (_) => SettingsPage(
-          controller: widget.controller,
-          focusAiSection: focusAiSection,
-          focusMcpSection: focusMcpSection,
-        ),
-      ),
-    );
-    if (!mounted) return;
+    setState(() {
+      _settingsFocusAi = focusAiSection;
+      _settingsFocusMcp = focusMcpSection;
+      _settingsOverlayEpoch++;
+      _returnToDeliverablesAfterSettings = returnToDeliverables;
+      _activeCenterOverlay = _CenterOverlayKind.settings;
+      _renderedCenterOverlay = _CenterOverlayKind.settings;
+    });
+    if (_reduceMotion) {
+      _centerOverlayAnim.value = 1.0;
+    } else {
+      _centerOverlayAnim.forward();
+    }
     _scheduleHitRegionsReport();
   }
 
-  Future<void> _openDeliverablesHub() async {
+  void _openDeliverablesHub() {
     if (_hasModalAbove) return;
-    final window = widget.windowController;
-    if (window != null) {
-      unawaited(
-        window.setHitRegions(
-          AetherWindowHitGeometry(
-            titleBarHeight: 0,
-            maximizeButtonRect: Rect.zero,
-            interactiveRects: const <Rect>[],
-            dpr: View.of(context).devicePixelRatio,
-          ),
-        ),
-      );
+    if (widget.controller.isEditing) {
+      FocusManager.instance.primaryFocus?.unfocus();
     }
-    final jump = await Navigator.of(context).push<DeliverableJumpTarget>(
-      MaterialPageRoute<DeliverableJumpTarget>(
-        builder: (_) => DeliverablesHubPage(
-          controller: widget.controller,
-          onOpenAiSettings: () => unawaited(_openSettings(focusAiSection: true)),
-        ),
-      ),
-    );
-    if (!mounted) return;
+    setState(() {
+      _returnToDeliverablesAfterSettings = false;
+      _activeCenterOverlay = _CenterOverlayKind.deliverables;
+      _renderedCenterOverlay = _CenterOverlayKind.deliverables;
+    });
+    if (_reduceMotion) {
+      _centerOverlayAnim.value = 1.0;
+    } else {
+      _centerOverlayAnim.forward();
+    }
     _scheduleHitRegionsReport();
-    if (jump != null) {
-      if (widget.controller.activeProject?.id != jump.projectId) {
-        await widget.controller.switchProject(jump.projectId);
-      }
-      if (!mounted) return;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          _viewportController.centerOnNode(jump.nodeId);
-        }
+  }
+
+  void _closeCenterOverlay({bool forceDismissAll = false}) {
+    if (_activeCenterOverlay == null) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    if (!forceDismissAll &&
+        _activeCenterOverlay == _CenterOverlayKind.settings &&
+        _returnToDeliverablesAfterSettings) {
+      setState(() {
+        _returnToDeliverablesAfterSettings = false;
+        _activeCenterOverlay = _CenterOverlayKind.deliverables;
+        _renderedCenterOverlay = _CenterOverlayKind.deliverables;
       });
+      return;
     }
+    setState(() {
+      _activeCenterOverlay = null;
+      _returnToDeliverablesAfterSettings = false;
+    });
+    if (_reduceMotion) {
+      _centerOverlayAnim.value = 0.0;
+      setState(() => _renderedCenterOverlay = null);
+      _scheduleHitRegionsReport();
+    } else {
+      _centerOverlayAnim.reverse();
+    }
+  }
+
+  Future<void> _handleDeliverableJump(DeliverableJumpTarget jump) async {
+    _closeCenterOverlay(forceDismissAll: true);
+    if (widget.controller.activeProject?.id != jump.projectId) {
+      await widget.controller.switchProject(jump.projectId);
+    }
+    if (!mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _viewportController.centerOnNode(jump.nodeId);
+      }
+    });
   }
 
   Future<void> _copyNodeIdToClipboard(String nodeId) async {
@@ -624,7 +695,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       context: context,
       builder: (_) => AiGenerateProjectDialog(
         controller: widget.controller,
-        onOpenAiSettings: () => unawaited(_openSettings(focusAiSection: true)),
+        onOpenAiSettings: () => _openSettings(focusAiSection: true),
       ),
     );
     if (createdName != null && mounted) {
@@ -646,7 +717,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
         '请先配置 AI 接口密钥后再使用任务拆解',
         tone: AetherFeedbackTone.warning,
       );
-      await _openSettings(focusAiSection: true);
+      _openSettings(focusAiSection: true);
       return;
     }
     AetherToastManager.of(context).show(
@@ -694,7 +765,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
         subtitle: '汇总所有项目的核心交付物与自定义属性，生成 STAR 复盘或离线 Markdown',
         keywords: 'deliverables star summary portfolio 交付物 成果 汇总 总结 简历',
         icon: AetherIcons.star,
-        onPressed: () => unawaited(_openDeliverablesHub()),
+        onPressed: _openDeliverablesHub,
       ),
       AetherCommandItem(
         'AI 一句话生成项目导图',
@@ -729,7 +800,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
         subtitle: '配置 DeepSeek / OpenAI / 硅基流动 / 本地 Ollama 接口与密钥',
         keywords: 'ai config api key model deepseek openai ollama 模型 密钥',
         icon: AetherIcons.key,
-        onPressed: () => unawaited(_openSettings(focusAiSection: true)),
+        onPressed: () => _openSettings(focusAiSection: true),
       ),
       AetherCommandItem(
         '本地 MCP 与 Hook 服务设置',
@@ -737,7 +808,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
         subtitle: '查看 127.0.0.1 本地 MCP 地址并一键复制 Antigravity / Codex 接入配置',
         keywords: 'mcp hook harness antigravity codex deepseek 本地 服务 联动',
         icon: AetherIcons.hub,
-        onPressed: () => unawaited(_openSettings(focusMcpSection: true)),
+        onPressed: () => _openSettings(focusMcpSection: true),
       ),
       AetherCommandItem(
         '外观与光影设置',
@@ -1041,7 +1112,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
               controller: ctrl,
               showInspector: _showInspector,
               onToggleInspector: () => _setInspectorVisible(!_showInspector),
-              onOpenDeliverablesHub: () => unawaited(_openDeliverablesHub()),
+              onOpenDeliverablesHub: _openDeliverablesHub,
               onOpenSettings: _openSettings,
             ),
           ),
@@ -1165,9 +1236,8 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                             onJumpBackHarness: (nodeId) =>
                                 unawaited(_handleTapHarnessChip(nodeId)),
                             onOpenMcpSettings: () =>
-                                unawaited(_openSettings(focusMcpSection: true)),
-                            onOpenDeliverablesHub: () =>
-                                unawaited(_openDeliverablesHub()),
+                                _openSettings(focusMcpSection: true),
+                            onOpenDeliverablesHub: _openDeliverablesHub,
                           ),
                         ),
                       ],
@@ -1259,9 +1329,9 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                                 setState(() => _inspectorTabIndex = index),
                             onClose: () => _setInspectorVisible(false),
                             onOpenAiSettings: () =>
-                                unawaited(_openSettings(focusAiSection: true)),
+                                _openSettings(focusAiSection: true),
                             onOpenMcpSettings: () =>
-                                unawaited(_openSettings(focusMcpSection: true)),
+                                _openSettings(focusMcpSection: true),
                           ),
                         ),
                       ],
@@ -1451,7 +1521,76 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
                                       ),
                                     ),
                                   ),
-                                // 7. Windows 原生右上角窗口控制键（最小化 / 最大化 / 关闭）
+                                // 8. 画布中央悬浮层（设置 / 跨项目成果汇总）：保留底层画布上下文不切页
+                                if (_renderedCenterOverlay != null)
+                                  Positioned.fill(
+                                    child: WorkbenchCenterOverlay(
+                                      animation: _centerOverlayCurve,
+                                      isActive: _activeCenterOverlay != null,
+                                      maxWidth: _renderedCenterOverlay ==
+                                              _CenterOverlayKind.deliverables
+                                          ? 1120.0
+                                          : 820.0,
+                                      maxHeight: _renderedCenterOverlay ==
+                                              _CenterOverlayKind.deliverables
+                                          ? 820.0
+                                          : 780.0,
+                                      topClearance:
+                                          window != null ? 52.0 : 28.0,
+                                      onDismiss: () => _closeCenterOverlay(
+                                        forceDismissAll: true,
+                                      ),
+                                      child: AnimatedSwitcher(
+                                        duration: _reduceMotion
+                                            ? Duration.zero
+                                            : const Duration(milliseconds: 160),
+                                        switchInCurve: Curves.easeOutCubic,
+                                        switchOutCurve: Curves.easeInCubic,
+                                        child: _renderedCenterOverlay ==
+                                                _CenterOverlayKind.deliverables
+                                            ? DeliverablesHubPage(
+                                                key: const ValueKey(
+                                                  'center_overlay_deliverables',
+                                                ),
+                                                controller: ctrl,
+                                                onOpenAiSettings: () =>
+                                                    _openSettings(
+                                                  focusAiSection: true,
+                                                  returnToDeliverables: true,
+                                                ),
+                                                onClose: _closeCenterOverlay,
+                                                onJumpToDeliverable: (jump) =>
+                                                    unawaited(
+                                                  _handleDeliverableJump(jump),
+                                                ),
+                                              )
+                                            : SettingsPage(
+                                                key: ValueKey(
+                                                  'center_overlay_settings_$_settingsOverlayEpoch',
+                                                ),
+                                                controller: ctrl,
+                                                focusAiSection:
+                                                    _settingsFocusAi,
+                                                focusMcpSection:
+                                                    _settingsFocusMcp,
+                                                onClose: _closeCenterOverlay,
+                                              ),
+                                      ),
+                                    ),
+                                  ),
+                                // 9. 浮层开启时保留 Windows 顶部窗口拖拽带，方便直接移动或最大化窗口
+                                if (window != null &&
+                                    _renderedCenterOverlay != null)
+                                  Positioned(
+                                    top: 0,
+                                    left: 0,
+                                    right: 138,
+                                    height: 44,
+                                    child: WorkbenchWindowDragStrip(
+                                      window: window,
+                                    ),
+                                  ),
+                                // 10. Windows 原生右上角窗口控制键（最小化 / 最大化 / 关闭）
                                 if (window != null)
                                   Positioned(
                                     top: 0,

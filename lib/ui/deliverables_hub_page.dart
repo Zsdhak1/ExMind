@@ -25,10 +25,14 @@ class DeliverablesHubPage extends StatefulWidget {
     super.key,
     required this.controller,
     required this.onOpenAiSettings,
+    this.onClose,
+    this.onJumpToDeliverable,
   });
 
   final MindMapController controller;
   final VoidCallback onOpenAiSettings;
+  final VoidCallback? onClose;
+  final ValueChanged<DeliverableJumpTarget>? onJumpToDeliverable;
 
   @override
   State<DeliverablesHubPage> createState() => _DeliverablesHubPageState();
@@ -190,6 +194,22 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
     );
   }
 
+  void _handleClose() {
+    if (widget.onClose != null) {
+      widget.onClose!();
+    } else {
+      Navigator.of(context).maybePop();
+    }
+  }
+
+  void _handleJump(DeliverableJumpTarget target) {
+    if (widget.onJumpToDeliverable != null) {
+      widget.onJumpToDeliverable!(target);
+    } else {
+      Navigator.of(context).maybePop(target);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = AetherTheme.colorsOf(context);
@@ -201,76 +221,75 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
     }
     final completedCount = _items.where((e) => e.isDone).length;
 
-    return AetherOverlayHost(
-      child: Builder(
-        builder: (toastCtx) => Scaffold(
-          backgroundColor: colors.surface,
-          body: SafeArea(
-            child: Column(
-              children: [
-                // 顶部栏（8px 栅格 + 统一 AetherIcons 线性图标）
-                Container(
-                  height: 56,
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  decoration: BoxDecoration(
-                    color: colors.surfaceContainerLow,
-                    border: Border(
-                      bottom: BorderSide(
-                        color: scheme.onSurface.withValues(alpha: 0.07),
+    return Builder(
+      builder: (toastCtx) => Material(
+        color: colors.surface,
+        child: Column(
+          children: [
+            // 顶部栏（居中悬浮层规范：左侧标识标题，右侧操作 + 关闭按钮）
+            Container(
+              height: 56,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              decoration: BoxDecoration(
+                color: colors.surfaceContainerLow,
+                border: Border(
+                  bottom: BorderSide(
+                    color: scheme.onSurface.withValues(alpha: 0.07),
+                  ),
+                ),
+              ),
+              child: Row(
+                children: [
+                  AetherIcon(
+                    AetherIcons.star,
+                    size: 18,
+                    color: scheme.primary,
+                  ),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text(
+                      '跨项目核心交付物汇总 & AI STAR 总结',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: -0.2,
                       ),
                     ),
                   ),
-                  child: Row(
-                    children: [
-                      AetherTooltip(
-                        message: '返回工作台',
-                        child: AetherIconButton(
-                          icon: AetherIcons.arrowBack,
-                          semanticLabel: '返回工作台',
-                          onPressed: () => Navigator.of(context).pop(),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      AetherIcon(
-                        AetherIcons.star,
-                        size: 18,
-                        color: scheme.primary,
-                      ),
-                      const SizedBox(width: 8),
-                      const Expanded(
-                        child: Text(
-                          '跨项目核心交付物汇总 & AI STAR 总结',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
-                            letterSpacing: -0.2,
-                          ),
-                        ),
-                      ),
-                      AetherButton(
-                        label: '刷新',
-                        leadingIcon: AetherIcons.refresh,
-                        variant: AetherButtonVariant.text,
-                        tone: AetherTone.neutral,
-                        size: AetherControlSize.small,
-                        onPressed: _loading ? null : _reload,
-                      ),
-                      const SizedBox(width: 8),
-                      AetherButton(
-                        key: const ValueKey('export_offline_digest_btn'),
-                        label: '离线导出 Markdown',
-                        leadingIcon: AetherIcons.contentCopy,
-                        variant: AetherButtonVariant.outlined,
-                        tone: AetherTone.neutral,
-                        size: AetherControlSize.small,
-                        onPressed: () =>
-                            unawaited(_generateOfflineDigest(toastCtx)),
-                      ),
-                    ],
+                  AetherButton(
+                    label: '刷新',
+                    leadingIcon: AetherIcons.refresh,
+                    variant: AetherButtonVariant.text,
+                    tone: AetherTone.neutral,
+                    size: AetherControlSize.small,
+                    onPressed: _loading ? null : _reload,
                   ),
-                ),
+                  const SizedBox(width: 8),
+                  AetherButton(
+                    key: const ValueKey('export_offline_digest_btn'),
+                    label: '离线导出 Markdown',
+                    leadingIcon: AetherIcons.contentCopy,
+                    variant: AetherButtonVariant.outlined,
+                    tone: AetherTone.neutral,
+                    size: AetherControlSize.small,
+                    onPressed: () => unawaited(_generateOfflineDigest(toastCtx)),
+                  ),
+                  const SizedBox(width: 8),
+                  AetherTooltip(
+                    message: '关闭 (Esc)',
+                    child: AetherIconButton(
+                      key: const ValueKey('close_deliverables_overlay_btn'),
+                      icon: AetherIcons.close,
+                      semanticLabel: '返回工作台',
+                      size: AetherControlSize.small,
+                      onPressed: _handleClose,
+                    ),
+                  ),
+                ],
+              ),
+            ),
                 // 顶部等宽 KPI 概览条（纯中性表面 + 8px 栅格 + 等宽数字，去彩色竖条模板味）
                 Padding(
                   padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
@@ -358,9 +377,7 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
                           },
                         ),
                 ),
-              ],
-            ),
-          ),
+          ],
         ),
       ),
     );
@@ -522,7 +539,7 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
                             }
                           });
                         },
-                        onJump: () => Navigator.of(context).pop(
+                        onJump: () => _handleJump(
                           DeliverableJumpTarget(
                             projectId: item.projectId,
                             nodeId: item.nodeId,

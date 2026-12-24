@@ -1518,7 +1518,13 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('跨项目核心交付物汇总 & AI STAR 总结'), findsOneWidget);
-    expect(find.text('阶段二：AI 差异化闭环'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('workbench_center_overlay_surface')),
+        matching: find.text('阶段二：AI 差异化闭环'),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('指标: 提速 100x'), findsOneWidget);
 
     // 3. 测试离线导出 Markdown 与 AI 一键生成 STAR 总结
@@ -1536,6 +1542,91 @@ void main() {
     await tester.tap(find.text('定位'));
     await tester.pumpAndSettle();
     expect(find.byType(MindMapCanvas), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('设置页与成果页作为画布中央悬浮层展开收起，画布上下文不卸载不重置且无残影', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(ExMindApp(storage: _FakeStorage()));
+    await tester.pumpAndSettle();
+
+    // 记录打开浮层前的画布 State、选中节点与坐标位置
+    final canvasStateBefore = tester.state(find.byType(MindMapCanvas));
+    final stage2Finder = find
+        .ancestor(
+          of: find.descendant(
+            of: find.byType(MindMapCanvas),
+            matching: find.text('阶段二：AI 差异化闭环'),
+          ),
+          matching: find.byType(NodeCard),
+        )
+        .first;
+    await tester.tap(stage2Finder);
+    await tester.pumpAndSettle();
+    final stage2RectBefore = tester.getRect(stage2Finder);
+
+    // 1. 打开设置悬浮层：画布保留在底层且状态实例完全一致，浮层严格居中于画布内
+    await tester.tap(find.byTooltip('外观与光影设置'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(MindMapCanvas), findsOneWidget);
+    expect(
+      identical(tester.state(find.byType(MindMapCanvas)), canvasStateBefore),
+      true,
+    );
+    final settingsSurface =
+        find.byKey(const ValueKey('workbench_center_overlay_surface'));
+    expect(settingsSurface, findsOneWidget);
+    final surfaceRect = tester.getRect(settingsSurface);
+    expect(surfaceRect.left, greaterThan(100));
+    expect(surfaceRect.right, lessThan(1340));
+    expect(surfaceRect.top, greaterThanOrEqualTo(24));
+    expect(surfaceRect.bottom, lessThan(880));
+    expect(surfaceRect.center.dx, closeTo(720, 4));
+
+    // 打开浮层期间按 Delete 不会误删底层画布的选中节点
+    await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+    await tester.pumpAndSettle();
+    expect(stage2Finder, findsOneWidget);
+
+    // 按 Esc 平滑收起设置浮层，确认彻底卸载无残留遮罩且底层节点状态/位置不变
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(settingsSurface, findsNothing);
+    expect(
+      find.byKey(const ValueKey('workbench_center_overlay_scrim')),
+      findsNothing,
+    );
+    expect(tester.widget<NodeCard>(stage2Finder).isSelected, true);
+    expect(tester.getRect(stage2Finder), stage2RectBefore);
+
+    // 2. 打开成果汇总悬浮层，验证画布仍在底层并支持点击外部遮罩收起且无残留
+    await tester.tap(find.byKey(const ValueKey('open_deliverables_hub_btn')));
+    await tester.pumpAndSettle();
+    expect(
+      identical(tester.state(find.byType(MindMapCanvas)), canvasStateBefore),
+      true,
+    );
+    expect(find.text('跨项目核心交付物汇总 & AI STAR 总结'), findsOneWidget);
+    final hubRect = tester.getRect(settingsSurface);
+    expect(hubRect.left, greaterThan(60));
+    expect(hubRect.center.dx, closeTo(720, 4));
+
+    // 点击左侧外部遮罩区收起浮层
+    await tester.tapAt(const Offset(20, 450));
+    await tester.pumpAndSettle();
+    expect(settingsSurface, findsNothing);
+    expect(
+      find.byKey(const ValueKey('workbench_center_overlay_scrim')),
+      findsNothing,
+    );
+    expect(
+      identical(tester.state(find.byType(MindMapCanvas)), canvasStateBefore),
+      true,
+    );
+    expect(tester.widget<NodeCard>(stage2Finder).isSelected, true);
     expect(tester.takeException(), isNull);
   });
 }

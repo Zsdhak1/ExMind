@@ -18,11 +18,13 @@ class SettingsPage extends StatefulWidget {
     required this.controller,
     this.focusAiSection = false,
     this.focusMcpSection = false,
+    this.onClose,
   });
 
   final MindMapController controller;
   final bool focusAiSection;
   final bool focusMcpSection;
+  final VoidCallback? onClose;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -207,76 +209,90 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
+  void _handleClose() {
+    if (widget.onClose != null) {
+      widget.onClose!();
+    } else {
+      Navigator.of(context).maybePop();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    return AetherOverlayHost(
-      child: ListenableBuilder(
-        listenable: widget.controller,
-        builder: (context, _) {
-          final ctrl = widget.controller;
-          final colors = AetherTheme.colorsOf(context);
-          final accent = ctrl.accentSeed.toARGB32();
+    return ListenableBuilder(
+      listenable: widget.controller,
+      builder: (context, _) {
+        final ctrl = widget.controller;
+        final colors = AetherTheme.colorsOf(context);
+        final scheme = colors.scheme;
+        final accent = ctrl.accentSeed.toARGB32();
 
-          return Scaffold(
-            backgroundColor: colors.surface,
-            body: SafeArea(
-              child: Column(
-                children: [
-                  Container(
-                    height: 54,
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    decoration: BoxDecoration(
-                      color: colors.surfaceContainerLow,
-                      border: Border(
-                        bottom: BorderSide(
-                          color: colors.outlineVariant.withValues(alpha: 0.65),
-                        ),
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        AetherTooltip(
-                          message: '返回工作台',
-                          child: AetherIconButton(
-                            icon: AetherIcons.arrowBack,
-                            semanticLabel: '返回工作台',
-                            size: AetherControlSize.small,
-                            onPressed: () => Navigator.of(context).pop(),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        AetherText(
-                          '外观与光影设置',
-                          role: AetherTypeRole.titleMedium,
-                          emphasized: true,
-                          color: colors.onSurface,
-                        ),
-                        const Spacer(),
-                        Builder(
-                          builder: (toastCtx) => AetherButton(
-                            label: '恢复默认',
-                            leadingIcon: AetherIcons.restartAlt,
-                            variant: AetherButtonVariant.outlined,
-                            tone: AetherTone.neutral,
-                            size: AetherControlSize.small,
-                            onPressed: () {
-                              ctrl.resetAppearanceSettings();
-                              AetherToastManager.of(toastCtx).show(
-                                '已恢复默认外观与光影设置',
-                                tone: AetherFeedbackTone.info,
-                              );
-                            },
-                          ),
-                        ),
-                      ],
+        return Material(
+          color: colors.surface,
+          child: Column(
+            children: [
+              Container(
+                height: 56,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                decoration: BoxDecoration(
+                  color: colors.surfaceContainerLow,
+                  border: Border(
+                    bottom: BorderSide(
+                      color: scheme.onSurface.withValues(alpha: 0.07),
                     ),
                   ),
-                  Expanded(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                        vertical: 24,
+                ),
+                child: Row(
+                  children: [
+                    AetherIcon(
+                      AetherIcons.settings,
+                      size: 18,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 8),
+                    AetherText(
+                      '外观与光影设置',
+                      role: AetherTypeRole.titleMedium,
+                      emphasized: true,
+                      color: colors.onSurface,
+                    ),
+                    const Spacer(),
+                    Builder(
+                      builder: (toastCtx) => AetherButton(
+                        label: '恢复默认',
+                        leadingIcon: AetherIcons.restartAlt,
+                        variant: AetherButtonVariant.outlined,
+                        tone: AetherTone.neutral,
+                        size: AetherControlSize.small,
+                        onPressed: () {
+                          ctrl.resetAppearanceSettings();
+                          AetherToastManager.of(toastCtx).show(
+                            '已恢复默认外观与光影设置',
+                            tone: AetherFeedbackTone.info,
+                          );
+                        },
                       ),
+                    ),
+                    const SizedBox(width: 8),
+                    AetherTooltip(
+                      message: '关闭 (Esc)',
+                      child: AetherIconButton(
+                        key: const ValueKey('close_settings_overlay_btn'),
+                        icon: AetherIcons.close,
+                        semanticLabel: '返回工作台',
+                        size: AetherControlSize.small,
+                        onPressed: _handleClose,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 24,
+                    vertical: 20,
+                  ),
                       child: Center(
                         child: ConstrainedBox(
                           constraints: const BoxConstraints(maxWidth: 720),
@@ -1062,10 +1078,8 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                 ],
               ),
-            ),
-          );
-        },
-      ),
-    );
+            );
+          },
+        );
   }
 }
