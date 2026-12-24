@@ -46,4 +46,12 @@ class WebHarnessBridgeService implements HarnessBridgeService {
       message: '网页端仅展示同步的只读快照，请在桌面端点击跳转回外部 AI 现场',
     );
   }
+
+  @override
+  Future<HarnessJumpResult> openWorkspaceFolder(String workspacePath) async {
+    return const HarnessJumpResult(
+      success: false,
+      message: '网页端无法打开本机工作目录，请在桌面端操作',
+    );
+  }
 }

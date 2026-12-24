@@ -35,10 +35,17 @@ class HarnessBridgeCallbacks {
 
 /// 反向跳转现场的执行结果。
 class HarnessJumpResult {
-  const HarnessJumpResult({required this.success, required this.message});
+  const HarnessJumpResult({
+    required this.success,
+    required this.message,
+    this.copiedText,
+  });
 
   final bool success;
   final String message;
+
+  /// 若外部客户端暂不支持按 ID 精准深链，可顺带复制对话标题方便 1 秒定位。
+  final String? copiedText;
 }
 
 /// 外部 AI Harness 本地桥接服务抽象：
@@ -65,6 +72,8 @@ abstract class HarnessBridgeService {
   Future<void> stop();
 
   Future<HarnessJumpResult> jumpBackToSession(HarnessBinding binding);
+
+  Future<HarnessJumpResult> openWorkspaceFolder(String workspacePath);
 }
 
 HarnessBridgeService createHarnessBridgeService() =>

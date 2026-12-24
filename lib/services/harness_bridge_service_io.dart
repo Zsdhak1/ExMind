@@ -403,6 +403,7 @@ class IoHarnessBridgeService implements HarnessBridgeService {
           'http',
           'https',
           'antigravity',
+          'antigravity-ide',
           'vscode',
           'cursor',
         };
@@ -438,42 +439,118 @@ class IoHarnessBridgeService implements HarnessBridgeService {
         }
       }
 
-      // 3. 没有恢复命令时，直接打开绑定的工作区目录
-      if (hasValidWorkspace) {
-        if (Platform.isWindows) {
-          await Process.start(
-            'explorer.exe',
-            <String>[workspace],
-            mode: ProcessStartMode.detached,
-          );
-        } else if (Platform.isMacOS) {
-          await Process.start(
-            'open',
-            <String>[workspace],
-            mode: ProcessStartMode.detached,
-          );
-        } else {
-          await Process.start(
-            'xdg-open',
-            <String>[workspace],
-            mode: ProcessStartMode.detached,
+      // 3. Antigravity 桌面端：官方暂未开放按对话 ID 直跳深链，优先将 Antigravity 窗口切到前台并复制对话标题
+      if (binding.harnessName.toLowerCase().contains('antigravity')) {
+        final activated = await _focusAntigravityWindow();
+        final title = binding.sessionTitle?.trim();
+        final hintText = (title != null && title.isNotEmpty)
+            ? title
+            : binding.sessionId.trim();
+        if (activated) {
+          return HarnessJumpResult(
+            success: true,
+            copiedText: hintText.isEmpty ? null : hintText,
+            message: hintText.isEmpty
+                ? '已切回 Antigravity 窗口'
+                : '已切回 Antigravity，并复制对话标题「$hintText」便于快速定位',
           );
         }
-        return HarnessJumpResult(
-          success: true,
-          message: '已打开工作目录：$workspace',
-        );
+      }
+
+      // 4. 兜底：直接打开绑定的工作区目录
+      if (hasValidWorkspace) {
+        return await openWorkspaceFolder(workspace);
       }
 
       return const HarnessJumpResult(
         success: false,
-        message: '该会话未填写工作目录或恢复命令，可在详情页“编辑绑定”补充',
+        message: '该会话未填写工作目录或恢复命令，可在详情页“编辑”中补充',
       );
     } catch (error) {
       return HarnessJumpResult(
         success: false,
         message: '跳转现场失败：$error',
       );
+    }
+  }
+
+  @override
+  Future<HarnessJumpResult> openWorkspaceFolder(String workspacePath) async {
+    final trimmed = workspacePath.trim();
+    if (trimmed.isEmpty || !Directory(trimmed).existsSync()) {
+      return const HarnessJumpResult(
+        success: false,
+        message: '工作区目录不存在或未填写',
+      );
+    }
+    try {
+      if (Platform.isWindows) {
+        await Process.start(
+          'explorer.exe',
+          <String>[trimmed],
+          mode: ProcessStartMode.detached,
+        );
+      } else if (Platform.isMacOS) {
+        await Process.start(
+          'open',
+          <String>[trimmed],
+          mode: ProcessStartMode.detached,
+        );
+      } else {
+        await Process.start(
+          'xdg-open',
+          <String>[trimmed],
+          mode: ProcessStartMode.detached,
+        );
+      }
+      return HarnessJumpResult(
+        success: true,
+        message: '已打开工作目录：$trimmed',
+      );
+    } catch (error) {
+      return HarnessJumpResult(
+        success: false,
+        message: '打开目录失败：$error',
+      );
+    }
+  }
+
+  Future<bool> _focusAntigravityWindow() async {
+    if (!Platform.isWindows) return false;
+    // 查找已运行的 Antigravity 主窗口句柄并置前；若未运行则通过官方 antigravity:// 协议拉起
+    const psScript = r'''
+Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class WinFocus {
+  [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+}
+"@
+$proc = Get-Process -Name "Antigravity" -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+if ($proc) {
+  $h = $proc.MainWindowHandle
+  if ([WinFocus]::IsIconic($h)) { [void][WinFocus]::ShowWindowAsync($h, 9) }
+  [void][WinFocus]::SetForegroundWindow($h)
+  Write-Output "FOCUSED"
+} else {
+  Start-Process "antigravity://"
+  Write-Output "LAUNCHED"
+}
+''';
+    try {
+      final result = await Process.run(
+        'powershell.exe',
+        <String>[
+          '-NoProfile',
+          '-EncodedCommand',
+          _encodePowerShellCommand(psScript),
+        ],
+      );
+      return result.exitCode == 0;
+    } catch (_) {
+      return false;
     }
   }
 

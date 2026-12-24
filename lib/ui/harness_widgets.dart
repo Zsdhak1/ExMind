@@ -45,6 +45,20 @@ class NodeHarnessSection extends StatelessWidget {
 
   Future<void> _jumpBack(BuildContext context) async {
     final result = await controller.jumpBackToNodeHarness(node.id);
+    if (result.copiedText != null && result.copiedText!.isNotEmpty) {
+      await Clipboard.setData(ClipboardData(text: result.copiedText!));
+    }
+    if (!context.mounted) return;
+    AetherToastManager.of(context).show(
+      result.message,
+      tone: result.success
+          ? AetherFeedbackTone.success
+          : AetherFeedbackTone.warning,
+    );
+  }
+
+  Future<void> _openWorkspace(BuildContext context) async {
+    final result = await controller.openNodeHarnessWorkspace(node.id);
     if (!context.mounted) return;
     AetherToastManager.of(context).show(
       result.message,
@@ -354,13 +368,24 @@ class NodeHarnessSection extends StatelessWidget {
                   children: [
                     AetherButton(
                       label: controller.supportsHarnessJumpBack
-                          ? '跳转现场'
+                          ? '跳转原对话'
                           : '只读快照',
                       leadingIcon: AetherIcons.openInNew,
                       variant: AetherButtonVariant.tonal,
                       size: AetherControlSize.small,
                       onPressed: () => unawaited(_jumpBack(context)),
                     ),
+                    if (controller.supportsHarnessJumpBack &&
+                        (binding.workspacePath ?? '').trim().isNotEmpty)
+                      Tooltip(
+                        message: '打开原工作区文件夹',
+                        child: AetherIconButton(
+                          icon: AetherIcons.folderOpen,
+                          semanticLabel: '打开原工作区文件夹',
+                          size: AetherControlSize.small,
+                          onPressed: () => unawaited(_openWorkspace(context)),
+                        ),
+                      ),
                     AetherButton(
                       label: '编辑',
                       leadingIcon: AetherIcons.edit,

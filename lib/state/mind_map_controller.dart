@@ -94,7 +94,8 @@ class MindMapController extends ChangeNotifier {
   bool get isAiConfigured => _aiConfig.isConfigured;
   bool get isAiGeneratingMap => _isAiGeneratingMap;
   bool get supportsLocalMcpServer => _harnessBridge.supportsLocalServer;
-  bool get supportsHarnessJumpBack => _harnessBridge.supportsJumpBack;
+  bool get supportsHarnessJumpBack =>
+      enableLocalBridge && _harnessBridge.supportsJumpBack;
   bool get mcpServerEnabled => _mcpEnabled;
   int get mcpConfiguredPort => _mcpPort;
   int get mcpActivePort => _harnessBridge.activePort;
@@ -826,6 +827,18 @@ class MindMapController extends ChangeNotifier {
       );
     }
     return _harnessBridge.jumpBackToSession(binding);
+  }
+
+  /// 桌面端直接打开节点绑定的外部 AI 工作区本地目录。
+  Future<HarnessJumpResult> openNodeHarnessWorkspace(String nodeId) async {
+    final workspace = _activeProject?.nodes[nodeId]?.harness?.workspacePath;
+    if (workspace == null || workspace.trim().isEmpty) {
+      return const HarnessJumpResult(
+        success: false,
+        message: '该会话尚未填写本地工作目录',
+      );
+    }
+    return _harnessBridge.openWorkspaceFolder(workspace);
   }
 
   Map<String, dynamic> _handleBridgeBindSession(Map<String, dynamic> args) {

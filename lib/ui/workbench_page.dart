@@ -292,25 +292,28 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
 
   Future<void> _handleTapHarnessChip(String nodeId) async {
     final ctrl = widget.controller;
-    ctrl.selectNode(nodeId);
+    _openInspectorFor(nodeId, tabIndex: 2);
     final binding = ctrl.activeProject?.nodes[nodeId]?.harness;
+    final lowerName = binding?.harnessName.toLowerCase() ?? '';
     final hasJumpTarget = binding != null &&
         ctrl.supportsHarnessJumpBack &&
         ((binding.resumeCommand ?? '').trim().isNotEmpty ||
             (binding.workspacePath ?? '').trim().isNotEmpty ||
-            binding.harnessName.toLowerCase().contains('codex'));
-    if (hasJumpTarget) {
-      final res = await ctrl.jumpBackToNodeHarness(nodeId);
-      if (!mounted) return;
-      AetherToastManager.of(context).show(
-        res.message,
-        tone: res.success
-            ? AetherFeedbackTone.success
-            : AetherFeedbackTone.warning,
-      );
-      return;
+            lowerName.contains('codex') ||
+            lowerName.contains('antigravity'));
+    if (!hasJumpTarget) return;
+
+    final res = await ctrl.jumpBackToNodeHarness(nodeId);
+    if (res.copiedText != null && res.copiedText!.isNotEmpty) {
+      await Clipboard.setData(ClipboardData(text: res.copiedText!));
     }
-    _openInspectorFor(nodeId, tabIndex: 2);
+    if (!mounted) return;
+    AetherToastManager.of(context).show(
+      res.message,
+      tone: res.success
+          ? AetherFeedbackTone.success
+          : AetherFeedbackTone.warning,
+    );
   }
 
   Future<void> _promptAiGenerateProject() async {
