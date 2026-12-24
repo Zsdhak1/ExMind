@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:aether_ui/aether_ui.dart';
 import 'package:aether_ui/surface_lab.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -10,6 +11,7 @@ import '../models/mind_node.dart';
 import '../services/github_oauth_helper.dart';
 import '../services/github_sync_service.dart';
 import '../services/harness_bridge_service.dart';
+import '../services/web_update_service.dart';
 import '../state/mind_map_controller.dart';
 import '../theme/app_theme.dart';
 import 'exmind_tooltip.dart';
@@ -967,8 +969,11 @@ class _SettingsPageState extends State<SettingsPage> {
     final scaleWidth = compact ? 200.0 : 240.0;
     final densityWidth = compact ? 176.0 : 204.0;
 
-    return AetherSettingGroup(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        AetherSettingGroup(
+          children: [
         AetherSettingRow(
           title: '明暗主题',
           subtitle: '切换浅色、深色或跟随系统外观',
@@ -1085,6 +1090,100 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
             ],
           ),
+        ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        ListenableBuilder(
+          listenable: WebUpdateService.instance,
+          builder: (ctx, _) {
+            final updater = WebUpdateService.instance;
+            final current = updater.currentVersion;
+            final available = updater.availableUpdate;
+            final subtitle = available != null
+                ? '发现新版本 ${available.displayLabel}，点击更新前会自动保存本地更改'
+                : (kIsWeb
+                    ? '当前 ${current.displayLabel} · 自动检测远端版本并无打扰提示'
+                    : '当前 ${current.displayLabel}（桌面端）');
+            return AetherSettingGroup(
+              children: [
+                AetherSettingRow(
+                  key: const ValueKey('settings_version_update_row'),
+                  title: '应用版本与更新',
+                  subtitle: subtitle,
+                  icon: AetherIcons.info,
+                  trailing: Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (available != null)
+                        AetherButton(
+                          key: const ValueKey('settings_apply_update_btn'),
+                          label: updater.isApplying ? '更新中...' : '立即更新',
+                          leadingIcon: AetherIcons.refresh,
+                          variant: AetherButtonVariant.filled,
+                          size: AetherControlSize.small,
+                          onPressed: updater.isApplying
+                              ? null
+                              : () => unawaited(
+                                    updater.applyUpdate(
+                                      beforeReload: ctrl.flushSave,
+                                    ),
+                                  ),
+                        ),
+                      if (updater.isSupported)
+                        Builder(
+                          builder: (toastCtx) => AetherButton(
+                            key: const ValueKey('settings_check_update_btn'),
+                            label: updater.isChecking ? '检查中...' : '检查更新',
+                            variant: AetherButtonVariant.outlined,
+                            tone: AetherTone.neutral,
+                            size: AetherControlSize.small,
+                            onPressed: updater.isChecking
+                                ? null
+                                : () async {
+                                    final found = await updater.checkForUpdate(
+                                      forceCheckDev: true,
+                                    );
+                                    if (!toastCtx.mounted) return;
+                                    final toast =
+                                        AetherToastManager.of(toastCtx);
+                                    if (found &&
+                                        updater.availableUpdate != null) {
+                                      toast.show(
+                                        '发现新版本 ${updater.availableUpdate!.displayLabel}',
+                                        tone: AetherFeedbackTone.info,
+                                      );
+                                    } else if (updater.lastError != null) {
+                                      toast.show(
+                                        updater.lastError!,
+                                        tone: AetherFeedbackTone.warning,
+                                      );
+                                    } else {
+                                      toast.show(
+                                        '已是最新版本（${AppVersionInfo.current.displayLabel}）',
+                                        tone: AetherFeedbackTone.success,
+                                      );
+                                    }
+                                  },
+                          ),
+                        )
+                      else
+                        Text(
+                          current.displayLabel,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: colors.onSurfaceVariant,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            );
+          },
         ),
       ],
     );

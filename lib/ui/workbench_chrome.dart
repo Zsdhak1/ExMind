@@ -8,10 +8,117 @@ import '../canvas/mind_map_canvas.dart';
 import '../models/mind_map_project.dart';
 import '../services/github_oauth_helper.dart';
 import '../services/github_sync_service.dart';
+import '../services/web_update_service.dart';
 import '../state/mind_map_controller.dart';
 import 'exmind_tooltip.dart';
 
-/// 顶部左侧全局导航开关、项目切换与本地保存状态胶囊。
+/// 左上角主应用级联菜单的操作回调与当前视图状态快照。
+class WorkbenchMainMenuCallbacks {
+  const WorkbenchMainMenuCallbacks({
+    required this.immersiveMode,
+    required this.showLeftSidebar,
+    required this.showTodoSidebar,
+    required this.showInspector,
+    required this.showMinimap,
+    required this.isDrilledDown,
+    required this.onAddSheet,
+    required this.onSplitBranchToNewSheet,
+    required this.onCut,
+    required this.onCopy,
+    required this.onPaste,
+    required this.onDuplicateSelected,
+    required this.onRemoveKeepingChildren,
+    required this.onDeleteSelected,
+    required this.onCopyStyle,
+    required this.onPasteStyle,
+    required this.onResetStyle,
+    required this.onCenterRoot,
+    required this.onSelectAll,
+    required this.onExpandAll,
+    required this.onCollapseToLevelOne,
+    required this.onAlignSelected,
+    required this.onOpenFind,
+    required this.onInsertChild,
+    required this.onInsertSiblingBelow,
+    required this.onInsertSiblingAbove,
+    required this.onInsertParent,
+    required this.onInsertFloating,
+    required this.onInsertImage,
+    required this.onInsertFile,
+    required this.onInsertFromTemplate,
+    required this.onAddRelationship,
+    required this.onAddBoundary,
+    required this.onAddSummary,
+    required this.onZoomIn,
+    required this.onZoomOut,
+    required this.onResetZoom,
+    required this.onFitToScreen,
+    required this.onToggleImmersiveMode,
+    required this.onToggleFocusBranchMode,
+    required this.onToggleDrillDown,
+    required this.onToggleTodoSidebar,
+    required this.onToggleInspector,
+    required this.onToggleMinimap,
+    required this.onOpenSettings,
+    required this.onSignOutCloudSync,
+    required this.onCheckForUpdate,
+    required this.onOpenShortcuts,
+    required this.onOpenAbout,
+  });
+
+  final bool immersiveMode;
+  final bool showLeftSidebar;
+  final bool showTodoSidebar;
+  final bool showInspector;
+  final bool showMinimap;
+  final bool isDrilledDown;
+
+  final VoidCallback onAddSheet;
+  final VoidCallback onSplitBranchToNewSheet;
+  final VoidCallback onCut;
+  final VoidCallback onCopy;
+  final VoidCallback onPaste;
+  final VoidCallback onDuplicateSelected;
+  final VoidCallback onRemoveKeepingChildren;
+  final VoidCallback onDeleteSelected;
+  final VoidCallback onCopyStyle;
+  final VoidCallback onPasteStyle;
+  final VoidCallback onResetStyle;
+  final VoidCallback onCenterRoot;
+  final VoidCallback onSelectAll;
+  final VoidCallback onExpandAll;
+  final VoidCallback onCollapseToLevelOne;
+  final ValueChanged<NodeAlignment> onAlignSelected;
+  final VoidCallback onOpenFind;
+  final VoidCallback onInsertChild;
+  final VoidCallback onInsertSiblingBelow;
+  final VoidCallback onInsertSiblingAbove;
+  final VoidCallback onInsertParent;
+  final VoidCallback onInsertFloating;
+  final VoidCallback onInsertImage;
+  final VoidCallback onInsertFile;
+  final VoidCallback onInsertFromTemplate;
+  final VoidCallback onAddRelationship;
+  final VoidCallback onAddBoundary;
+  final VoidCallback onAddSummary;
+  final VoidCallback onZoomIn;
+  final VoidCallback onZoomOut;
+  final VoidCallback onResetZoom;
+  final VoidCallback onFitToScreen;
+  final VoidCallback onToggleImmersiveMode;
+  final VoidCallback onToggleFocusBranchMode;
+  final VoidCallback onToggleDrillDown;
+  final VoidCallback onToggleTodoSidebar;
+  final VoidCallback onToggleInspector;
+  final VoidCallback onToggleMinimap;
+  final VoidCallback onOpenSettings;
+  final VoidCallback onSignOutCloudSync;
+  final VoidCallback onCheckForUpdate;
+  final VoidCallback onOpenShortcuts;
+  final VoidCallback onOpenAbout;
+}
+
+/// 顶部左侧主菜单、全局导航开关、项目切换与本地保存状态胶囊。
 class WorkbenchLeftHeaderPill extends StatelessWidget {
   const WorkbenchLeftHeaderPill({
     super.key,
@@ -27,6 +134,7 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
     required this.onDeleteProject,
     required this.onOpenGitHubAuth,
     required this.onOpenCloudSyncSettings,
+    this.mainMenu,
   });
 
   final MindMapController controller;
@@ -41,6 +149,481 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
   final VoidCallback onDeleteProject;
   final VoidCallback onOpenGitHubAuth;
   final VoidCallback onOpenCloudSyncSettings;
+  final WorkbenchMainMenuCallbacks? mainMenu;
+
+  List<AetherMenuEntry> _buildMainMenuEntries(
+    WorkbenchMainMenuCallbacks menu,
+    MindMapProject? activeProject,
+  ) {
+    final selected = controller.selectedNode;
+    final hasSelection = selected != null;
+    final isNonRoot = hasSelection && !selected.isRoot;
+    final selectedCount = controller.selectedCount;
+    final canAlign = selectedCount >= 2;
+    final canDistribute = selectedCount >= 3;
+    final gh = controller.githubSyncConfig;
+    final cloudConnected = gh.enabled && gh.isConfigured;
+
+    return <AetherMenuEntry>[
+      AetherMenuItem(
+        '撤销',
+        icon: AetherIcons.undo,
+        shortcut: 'Ctrl+Z',
+        onPressed: controller.canUndo ? controller.undo : null,
+      ),
+      AetherMenuItem(
+        '重做',
+        icon: AetherIcons.redo,
+        shortcut: 'Ctrl+Y',
+        onPressed: controller.canRedo ? controller.redo : null,
+      ),
+      const AetherMenuSeparator(),
+      AetherMenuItem(
+        '新建项目',
+        icon: AetherIcons.createNewFolder,
+        shortcut: 'Ctrl+N',
+        onPressed: onCreateProject,
+      ),
+      AetherMenuItem(
+        '导入与导出...',
+        icon: AetherIcons.download,
+        shortcut: 'Ctrl+Shift+E',
+        onPressed: onImportExport,
+      ),
+      AetherMenuItem(
+        '偏好设置',
+        icon: AetherIcons.settings,
+        shortcut: 'Ctrl+,',
+        onPressed: menu.onOpenSettings,
+      ),
+      const AetherMenuSeparator(),
+      AetherMenuItem(
+        '项目',
+        icon: AetherIcons.folder,
+        submenu: <AetherMenuEntry>[
+          AetherMenuItem(
+            '新建项目',
+            icon: AetherIcons.createNewFolder,
+            shortcut: 'Ctrl+N',
+            onPressed: onCreateProject,
+          ),
+          AetherMenuItem(
+            'AI 一句话生成导图',
+            icon: AetherIcons.autoAwesome,
+            onPressed: onAiGenerateProject,
+          ),
+          AetherMenuItem(
+            '新建子画布',
+            icon: AetherIcons.add,
+            onPressed: activeProject != null ? menu.onAddSheet : null,
+          ),
+          const AetherMenuSeparator(),
+          AetherMenuItem(
+            '最近打开',
+            icon: AetherIcons.folderOpen,
+            submenu: <AetherMenuEntry>[
+              for (final p in controller.projects)
+                AetherMenuItem(
+                  '${p.name} (${p.nodeCount})',
+                  checked: activeProject?.id == p.id,
+                  onPressed: () => controller.switchProject(p.id),
+                ),
+            ],
+          ),
+          const AetherMenuSeparator(),
+          AetherMenuItem(
+            '导入与导出...',
+            icon: AetherIcons.download,
+            shortcut: 'Ctrl+Shift+E',
+            onPressed: onImportExport,
+          ),
+          AetherMenuItem(
+            '重命名当前项目',
+            icon: AetherIcons.edit,
+            onPressed: activeProject != null ? onRenameProject : null,
+          ),
+          AetherMenuItem(
+            '删除当前项目',
+            icon: AetherIcons.delete,
+            destructive: true,
+            onPressed: activeProject != null ? onDeleteProject : null,
+          ),
+        ],
+      ),
+      AetherMenuItem(
+        '编辑',
+        icon: AetherIcons.edit,
+        submenu: <AetherMenuEntry>[
+          AetherMenuItem(
+            '撤销',
+            icon: AetherIcons.undo,
+            shortcut: 'Ctrl+Z',
+            onPressed: controller.canUndo ? controller.undo : null,
+          ),
+          AetherMenuItem(
+            '重做',
+            icon: AetherIcons.redo,
+            shortcut: 'Ctrl+Y',
+            onPressed: controller.canRedo ? controller.redo : null,
+          ),
+          const AetherMenuSeparator(),
+          AetherMenuItem(
+            '剪切',
+            icon: AetherIcons.contentCut,
+            shortcut: 'Ctrl+X',
+            onPressed: isNonRoot ? menu.onCut : null,
+          ),
+          AetherMenuItem(
+            '复制',
+            icon: AetherIcons.contentCopy,
+            shortcut: 'Ctrl+C',
+            onPressed: hasSelection ? menu.onCopy : null,
+          ),
+          AetherMenuItem(
+            '粘贴',
+            icon: AetherIcons.contentPaste,
+            shortcut: 'Ctrl+V',
+            onPressed: menu.onPaste,
+          ),
+          AetherMenuItem(
+            '克隆副本',
+            icon: AetherIcons.contentCopy,
+            shortcut: 'Ctrl+D',
+            onPressed: isNonRoot ? menu.onDuplicateSelected : null,
+          ),
+          AetherMenuItem(
+            '仅移除当前节点',
+            icon: AetherIcons.delete,
+            shortcut: 'Ctrl+Backspace',
+            destructive: true,
+            onPressed: isNonRoot ? menu.onRemoveKeepingChildren : null,
+          ),
+          AetherMenuItem(
+            '删除节点及分支',
+            icon: AetherIcons.delete,
+            shortcut: 'Del',
+            destructive: true,
+            onPressed: isNonRoot ? menu.onDeleteSelected : null,
+          ),
+          const AetherMenuSeparator(),
+          AetherMenuItem(
+            '复制样式',
+            icon: AetherIcons.palette,
+            shortcut: 'Ctrl+Alt+C',
+            onPressed: hasSelection ? menu.onCopyStyle : null,
+          ),
+          AetherMenuItem(
+            '粘贴样式',
+            icon: AetherIcons.contentPaste,
+            shortcut: 'Ctrl+Alt+V',
+            onPressed: hasSelection && controller.hasCopiedNodeStyle
+                ? menu.onPasteStyle
+                : null,
+          ),
+          AetherMenuItem(
+            '重设样式',
+            icon: AetherIcons.restartAlt,
+            onPressed: hasSelection ? menu.onResetStyle : null,
+          ),
+          const AetherMenuSeparator(),
+          AetherMenuItem(
+            '回到核心节点',
+            icon: AetherIcons.centerFocusStrong,
+            shortcut: 'Ctrl+R',
+            onPressed: activeProject != null ? menu.onCenterRoot : null,
+          ),
+          AetherMenuItem(
+            '全选可见节点',
+            icon: AetherIcons.taskAlt,
+            shortcut: 'Ctrl+A',
+            onPressed: activeProject != null ? menu.onSelectAll : null,
+          ),
+          AetherMenuItem(
+            '展开全部分支',
+            icon: AetherIcons.unfoldMore,
+            onPressed: activeProject != null ? menu.onExpandAll : null,
+          ),
+          AetherMenuItem(
+            '收起全部二级分支',
+            icon: AetherIcons.unfoldLess,
+            shortcut: 'Ctrl+Alt+/',
+            onPressed: activeProject != null ? menu.onCollapseToLevelOne : null,
+          ),
+          const AetherMenuSeparator(),
+          AetherMenuItem(
+            '对齐与分布',
+            icon: AetherIcons.viewList,
+            submenu: <AetherMenuEntry>[
+              AetherMenuItem(
+                '左对齐',
+                onPressed: canAlign
+                    ? () => menu.onAlignSelected(NodeAlignment.left)
+                    : null,
+              ),
+              AetherMenuItem(
+                '水平居中',
+                onPressed: canAlign
+                    ? () => menu.onAlignSelected(NodeAlignment.centerX)
+                    : null,
+              ),
+              AetherMenuItem(
+                '右对齐',
+                onPressed: canAlign
+                    ? () => menu.onAlignSelected(NodeAlignment.right)
+                    : null,
+              ),
+              const AetherMenuSeparator(),
+              AetherMenuItem(
+                '顶对齐',
+                onPressed: canAlign
+                    ? () => menu.onAlignSelected(NodeAlignment.top)
+                    : null,
+              ),
+              AetherMenuItem(
+                '垂直居中',
+                onPressed: canAlign
+                    ? () => menu.onAlignSelected(NodeAlignment.centerY)
+                    : null,
+              ),
+              AetherMenuItem(
+                '底对齐',
+                onPressed: canAlign
+                    ? () => menu.onAlignSelected(NodeAlignment.bottom)
+                    : null,
+              ),
+              const AetherMenuSeparator(),
+              AetherMenuItem(
+                '水平等距分布',
+                onPressed: canDistribute
+                    ? () =>
+                        menu.onAlignSelected(NodeAlignment.distributeHorizontal)
+                    : null,
+              ),
+              AetherMenuItem(
+                '垂直等距分布',
+                onPressed: canDistribute
+                    ? () =>
+                        menu.onAlignSelected(NodeAlignment.distributeVertical)
+                    : null,
+              ),
+            ],
+          ),
+          AetherMenuItem(
+            '查找与替换',
+            icon: AetherIcons.search,
+            shortcut: 'Ctrl+F',
+            onPressed: menu.onOpenFind,
+          ),
+        ],
+      ),
+      AetherMenuItem(
+        '插入',
+        icon: AetherIcons.addBox,
+        submenu: <AetherMenuEntry>[
+          AetherMenuItem(
+            '新增子节点',
+            icon: AetherIcons.subdirectoryArrowRight,
+            shortcut: 'Tab',
+            onPressed: hasSelection ? menu.onInsertChild : null,
+          ),
+          AetherMenuItem(
+            '下方新增同级节点',
+            icon: AetherIcons.addBox,
+            shortcut: 'Enter',
+            onPressed: isNonRoot ? menu.onInsertSiblingBelow : null,
+          ),
+          AetherMenuItem(
+            '上方新增同级节点',
+            icon: AetherIcons.arrowUpward,
+            shortcut: 'Shift+Enter',
+            onPressed: isNonRoot ? menu.onInsertSiblingAbove : null,
+          ),
+          AetherMenuItem(
+            '包裹父节点',
+            icon: AetherIcons.accountTree,
+            shortcut: 'Shift+Tab',
+            onPressed: isNonRoot ? menu.onInsertParent : null,
+          ),
+          AetherMenuItem(
+            '新建自由节点',
+            icon: AetherIcons.openWith,
+            onPressed: activeProject != null ? menu.onInsertFloating : null,
+          ),
+          const AetherMenuSeparator(),
+          AetherMenuItem(
+            '插入图片节点...',
+            icon: AetherIcons.gridView,
+            onPressed: activeProject != null ? menu.onInsertImage : null,
+          ),
+          AetherMenuItem(
+            '插入文件节点...',
+            icon: AetherIcons.attachFile,
+            onPressed: activeProject != null ? menu.onInsertFile : null,
+          ),
+          AetherMenuItem(
+            '从模板插入...',
+            icon: AetherIcons.dashboard,
+            shortcut: 'Ctrl+Shift+N',
+            onPressed: activeProject != null ? menu.onInsertFromTemplate : null,
+          ),
+          const AetherMenuSeparator(),
+          AetherMenuItem(
+            '添加跨分支联系',
+            icon: AetherIcons.link,
+            shortcut: 'Ctrl+Shift+R',
+            onPressed: hasSelection ? menu.onAddRelationship : null,
+          ),
+          AetherMenuItem(
+            '添加外框分组',
+            icon: AetherIcons.dashboard,
+            shortcut: 'Ctrl+Shift+B',
+            onPressed: hasSelection ? menu.onAddBoundary : null,
+          ),
+          AetherMenuItem(
+            '添加分支概要',
+            icon: AetherIcons.accountTree,
+            shortcut: 'Ctrl+Shift+S',
+            onPressed: isNonRoot ? menu.onAddSummary : null,
+          ),
+          const AetherMenuSeparator(),
+          AetherMenuItem(
+            '新建子画布',
+            icon: AetherIcons.add,
+            onPressed: activeProject != null ? menu.onAddSheet : null,
+          ),
+          AetherMenuItem(
+            '拆分为独立子图',
+            icon: AetherIcons.dashboard,
+            onPressed: isNonRoot ? menu.onSplitBranchToNewSheet : null,
+          ),
+        ],
+      ),
+      AetherMenuItem(
+        '视图',
+        icon: AetherIcons.visibility,
+        submenu: <AetherMenuEntry>[
+          AetherMenuItem(
+            '放大视图',
+            icon: AetherIcons.zoomIn,
+            shortcut: 'Ctrl++',
+            onPressed: menu.onZoomIn,
+          ),
+          AetherMenuItem(
+            '缩小视图',
+            icon: AetherIcons.zoomOut,
+            shortcut: 'Ctrl+-',
+            onPressed: menu.onZoomOut,
+          ),
+          AetherMenuItem(
+            '恢复 100% 视图',
+            icon: AetherIcons.restartAlt,
+            shortcut: 'Ctrl+1',
+            onPressed: menu.onResetZoom,
+          ),
+          AetherMenuItem(
+            '适应屏幕居中',
+            icon: AetherIcons.fitScreen,
+            shortcut: 'Ctrl+0',
+            onPressed: menu.onFitToScreen,
+          ),
+          const AetherMenuSeparator(),
+          AetherMenuItem(
+            '沉浸画布模式',
+            icon: AetherIcons.fullscreen,
+            shortcut: 'Ctrl+Alt+F',
+            checked: menu.immersiveMode,
+            onPressed: menu.onToggleImmersiveMode,
+          ),
+          AetherMenuItem(
+            '分支专注模式',
+            icon: AetherIcons.centerFocusStrong,
+            checked: controller.isFocusBranchMode,
+            onPressed: menu.onToggleFocusBranchMode,
+          ),
+          AetherMenuItem(
+            menu.isDrilledDown ? '退出分支聚焦' : '仅聚焦当前分支',
+            icon: AetherIcons.fullscreen,
+            shortcut: 'Ctrl+Shift+F',
+            checked: menu.isDrilledDown,
+            onPressed: (menu.isDrilledDown || isNonRoot)
+                ? menu.onToggleDrillDown
+                : null,
+          ),
+          const AetherMenuSeparator(),
+          AetherMenuItem(
+            '左侧全局导航栏',
+            icon: AetherIcons.dockToLeft,
+            shortcut: 'Ctrl+\\',
+            checked: menu.showLeftSidebar,
+            onPressed: onToggleLeftSidebar,
+          ),
+          AetherMenuItem(
+            '项目待办悬浮栏',
+            icon: AetherIcons.taskAlt,
+            shortcut: 'Ctrl+Shift+T',
+            checked: menu.showTodoSidebar,
+            onPressed: menu.onToggleTodoSidebar,
+          ),
+          AetherMenuItem(
+            '右侧检视面板',
+            icon: AetherIcons.tune,
+            checked: menu.showInspector,
+            onPressed: menu.onToggleInspector,
+          ),
+          AetherMenuItem(
+            '画布小地图',
+            icon: AetherIcons.gridView,
+            shortcut: 'Ctrl+M',
+            checked: menu.showMinimap,
+            onPressed: menu.onToggleMinimap,
+          ),
+        ],
+      ),
+      AetherMenuItem(
+        '帮助',
+        icon: AetherIcons.help,
+        submenu: <AetherMenuEntry>[
+          if (cloudConnected) ...[
+            AetherMenuSectionHeader('云账号 · ${gh.repoFullName}'),
+            AetherMenuItem(
+              '云端同步设置...',
+              icon: AetherIcons.cloudDone,
+              onPressed: onOpenCloudSyncSettings,
+            ),
+            AetherMenuItem(
+              '退出云同步账号',
+              icon: AetherIcons.logout,
+              destructive: true,
+              onPressed: menu.onSignOutCloudSync,
+            ),
+          ] else
+            AetherMenuItem(
+              '登录 GitHub 云同步...',
+              icon: AetherIcons.cloudOff,
+              onPressed: onOpenGitHubAuth,
+            ),
+          const AetherMenuSeparator(),
+          AetherMenuItem(
+            '检查版本更新',
+            icon: AetherIcons.refresh,
+            onPressed: menu.onCheckForUpdate,
+          ),
+          AetherMenuItem(
+            '快捷键一览',
+            icon: AetherIcons.keyboard,
+            shortcut: 'Ctrl+Shift+/',
+            onPressed: menu.onOpenShortcuts,
+          ),
+          const AetherMenuSeparator(),
+          AetherMenuItem(
+            '关于 ExMind',
+            icon: AetherIcons.info,
+            onPressed: menu.onOpenAbout,
+          ),
+        ],
+      ),
+    ];
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -54,6 +637,21 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
       spacing: 0,
       padding: const EdgeInsets.symmetric(horizontal: 6),
       children: [
+        if (mainMenu != null) ...[
+          AetherMenu(
+            onChanged: onProjectMenuChanged,
+            width: 244,
+            items: _buildMainMenuEntries(mainMenu!, activeProject),
+            trigger: (_, open) => WorkbenchToolbarIconButton(
+              key: const ValueKey('app_main_menu_btn'),
+              icon: AetherIcons.menu,
+              semanticLabel: '应用主菜单',
+              tooltip: '主菜单：项目 / 编辑 / 插入 / 视图 / 帮助',
+              onPressed: open,
+            ),
+          ),
+          const SizedBox(width: 2),
+        ],
         Stack(
           clipBehavior: Clip.none,
           children: [
@@ -296,20 +894,15 @@ class _TopBarGitHubSyncBadge extends StatelessWidget {
     }
 
     if (!connected) {
-      return ExMindTooltip(
-        message: gh.isConfigured
+      return WorkbenchToolbarIconButton(
+        key: const ValueKey('topbar_github_sync_btn'),
+        icon: AetherIcons.cloudOff,
+        semanticLabel: 'GitHub 云端同步',
+        tooltip: gh.isConfigured
             ? 'GitHub 云端同步已暂停（点击打开同步设置）'
             : '登录 GitHub 账号自动建私有库同步',
-        child: AetherTag(
-          key: const ValueKey('topbar_github_sync_btn'),
-          label: '云同步',
-          leadingIcon: AetherIcons.cloudOff,
-          tone: AetherTone.neutral,
-          size: AetherControlSize.small,
-          outlined: true,
-          onPressed:
-              gh.isConfigured ? onOpenCloudSyncSettings : onOpenGitHubAuth,
-        ),
+        onPressed:
+            gh.isConfigured ? onOpenCloudSyncSettings : onOpenGitHubAuth,
       );
     }
 
@@ -531,6 +1124,8 @@ class WorkbenchRightHeaderPill extends StatelessWidget {
     required this.onToggleInspector,
     required this.onOpenDeliverablesHub,
     required this.onOpenSettings,
+    this.updateService,
+    this.onApplyWebUpdate,
   });
 
   final MindMapController controller;
@@ -538,10 +1133,13 @@ class WorkbenchRightHeaderPill extends StatelessWidget {
   final VoidCallback onToggleInspector;
   final VoidCallback onOpenDeliverablesHub;
   final VoidCallback onOpenSettings;
+  final WebUpdateService? updateService;
+  final VoidCallback? onApplyWebUpdate;
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final resolvedUpdateService = updateService ?? WebUpdateService.instance;
     return AetherFloatingBar(
       pill: false,
       height: 36,
@@ -549,6 +1147,32 @@ class WorkbenchRightHeaderPill extends StatelessWidget {
       spacing: 2,
       padding: const EdgeInsets.symmetric(horizontal: 4),
       children: [
+        ListenableBuilder(
+          listenable: resolvedUpdateService,
+          builder: (context, _) {
+            final update = resolvedUpdateService.availableUpdate;
+            if (update == null || onApplyWebUpdate == null) {
+              return const SizedBox.shrink();
+            }
+            return Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: ExMindTooltip(
+                message:
+                    '发现新版本 ${update.displayLabel}（当前 ${resolvedUpdateService.currentVersion.displayLabel}）\n点击先保存当前更改并平滑更新',
+                child: AetherTag(
+                  key: const ValueKey('web_update_available_btn'),
+                  label: resolvedUpdateService.isApplying ? '更新中...' : '有新版本',
+                  leadingIcon: AetherIcons.refresh,
+                  tone: AetherTone.primary,
+                  size: AetherControlSize.small,
+                  outlined: false,
+                  onPressed:
+                      resolvedUpdateService.isApplying ? null : onApplyWebUpdate,
+                ),
+              ),
+            );
+          },
+        ),
         WorkbenchToolbarIconButton(
           key: const ValueKey('open_deliverables_hub_btn'),
           icon: AetherIcons.star,
@@ -684,7 +1308,7 @@ class WorkbenchBottomStatusPill extends StatelessWidget {
   }
 }
 
-/// 底部左下角 XMind 风格多画布标签页胶囊（基于 AUI 原生 `AetherTabBar`：
+/// 底部左下角多画布标签页胶囊（基于 AUI 原生 `AetherTabBar`：
 /// 支持弹簧滑块切换、悬停跟随高光、按住拖动滑块切换、双击重命名、中键/按钮关闭与新增画布）。
 class WorkbenchSheetTabsPill extends StatelessWidget {
   const WorkbenchSheetTabsPill({

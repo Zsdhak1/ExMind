@@ -1191,6 +1191,342 @@ extension MindMapControllerNodes on MindMapController {
     return true;
   }
 
+  /// 仅删除指定非根节点本身，并将其直接子节点原位提升到原父节点的 childrenIds 中（一步可撤销）。
+  bool removeNodeKeepingChildren(String nodeId) {
+    final project = _activeProject;
+    if (project == null) return false;
+    final node = project.nodes[nodeId];
+    if (node == null || node.parentId == null || nodeId == project.rootNodeId) {
+      return false;
+    }
+    final parent = project.nodes[node.parentId!];
+    if (parent == null) return false;
+
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    nodes.remove(nodeId);
+
+    final siblings = List<String>.from(parent.childrenIds);
+    final oldIdx = siblings.indexOf(nodeId);
+    siblings.removeWhere((id) => id == nodeId);
+
+    final existingSiblings = siblings.toSet();
+    final promotedIds = <String>[];
+    for (final cid in node.childrenIds) {
+      if (cid == nodeId || existingSiblings.contains(cid)) continue;
+      final child = project.nodes[cid];
+      if (child == null) continue;
+      promotedIds.add(cid);
+      existingSiblings.add(cid);
+      nodes[cid] = child.copyWith(
+        parentId: parent.id,
+        updatedAt: now,
+      );
+    }
+
+    final insertAt = oldIdx >= 0 ? oldIdx.clamp(0, siblings.length) : siblings.length;
+    siblings.insertAll(insertAt, promotedIds);
+    nodes[parent.id] = parent.copyWith(
+      childrenIds: siblings,
+      updatedAt: now,
+    );
+
+    final nextRelationships = project.relationships
+        .where((r) => r.sourceNodeId != nodeId && r.targetNodeId != nodeId)
+        .toList();
+    final nextBoundaries = <MindBoundary>[];
+    for (final b in project.boundaries) {
+      if (!b.nodeIds.contains(nodeId)) {
+        nextBoundaries.add(b);
+      } else {
+        final remaining = b.nodeIds.where((id) => id != nodeId).toList();
+        if (remaining.isNotEmpty) {
+          nextBoundaries.add(b.copyWith(nodeIds: remaining));
+        }
+      }
+    }
+    final nextSummaries = <MindSummary>[];
+    for (final s in project.summaries) {
+      if (s.parentId == nodeId) continue;
+      if (!s.childIds.contains(nodeId)) {
+        nextSummaries.add(s);
+      } else {
+        final remaining = s.childIds.where((id) => id != nodeId).toList();
+        if (remaining.isNotEmpty) {
+          nextSummaries.add(s.copyWith(childIds: remaining));
+        }
+      }
+    }
+
+    if (editingNodeId == nodeId) {
+      editingNodeId = null;
+    }
+    if (_drillDownRootId == nodeId) {
+      _drillDownRootId = parent.id == project.rootNodeId ? null : parent.id;
+    }
+    final nextSelected = promotedIds.isNotEmpty ? promotedIds.first : parent.id;
+    _setSingleSelectionInternal(nextSelected);
+    _commitMutation(
+      project.copyWith(
+        nodes: nodes,
+        relationships: nextRelationships,
+        boundaries: nextBoundaries,
+        summaries: nextSummaries,
+        updatedAt: now,
+      ),
+    );
+    return true;
+  }
+
+  /// 克隆所有顶层选中的非根节点及其完整子孙树，一步可撤销，并自动选中新建克隆节点。
+  List<String> duplicateSelectedNodes() {
+    final project = _activeProject;
+    if (project == null) return const <String>[];
+    final topIds = topLevelSelectedNodeIds(excludeRoot: true);
+    if (topIds.isEmpty) return const <String>[];
+
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    final clonedIds = <String>[];
+
+    String cloneBranch(
+      String sourceId,
+      String newParentId,
+      Set<String> visited, {
+      required bool isTopClone,
+    }) {
+      visited.add(sourceId);
+      final src = project.nodes[sourceId]!;
+      final cloneId = 'node_${MindMapController._uuid.v4().substring(0, 8)}';
+      final clonedChildren = <String>[];
+      for (final cid in src.childrenIds) {
+        if (project.nodes.containsKey(cid) && !visited.contains(cid)) {
+          clonedChildren.add(
+            cloneBranch(cid, cloneId, visited, isTopClone: false),
+          );
+        }
+      }
+      final Offset? cloneFreePos = isTopClone
+          ? (src.freePosition != null
+              ? src.freePosition! + const Offset(28, 28)
+              : null)
+          : src.freePosition;
+
+      nodes[cloneId] = MindNode(
+        id: cloneId,
+        parentId: newParentId,
+        childrenIds: clonedChildren,
+        title: src.title,
+        kind: src.kind,
+        payload: src.payload,
+        isContentCollapsed: src.isContentCollapsed,
+        note: src.note,
+        isTask: src.isTask,
+        isDone: src.isDone,
+        dueDate: src.dueDate,
+        isCollapsed: src.isCollapsed,
+        freePosition: cloneFreePos,
+        style: src.style,
+        isDeliverable: src.isDeliverable,
+        customProps: src.customProps,
+        attachments: src.attachments,
+        harness: null,
+        createdAt: now,
+        updatedAt: now,
+      );
+      return cloneId;
+    }
+
+    for (final origId in topIds) {
+      final orig = project.nodes[origId];
+      if (orig == null || orig.parentId == null) continue;
+      final parent = nodes[orig.parentId!];
+      if (parent == null) continue;
+
+      final clonedRootId = cloneBranch(
+        origId,
+        parent.id,
+        <String>{},
+        isTopClone: true,
+      );
+      final siblings = List<String>.from(parent.childrenIds);
+      final idx = siblings.indexOf(origId);
+      if (idx >= 0) {
+        siblings.insert(idx + 1, clonedRootId);
+      } else {
+        siblings.add(clonedRootId);
+      }
+      nodes[parent.id] = parent.copyWith(
+        childrenIds: siblings,
+        updatedAt: now,
+      );
+      clonedIds.add(clonedRootId);
+    }
+
+    if (clonedIds.isEmpty) return const <String>[];
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+    setSelectedNodes(clonedIds.toSet(), primaryId: clonedIds.first);
+    return clonedIds;
+  }
+
+  /// 对多选非根节点执行边缘对齐或水平/垂直等距分布（通过自由坐标锁定实现，一步可撤销）。
+  bool alignSelectedNodes(NodeAlignment alignment) {
+    final project = _activeProject;
+    if (project == null) return false;
+    final effectiveRootId = drillDownRootId ?? project.rootNodeId;
+    final selectedCandidates = <String>{
+      ..._selectedNodeIds,
+      ?selectedNodeId,
+    }.where((id) {
+      if (id == project.rootNodeId || id == effectiveRootId) return false;
+      final n = project.nodes[id];
+      return n != null && n.parentId != null;
+    }).toList();
+
+    final isDistribute = alignment == NodeAlignment.distributeHorizontal ||
+        alignment == NodeAlignment.distributeVertical;
+    final minRequired = isDistribute ? 3 : 2;
+    if (selectedCandidates.length < minRequired) return false;
+
+    final layout = const TreeLayoutEngine().compute(
+      project,
+      overrideRootId: drillDownRootId,
+    );
+    final rootRect = layout.nodeRects[effectiveRootId];
+    if (rootRect == null) return false;
+
+    final targets = selectedCandidates
+        .where((id) => layout.nodeRects.containsKey(id))
+        .toList();
+    if (targets.length < minRequired) return false;
+
+    double minLeft = double.infinity;
+    double maxRight = double.negativeInfinity;
+    double minTop = double.infinity;
+    double maxBottom = double.negativeInfinity;
+    for (final id in targets) {
+      final r = layout.nodeRects[id]!;
+      if (r.left < minLeft) minLeft = r.left;
+      if (r.right > maxRight) maxRight = r.right;
+      if (r.top < minTop) minTop = r.top;
+      if (r.bottom > maxBottom) maxBottom = r.bottom;
+    }
+
+    final desiredTopLeft = <String, Offset>{};
+    switch (alignment) {
+      case NodeAlignment.left:
+        for (final id in targets) {
+          final r = layout.nodeRects[id]!;
+          desiredTopLeft[id] = Offset(minLeft, r.top);
+        }
+      case NodeAlignment.centerX:
+        final midX = (minLeft + maxRight) / 2;
+        for (final id in targets) {
+          final r = layout.nodeRects[id]!;
+          desiredTopLeft[id] = Offset(midX - r.width / 2, r.top);
+        }
+      case NodeAlignment.right:
+        for (final id in targets) {
+          final r = layout.nodeRects[id]!;
+          desiredTopLeft[id] = Offset(maxRight - r.width, r.top);
+        }
+      case NodeAlignment.top:
+        for (final id in targets) {
+          final r = layout.nodeRects[id]!;
+          desiredTopLeft[id] = Offset(r.left, minTop);
+        }
+      case NodeAlignment.centerY:
+        final midY = (minTop + maxBottom) / 2;
+        for (final id in targets) {
+          final r = layout.nodeRects[id]!;
+          desiredTopLeft[id] = Offset(r.left, midY - r.height / 2);
+        }
+      case NodeAlignment.bottom:
+        for (final id in targets) {
+          final r = layout.nodeRects[id]!;
+          desiredTopLeft[id] = Offset(r.left, maxBottom - r.height);
+        }
+      case NodeAlignment.distributeHorizontal:
+        final sorted = List<String>.from(targets)
+          ..sort((a, b) {
+            final ra = layout.nodeRects[a]!;
+            final rb = layout.nodeRects[b]!;
+            final cmpX = ra.left.compareTo(rb.left);
+            if (cmpX != 0) return cmpX;
+            final cmpY = ra.top.compareTo(rb.top);
+            return cmpY != 0 ? cmpY : a.compareTo(b);
+          });
+        final first = layout.nodeRects[sorted.first]!;
+        final last = layout.nodeRects[sorted.last]!;
+        final totalSpan = last.right - first.left;
+        var sumWidths = 0.0;
+        for (final id in sorted) {
+          sumWidths += layout.nodeRects[id]!.width;
+        }
+        final gap = (totalSpan - sumWidths) / (sorted.length - 1);
+        var cursor = first.left;
+        for (final id in sorted) {
+          final r = layout.nodeRects[id]!;
+          desiredTopLeft[id] = Offset(cursor, r.top);
+          cursor += r.width + gap;
+        }
+      case NodeAlignment.distributeVertical:
+        final sorted = List<String>.from(targets)
+          ..sort((a, b) {
+            final ra = layout.nodeRects[a]!;
+            final rb = layout.nodeRects[b]!;
+            final cmpY = ra.top.compareTo(rb.top);
+            if (cmpY != 0) return cmpY;
+            final cmpX = ra.left.compareTo(rb.left);
+            return cmpX != 0 ? cmpX : a.compareTo(b);
+          });
+        final first = layout.nodeRects[sorted.first]!;
+        final last = layout.nodeRects[sorted.last]!;
+        final totalSpan = last.bottom - first.top;
+        var sumHeights = 0.0;
+        for (final id in sorted) {
+          sumHeights += layout.nodeRects[id]!.height;
+        }
+        final gap = (totalSpan - sumHeights) / (sorted.length - 1);
+        var cursor = first.top;
+        for (final id in sorted) {
+          final r = layout.nodeRects[id]!;
+          desiredTopLeft[id] = Offset(r.left, cursor);
+          cursor += r.height + gap;
+        }
+    }
+
+    var anyMoved = false;
+    for (final id in targets) {
+      final delta = (desiredTopLeft[id]! - layout.nodeRects[id]!.topLeft).distance;
+      if (delta > 0.5) {
+        anyMoved = true;
+        break;
+      }
+    }
+    if (!anyMoved) return false;
+
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    for (final id in targets) {
+      final node = project.nodes[id]!;
+      final r = layout.nodeRects[id]!;
+      final targetTopLeft = desiredTopLeft[id]!;
+      final delta = (targetTopLeft - r.topLeft).distance;
+      if (delta <= 0.5 && node.isFreePositioned) continue;
+      final pid = node.parentId!;
+      final parentTopLeft =
+          desiredTopLeft[pid] ?? layout.nodeRects[pid]?.topLeft ?? rootRect.topLeft;
+      nodes[id] = node.copyWith(
+        freePosition: targetTopLeft - parentTopLeft,
+        updatedAt: now,
+      );
+    }
+
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+    return true;
+  }
+
   /// 删除节点及其所有子孙节点（根节点受保护不可删除）。
   bool deleteNode(String nodeId) {
     final project = _activeProject;
@@ -1773,7 +2109,7 @@ extension MindMapControllerNodes on MindMapController {
     return targets.length;
   }
 
-  // ── M3：XMind 三件套（跨分支联系线 / 节点外框 / 概要）──────────────────────
+  // ── M3：高级标注三件套（跨分支联系线 / 节点外框 / 概要）──────────────────────
 
   /// 在任意两个节点之间添加跨分支联系线（禁止自连，一步可撤销）。
   String? addRelationship(
@@ -2311,6 +2647,167 @@ extension MindMapControllerNodes on MindMapController {
       _commitMutation(project.copyWith(sheets: synced, updatedAt: now));
     }
     return true;
+  }
+
+  /// 将选中非根节点及其整棵子分支提取为当前项目内的一张全新画布并切换打开（原画布保持完整，一步可撤销）。
+  String? splitBranchToNewSheet(String nodeId) {
+    final project = _activeProject;
+    if (project == null) return null;
+    final sourceRoot = project.nodes[nodeId];
+    if (sourceRoot == null || sourceRoot.isRoot || nodeId == project.rootNodeId) {
+      return null;
+    }
+
+    final now = DateTime.now().toUtc();
+    final sheetId = 'sheet_${MindMapController._uuid.v4().substring(0, 8)}';
+    final plainFirstLine = extractPlainFirstLine(sourceRoot.title).trim();
+    final sheetTitle = plainFirstLine.isEmpty
+        ? '新子图'
+        : (plainFirstLine.length > 20
+            ? '${plainFirstLine.substring(0, 19)}…'
+            : plainFirstLine);
+
+    const newRootId = 'root';
+    final newNodes = <String, MindNode>{};
+    final oldToNewId = <String, String>{};
+    final visited = <String>{};
+
+    String copySubtree(
+      String srcId,
+      String? newParentId, {
+      required bool isSheetRoot,
+    }) {
+      visited.add(srcId);
+      final src = project.nodes[srcId]!;
+      final mappedId = isSheetRoot
+          ? newRootId
+          : 'node_${MindMapController._uuid.v4().substring(0, 8)}';
+      oldToNewId[srcId] = mappedId;
+
+      final mappedChildren = <String>[];
+      for (final cid in src.childrenIds) {
+        if (project.nodes.containsKey(cid) && !visited.contains(cid)) {
+          mappedChildren.add(
+            copySubtree(cid, mappedId, isSheetRoot: false),
+          );
+        }
+      }
+
+      final nextStyle = isSheetRoot && src.style.edgeStyle == EdgeStyle.none
+          ? src.style.copyWith(edgeStyle: null)
+          : src.style;
+
+      newNodes[mappedId] = MindNode(
+        id: mappedId,
+        parentId: newParentId,
+        childrenIds: mappedChildren,
+        title: src.title,
+        kind: src.kind,
+        payload: src.payload,
+        isContentCollapsed: src.isContentCollapsed,
+        isTask: src.isTask,
+        isDone: src.isDone,
+        dueDate: src.dueDate,
+        note: src.note,
+        isCollapsed: isSheetRoot ? false : src.isCollapsed,
+        freePosition: isSheetRoot ? null : src.freePosition,
+        style: nextStyle,
+        isDeliverable: src.isDeliverable,
+        customProps: src.customProps,
+        attachments: src.attachments,
+        harness: null,
+        createdAt: now,
+        updatedAt: now,
+      );
+      return mappedId;
+    }
+
+    copySubtree(nodeId, null, isSheetRoot: true);
+
+    final newRelationships = <MindRelationship>[];
+    for (final rel in project.relationships) {
+      final mappedSrc = oldToNewId[rel.sourceNodeId];
+      final mappedDst = oldToNewId[rel.targetNodeId];
+      if (mappedSrc != null && mappedDst != null && mappedSrc != mappedDst) {
+        newRelationships.add(
+          rel.copyWith(
+            id: 'rel_${MindMapController._uuid.v4().substring(0, 8)}',
+            sourceNodeId: mappedSrc,
+            targetNodeId: mappedDst,
+          ),
+        );
+      }
+    }
+    final newBoundaries = <MindBoundary>[];
+    for (final b in project.boundaries) {
+      final mapped = b.nodeIds
+          .map((id) => oldToNewId[id])
+          .whereType<String>()
+          .toList();
+      if (mapped.isNotEmpty) {
+        newBoundaries.add(
+          b.copyWith(
+            id: 'bnd_${MindMapController._uuid.v4().substring(0, 8)}',
+            nodeIds: mapped,
+          ),
+        );
+      }
+    }
+    final newSummaries = <MindSummary>[];
+    for (final s in project.summaries) {
+      final mappedParent = oldToNewId[s.parentId];
+      if (mappedParent == null) continue;
+      final mappedChildren = s.childIds
+          .map((id) => oldToNewId[id])
+          .whereType<String>()
+          .toList();
+      if (mappedChildren.isNotEmpty) {
+        newSummaries.add(
+          s.copyWith(
+            id: 'sum_${MindMapController._uuid.v4().substring(0, 8)}',
+            parentId: mappedParent,
+            childIds: mappedChildren,
+          ),
+        );
+      }
+    }
+
+    final newSheet = MindCanvasSheet(
+      id: sheetId,
+      title: sheetTitle,
+      rootNodeId: newRootId,
+      layoutMode: project.layoutMode,
+      canvasStyle: project.canvasStyle,
+      nodes: newNodes,
+      relationships: newRelationships,
+      boundaries: newBoundaries,
+      summaries: newSummaries,
+    );
+
+    final synced = List<MindCanvasSheet>.from(project.resolvedSheets)
+      ..add(newSheet);
+
+    _drillDownRootId = null;
+    _searchHighlightedNodeIds = const <String>{};
+    _searchActiveMatchId = null;
+    editingNodeId = null;
+    _commitMutation(
+      project.copyWith(
+        activeSheetId: sheetId,
+        rootNodeId: newSheet.rootNodeId,
+        layoutMode: newSheet.layoutMode,
+        canvasStyle: newSheet.canvasStyle,
+        nodes: newSheet.nodes,
+        relationships: newSheet.relationships,
+        boundaries: newSheet.boundaries,
+        summaries: newSheet.summaries,
+        sheets: synced,
+        updatedAt: now,
+      ),
+    );
+    _setSingleSelectionInternal(newRootId);
+    _safeNotify();
+    return sheetId;
   }
 
   /// 插入富内容节点（图片 / 文件 / 清单 / 代码 / 书签 / 指标 / 标注）：

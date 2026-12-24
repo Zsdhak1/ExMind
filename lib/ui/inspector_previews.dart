@@ -240,7 +240,7 @@ class _StructureMiniPainter extends CustomPainter {
       oldDelegate.lineColor != lineColor;
 }
 
-/// XMind 风格配色方案微型导图预览卡片。
+/// 配色方案微型导图预览卡片。
 class ColorSchemeThumbnailCard extends StatelessWidget {
   const ColorSchemeThumbnailCard({
     super.key,

@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
 import '../canvas/markdown_node_content.dart';
+import '../canvas/tree_layout_engine.dart';
 import '../models/ai_config.dart';
 import '../models/github_sync_config.dart';
 import '../models/mind_map_project.dart';
@@ -40,6 +41,18 @@ enum CanvasNodeFilter {
   deliverables,
   media,
   floating,
+}
+
+/// 多选节点对齐与等距分布方式。
+enum NodeAlignment {
+  left,
+  centerX,
+  right,
+  top,
+  centerY,
+  bottom,
+  distributeHorizontal,
+  distributeVertical,
 }
 
 /// 导图大管家（核心壳）：管理项目生命周期、选区、撤销重做与串行防抖存盘；

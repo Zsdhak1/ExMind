@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/mind_node.dart';
 import '../services/media_preview_service.dart';
+import '../services/thumbnail_service.dart';
 import '../ui/exmind_tooltip.dart';
 import 'local_image_provider.dart';
 
@@ -166,15 +167,19 @@ class ImageNodeBody extends StatelessWidget {
     final localPath = payload?.effectiveImageLocalPath;
     final webUrl = payload?.imageWebUrl?.trim();
     final hasLocal = localPath != null && localFileExistsSync(localPath);
+    final hasWebUrl = webUrl != null && webUrl.isNotEmpty;
+    final cachedThumb = ThumbnailService.instance.resolveFromPayloadSync(payload);
+    final isShowingThumbOnly = !hasLocal && !hasWebUrl && cachedThumb != null;
+
     final ImageProvider<Object>? provider = hasLocal
         ? createLocalFileImageProvider(localPath, cacheWidth: cacheW)
-        : (webUrl != null && webUrl.isNotEmpty
+        : (hasWebUrl
             ? ResizeImage(
                 NetworkImage(webUrl),
                 width: cacheW,
                 allowUpscaling: false,
               )
-            : null);
+            : cachedThumb?.memoryImage);
 
     final fg = isInverted ? textColor : scheme.onSurface;
     final mutedFg =
@@ -241,27 +246,56 @@ class ImageNodeBody extends StatelessWidget {
                   : GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       onTap: onTapPreview,
-                      child: Image(
-                        image: provider,
-                        fit: BoxFit.contain,
-                        gaplessPlayback: true,
-                        filterQuality: FilterQuality.medium,
-                        frameBuilder: (ctx, child, frame, wasSync) {
-                          if (wasSync || frame != null) return child;
-                          return Center(
-                            child: AetherIcon(
-                              AetherIcons.gridView,
-                              size: 20,
-                              color: mutedFg.withValues(alpha: 0.45),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          Image(
+                            image: provider,
+                            fit: BoxFit.contain,
+                            gaplessPlayback: true,
+                            filterQuality: FilterQuality.medium,
+                            frameBuilder: (ctx, child, frame, wasSync) {
+                              if (wasSync || frame != null) return child;
+                              if (cachedThumb != null && !isShowingThumbOnly) {
+                                return Image(
+                                  image: cachedThumb.memoryImage,
+                                  fit: BoxFit.contain,
+                                  gaplessPlayback: true,
+                                  filterQuality: FilterQuality.medium,
+                                );
+                              }
+                              return Center(
+                                child: AetherIcon(
+                                  AetherIcons.gridView,
+                                  size: 20,
+                                  color: mutedFg.withValues(alpha: 0.45),
+                                ),
+                              );
+                            },
+                            errorBuilder: (_, _, _) {
+                              if (cachedThumb != null && !isShowingThumbOnly) {
+                                return Image(
+                                  image: cachedThumb.memoryImage,
+                                  fit: BoxFit.contain,
+                                  gaplessPlayback: true,
+                                  filterQuality: FilterQuality.medium,
+                                );
+                              }
+                              return _MissingMediaBox(
+                                label: '图片加载失败',
+                                fg: mutedFg,
+                                accentColor: accentColor,
+                                onRelocate: onRelocateMedia,
+                              );
+                            },
+                          ),
+                          if (isShowingThumbOnly)
+                            Positioned(
+                              right: 6,
+                              bottom: 6,
+                              child: _ThumbnailBadgePill(isDark: isDark),
                             ),
-                          );
-                        },
-                        errorBuilder: (_, _, _) => _MissingMediaBox(
-                          label: '图片加载失败',
-                          fg: mutedFg,
-                          accentColor: accentColor,
-                          onRelocate: onRelocateMedia,
-                        ),
+                        ],
                       ),
                     ),
             ),
@@ -532,7 +566,22 @@ class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
     final p = widget.node.payload;
     final ref = p?.fileRef;
     final w = ((p?.displayWidth ?? 280.0) * 1.6).round().clamp(320, 720);
-    return '${ref?.localPath ?? ''}|${ref?.name ?? widget.node.title}|${p?.previewPage ?? 1}|$w';
+    final thumbSig = p?.thumbnailSourceKey ?? (p?.hasThumbnail == true ? '1' : '');
+    return '${ref?.localPath ?? ''}|${ref?.name ?? widget.node.title}|${p?.previewPage ?? 1}|$w|$thumbSig';
+  }
+
+  FilePreviewResult _thumbnailResultFrom(
+    CachedThumbnail thumb,
+    NodePayload? payload,
+  ) {
+    return FilePreviewResult(
+      status: FilePreviewStatus.readyImage,
+      imageBytes: thumb.bytes,
+      pageIndex: 1,
+      pageCount: payload?.pageCount ?? 1,
+      aspectRatio: thumb.aspectRatio,
+      modeLabel: '缩略图预览',
+    );
   }
 
   void _loadIfNeeded() {
@@ -554,6 +603,20 @@ class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
       _loading = false;
       return;
     }
+
+    final localPath = ref?.localPath?.trim();
+    final localUnavailable = !MediaPreviewService.instance.supportsLocalMedia ||
+        localPath == null ||
+        localPath.isEmpty;
+    if (localUnavailable) {
+      final cachedThumb = ThumbnailService.instance.resolveFromPayloadSync(p);
+      if (cachedThumb != null) {
+        _result = _thumbnailResultFrom(cachedThumb, p);
+        _loading = false;
+        return;
+      }
+    }
+
     setState(() => _loading = true);
 
     unawaited(
@@ -567,19 +630,27 @@ class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
           )
           .then((res) {
         if (!mounted || _loadedKey != key) return;
+        var resolved = res;
+        if (res.status == FilePreviewStatus.unsupported ||
+            res.status == FilePreviewStatus.missing) {
+          final cachedThumb = ThumbnailService.instance.resolveFromPayloadSync(p);
+          if (cachedThumb != null) {
+            resolved = _thumbnailResultFrom(cachedThumb, p);
+          }
+        }
         setState(() {
-          _result = res;
+          _result = resolved;
           _loading = false;
         });
-        if (res.pageCount > 0 &&
-            (p?.pageCount != res.pageCount ||
-                (res.aspectRatio != null && p?.previewAspectRatio == null))) {
+        if (resolved.pageCount > 0 &&
+            (p?.pageCount != resolved.pageCount ||
+                (resolved.aspectRatio != null && p?.previewAspectRatio == null))) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (!mounted) return;
             widget.onChangePage(
-              res.pageIndex,
-              pageCount: res.pageCount,
-              aspectRatio: res.aspectRatio,
+              resolved.pageIndex,
+              pageCount: resolved.pageCount,
+              aspectRatio: resolved.aspectRatio,
             );
           });
         }
@@ -954,6 +1025,49 @@ class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
   }
 }
 
+class _ThumbnailBadgePill extends StatelessWidget {
+  const _ThumbnailBadgePill({
+    required this.isDark,
+    this.label = '缩略图',
+  });
+
+  final bool isDark;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AetherTheme.colorsOf(context);
+    final bg = isDark
+        ? Colors.black.withValues(alpha: 0.56)
+        : colors.surface.withValues(alpha: 0.84);
+    final fg = isDark
+        ? Colors.white.withValues(alpha: 0.88)
+        : colors.onSurfaceVariant;
+    final border = colors.scheme.onSurface.withValues(
+      alpha: isDark ? 0.14 : 0.08,
+    );
+    return IgnorePointer(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(5),
+          border: Border.all(color: border, width: 0.75),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 9.5,
+            fontWeight: FontWeight.w600,
+            color: fg,
+            height: 1.2,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _MissingMediaBox extends StatelessWidget {
   const _MissingMediaBox({
     required this.label,
@@ -1064,7 +1178,32 @@ class _MediaLightboxSheetState extends State<MediaLightboxSheet> {
   }
 
   void _loadFilePage(int page) {
-    final ref = widget.node.payload?.fileRef;
+    final payload = widget.node.payload;
+    final ref = payload?.fileRef;
+    final localPath = ref?.localPath?.trim();
+    final localUnavailable = !MediaPreviewService.instance.supportsLocalMedia ||
+        localPath == null ||
+        localPath.isEmpty;
+    if (localUnavailable) {
+      final cachedThumb =
+          ThumbnailService.instance.resolveFromPayloadSync(payload);
+      if (cachedThumb != null) {
+        setState(() {
+          _page = 1;
+          _fileResult = FilePreviewResult(
+            status: FilePreviewStatus.readyImage,
+            imageBytes: cachedThumb.bytes,
+            pageIndex: 1,
+            pageCount: payload?.pageCount ?? 1,
+            aspectRatio: cachedThumb.aspectRatio,
+            modeLabel: '缩略图预览',
+          );
+          _loading = false;
+        });
+        return;
+      }
+    }
+
     setState(() {
       _page = page;
       _loading = true;
@@ -1080,14 +1219,30 @@ class _MediaLightboxSheetState extends State<MediaLightboxSheet> {
           )
           .then((res) {
         if (!mounted || _page != page) return;
+        var resolved = res;
+        if (res.status == FilePreviewStatus.unsupported ||
+            res.status == FilePreviewStatus.missing) {
+          final cachedThumb =
+              ThumbnailService.instance.resolveFromPayloadSync(payload);
+          if (cachedThumb != null) {
+            resolved = FilePreviewResult(
+              status: FilePreviewStatus.readyImage,
+              imageBytes: cachedThumb.bytes,
+              pageIndex: 1,
+              pageCount: payload?.pageCount ?? 1,
+              aspectRatio: cachedThumb.aspectRatio,
+              modeLabel: '缩略图预览',
+            );
+          }
+        }
         setState(() {
-          _fileResult = res;
+          _fileResult = resolved;
           _loading = false;
         });
         widget.onChangePage(
-          res.pageIndex,
-          pageCount: res.pageCount,
-          aspectRatio: res.aspectRatio,
+          resolved.pageIndex,
+          pageCount: resolved.pageCount,
+          aspectRatio: resolved.aspectRatio,
         );
       }),
     );
@@ -1220,23 +1375,39 @@ class _MediaLightboxSheetState extends State<MediaLightboxSheet> {
   Widget _buildImageViewer(NodePayload? payload) {
     final localPath = payload?.effectiveImageLocalPath;
     final webUrl = payload?.imageWebUrl?.trim();
-    final ImageProvider<Object>? provider =
-        (localPath != null && localFileExistsSync(localPath))
-            ? createLocalFileImageProvider(localPath)
-            : (webUrl != null && webUrl.isNotEmpty ? NetworkImage(webUrl) : null);
+    final hasLocal = localPath != null && localFileExistsSync(localPath);
+    final hasWebUrl = webUrl != null && webUrl.isNotEmpty;
+    final cachedThumb = ThumbnailService.instance.resolveFromPayloadSync(payload);
+    final isThumbOnly = !hasLocal && !hasWebUrl && cachedThumb != null;
+
+    final ImageProvider<Object>? provider = hasLocal
+        ? createLocalFileImageProvider(localPath)
+        : (hasWebUrl ? NetworkImage(webUrl) : cachedThumb?.memoryImage);
     if (provider == null) {
       return const Center(child: Text('未找到可显示的图片文件'));
     }
-    return InteractiveViewer(
-      minScale: 0.4,
-      maxScale: 5.0,
-      child: Center(
-        child: Image(
-          image: provider,
-          fit: BoxFit.contain,
-          filterQuality: FilterQuality.high,
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        InteractiveViewer(
+          minScale: 0.4,
+          maxScale: 5.0,
+          child: Center(
+            child: Image(
+              image: provider,
+              fit: BoxFit.contain,
+              filterQuality: FilterQuality.high,
+            ),
+          ),
         ),
-      ),
+        if (isThumbOnly)
+          Positioned(
+            right: 16,
+            bottom: 16,
+            child: _ThumbnailBadgePill(isDark: isDark, label: '缩略图预览'),
+          ),
+      ],
     );
   }
 

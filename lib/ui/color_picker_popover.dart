@@ -4,7 +4,7 @@ import '../models/mind_map_project.dart';
 import '../theme/node_palette.dart';
 
 /// 检查器 `AetherColorWell` 共用的标准精选色板（兼顾浅色/深色与高辨识度主题色）。
-const List<Color> kXMindStandardSwatches = <Color>[
+const List<Color> kCanvasStandardSwatches = <Color>[
   Color(0xFF1F2937),
   Color(0xFF6B7280),
   Color(0xFFFFFFFF),
@@ -36,7 +36,7 @@ void recordRecentColor(Color color) {
 }
 
 /// 合并「当前配色方案色 + 最近用色 + 标准色」并按 `#RRGGBB` 去重，供 `AetherColorWell` 展示。
-List<Color> buildXMindColorSwatches(
+List<Color> buildCanvasColorSwatches(
   CanvasStyle canvasStyle, {
   Iterable<String> recentHexes = const <String>[],
 }) {
@@ -61,7 +61,7 @@ List<Color> buildXMindColorSwatches(
   for (final c in _recentColors) {
     addColor(c);
   }
-  for (final c in kXMindStandardSwatches) {
+  for (final c in kCanvasStandardSwatches) {
     addColor(c);
   }
   return swatches;

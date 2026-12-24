@@ -53,6 +53,16 @@
     For more details:
     * https://docs.flutter.dev/platform-integration/web/initialization
   -->
+  <script>
+    // 屏蔽浏览器默认右键菜单，由 ExMind 应用内自定义上下文菜单接管（保留文本输入框原生菜单）
+    window.addEventListener('contextmenu', function (e) {
+      var target = e.target;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return;
+      }
+      e.preventDefault();
+    }, { capture: true });
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

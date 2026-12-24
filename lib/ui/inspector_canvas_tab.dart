@@ -9,7 +9,7 @@ import 'color_picker_popover.dart';
 import 'inspector_previews.dart';
 import 'inspector_shared.dart';
 
-/// 画布标签页（对齐 XMind「画布」）：全局结构、8 套配色方案、背景色、点阵与布局开关。
+/// 画布检查器标签页：全局结构、8 套配色方案、背景色、点阵与布局开关。
 class InspectorCanvasTab extends StatelessWidget {
   const InspectorCanvasTab({super.key, required this.controller});
 
@@ -26,7 +26,7 @@ class InspectorCanvasTab extends StatelessWidget {
     final activeScheme = NodePalette.schemeById(cs.colorSchemeId);
     final bgPreview = NodePalette.parseHex(cs.backgroundColorHex) ??
         (isDark ? activeScheme.canvasBgDark : activeScheme.canvasBgLight);
-    final bgSwatches = buildXMindColorSwatches(
+    final bgSwatches = buildCanvasColorSwatches(
       cs,
       recentHexes: controller.recentColors,
     );

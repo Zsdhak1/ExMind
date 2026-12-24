@@ -4,10 +4,13 @@ import 'dart:ui';
 import 'package:aether_ui/aether_ui.dart';
 import 'package:aether_ui/surface_lab.dart';
 import 'package:aether_window/aether_window.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/services.dart' show BrowserContextMenu;
 import 'package:material_ui/material_ui.dart';
 
 import 'models/ai_config.dart';
 import 'services/ai_service.dart';
+import 'services/web_update_service.dart';
 import 'state/mind_map_controller.dart';
 import 'storage/local_storage_factory.dart';
 import 'storage/storage_repository.dart';
@@ -16,6 +19,9 @@ import 'ui/workbench_page.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (kIsWeb) {
+    unawaited(BrowserContextMenu.disableContextMenu());
+  }
   final window = AetherWindowController();
   if (await window.attach()) {
     runApp(ExMindApp(windowController: window));
@@ -76,6 +82,9 @@ class _ExMindAppState extends State<ExMindApp> {
       enableLocalBridge: widget.storage == null,
     );
     _controller.initialize();
+    if (kIsWeb && widget.storage == null) {
+      WebUpdateService.instance.start();
+    }
 
     _homeWidget = AetherOverlayHost(
       child: WorkbenchPage(
@@ -96,6 +105,9 @@ class _ExMindAppState extends State<ExMindApp> {
 
   @override
   void dispose() {
+    if (kIsWeb && widget.storage == null) {
+      WebUpdateService.instance.stop();
+    }
     _lifecycleListener.dispose();
     widget.windowController?.dispose();
     _controller.dispose();

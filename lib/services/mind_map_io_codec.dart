@@ -10,7 +10,7 @@ import '../models/mind_node.dart';
 
 /// ExMind 通用导图导入/导出编解码器：
 /// - 导出：标准 Markdown 大纲（保留任务复选框、核心交付物、备注、链接）与 ExMind 完整 JSON 备份；
-/// - 导入：Markdown 标题/缩进列表、ExMind JSON 备份、以及 XMind 2020+/Zen (`content.json`) 与 XMind 8 (`content.xml`)。
+/// - 导入：Markdown 标题/缩进列表、ExMind JSON 备份、以及 `.xmind` 归档（`content.json` 与 `content.xml`）。
 class MindMapIoCodec {
   static const Uuid _uuid = Uuid();
 
@@ -281,10 +281,10 @@ class MindMapIoCodec {
     );
   }
 
-  /// 解析 `.xmind` 压缩包字节流：同时支持 XMind 2020+/Zen (`content.json`) 与旧版 XMind 8 (`content.xml`)。
+  /// 解析 `.xmind` 压缩包字节流：同时支持新版 JSON (`content.json`) 与旧版 XML (`content.xml`) 格式。
   static MindMapProject importProjectFromXmindBytes(
     Uint8List bytes, {
-    String fallbackName = '导入的 XMind 导图',
+    String fallbackName = '导入的导图',
   }) {
     final archive = ZipDecoder().decodeBytes(bytes);
     ArchiveFile? jsonEntry;
@@ -303,19 +303,19 @@ class MindMapIoCodec {
         jsonEntry.content as List<int>,
         allowMalformed: true,
       );
-      return _parseXmindContentJson(text, fallbackName: fallbackName);
+      return _parseArchiveContentJson(text, fallbackName: fallbackName);
     }
     if (xmlEntry != null) {
       final text = utf8.decode(
         xmlEntry.content as List<int>,
         allowMalformed: true,
       );
-      return _parseXmindContentXml(text, fallbackName: fallbackName);
+      return _parseArchiveContentXml(text, fallbackName: fallbackName);
     }
     throw const FormatException('无法在 .xmind 文件中找到 content.json 或 content.xml');
   }
 
-  static MindMapProject _parseXmindContentJson(
+  static MindMapProject _parseArchiveContentJson(
     String jsonText, {
     required String fallbackName,
   }) {
@@ -327,13 +327,13 @@ class MindMapIoCodec {
       sheet = Map<String, dynamic>.from(decoded);
     }
     if (sheet == null || sheet['rootTopic'] is! Map) {
-      throw const FormatException('XMind content.json 缺少有效的 rootTopic');
+      throw const FormatException('.xmind content.json 缺少有效的 rootTopic');
     }
 
     final now = DateTime.now().toUtc();
     final nodes = <String, MindNode>{};
     final childrenMap = <String, List<String>>{};
-    final xmindToExmindId = <String, String>{};
+    final sourceToNodeId = <String, String>{};
     final boundaries = <MindBoundary>[];
     final summaries = <MindSummary>[];
 
@@ -347,7 +347,7 @@ class MindMapIoCodec {
       final id = isRoot ? 'root' : 'node_${_uuid.v4().substring(0, 8)}';
       final rawId = topic['id']?.toString();
       if (rawId != null && rawId.isNotEmpty) {
-        xmindToExmindId[rawId] = id;
+        sourceToNodeId[rawId] = id;
       }
       final title = (topic['title']?.toString() ?? '').trim();
       final notePlain = ((topic['notes'] as Map?)?['plain'] as Map?)?['content']
@@ -488,8 +488,8 @@ class MindMapIoCodec {
         sheet['relationships'] as List<dynamic>? ?? const <dynamic>[];
     for (final r in rawRels) {
       if (r is! Map) continue;
-      final end1 = xmindToExmindId[r['end1Id']?.toString()];
-      final end2 = xmindToExmindId[r['end2Id']?.toString()];
+      final end1 = sourceToNodeId[r['end1Id']?.toString()];
+      final end2 = sourceToNodeId[r['end2Id']?.toString()];
       if (end1 == null || end2 == null || end1 == end2) continue;
       relationships.add(
         MindRelationship(
@@ -535,8 +535,8 @@ class MindMapIoCodec {
     return ids.sublist(s, e + 1);
   }
 
-  /// 轻量解析旧版 XMind 8 `content.xml` 中的 `<topic>` 嵌套树结构。
-  static MindMapProject _parseXmindContentXml(
+  /// 轻量解析旧版 `.xmind` 归档 `content.xml` 中的 `<topic>` 嵌套树结构。
+  static MindMapProject _parseArchiveContentXml(
     String xml, {
     required String fallbackName,
   }) {
@@ -599,7 +599,7 @@ class MindMapIoCodec {
     }
 
     if (rootId == null || !nodes.containsKey(rootId)) {
-      throw const FormatException('无法从 XMind XML 解析有效主题');
+      throw const FormatException('无法从 .xmind XML 解析有效主题');
     }
     final finalNodes = <String, MindNode>{
       for (final entry in nodes.entries)

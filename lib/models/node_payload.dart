@@ -98,6 +98,11 @@ class NodePayload {
     this.imageWebUrl,
     this.imageNaturalWidth,
     this.imageNaturalHeight,
+    this.thumbnailBase64,
+    this.thumbnailMime,
+    this.thumbnailWidth,
+    this.thumbnailHeight,
+    this.thumbnailSourceKey,
     this.displayWidth,
     this.fileRef,
     this.fileDisplayMode = FileNodeDisplayMode.badgeCard,
@@ -124,6 +129,13 @@ class NodePayload {
   final String? imageWebUrl;
   final double? imageNaturalWidth;
   final double? imageNaturalHeight;
+
+  // ── 轻量缩略图缓存载荷（跨端同步持久化，网页端秒出免重算）──
+  final String? thumbnailBase64;
+  final String? thumbnailMime;
+  final double? thumbnailWidth;
+  final double? thumbnailHeight;
+  final String? thumbnailSourceKey;
 
   /// 图片/文件预览/代码等节点的自定义展示宽度（像素）。
   final double? displayWidth;
@@ -162,10 +174,13 @@ class NodePayload {
     return null;
   }
 
+  /// 是否内嵌了可直接渲染的紧凑缩略图。
+  bool get hasThumbnail => (thumbnailBase64?.trim().isNotEmpty ?? false);
+
   /// 图片宽高比（宽 / 高），缺省按 16:10 兜底防布局跳动。
   double get effectiveImageAspectRatio {
-    final w = imageNaturalWidth;
-    final h = imageNaturalHeight;
+    final w = imageNaturalWidth ?? thumbnailWidth;
+    final h = imageNaturalHeight ?? thumbnailHeight;
     if (w != null && h != null && w > 0 && h > 0) {
       return (w / h).clamp(0.45, 2.6);
     }
@@ -178,6 +193,11 @@ class NodePayload {
     Object? imageWebUrl = _payloadUnset,
     Object? imageNaturalWidth = _payloadUnset,
     Object? imageNaturalHeight = _payloadUnset,
+    Object? thumbnailBase64 = _payloadUnset,
+    Object? thumbnailMime = _payloadUnset,
+    Object? thumbnailWidth = _payloadUnset,
+    Object? thumbnailHeight = _payloadUnset,
+    Object? thumbnailSourceKey = _payloadUnset,
     Object? displayWidth = _payloadUnset,
     Object? fileRef = _payloadUnset,
     FileNodeDisplayMode? fileDisplayMode,
@@ -213,6 +233,21 @@ class NodePayload {
       imageNaturalHeight: identical(imageNaturalHeight, _payloadUnset)
           ? this.imageNaturalHeight
           : imageNaturalHeight as double?,
+      thumbnailBase64: identical(thumbnailBase64, _payloadUnset)
+          ? this.thumbnailBase64
+          : thumbnailBase64 as String?,
+      thumbnailMime: identical(thumbnailMime, _payloadUnset)
+          ? this.thumbnailMime
+          : thumbnailMime as String?,
+      thumbnailWidth: identical(thumbnailWidth, _payloadUnset)
+          ? this.thumbnailWidth
+          : thumbnailWidth as double?,
+      thumbnailHeight: identical(thumbnailHeight, _payloadUnset)
+          ? this.thumbnailHeight
+          : thumbnailHeight as double?,
+      thumbnailSourceKey: identical(thumbnailSourceKey, _payloadUnset)
+          ? this.thumbnailSourceKey
+          : thumbnailSourceKey as String?,
       displayWidth: identical(displayWidth, _payloadUnset)
           ? this.displayWidth
           : displayWidth as double?,
@@ -273,6 +308,13 @@ class NodePayload {
     if (imageNaturalHeight != null) {
       map['imageNaturalHeight'] = imageNaturalHeight;
     }
+    if (thumbnailBase64 != null) map['thumbnailBase64'] = thumbnailBase64;
+    if (thumbnailMime != null) map['thumbnailMime'] = thumbnailMime;
+    if (thumbnailWidth != null) map['thumbnailWidth'] = thumbnailWidth;
+    if (thumbnailHeight != null) map['thumbnailHeight'] = thumbnailHeight;
+    if (thumbnailSourceKey != null) {
+      map['thumbnailSourceKey'] = thumbnailSourceKey;
+    }
     if (displayWidth != null) map['displayWidth'] = displayWidth;
     if (fileRef != null) map['fileRef'] = fileRef!.toJson();
     if (fileRef != null || fileDisplayMode != FileNodeDisplayMode.badgeCard) {
@@ -315,6 +357,11 @@ class NodePayload {
       imageWebUrl: json['imageWebUrl'] as String?,
       imageNaturalWidth: (json['imageNaturalWidth'] as num?)?.toDouble(),
       imageNaturalHeight: (json['imageNaturalHeight'] as num?)?.toDouble(),
+      thumbnailBase64: json['thumbnailBase64'] as String?,
+      thumbnailMime: json['thumbnailMime'] as String?,
+      thumbnailWidth: (json['thumbnailWidth'] as num?)?.toDouble(),
+      thumbnailHeight: (json['thumbnailHeight'] as num?)?.toDouble(),
+      thumbnailSourceKey: json['thumbnailSourceKey'] as String?,
       displayWidth: (json['displayWidth'] as num?)?.toDouble(),
       fileRef: rawFileRef == null ? null : AttachmentRef.fromJson(rawFileRef),
       fileDisplayMode: parsedMode,

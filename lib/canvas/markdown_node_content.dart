@@ -86,9 +86,8 @@ final RegExp _kBlockPrefixPattern = RegExp(
   r'^(#{1,3}\s+|>\s?|[-*+]\s+\[[ xX]\]\s*|[-*+]\s+|\d+\.\s+)',
 );
 
-/// 判断当前节点正文的非空文本行是否已统一应用指定 Markdown 格式。
+/// 判断当前节点正文的非空文本行是否已统一应用指定 Markdown 格式（支持任意嵌套顺序）。
 bool isMarkdownFormatActive(String source, MdInlineFormat format) {
-  final (open, close) = _markersFor(format);
   final lines = source.replaceAll('\r\n', '\n').split('\n');
   var sawContent = false;
   var inFence = false;
@@ -107,16 +106,17 @@ bool isMarkdownFormatActive(String source, MdInlineFormat format) {
     if (body.isEmpty) continue;
 
     sawContent = true;
-    if (!_isWrappedWith(body, open, close, format)) {
+    final peeled = _peelWholeLineFormats(body);
+    if (!peeled.formats.contains(format)) {
       return false;
     }
   }
   return sawContent;
 }
 
-/// 切换节点正文的 Markdown 标记（保留 `# `、`- `、`> `、`- [ ] ` 等块前缀）。
+/// 切换节点正文的 Markdown 标记（保留 `# `、`- `、`> `、`- [ ] ` 等块前缀，
+/// 并在多格式组合嵌套时统一按规范层级剥离与重组，避免内层标记被外层遮挡）。
 String toggleMarkdownFormat(String source, MdInlineFormat format) {
-  final (open, close) = _markersFor(format);
   final shouldUnwrap = isMarkdownFormatActive(source, format);
   final lines = source.replaceAll('\r\n', '\n').split('\n');
   final result = <String>[];
@@ -143,43 +143,151 @@ String toggleMarkdownFormat(String source, MdInlineFormat format) {
       continue;
     }
 
-    if (shouldUnwrap && _isWrappedWith(trimmedBody, open, close, format)) {
-      result.add(
-        '$prefix${trimmedBody.substring(open.length, trimmedBody.length - close.length)}',
-      );
-    } else if (!shouldUnwrap &&
-        !_isWrappedWith(trimmedBody, open, close, format)) {
-      result.add('$prefix$open$trimmedBody$close');
+    final peeled = _peelWholeLineFormats(trimmedBody);
+    final nextFormats = Set<MdInlineFormat>.from(peeled.formats);
+    if (shouldUnwrap) {
+      nextFormats.remove(format);
     } else {
+      nextFormats.add(format);
+    }
+
+    if (nextFormats.length == peeled.formats.length &&
+        nextFormats.containsAll(peeled.formats)) {
       result.add(line);
+    } else {
+      result.add('$prefix${_wrapWithFormats(peeled.core, nextFormats)}');
     }
   }
   return result.join('\n');
 }
 
-(String, String) _markersFor(MdInlineFormat format) => switch (format) {
-      MdInlineFormat.bold => ('**', '**'),
-      MdInlineFormat.italic => ('*', '*'),
-      MdInlineFormat.strikethrough => ('~~', '~~'),
-      MdInlineFormat.underline => ('<u>', '</u>'),
-    };
+final RegExp _kPureInlineMarkersPattern = RegExp(r'^(?:\*|~|</?u>)+$');
 
-bool _isWrappedWith(
-  String body,
-  String open,
-  String close,
-  MdInlineFormat format,
-) {
-  if (body.length <= open.length + close.length) return false;
-  if (!body.startsWith(open) || !body.endsWith(close)) return false;
+bool _wrapsWholeLineSymmetric(String text, String marker) {
+  if (text.length <= marker.length * 2) return false;
+  if (!text.startsWith(marker) || !text.endsWith(marker)) return false;
+  final inner = text.substring(marker.length, text.length - marker.length);
+  if (inner.isEmpty) return false;
+  final firstInner = inner.indexOf(marker);
+  if (firstInner == -1) return true;
+  // 仅当内部同名标记前后完全是其他行内格式符（如旧版重复嵌套 `**~~**字**~~**`）才视为整行包裹，
+  // 从而避免把 `**甲** 乙 **丙**` 误判为整行粗体。
+  final lastInner = inner.lastIndexOf(marker);
+  final lead = inner.substring(0, firstInner);
+  final trail = inner.substring(lastInner + marker.length);
+  return lead.isNotEmpty &&
+      trail.isNotEmpty &&
+      _kPureInlineMarkersPattern.hasMatch(lead) &&
+      _kPureInlineMarkersPattern.hasMatch(trail);
+}
 
-  if (format == MdInlineFormat.italic) {
-    // 区分 `*斜体*` 与 `**粗体**`；允许 `***粗斜体***`
-    final startsBoldOnly = body.startsWith('**') && !body.startsWith('***');
-    final endsBoldOnly = body.endsWith('**') && !body.endsWith('***');
-    if (startsBoldOnly && endsBoldOnly) return false;
+bool _wrapsWholeLineUnderline(String text) {
+  if (text.length <= 7) return false;
+  if (!text.startsWith('<u>') || !text.endsWith('</u>')) return false;
+  var depth = 0;
+  var i = 0;
+  while (i < text.length) {
+    if (text.startsWith('<u>', i)) {
+      depth++;
+      i += 3;
+    } else if (text.startsWith('</u>', i)) {
+      depth--;
+      i += 4;
+      if (depth == 0) {
+        return i == text.length;
+      }
+      if (depth < 0) return false;
+    } else {
+      i++;
+    }
+  }
+  return false;
+}
+
+bool _wrapsWholeLineSingleItalic(String text) {
+  if (text.length <= 2) return false;
+  if (!text.startsWith('*') || text.startsWith('**')) return false;
+  if (!text.endsWith('*') || text.endsWith('**')) return false;
+  // 跳过内部成对的 `**`，仅检查是否存在提前闭合的独立单 `*`
+  var i = 1;
+  final last = text.length - 1;
+  while (i < last) {
+    if (text[i] == '*') {
+      var run = 1;
+      while (i + run < last && text[i + run] == '*') {
+        run++;
+      }
+      if (run == 1) {
+        return false;
+      }
+      i += run;
+    } else {
+      i++;
+    }
   }
   return true;
+}
+
+({Set<MdInlineFormat> formats, String core}) _peelWholeLineFormats(
+  String body,
+) {
+  final formats = <MdInlineFormat>{};
+  var current = body;
+  var changed = true;
+
+  while (changed && current.isNotEmpty) {
+    changed = false;
+    if (_wrapsWholeLineUnderline(current)) {
+      formats.add(MdInlineFormat.underline);
+      current = current.substring(3, current.length - 4);
+      changed = true;
+      continue;
+    }
+    if (_wrapsWholeLineSymmetric(current, '~~')) {
+      formats.add(MdInlineFormat.strikethrough);
+      current = current.substring(2, current.length - 2);
+      changed = true;
+      continue;
+    }
+    if (_wrapsWholeLineSymmetric(current, '***')) {
+      formats.add(MdInlineFormat.bold);
+      formats.add(MdInlineFormat.italic);
+      current = current.substring(3, current.length - 3);
+      changed = true;
+      continue;
+    }
+    if (_wrapsWholeLineSymmetric(current, '**')) {
+      formats.add(MdInlineFormat.bold);
+      current = current.substring(2, current.length - 2);
+      changed = true;
+      continue;
+    }
+    if (_wrapsWholeLineSingleItalic(current)) {
+      formats.add(MdInlineFormat.italic);
+      current = current.substring(1, current.length - 1);
+      changed = true;
+      continue;
+    }
+  }
+
+  return (formats: formats, core: current);
+}
+
+String _wrapWithFormats(String core, Set<MdInlineFormat> formats) {
+  var out = core;
+  if (formats.contains(MdInlineFormat.italic)) {
+    out = '*$out*';
+  }
+  if (formats.contains(MdInlineFormat.bold)) {
+    out = '**$out**';
+  }
+  if (formats.contains(MdInlineFormat.strikethrough)) {
+    out = '~~$out~~';
+  }
+  if (formats.contains(MdInlineFormat.underline)) {
+    out = '<u>$out</u>';
+  }
+  return out;
 }
 
 /// 将节点文本解析为轻量 Markdown 块列表，保留每一行有意换行。

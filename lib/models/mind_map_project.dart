@@ -14,7 +14,7 @@ enum LayoutMode {
   free,
 }
 
-/// 导图整体结构（对齐 XMind 4 种高频核心结构 + 逻辑图向左）。
+/// 导图整体结构（支持双向思维导图、向右/向左逻辑图、括号图与组织结构图）。
 enum MapStructure {
   /// 双向平衡思维导图（左右自动均衡展开）。
   mindMap,
@@ -171,7 +171,7 @@ class CanvasStyle {
       );
 }
 
-/// 项目内的单张画布快照（同项目可包含多张独立思维导图画布，类似 XMind 底部画布标签页）。
+/// 项目内的单张画布快照（同项目可包含多张独立思维导图画布，对应底部画布标签页）。
 class MindCanvasSheet {
   MindCanvasSheet({
     required this.id,

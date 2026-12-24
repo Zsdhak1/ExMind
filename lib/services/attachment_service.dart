@@ -2,17 +2,29 @@ import '../models/mind_node.dart';
 import 'attachment_service_web.dart'
     if (dart.library.io) 'attachment_service_io.dart' as impl;
 
-/// 从本地选中的单个文件信息。
+/// 从本地选中的单个文件信息（可选附带文件大小与紧凑缩略图载荷）。
 class PickedLocalFile {
   const PickedLocalFile({
     required this.name,
     required this.path,
     this.mimeType,
+    this.sizeBytes,
+    this.thumbnailBase64,
+    this.thumbnailMime,
+    this.thumbnailWidth,
+    this.thumbnailHeight,
+    this.thumbnailSourceKey,
   });
 
   final String name;
   final String path;
   final String? mimeType;
+  final int? sizeBytes;
+  final String? thumbnailBase64;
+  final String? thumbnailMime;
+  final double? thumbnailWidth;
+  final double? thumbnailHeight;
+  final String? thumbnailSourceKey;
 }
 
 /// 打开附件或定位文件夹的结果。

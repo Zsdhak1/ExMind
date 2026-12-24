@@ -156,7 +156,7 @@ Future<ImportExportAction?> showImportExportDialog(
               key: const ValueKey('action_import_file'),
               icon: AetherIcons.folderOpen,
               title: '导入 .xmind / Markdown / JSON',
-              subtitle: '支持 XMind 2020+、XMind 8、标准 .md 大纲与 ExMind 备份',
+              subtitle: '支持常见导图文件 (.xmind)、标准 .md 大纲与 ExMind 备份',
               action: ImportExportAction.importFile,
             ),
           ),

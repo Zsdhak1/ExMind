@@ -8,7 +8,7 @@ import 'inspector_canvas_tab.dart';
 import 'inspector_details_tab.dart';
 import 'inspector_style_tab.dart';
 
-/// 右侧可收起检查器面板（全面对齐 XMind）：
+/// 右侧可收起检查器面板：
 /// - `样式`：次级预设、可折叠形状/填充/边框/固定宽、文本（含 B/I/S/U 与 Markdown 双向联动）、结构、分支终点与粗细、自动编号、Emoji、同步子分支与重设；
 /// - `画布`：结构预览选择、8 套整图配色方案、背景色、点阵网格、全局字体/线宽/彩虹分支、紧凑布局、统一同级宽度、显示所有笔记；
 /// - `详情`：任务开关、截止日期、Markdown 正文与备注编辑/预览。

@@ -8,7 +8,7 @@ import '../theme/node_palette.dart';
 import '../ui/exmind_tooltip.dart';
 import 'markdown_node_content.dart';
 
-/// 节点上方 XMind 风格悬浮快捷编辑栏（基于 AUI `AetherFloatingBar`、`AetherIconButton` 与 `AetherToggleGroup`）。
+/// 节点上方悬浮快捷编辑栏（基于 AUI `AetherFloatingBar`、`AetherIconButton` 与 `AetherToggleGroup`）。
 class CanvasNodeQuickBar extends StatefulWidget {
   const CanvasNodeQuickBar({
     super.key,

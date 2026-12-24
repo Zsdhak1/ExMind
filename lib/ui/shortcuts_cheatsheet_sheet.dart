@@ -21,6 +21,8 @@ class ShortcutsCheatsheetSheet extends StatelessWidget {
         (keys: 'Esc', desc: '编辑态取消还原 / 关闭浮层 / 取消选中'),
         (keys: 'Tab / Shift+Tab', desc: '新建子节点 / 插入父节点'),
         (keys: 'Shift + Enter', desc: '选中态上方插入同级节点'),
+        (keys: 'Ctrl + D', desc: '克隆所选节点及分支副本'),
+        (keys: 'Ctrl + Backspace', desc: '仅移除当前节点（子分支自动上提）'),
         (keys: 'Alt + ↑ / ↓', desc: '调整同级节点排序'),
         (keys: 'Space', desc: '快速勾选 / 取消任务完成'),
       ],
@@ -44,8 +46,13 @@ class ShortcutsCheatsheetSheet extends StatelessWidget {
     (
       group: '工作台侧栏与画布视图',
       items: [
+        (keys: 'Ctrl + N', desc: '新建项目'),
+        (keys: 'Ctrl + ,', desc: '打开偏好设置'),
+        (keys: 'Ctrl + R', desc: '回到核心节点并居中视图'),
+        (keys: 'Ctrl + Alt + F', desc: '切换沉浸画布模式（Esc 退出）'),
+        (keys: 'Ctrl + Alt + /', desc: '收起全部二级分支'),
         (keys: 'Ctrl + Shift + T', desc: '展开 / 收起左侧独立项目 Todo 悬浮侧栏'),
-        (keys: 'Ctrl + Shift + E', desc: '打开导入 / 导出中心（高清 PNG / 复制图片 / MD / JSON / XMind）'),
+        (keys: 'Ctrl + Shift + E', desc: '打开导入 / 导出中心（高清 PNG / 复制图片 / .md / .json / .xmind）'),
         (keys: 'Ctrl + \\', desc: '展开 / 收起左侧全局导航栏（大纲 / AI / 资料）'),
         (keys: 'Ctrl + K', desc: '打开全局命令面板与搜索定位'),
         (keys: 'Ctrl + F', desc: '打开画布内轻量查找、筛选与批量替换条'),

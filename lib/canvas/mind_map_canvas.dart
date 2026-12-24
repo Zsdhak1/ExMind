@@ -1841,7 +1841,32 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       case NodeContextAction.copyNodeId:
         widget.onCopyNodeId?.call(nodeId);
       case NodeContextAction.duplicateSubtree:
-        ctrl.duplicateSubtree(nodeId);
+        if (ctrl.selectedCount > 1 && ctrl.isNodeSelected(nodeId)) {
+          ctrl.duplicateSelectedNodes();
+        } else {
+          ctrl.selectNode(nodeId);
+          ctrl.duplicateSelectedNodes();
+        }
+      case NodeContextAction.splitBranchToNewSheet:
+        ctrl.splitBranchToNewSheet(nodeId);
+      case NodeContextAction.removeKeepingChildren:
+        ctrl.removeNodeKeepingChildren(nodeId);
+      case NodeContextAction.alignLeft:
+        ctrl.alignSelectedNodes(NodeAlignment.left);
+      case NodeContextAction.alignCenterX:
+        ctrl.alignSelectedNodes(NodeAlignment.centerX);
+      case NodeContextAction.alignRight:
+        ctrl.alignSelectedNodes(NodeAlignment.right);
+      case NodeContextAction.alignTop:
+        ctrl.alignSelectedNodes(NodeAlignment.top);
+      case NodeContextAction.alignCenterY:
+        ctrl.alignSelectedNodes(NodeAlignment.centerY);
+      case NodeContextAction.alignBottom:
+        ctrl.alignSelectedNodes(NodeAlignment.bottom);
+      case NodeContextAction.distributeHorizontal:
+        ctrl.alignSelectedNodes(NodeAlignment.distributeHorizontal);
+      case NodeContextAction.distributeVertical:
+        ctrl.alignSelectedNodes(NodeAlignment.distributeVertical);
       case NodeContextAction.toggleCollapse:
         ctrl.toggleCollapse(nodeId);
       case NodeContextAction.resetToAutoLayout:
@@ -2027,6 +2052,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                       ? widget.controller.countDescendants(entry.key)
                       : 0,
                   isSelected: widget.controller.isNodeSelected(entry.key),
+                  selectedCount: widget.controller.selectedCount,
                   isEditing: false,
                   isDimmed:
                       hasFocusFilter && !effectiveFocusedIds.contains(entry.key),
@@ -2808,7 +2834,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                     ),
                   ),
                 ),
-              // 选中单个节点旁边的 XMind 风格悬浮“+”与自由节点「连接到上一级」手柄（拖拽连线手柄期间保持挂载以完整接收松手事件）
+              // 选中单个节点旁边的悬浮“+”与自由节点「连接到上一级」手柄（拖拽连线手柄期间保持挂载以完整接收松手事件）
               if (widget.controller.selectedCount == 1 &&
                   selectedNode != null &&
                   selectedRect != null &&
@@ -3084,7 +3110,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                   ),
                 ),
               ),
-              // 7. 节点上方 XMind 风格快捷编辑栏（选中节点且非编辑/拖拽/连线状态时自动弹出，智能防裁切）
+              // 7. 节点上方快捷编辑栏（选中节点且非编辑/拖拽/连线状态时自动弹出，智能防裁切）
               if (selectedNode != null &&
                   selectedRect != null &&
                   !widget.controller.isEditing &&
@@ -3364,7 +3390,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       builder: (context, constraints) {
         final nextSize = constraints.biggest;
         if (nextSize != _viewportSize) {
-          // 窗口拉动改尺寸时保持画布以左上角锚定（像 XMind/Figma 一样纹丝不动，彻底消除居中抢拉导致的抽搐）；
+          // 窗口拉动改尺寸时保持画布以左上角锚定（彻底消除居中抢拉导致的抽搐）；
           // 右侧面板展开/收起时的居中左移由 WorkbenchPage 外层的弹簧 Transform.translate 独立驱动。
           _viewportSize = nextSize;
         }

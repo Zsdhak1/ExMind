@@ -9,7 +9,7 @@ import 'attachment_service.dart';
 import 'media_preview_service_web.dart'
     if (dart.library.io) 'media_preview_service_io.dart' as impl;
 
-/// 选定或粘贴得到的图片元数据（含提前探测好的原始像素尺寸，防布局跳动）。
+/// 选定或粘贴得到的图片元数据（含提前探测好的原始像素尺寸与紧凑缩略图，防布局跳动）。
 class PickedImageFile {
   const PickedImageFile({
     required this.name,
@@ -19,6 +19,11 @@ class PickedImageFile {
     this.naturalWidth,
     this.naturalHeight,
     this.sizeBytes,
+    this.thumbnailBase64,
+    this.thumbnailMime,
+    this.thumbnailWidth,
+    this.thumbnailHeight,
+    this.thumbnailSourceKey,
   });
 
   final String name;
@@ -28,6 +33,11 @@ class PickedImageFile {
   final double? naturalWidth;
   final double? naturalHeight;
   final int? sizeBytes;
+  final String? thumbnailBase64;
+  final String? thumbnailMime;
+  final double? thumbnailWidth;
+  final double? thumbnailHeight;
+  final String? thumbnailSourceKey;
 }
 
 /// 文件节点预览状态枚举。

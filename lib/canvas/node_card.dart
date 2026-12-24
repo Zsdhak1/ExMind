@@ -49,12 +49,22 @@ enum NodeContextAction {
   paste,
   copyNodeId,
   duplicateSubtree,
+  splitBranchToNewSheet,
+  removeKeepingChildren,
+  alignLeft,
+  alignCenterX,
+  alignRight,
+  alignTop,
+  alignCenterY,
+  alignBottom,
+  distributeHorizontal,
+  distributeVertical,
   toggleCollapse,
   resetToAutoLayout,
   delete,
 }
 
-/// 单个思维导图节点卡片：支持 9 种 XMind 形状、独立填充/边框、编号、对齐、
+/// 单个思维导图节点卡片：支持 9 种节点形状、独立填充/边框、编号、对齐、
 /// Markdown 富文本渲染与多行 IME 安全行内编辑。
 class NodeCard extends StatefulWidget {
   const NodeCard({
@@ -67,6 +77,7 @@ class NodeCard extends StatefulWidget {
     required this.hiddenDescendantCount,
     this.numberLabel,
     required this.isSelected,
+    this.selectedCount = 1,
     required this.isEditing,
     required this.isDimmed,
     required this.isBeingDragged,
@@ -107,6 +118,7 @@ class NodeCard extends StatefulWidget {
   final int hiddenDescendantCount;
   final String? numberLabel;
   final bool isSelected;
+  final int selectedCount;
   final bool isEditing;
   final bool isDimmed;
   final bool isBeingDragged;
@@ -563,10 +575,76 @@ class _NodeCardState extends State<NodeCard> {
       if (!isRoot) ...[
         const AetherMenuSeparator(),
         AetherMenuItem(
-          '复制整棵子树',
+          '克隆副本',
           icon: AetherIcons.contentCopy,
+          shortcut: 'Ctrl+D',
           onPressed: () =>
               widget.onContextAction(NodeContextAction.duplicateSubtree),
+        ),
+        AetherMenuItem(
+          '拆分为独立子图',
+          icon: AetherIcons.dashboard,
+          onPressed: () =>
+              widget.onContextAction(NodeContextAction.splitBranchToNewSheet),
+        ),
+        if (widget.isSelected && widget.selectedCount >= 2)
+          AetherMenuItem(
+            '对齐与分布',
+            icon: AetherIcons.viewList,
+            submenu: <AetherMenuEntry>[
+              AetherMenuItem(
+                '左对齐',
+                onPressed: () =>
+                    widget.onContextAction(NodeContextAction.alignLeft),
+              ),
+              AetherMenuItem(
+                '水平居中',
+                onPressed: () =>
+                    widget.onContextAction(NodeContextAction.alignCenterX),
+              ),
+              AetherMenuItem(
+                '右对齐',
+                onPressed: () =>
+                    widget.onContextAction(NodeContextAction.alignRight),
+              ),
+              const AetherMenuSeparator(),
+              AetherMenuItem(
+                '顶对齐',
+                onPressed: () =>
+                    widget.onContextAction(NodeContextAction.alignTop),
+              ),
+              AetherMenuItem(
+                '垂直居中',
+                onPressed: () =>
+                    widget.onContextAction(NodeContextAction.alignCenterY),
+              ),
+              AetherMenuItem(
+                '底对齐',
+                onPressed: () =>
+                    widget.onContextAction(NodeContextAction.alignBottom),
+              ),
+              if (widget.selectedCount >= 3) ...[
+                const AetherMenuSeparator(),
+                AetherMenuItem(
+                  '水平等距分布',
+                  onPressed: () => widget
+                      .onContextAction(NodeContextAction.distributeHorizontal),
+                ),
+                AetherMenuItem(
+                  '垂直等距分布',
+                  onPressed: () => widget
+                      .onContextAction(NodeContextAction.distributeVertical),
+                ),
+              ],
+            ],
+          ),
+        AetherMenuItem(
+          '仅移除当前节点',
+          icon: AetherIcons.delete,
+          shortcut: 'Ctrl+Backspace',
+          destructive: true,
+          onPressed: () =>
+              widget.onContextAction(NodeContextAction.removeKeepingChildren),
         ),
         AetherMenuItem(
           '删除节点及分支',
@@ -896,7 +974,7 @@ class _NodeCardState extends State<NodeCard> {
 
     final cardStack = AetherMenu(
       controller: _menuController,
-      width: 220,
+      width: 256,
       items: _buildContextMenuItems(),
       trigger: (_, _) => Stack(
         clipBehavior: Clip.none,
@@ -1154,7 +1232,7 @@ class _NodeCardState extends State<NodeCard> {
   }
 }
 
-/// 统一绘制全部 9 种 XMind 节点形状及实线/虚线边框。
+/// 统一绘制全部 9 种节点形状及实线/虚线边框。
 class _NodeShapePainter extends CustomPainter {
   const _NodeShapePainter({
     required this.shape,

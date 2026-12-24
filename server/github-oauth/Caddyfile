@@ -16,8 +16,13 @@ exmind.hljup.cn {
 	handle {
 		root * /srv/exmind-web
 
+		@version_manifest {
+			path /version.json
+		}
+		header @version_manifest Cache-Control "no-store, no-cache, must-revalidate"
+
 		@mutable {
-			path / /index.html /flutter_bootstrap.js /main.dart.js /flutter_service_worker.js /version.json /manifest.json
+			path / /index.html /flutter_bootstrap.js /main.dart.js /flutter_service_worker.js /manifest.json
 		}
 		header @mutable Cache-Control "no-cache"
 

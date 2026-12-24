@@ -121,7 +121,7 @@ try {
 Add-Type -AssemblyName System.Windows.Forms
 $dlg = New-Object System.Windows.Forms.OpenFileDialog
 $dlg.Title = '导入思维导图 (.xmind / .md / .json)'
-$dlg.Filter = '支持的导图格式 (*.xmind;*.md;*.markdown;*.json)|*.xmind;*.md;*.markdown;*.json|XMind 文件 (*.xmind)|*.xmind|Markdown 文档 (*.md;*.markdown)|*.md;*.markdown|ExMind JSON (*.json)|*.json'
+$dlg.Filter = '支持的导图格式 (*.xmind;*.md;*.markdown;*.json)|*.xmind;*.md;*.markdown;*.json|兼容导图文件 (*.xmind)|*.xmind|Markdown 文档 (*.md;*.markdown)|*.md;*.markdown|ExMind JSON (*.json)|*.json'
 if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
   Write-Output $dlg.FileName
 }

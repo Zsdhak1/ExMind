@@ -79,7 +79,7 @@ class _InspectorStyleTabState extends State<InspectorStyleTab> {
     void update(NodeStyle Function(NodeStyle s) fn) =>
         ctrl.updateNodeStyle(node.id, fn);
 
-    final colorSwatches = buildXMindColorSwatches(
+    final colorSwatches = buildCanvasColorSwatches(
       cs,
       recentHexes: ctrl.recentColors,
     );
@@ -479,7 +479,7 @@ class _InspectorStyleTabState extends State<InspectorStyleTab> {
               ),
             ),
             const SizedBox(height: 8),
-            // B / I / S / U 连体工具条（对齐 XMind，直接联动 Markdown 符号）
+            // B / I / S / U 连体工具条（直接联动 Markdown 符号）
             AetherToggleGroup(
               expand: true,
               size: AetherControlSize.small,

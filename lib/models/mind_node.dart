@@ -14,7 +14,7 @@ enum NodeCardVariant {
   minimalUnderline,
 }
 
-/// 节点外框形状（对齐 XMind 高频基础形状）。
+/// 节点外框形状（内置 9 种高频基础形状）。
 enum NodeShape {
   roundedRect,
   rect,
@@ -145,7 +145,7 @@ class NodeStyle {
   final NodeWidthTier? widthTier;
   final EdgeStyle? edgeStyle;
 
-  // ── 对齐 XMind 的精细样式字段 ──
+  // ── 精细节点视觉样式字段 ──
   final NodeShape? shape;
   final NodeFillMode? fillMode;
   final String? fillColorHex;

@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:aether_ui/aether_ui.dart';
 import 'package:aether_window/aether_window.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -17,6 +18,8 @@ import '../services/attachment_service.dart';
 import '../services/export_file_service.dart';
 import '../services/media_preview_service.dart';
 import '../services/mind_map_io_codec.dart';
+import '../services/thumbnail_service.dart';
+import '../services/web_update_service.dart';
 import '../state/mind_map_controller.dart';
 import '../theme/node_palette.dart';
 import 'ai_assistant_widgets.dart';
@@ -42,7 +45,7 @@ enum _CenterOverlayKind {
   shortcuts,
 }
 
-/// XMind 风格全画布沉浸工作台：单层悬浮标题/工具胶囊 + 右侧图形检视器 + 底部轻量胶囊。
+/// 全画布沉浸工作台：单层悬浮标题/工具胶囊 + 右侧图形检视器 + 底部轻量胶囊。
 class WorkbenchPage extends StatefulWidget {
   const WorkbenchPage({
     super.key,
@@ -115,6 +118,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   bool? _cmdCacheLeftSidebar;
   bool? _cmdCacheFloatingTodo;
   bool? _cmdCacheMinimap;
+  bool? _cmdCacheImmersiveMode;
   late final Listenable _sidebarsListenable = Listenable.merge(<Listenable>[
     _rightPanelController,
     _leftPanelController,
@@ -129,6 +133,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   bool _showFloatingTodoSidebar = false;
   bool _showFindBar = false;
   bool _showMinimap = false;
+  bool _immersiveMode = false;
   bool _reduceMotion = false;
 
   _CenterOverlayKind? _activeCenterOverlay;
@@ -441,6 +446,19 @@ class _WorkbenchPageState extends State<WorkbenchPage>
 
     if (isPrimaryMod && isAlt) {
       final selectedId = ctrl.selectedNodeId;
+      if (key == LogicalKeyboardKey.keyF) {
+        _toggleImmersiveMode();
+        return true;
+      }
+      if (key == LogicalKeyboardKey.slash ||
+          key == LogicalKeyboardKey.numpadDivide) {
+        ctrl.collapseToLevelOne();
+        AetherToastManager.of(context).show(
+          '已收起全部二级分支',
+          tone: AetherFeedbackTone.info,
+        );
+        return true;
+      }
       if (key == LogicalKeyboardKey.keyC && selectedId != null) {
         if (ctrl.copyNodeStyle(selectedId)) {
           AetherToastManager.of(context).show(
@@ -466,6 +484,42 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     }
 
     if (isPrimaryMod && !isAlt) {
+      if (key == LogicalKeyboardKey.backspace && ctrl.selectedNodeId != null) {
+        final removed = ctrl.removeNodeKeepingChildren(ctrl.selectedNodeId!);
+        if (removed) {
+          AetherToastManager.of(context).show(
+            '已移除当前节点并保留子分支（Ctrl+Z 可撤销）',
+            tone: AetherFeedbackTone.info,
+          );
+          return true;
+        }
+        return false;
+      }
+      if (!isShift && key == LogicalKeyboardKey.keyD && ctrl.selectedCount > 0) {
+        final cloned = ctrl.duplicateSelectedNodes();
+        if (cloned.isNotEmpty) {
+          AetherToastManager.of(context).show(
+            cloned.length > 1
+                ? '已克隆 ${cloned.length} 个节点副本'
+                : '已克隆当前节点副本',
+            tone: AetherFeedbackTone.success,
+          );
+          return true;
+        }
+        return false;
+      }
+      if (!isShift && key == LogicalKeyboardKey.keyR) {
+        _centerOnRootNode();
+        return true;
+      }
+      if (!isShift && key == LogicalKeyboardKey.keyN) {
+        unawaited(_promptCreateProject());
+        return true;
+      }
+      if (!isShift && key == LogicalKeyboardKey.comma) {
+        _openSettings();
+        return true;
+      }
       if (key == LogicalKeyboardKey.keyZ) {
         if (isShift) {
           ctrl.redo();
@@ -656,6 +710,10 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     }
 
     if (key == LogicalKeyboardKey.escape) {
+      if (_immersiveMode) {
+        _toggleImmersiveMode(forceValue: false);
+        return true;
+      }
       if (_showFindBar) {
         setState(() => _showFindBar = false);
         ctrl.clearSearchHighlights();
@@ -801,7 +859,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
           .readClipboardImageToFile(ctrl.activeProject!.id);
       if (!mounted) return;
       if (pastedImg != null) {
-        ctrl.addRichNode(
+        final createdId = ctrl.addRichNode(
           parentId: resolvedParentId,
           floatingRelativeToRoot: resolvedFloatingPos,
           kind: NodeKind.image,
@@ -812,8 +870,25 @@ class _WorkbenchPageState extends State<WorkbenchPage>
             imageNaturalWidth: pastedImg.naturalWidth,
             imageNaturalHeight: pastedImg.naturalHeight,
             displayWidth: 248.0,
+            thumbnailBase64: pastedImg.thumbnailBase64,
+            thumbnailMime: pastedImg.thumbnailMime,
+            thumbnailWidth: pastedImg.thumbnailWidth,
+            thumbnailHeight: pastedImg.thumbnailHeight,
+            thumbnailSourceKey: pastedImg.thumbnailSourceKey,
           ),
         );
+        if (createdId != null &&
+            pastedImg.thumbnailBase64 == null &&
+            pastedImg.localPath != null) {
+          unawaited(
+            _attachThumbnailInBackground(
+              createdId,
+              localPath: pastedImg.localPath!,
+              fileName: pastedImg.name,
+              mimeType: 'image/png',
+            ),
+          );
+        }
         AetherToastManager.of(context).show(
           '已从剪贴板粘贴为图片节点',
           tone: AetherFeedbackTone.success,
@@ -1190,6 +1265,40 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     }
   }
 
+  Future<void> _attachThumbnailInBackground(
+    String nodeId, {
+    required String localPath,
+    required String fileName,
+    String? mimeType,
+  }) async {
+    final thumb = await ThumbnailService.instance.generateThumbnailForLocalPath(
+      localPath,
+      fileName: fileName,
+      mimeType: mimeType,
+    );
+    if (!mounted || thumb == null) return;
+    final node = widget.controller.activeProject?.nodes[nodeId];
+    if (node == null) return;
+    final currentPayload = node.payload ?? NodePayload();
+    if (currentPayload.thumbnailSourceKey == thumb.sourceKey &&
+        currentPayload.hasThumbnail) {
+      return;
+    }
+    widget.controller.updateNodePayload(
+      nodeId,
+      currentPayload.copyWith(
+        thumbnailBase64: thumb.base64Data,
+        thumbnailMime: thumb.mimeType,
+        thumbnailWidth: thumb.width,
+        thumbnailHeight: thumb.height,
+        thumbnailSourceKey: thumb.sourceKey,
+        previewAspectRatio: currentPayload.previewAspectRatio ??
+            (thumb.height > 0 ? thumb.width / thumb.height : null),
+      ),
+      recordUndo: false,
+    );
+  }
+
   Future<void> _handleInsertImageNode({
     String? targetParentId,
     Offset? floatingRelativeToRoot,
@@ -1204,7 +1313,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
       final pos = floatingRelativeToRoot == null
           ? null
           : floatingRelativeToRoot + Offset(0, i * 180.0);
-      ctrl.addRichNode(
+      final createdId = ctrl.addRichNode(
         parentId: targetParentId,
         floatingRelativeToRoot: pos,
         kind: NodeKind.image,
@@ -1213,11 +1322,29 @@ class _WorkbenchPageState extends State<WorkbenchPage>
           imageLocalPath: item.localPath,
           imageManagedPath: item.managedPath,
           imageWebUrl: item.webUrl,
-          imageNaturalWidth: item.naturalWidth,
-          imageNaturalHeight: item.naturalHeight,
+          imageNaturalWidth: item.naturalWidth ?? item.thumbnailWidth,
+          imageNaturalHeight: item.naturalHeight ?? item.thumbnailHeight,
           displayWidth: 248.0,
+          thumbnailBase64: item.thumbnailBase64,
+          thumbnailMime: item.thumbnailMime,
+          thumbnailWidth: item.thumbnailWidth,
+          thumbnailHeight: item.thumbnailHeight,
+          thumbnailSourceKey: item.thumbnailSourceKey,
         ),
       );
+      if (createdId != null &&
+          item.thumbnailBase64 == null &&
+          item.localPath != null &&
+          item.localPath!.trim().isNotEmpty) {
+        unawaited(
+          _attachThumbnailInBackground(
+            createdId,
+            localPath: item.localPath!,
+            fileName: item.name,
+            mimeType: inferMimeFromName(item.name),
+          ),
+        );
+      }
     }
     AetherToastManager.of(context).show(
       picked.length > 1 ? '已插入 ${picked.length} 个图片节点' : '已插入图片节点',
@@ -1289,12 +1416,19 @@ class _WorkbenchPageState extends State<WorkbenchPage>
 
     for (var i = 0; i < picked.length; i++) {
       final item = picked[i];
-      final stat = await MediaPreviewService.instance.statLocalFile(item.path);
+      final stat = item.path.trim().isNotEmpty
+          ? await MediaPreviewService.instance.statLocalFile(item.path)
+          : const LocalFileStatInfo(exists: false);
       final badge = describeFileType(item.name, item.mimeType);
       final pos = floatingRelativeToRoot == null
           ? null
           : floatingRelativeToRoot + Offset(0, i * 160.0);
-      ctrl.addRichNode(
+      final thumbAspect = (item.thumbnailWidth != null &&
+              item.thumbnailHeight != null &&
+              item.thumbnailHeight! > 0)
+          ? (item.thumbnailWidth! / item.thumbnailHeight!).clamp(0.45, 2.4)
+          : null;
+      final createdId = ctrl.addRichNode(
         parentId: targetParentId,
         floatingRelativeToRoot: pos,
         kind: NodeKind.file,
@@ -1303,16 +1437,34 @@ class _WorkbenchPageState extends State<WorkbenchPage>
           fileRef: AttachmentRef(
             id: 'file_${DateTime.now().microsecondsSinceEpoch}_$i',
             name: item.name,
-            localPath: item.path,
+            localPath: item.path.trim().isEmpty ? null : item.path,
             mimeType: item.mimeType,
           ),
           fileDisplayMode: chosenMode,
-          fileSizeBytes: stat.sizeBytes,
-          previewAspectRatio: badge.defaultAspectRatio,
+          fileSizeBytes: item.sizeBytes ?? stat.sizeBytes,
+          previewAspectRatio: thumbAspect ?? badge.defaultAspectRatio,
           displayWidth:
               chosenMode == FileNodeDisplayMode.inlinePreview ? 280.0 : null,
+          thumbnailBase64: item.thumbnailBase64,
+          thumbnailMime: item.thumbnailMime,
+          thumbnailWidth: item.thumbnailWidth,
+          thumbnailHeight: item.thumbnailHeight,
+          thumbnailSourceKey: item.thumbnailSourceKey,
         ),
       );
+      if (createdId != null &&
+          item.thumbnailBase64 == null &&
+          item.path.trim().isNotEmpty &&
+          badge.supportsInlinePreview) {
+        unawaited(
+          _attachThumbnailInBackground(
+            createdId,
+            localPath: item.path,
+            fileName: item.name,
+            mimeType: item.mimeType,
+          ),
+        );
+      }
     }
     if (!mounted) return;
     AetherToastManager.of(context).show(
@@ -1360,7 +1512,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         final dims =
             await MediaPreviewService.instance.probeImageFileDimensions(path);
         if (!mounted) return;
-        ctrl.addRichNode(
+        final createdId = ctrl.addRichNode(
           parentId: targetParentId,
           floatingRelativeToRoot: pos,
           kind: NodeKind.image,
@@ -1372,12 +1524,22 @@ class _WorkbenchPageState extends State<WorkbenchPage>
             displayWidth: 260.0,
           ),
         );
+        if (createdId != null) {
+          unawaited(
+            _attachThumbnailInBackground(
+              createdId,
+              localPath: path,
+              fileName: name,
+              mimeType: inferMimeFromName(name),
+            ),
+          );
+        }
         imgCount++;
       } else {
         final stat = await MediaPreviewService.instance.statLocalFile(path);
         if (!mounted) return;
         final badge = describeFileType(name);
-        ctrl.addRichNode(
+        final createdId = ctrl.addRichNode(
           parentId: targetParentId,
           floatingRelativeToRoot: pos,
           kind: NodeKind.file,
@@ -1393,6 +1555,16 @@ class _WorkbenchPageState extends State<WorkbenchPage>
             previewAspectRatio: badge.defaultAspectRatio,
           ),
         );
+        if (createdId != null && badge.supportsInlinePreview) {
+          unawaited(
+            _attachThumbnailInBackground(
+              createdId,
+              localPath: path,
+              fileName: name,
+              mimeType: inferMimeFromName(name),
+            ),
+          );
+        }
         fileCount++;
       }
     }
@@ -1733,7 +1905,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         _cmdCacheDensity == ctrl.density &&
         _cmdCacheLeftSidebar == _showLeftSidebar &&
         _cmdCacheFloatingTodo == _showFloatingTodoSidebar &&
-        _cmdCacheMinimap == _showMinimap) {
+        _cmdCacheMinimap == _showMinimap &&
+        _cmdCacheImmersiveMode == _immersiveMode) {
       return _cachedCommandModel!;
     }
     _cmdCacheProject = project;
@@ -1746,6 +1919,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     _cmdCacheLeftSidebar = _showLeftSidebar;
     _cmdCacheFloatingTodo = _showFloatingTodoSidebar;
     _cmdCacheMinimap = _showMinimap;
+    _cmdCacheImmersiveMode = _immersiveMode;
     final model = AetherCommandModel([
       if (project != null)
         for (final node in project.nodes.values)
@@ -1886,12 +2060,81 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         onPressed: ctrl.expandAllNodes,
       ),
       AetherCommandItem(
-        '折叠到一级分支',
+        '收起全部二级分支',
         group: '快捷操作',
-        keywords: 'collapse fold level 折叠 收起 一级',
+        keywords: 'collapse fold level 折叠 收起 一级 二级',
         icon: AetherIcons.unfoldLess,
+        shortcut: 'Ctrl+Alt+/',
         onPressed: ctrl.collapseToLevelOne,
       ),
+      AetherCommandItem(
+        '回到核心节点',
+        group: '快捷操作',
+        keywords: 'center root home 回到 核心 居中 根',
+        icon: AetherIcons.centerFocusStrong,
+        shortcut: 'Ctrl+R',
+        onPressed: _centerOnRootNode,
+      ),
+      AetherCommandItem(
+        _immersiveMode ? '退出沉浸画布模式' : '进入沉浸画布模式',
+        group: '快捷操作',
+        subtitle: '隐藏工具栏与双侧栏，专注导图创作（按 Esc 退出）',
+        keywords: 'immersive focus canvas fullscreen 沉浸 画布 全屏 专注',
+        icon: _immersiveMode ? AetherIcons.fullscreenExit : AetherIcons.fullscreen,
+        shortcut: 'Ctrl+Alt+F',
+        onPressed: _toggleImmersiveMode,
+      ),
+      if (ctrl.selectedNode != null && !ctrl.selectedNode!.isRoot) ...[
+        AetherCommandItem(
+          '克隆所选节点副本',
+          group: '快捷操作',
+          keywords: 'duplicate clone copy 克隆 副本',
+          icon: AetherIcons.contentCopy,
+          shortcut: 'Ctrl+D',
+          onPressed: () {
+            final cloned = ctrl.duplicateSelectedNodes();
+            if (cloned.isNotEmpty) {
+              AetherToastManager.of(context).show(
+                cloned.length > 1
+                    ? '已克隆 ${cloned.length} 个节点副本'
+                    : '已克隆当前节点副本',
+                tone: AetherFeedbackTone.success,
+              );
+            }
+          },
+        ),
+        AetherCommandItem(
+          '仅移除当前节点（子分支自动上提）',
+          group: '快捷操作',
+          keywords: 'remove node keep children promote 移除 节点 保留 子节点 上提',
+          icon: AetherIcons.delete,
+          shortcut: 'Ctrl+Backspace',
+          onPressed: () {
+            if (ctrl.removeNodeKeepingChildren(ctrl.selectedNodeId!)) {
+              AetherToastManager.of(context).show(
+                '已移除当前节点并保留子分支（Ctrl+Z 可撤销）',
+                tone: AetherFeedbackTone.info,
+              );
+            }
+          },
+        ),
+        AetherCommandItem(
+          '将当前分支拆分为独立子图',
+          group: '快捷操作',
+          subtitle: '提取所选分支及其子层级到同项目新画布标签页',
+          keywords: 'split branch sheet submap 拆分 独立 子图 新画布',
+          icon: AetherIcons.dashboard,
+          onPressed: () {
+            final newSheetId = ctrl.splitBranchToNewSheet(ctrl.selectedNodeId!);
+            if (newSheetId != null) {
+              AetherToastManager.of(context).show(
+                '已将当前分支拆分为独立子图（Ctrl+Z 可撤销）',
+                tone: AetherFeedbackTone.success,
+              );
+            }
+          },
+        ),
+      ],
       AetherCommandItem(
         _showLeftSidebar ? '收起左侧全局导航栏' : '展开左侧全局导航栏（大纲 / AI 监视 / 资料）',
         group: '快捷操作',
@@ -2032,6 +2275,194 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     _scheduleHitRegionsReport();
   }
 
+  void _toggleImmersiveMode({bool? forceValue}) {
+    final next = forceValue ?? !_immersiveMode;
+    if (_immersiveMode == next) return;
+    setState(() => _immersiveMode = next);
+    _scheduleHitRegionsReport();
+  }
+
+  void _centerOnRootNode() {
+    final project = widget.controller.activeProject;
+    if (project == null) return;
+    widget.controller.selectNode(project.rootNodeId);
+    _viewportController.centerOnNode(project.rootNodeId);
+  }
+
+  Future<void> _handleCheckForUpdate() async {
+    final updater = WebUpdateService.instance;
+    if (!updater.isSupported) {
+      AetherToastManager.of(context).show(
+        '当前为桌面端版本 ${AppVersionInfo.current.displayLabel}',
+        tone: AetherFeedbackTone.info,
+      );
+      return;
+    }
+    final found = await updater.checkForUpdate(forceCheckDev: true);
+    if (!mounted) return;
+    final toast = AetherToastManager.of(context);
+    if (found && updater.availableUpdate != null) {
+      toast.show(
+        '发现新版本 ${updater.availableUpdate!.displayLabel}，可点击右上角「有新版本」平滑更新',
+        tone: AetherFeedbackTone.info,
+      );
+    } else if (updater.lastError != null) {
+      toast.show(updater.lastError!, tone: AetherFeedbackTone.warning);
+    } else {
+      toast.show(
+        '当前已是最新版本（${AppVersionInfo.current.displayLabel}）',
+        tone: AetherFeedbackTone.success,
+      );
+    }
+  }
+
+  Future<void> _handleApplyWebUpdate() async {
+    await WebUpdateService.instance.applyUpdate(
+      beforeReload: widget.controller.flushSave,
+    );
+  }
+
+  Future<void> _signOutCloudSync() async {
+    final cur = widget.controller.githubSyncConfig;
+    widget.controller.updateGitHubSyncConfig(
+      cur.copyWith(enabled: false, token: ''),
+    );
+    if (!mounted) return;
+    AetherToastManager.of(context).show(
+      '已退出 GitHub 云端同步账号',
+      tone: AetherFeedbackTone.info,
+    );
+  }
+
+  Future<void> _showAboutExMindDialog() async {
+    if (_hasModalAbove) return;
+    final info = AppVersionInfo.current;
+    final updater = WebUpdateService.instance;
+    await showAetherDialog<void>(
+      context: context,
+      width: 420,
+      header: Row(
+        children: [
+          AetherIcon(
+            AetherIcons.hub,
+            size: 18,
+            color: AetherTheme.colorsOf(context).primary,
+          ),
+          const SizedBox(width: 8),
+          const Text('关于 ExMind'),
+        ],
+      ),
+      builder: (dialogCtx) => ListenableBuilder(
+        listenable: updater,
+        builder: (_, _) {
+          final colors = AetherTheme.colorsOf(dialogCtx);
+          final available = updater.availableUpdate;
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 12,
+            children: [
+              Text(
+                '个人 AI 协作思维导图与项目管理工作台。',
+                style: TextStyle(
+                  fontSize: 13,
+                  height: 1.45,
+                  color: colors.onSurface,
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: colors.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: colors.scheme.outlineVariant.withValues(alpha: 0.45),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 6,
+                  children: [
+                    Text(
+                      '当前版本：${info.displayLabel}',
+                      key: const ValueKey('about_version_text'),
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: colors.onSurface,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    Text(
+                      '运行平台：${kIsWeb ? '网页版 (Web)' : '桌面版 (Desktop)'}',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                    if (info.builtAt.isNotEmpty)
+                      Text(
+                        '构建时间：${info.builtAt}',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    if (available != null)
+                      Text(
+                        '可更新版本：${available.displayLabel}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: colors.primary,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                spacing: 8,
+                children: [
+                  if (available != null)
+                    AetherButton(
+                      label: updater.isApplying ? '更新中...' : '立即更新',
+                      leadingIcon: AetherIcons.refresh,
+                      variant: AetherButtonVariant.filled,
+                      size: AetherControlSize.small,
+                      onPressed: updater.isApplying
+                          ? null
+                          : () {
+                              Navigator.of(dialogCtx).pop();
+                              unawaited(_handleApplyWebUpdate());
+                            },
+                    )
+                  else if (updater.isSupported)
+                    AetherButton(
+                      label: updater.isChecking ? '检查中...' : '检查更新',
+                      variant: AetherButtonVariant.outlined,
+                      tone: AetherTone.neutral,
+                      size: AetherControlSize.small,
+                      onPressed: updater.isChecking
+                          ? null
+                          : () => unawaited(_handleCheckForUpdate()),
+                    ),
+                  AetherButton(
+                    label: '关闭',
+                    variant: AetherButtonVariant.tonal,
+                    tone: AetherTone.neutral,
+                    size: AetherControlSize.small,
+                    onPressed: () => Navigator.of(dialogCtx).pop(),
+                  ),
+                ],
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   Future<void> _promptCreateProject() async {
     if (_hasModalAbove) return;
     final name = await showExMindPromptDialog(
@@ -2105,7 +2536,173 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                 .where((n) => n.harness?.status == 'running')
                 .length;
 
-        final topPillsInteractive = _renderedCenterOverlay == null;
+        final topPillsInteractive =
+            _renderedCenterOverlay == null && !_immersiveMode;
+        final mainMenuCallbacks = WorkbenchMainMenuCallbacks(
+          immersiveMode: _immersiveMode,
+          showLeftSidebar: _showLeftSidebar,
+          showTodoSidebar: _showFloatingTodoSidebar,
+          showInspector: _showInspector,
+          showMinimap: _showMinimap,
+          isDrilledDown: ctrl.isDrilledDown,
+          onAddSheet: _handleAddSheet,
+          onSplitBranchToNewSheet: () {
+            final id = ctrl.selectedNodeId;
+            if (id == null) return;
+            final newSheetId = ctrl.splitBranchToNewSheet(id);
+            if (newSheetId != null) {
+              AetherToastManager.of(context).show(
+                '已将当前分支拆分为独立子图（Ctrl+Z 可撤销）',
+                tone: AetherFeedbackTone.success,
+              );
+            }
+          },
+          onCut: () => unawaited(_handleCutNodes()),
+          onCopy: () => unawaited(_handleCopyNodes()),
+          onPaste: () => unawaited(_handlePasteNodes()),
+          onDuplicateSelected: () {
+            final cloned = ctrl.duplicateSelectedNodes();
+            if (cloned.isNotEmpty) {
+              AetherToastManager.of(context).show(
+                cloned.length > 1
+                    ? '已克隆 ${cloned.length} 个节点副本'
+                    : '已克隆当前节点副本',
+                tone: AetherFeedbackTone.success,
+              );
+            }
+          },
+          onRemoveKeepingChildren: () {
+            final id = ctrl.selectedNodeId;
+            if (id != null && ctrl.removeNodeKeepingChildren(id)) {
+              AetherToastManager.of(context).show(
+                '已移除当前节点并保留子分支（Ctrl+Z 可撤销）',
+                tone: AetherFeedbackTone.info,
+              );
+            }
+          },
+          onDeleteSelected: ctrl.deleteSelectedNodes,
+          onCopyStyle: () {
+            final id = ctrl.selectedNodeId;
+            if (id != null && ctrl.copyNodeStyle(id)) {
+              AetherToastManager.of(context).show(
+                '已复制节点样式，选中其他节点按 Ctrl+Alt+V 粘贴',
+                tone: AetherFeedbackTone.info,
+              );
+            }
+          },
+          onPasteStyle: () {
+            final pasted = ctrl.pasteNodeStyleToNodes(ctrl.selectedNodeIds);
+            if (pasted > 0) {
+              AetherToastManager.of(context).show(
+                pasted > 1 ? '已将样式粘贴到 $pasted 个节点' : '已粘贴节点样式',
+                tone: AetherFeedbackTone.success,
+              );
+            }
+          },
+          onResetStyle: () {
+            final id = ctrl.selectedNodeId;
+            if (id != null) ctrl.resetNodeStyle(id);
+          },
+          onCenterRoot: _centerOnRootNode,
+          onSelectAll: ctrl.selectAllVisibleNodes,
+          onExpandAll: ctrl.expandAllNodes,
+          onCollapseToLevelOne: () {
+            ctrl.collapseToLevelOne();
+            AetherToastManager.of(context).show(
+              '已收起全部二级分支',
+              tone: AetherFeedbackTone.info,
+            );
+          },
+          onAlignSelected: (alignment) {
+            if (ctrl.alignSelectedNodes(alignment)) {
+              AetherToastManager.of(context).show(
+                '已对齐所选节点（Ctrl+Z 可撤销）',
+                tone: AetherFeedbackTone.success,
+              );
+            }
+          },
+          onOpenFind: () => setState(() => _showFindBar = true),
+          onInsertChild: () {
+            final id = ctrl.selectedNodeId;
+            if (id != null) ctrl.addChildNode(id);
+          },
+          onInsertSiblingBelow: () {
+            final id = ctrl.selectedNodeId;
+            if (id != null) ctrl.addSiblingNode(id);
+          },
+          onInsertSiblingAbove: () {
+            final id = ctrl.selectedNodeId;
+            if (id != null) ctrl.addSiblingNode(id, insertBefore: true);
+          },
+          onInsertParent: () {
+            final id = ctrl.selectedNodeId;
+            if (id != null) ctrl.insertParentNode(id);
+          },
+          onInsertFloating: () => ctrl.addFloatingNodeAt(
+            _viewportController.viewportCenterRelativeToRoot(),
+          ),
+          onInsertImage: () => unawaited(
+            _handleInsertImageNode(
+              targetParentId: ctrl.selectedNodeId,
+              floatingRelativeToRoot: ctrl.selectedNodeId == null
+                  ? _viewportController.viewportCenterRelativeToRoot()
+                  : null,
+            ),
+          ),
+          onInsertFile: () => unawaited(
+            _handleInsertFileNode(
+              targetParentId: ctrl.selectedNodeId,
+              floatingRelativeToRoot: ctrl.selectedNodeId == null
+                  ? _viewportController.viewportCenterRelativeToRoot()
+                  : null,
+            ),
+          ),
+          onInsertFromTemplate: () => unawaited(
+            _handleInsertFromTemplate(
+              targetParentId: ctrl.selectedNodeId,
+              floatingRelativeToRoot: ctrl.selectedNodeId == null
+                  ? _viewportController.viewportCenterRelativeToRoot()
+                  : null,
+            ),
+          ),
+          onAddRelationship: () {
+            final id = ctrl.selectedNodeId;
+            if (id != null) _viewportController.startAddRelationship(id);
+          },
+          onAddBoundary: () {
+            if (ctrl.selectedCount > 0) {
+              ctrl.addBoundaryForNodes(ctrl.selectedNodeIds);
+            }
+          },
+          onAddSummary: () {
+            if (ctrl.selectedCount > 0) {
+              ctrl.addSummaryForNodes(ctrl.selectedNodeIds);
+            }
+          },
+          onZoomIn: _viewportController.zoomIn,
+          onZoomOut: _viewportController.zoomOut,
+          onResetZoom: _viewportController.resetZoom,
+          onFitToScreen: _viewportController.fitToScreen,
+          onToggleImmersiveMode: _toggleImmersiveMode,
+          onToggleFocusBranchMode: ctrl.toggleFocusBranchMode,
+          onToggleDrillDown: () {
+            if (ctrl.isDrilledDown) {
+              ctrl.exitDrillDown();
+            } else if (ctrl.selectedNodeId != null) {
+              ctrl.enterDrillDown(ctrl.selectedNodeId!);
+            }
+          },
+          onToggleTodoSidebar: () => setState(
+            () => _showFloatingTodoSidebar = !_showFloatingTodoSidebar,
+          ),
+          onToggleInspector: () => _setInspectorVisible(!_showInspector),
+          onToggleMinimap: _toggleMinimap,
+          onOpenSettings: _openSettings,
+          onSignOutCloudSync: () => unawaited(_signOutCloudSync()),
+          onCheckForUpdate: () => unawaited(_handleCheckForUpdate()),
+          onOpenShortcuts: _openShortcutsCheatsheet,
+          onOpenAbout: () => unawaited(_showAboutExMindDialog()),
+        );
         final leftPill = AetherWindowInteractive(
           enabled: topPillsInteractive,
           child: RepaintBoundary(
@@ -2124,6 +2721,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
               onOpenGitHubAuth: () => unawaited(_openGitHubAuthWizard()),
               onOpenCloudSyncSettings: () =>
                   _openSettings(focusCloudSyncSection: true),
+              mainMenu: mainMenuCallbacks,
             ),
           ),
         );
@@ -2153,6 +2751,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
               onToggleInspector: () => _setInspectorVisible(!_showInspector),
               onOpenDeliverablesHub: _openDeliverablesHub,
               onOpenSettings: _openSettings,
+              onApplyWebUpdate: () => unawaited(_handleApplyWebUpdate()),
             ),
           ),
         );
@@ -2424,82 +3023,143 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                           window: window,
                                         ),
                                       ),
-                                    // 3. 画布顶部三组浮岛（随左右侧栏同步平滑让位，严格留在可见画布区内）
-                                    Positioned(
-                                      top: 8,
-                                      left: leftOffset + 16,
-                                      right: topRightInset,
-                                      height: 36,
-                                      child: Row(
-                                        children: [
-                                          Flexible(
-                                            child: Align(
-                                              alignment: Alignment.centerLeft,
-                                              child: SingleChildScrollView(
-                                                scrollDirection:
-                                                    Axis.horizontal,
-                                                child: leftPill,
+                                    // 3. 画布顶部三组浮岛（沉浸画布模式下收起，仅保留顶部克制退出胶囊）
+                                    if (!_immersiveMode)
+                                      Positioned(
+                                        top: 8,
+                                        left: leftOffset + 16,
+                                        right: topRightInset,
+                                        height: 36,
+                                        child: Row(
+                                          children: [
+                                            Flexible(
+                                              child: Align(
+                                                alignment: Alignment.centerLeft,
+                                                child: SingleChildScrollView(
+                                                  scrollDirection:
+                                                      Axis.horizontal,
+                                                  child: leftPill,
+                                                ),
                                               ),
                                             ),
-                                          ),
-                                          const SizedBox(width: 8),
-                                          centerPill,
-                                          const SizedBox(width: 8),
-                                          Flexible(
-                                            child: Align(
-                                              alignment: Alignment.centerRight,
-                                              child: SingleChildScrollView(
-                                                scrollDirection:
-                                                    Axis.horizontal,
-                                                child: rightPill,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    // 4. 画布左下角多画布标签条 + 极简排布胶囊（随左侧栏同步右移）
-                                    Positioned(
-                                      left: leftOffset + 16,
-                                      bottom: 16,
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          bottomLeftPill,
-                                          if (project != null) ...[
                                             const SizedBox(width: 8),
-                                            WorkbenchSheetTabsPill(
-                                              sheets: project.resolvedSheets,
-                                              activeSheetId:
-                                                  project.activeSheetId,
-                                              onSelectSheet: _handleSelectSheet,
-                                              onAddSheet: _handleAddSheet,
-                                              onRenameSheet: (sheet) =>
-                                                  unawaited(
-                                                _promptRenameSheet(sheet),
+                                            centerPill,
+                                            const SizedBox(width: 8),
+                                            Flexible(
+                                              child: Align(
+                                                alignment:
+                                                    Alignment.centerRight,
+                                                child: SingleChildScrollView(
+                                                  scrollDirection:
+                                                      Axis.horizontal,
+                                                  child: rightPill,
+                                                ),
                                               ),
-                                              onDeleteSheet: _handleDeleteSheet,
                                             ),
                                           ],
-                                        ],
-                                      ),
-                                    ),
-                                    // 4.5 左侧独立项目级 Todo 悬浮侧栏（自动贴靠左侧全局栏外侧避让，不遮挡顶栏与底栏）
-                                    Positioned(
-                                      left: leftOffset + 16,
-                                      top: 56,
-                                      bottom:
-                                          _showFloatingTodoSidebar ? 64 : null,
-                                      child: ProjectTodoFloatingSidebar(
-                                        controller: ctrl,
-                                        expanded: _showFloatingTodoSidebar,
-                                        onToggleExpanded: () => setState(
-                                          () => _showFloatingTodoSidebar =
-                                              !_showFloatingTodoSidebar,
                                         ),
-                                        onFocusNode: _focusAndRevealNode,
+                                      )
+                                    else
+                                      Positioned(
+                                        top: 10,
+                                        left: 16,
+                                        right: window != null ? 148.0 : 16.0,
+                                        child: Center(
+                                          child: AetherWindowInteractive(
+                                            enabled:
+                                                _renderedCenterOverlay == null,
+                                            child: AetherFloatingBar(
+                                              key: const ValueKey(
+                                                'immersive_exit_pill',
+                                              ),
+                                              pill: true,
+                                              height: 32,
+                                              elevation: 1,
+                                              spacing: 6,
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 10,
+                                              ),
+                                              children: [
+                                                AetherIcon(
+                                                  AetherIcons.fullscreenExit,
+                                                  size: 14,
+                                                  color: colors.primary,
+                                                ),
+                                                Text(
+                                                  '沉浸画布模式',
+                                                  style: TextStyle(
+                                                    fontSize: 12,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: colors.onSurface,
+                                                  ),
+                                                ),
+                                                AetherButton(
+                                                  key: const ValueKey(
+                                                    'exit_immersive_mode_btn',
+                                                  ),
+                                                  label: '退出 (Esc)',
+                                                  variant:
+                                                      AetherButtonVariant.text,
+                                                  tone: AetherTone.primary,
+                                                  size: AetherControlSize.small,
+                                                  pill: true,
+                                                  onPressed: () =>
+                                                      _toggleImmersiveMode(
+                                                    forceValue: false,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
                                       ),
-                                    ),
+                                    // 4. 画布左下角多画布标签条 + 极简排布胶囊（随左侧栏同步右移）
+                                    if (!_immersiveMode)
+                                      Positioned(
+                                        left: leftOffset + 16,
+                                        bottom: 16,
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            bottomLeftPill,
+                                            if (project != null) ...[
+                                              const SizedBox(width: 8),
+                                              WorkbenchSheetTabsPill(
+                                                sheets: project.resolvedSheets,
+                                                activeSheetId:
+                                                    project.activeSheetId,
+                                                onSelectSheet:
+                                                    _handleSelectSheet,
+                                                onAddSheet: _handleAddSheet,
+                                                onRenameSheet: (sheet) =>
+                                                    unawaited(
+                                                  _promptRenameSheet(sheet),
+                                                ),
+                                                onDeleteSheet:
+                                                    _handleDeleteSheet,
+                                              ),
+                                            ],
+                                          ],
+                                        ),
+                                      ),
+                                    // 4.5 左侧独立项目级 Todo 悬浮侧栏（自动贴靠左侧全局栏外侧避让，不遮挡顶栏与底栏）
+                                    if (!_immersiveMode)
+                                      Positioned(
+                                        left: leftOffset + 16,
+                                        top: 56,
+                                        bottom:
+                                            _showFloatingTodoSidebar ? 64 : null,
+                                        child: ProjectTodoFloatingSidebar(
+                                          controller: ctrl,
+                                          expanded: _showFloatingTodoSidebar,
+                                          onToggleExpanded: () => setState(
+                                            () => _showFloatingTodoSidebar =
+                                                !_showFloatingTodoSidebar,
+                                          ),
+                                          onFocusNode: _focusAndRevealNode,
+                                        ),
+                                      ),
                                     // 4.6 专注当前分支（Drill Down）顶部居中面包屑导航条
                                     if (ctrl.isDrilledDown)
                                       Positioned(
@@ -2540,11 +3200,12 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                         ),
                                       ),
                                     // 5. 画布右下角主题计数 + 缩放胶囊（随右侧栏同步左移）
-                                    Positioned(
-                                      right: rightOffset + 16,
-                                      bottom: 16,
-                                      child: bottomRightPill,
-                                    ),
+                                    if (!_immersiveMode)
+                                      Positioned(
+                                        right: rightOffset + 16,
+                                        bottom: 16,
+                                        child: bottomRightPill,
+                                      ),
                                   ],
                                 );
                               },
@@ -2556,7 +3217,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                             bottom: 0,
                             left: 0,
                             child: AetherSidePanel(
-                              open: _showLeftSidebar,
+                              open: _showLeftSidebar && !_immersiveMode,
                               edge: AetherSidePanelEdge.left,
                               width: _defaultLeftSidebarWidth,
                               resizable: true,
@@ -2576,7 +3237,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                             bottom: 0,
                             right: 0,
                             child: AetherSidePanel(
-                              open: _showInspector,
+                              open: _showInspector && !_immersiveMode,
                               edge: AetherSidePanelEdge.right,
                               width: _defaultInspectorWidth,
                               resizable: true,

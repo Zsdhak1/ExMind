@@ -3,7 +3,7 @@ import 'dart:ui';
 import '../models/mind_map_project.dart';
 import '../models/mind_node.dart';
 
-/// 整图配色方案（对齐 XMind「画布 -> 配色方案」）。
+/// 整图配色方案（供画布全局风格切换）。
 class MapColorScheme {
   const MapColorScheme({
     required this.id,
@@ -43,7 +43,7 @@ class RainbowPalette {
   final List<Color> colors;
 }
 
-/// 次级节点快捷语义预设（对齐 XMind 顶部预设菜单）。
+/// 次级节点快捷语义预设。
 enum TopicQuickPreset {
   extremelyImportant,
   important,
@@ -51,7 +51,7 @@ enum TopicQuickPreset {
   defaultStyle,
 }
 
-/// XMind 风格配色方案、彩虹色盘、50 色网格、编号格式化与样式解析器。
+/// 导图配色方案、彩虹色盘、50 色网格、编号格式化与样式解析器。
 class NodePalette {
   const NodePalette._();
 
@@ -245,7 +245,7 @@ class NodePalette {
     ),
   ];
 
-  /// 5 行 × 10 列弹出色板（对齐 XMind 颜色选择器）。
+  /// 5 行 × 10 列弹出色板。
   static const List<String> colorGrid50 = <String>[
     // 灰阶（白 → 黑）
     '#FFFFFF', '#E5E7EB', '#D1D5DB', '#9CA3AF', '#6B7280',
