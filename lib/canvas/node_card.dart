@@ -95,6 +95,7 @@ class _NodeCardState extends State<NodeCard> {
   final AetherOverlayController _menuController = AetherOverlayController();
   bool _editFinalized = false;
   DateTime? _lastTapAt;
+  Offset? _secondaryDownGlobalPos;
 
   void _handleTap() {
     final now = DateTime.now();
@@ -494,8 +495,18 @@ class _NodeCardState extends State<NodeCard> {
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: widget.isEditing ? null : _handleTap,
-              onSecondaryTapDown: (details) =>
-                  _menuController.openAt(details.globalPosition),
+              onSecondaryTapDown: (details) {
+                _secondaryDownGlobalPos = details.globalPosition;
+              },
+              onSecondaryTapUp: (details) {
+                final origin = _secondaryDownGlobalPos;
+                _secondaryDownGlobalPos = null;
+                if (origin == null ||
+                    (details.globalPosition - origin).distance < 6.0) {
+                  _menuController.openAt(details.globalPosition);
+                }
+              },
+              onSecondaryTapCancel: () => _secondaryDownGlobalPos = null,
               onPanStart: widget.isEditing
                   ? null
                   : (details) => widget.onDragStart(details.globalPosition),

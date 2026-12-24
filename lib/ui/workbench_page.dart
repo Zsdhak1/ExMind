@@ -211,9 +211,21 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
       return true;
     }
 
+    if (key == LogicalKeyboardKey.escape && ctrl.selectedCount > 0) {
+      ctrl.clearSelection();
+      return true;
+    }
+
     // 以下单键操作需要有选中节点且未按 Ctrl/Cmd/Alt
     if (isPrimaryMod || hw.isAltPressed) return false;
     final selectedId = ctrl.selectedNodeId;
+    if (selectedId == null && ctrl.selectedCount == 0) return false;
+
+    if (key == LogicalKeyboardKey.delete ||
+        key == LogicalKeyboardKey.backspace) {
+      ctrl.deleteSelectedNodes();
+      return true;
+    }
     if (selectedId == null) return false;
 
     if (key == LogicalKeyboardKey.tab) {
@@ -227,11 +239,6 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
     }
     if (key == LogicalKeyboardKey.f2) {
       ctrl.startEditing(selectedId);
-      return true;
-    }
-    if (key == LogicalKeyboardKey.delete ||
-        key == LogicalKeyboardKey.backspace) {
-      ctrl.deleteNode(selectedId);
       return true;
     }
     if (key == LogicalKeyboardKey.space) {
@@ -717,6 +724,7 @@ class _WorkbenchPageState extends State<WorkbenchPage> {
           child: _BottomStatusPill(
             totalCount: totalCount,
             selectedIndex: selectedIndex,
+            selectedCount: ctrl.selectedCount,
             viewportController: _viewportController,
           ),
         );
@@ -1289,18 +1297,23 @@ class _BottomStatusPill extends StatelessWidget {
   const _BottomStatusPill({
     required this.totalCount,
     required this.selectedIndex,
+    required this.selectedCount,
     required this.viewportController,
   });
 
   final int totalCount;
   final int selectedIndex;
+  final int selectedCount;
   final CanvasViewportController viewportController;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final topicText =
-        selectedIndex > 0 ? '主题: $selectedIndex / $totalCount' : '主题: $totalCount';
+    final topicText = selectedCount > 1
+        ? '已选: $selectedCount / $totalCount'
+        : (selectedIndex > 0
+            ? '主题: $selectedIndex / $totalCount'
+            : '主题: $totalCount');
 
     return AetherFloatingBar(
       pill: false,

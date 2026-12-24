@@ -65,6 +65,7 @@ class MindMapController extends ChangeNotifier {
   MindMapProject? _activeProject;
 
   String? selectedNodeId;
+  final Set<String> _selectedNodeIds = <String>{};
   String? editingNodeId;
   bool isFocusBranchMode = false;
   ThemeMode themeMode = ThemeMode.light;
@@ -155,6 +156,22 @@ class MindMapController extends ChangeNotifier {
     return project.nodes[id];
   }
 
+  Set<String> get selectedNodeIds => Set<String>.unmodifiable(_selectedNodeIds);
+
+  int get selectedCount => _selectedNodeIds.isNotEmpty
+      ? _selectedNodeIds.length
+      : (selectedNodeId != null ? 1 : 0);
+
+  bool isNodeSelected(String nodeId) =>
+      selectedNodeId == nodeId || _selectedNodeIds.contains(nodeId);
+
+  void _setSingleSelectionInternal(String? nodeId) {
+    selectedNodeId = nodeId;
+    _selectedNodeIds
+      ..clear()
+      ..addAll(nodeId == null ? const <String>[] : <String>[nodeId]);
+  }
+
   bool get hasAnyFreePositionedNodes {
     final project = _activeProject;
     if (project == null) return false;
@@ -183,7 +200,7 @@ class MindMapController extends ChangeNotifier {
           await _persistNewProject(starter, switchToIt: true);
         } else {
           _activeProject = loadedProject;
-          selectedNodeId = loadedProject.rootNodeId;
+          _setSingleSelectionInternal(loadedProject.rootNodeId);
         }
       }
 
@@ -219,7 +236,7 @@ class MindMapController extends ChangeNotifier {
     await _storage.saveIndex(_index);
     if (switchToIt) {
       _activeProject = project;
-      selectedNodeId = project.rootNodeId;
+      _setSingleSelectionInternal(project.rootNodeId);
       editingNodeId = null;
       _undoStack.clear();
       _redoStack.clear();
@@ -233,7 +250,7 @@ class MindMapController extends ChangeNotifier {
     final loaded = await _storage.loadProject(projectId);
     if (loaded == null) return;
     _activeProject = loaded;
-    selectedNodeId = loaded.rootNodeId;
+    _setSingleSelectionInternal(loaded.rootNodeId);
     editingNodeId = null;
     _undoStack.clear();
     _redoStack.clear();
@@ -304,7 +321,7 @@ class MindMapController extends ChangeNotifier {
     if (_activeProject?.id == projectId) {
       final loaded = await _storage.loadProject(nextId);
       _activeProject = loaded;
-      selectedNodeId = loaded?.rootNodeId;
+      _setSingleSelectionInternal(loaded?.rootNodeId);
       editingNodeId = null;
       _undoStack.clear();
       _redoStack.clear();
@@ -313,14 +330,67 @@ class MindMapController extends ChangeNotifier {
   }
 
   void selectNode(String? nodeId) {
-    if (selectedNodeId == nodeId) return;
-    selectedNodeId = nodeId;
+    final nextSet = nodeId == null ? const <String>{} : <String>{nodeId};
+    if (selectedNodeId == nodeId &&
+        _selectedNodeIds.length == nextSet.length &&
+        _selectedNodeIds.containsAll(nextSet)) {
+      return;
+    }
+    _setSingleSelectionInternal(nodeId);
     notifyListeners();
+  }
+
+  /// 清空当前所有节点选中状态（点击空白画布或按 Esc 时调用）。
+  void clearSelection() {
+    final hadEditing = editingNodeId != null;
+    final hadSelection = selectedNodeId != null || _selectedNodeIds.isNotEmpty;
+    if (!hadEditing && !hadSelection) return;
+    editingNodeId = null;
+    _setSingleSelectionInternal(null);
+    notifyListeners();
+  }
+
+  /// 框选批量设置选中节点集合（若集合未变化则不触发重绘）。
+  void setSelectedNodes(Set<String> nodeIds, {String? primaryId}) {
+    final project = _activeProject;
+    if (project == null) return;
+    final valid = nodeIds.where(project.nodes.containsKey).toSet();
+    final nextPrimary = primaryId != null && valid.contains(primaryId)
+        ? primaryId
+        : (selectedNodeId != null && valid.contains(selectedNodeId)
+            ? selectedNodeId
+            : (valid.isEmpty ? null : valid.first));
+
+    if (selectedNodeId == nextPrimary &&
+        _selectedNodeIds.length == valid.length &&
+        _selectedNodeIds.containsAll(valid)) {
+      return;
+    }
+    selectedNodeId = nextPrimary;
+    _selectedNodeIds
+      ..clear()
+      ..addAll(valid);
+    notifyListeners();
+  }
+
+  /// Ctrl/Cmd + 单击切换某个节点的选中态。
+  void toggleNodeSelection(String nodeId) {
+    final project = _activeProject;
+    if (project == null || !project.nodes.containsKey(nodeId)) return;
+    final next = Set<String>.from(_selectedNodeIds);
+    if (selectedNodeId != null) next.add(selectedNodeId!);
+    if (next.contains(nodeId)) {
+      next.remove(nodeId);
+      setSelectedNodes(next, primaryId: next.isEmpty ? null : next.last);
+    } else {
+      next.add(nodeId);
+      setSelectedNodes(next, primaryId: nodeId);
+    }
   }
 
   void startEditing(String nodeId) {
     if (_activeProject?.nodes.containsKey(nodeId) != true) return;
-    selectedNodeId = nodeId;
+    _setSingleSelectionInternal(nodeId);
     editingNodeId = nodeId;
     notifyListeners();
   }
@@ -1106,7 +1176,7 @@ class MindMapController extends ChangeNotifier {
       await flushSave();
       await _persistNewProject(project, switchToIt: true);
       _activeProject = project;
-      selectedNodeId = project.rootNodeId;
+      _setSingleSelectionInternal(project.rootNodeId);
       editingNodeId = null;
       _undoStack.clear();
       _redoStack.clear();
@@ -1467,7 +1537,7 @@ class MindMapController extends ChangeNotifier {
     );
 
     _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
-    selectedNodeId = newId;
+    _setSingleSelectionInternal(newId);
     if (startEdit) {
       editingNodeId = newId;
     }
@@ -1511,7 +1581,7 @@ class MindMapController extends ChangeNotifier {
     nodes[parent.id] = parent.copyWith(childrenIds: siblings, updatedAt: now);
 
     _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
-    selectedNodeId = newId;
+    _setSingleSelectionInternal(newId);
     if (startEdit) {
       editingNodeId = newId;
     }
@@ -1939,9 +2009,63 @@ class MindMapController extends ChangeNotifier {
     nodes[parent.id] = parent.copyWith(childrenIds: siblings, updatedAt: now);
 
     _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
-    selectedNodeId = newRootId;
+    _setSingleSelectionInternal(newRootId);
     notifyListeners();
     return newRootId;
+  }
+
+  /// 批量删除当前框选的所有非根节点（支持一步 Ctrl+Z 撤销）。
+  bool deleteSelectedNodes() {
+    final project = _activeProject;
+    if (project == null) return false;
+    final candidates = <String>{
+      ..._selectedNodeIds,
+      ?selectedNodeId,
+    }.where((id) {
+      final n = project.nodes[id];
+      return n != null && n.parentId != null;
+    }).toList();
+
+    if (candidates.isEmpty) return false;
+    if (candidates.length == 1) return deleteNode(candidates.first);
+
+    final toRemove = <String>{};
+    void collect(String id) {
+      if (!toRemove.add(id)) return;
+      final n = project.nodes[id];
+      if (n == null) return;
+      for (final childId in n.childrenIds) {
+        collect(childId);
+      }
+    }
+
+    for (final id in candidates) {
+      collect(id);
+    }
+
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes)
+      ..removeWhere((key, _) => toRemove.contains(key));
+
+    for (final entry in nodes.entries.toList()) {
+      final remainingChildren = entry.value.childrenIds
+          .where((cid) => !toRemove.contains(cid))
+          .toList();
+      if (remainingChildren.length != entry.value.childrenIds.length) {
+        nodes[entry.key] = entry.value.copyWith(
+          childrenIds: remainingChildren,
+          updatedAt: now,
+        );
+      }
+    }
+
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+    if (editingNodeId != null && toRemove.contains(editingNodeId)) {
+      editingNodeId = null;
+    }
+    _setSingleSelectionInternal(null);
+    notifyListeners();
+    return true;
   }
 
   /// 删除节点及其所有子孙节点（根节点受保护不可删除）。
@@ -1985,7 +2109,7 @@ class MindMapController extends ChangeNotifier {
     if (editingNodeId != null && toRemove.contains(editingNodeId)) {
       editingNodeId = null;
     }
-    selectedNodeId = nextSelected;
+    _setSingleSelectionInternal(nextSelected);
     _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
     return true;
   }
@@ -2178,7 +2302,9 @@ class MindMapController extends ChangeNotifier {
     _activeProject = previous;
     editingNodeId = null;
     if (selectedNodeId != null && !previous.nodes.containsKey(selectedNodeId)) {
-      selectedNodeId = previous.rootNodeId;
+      _setSingleSelectionInternal(previous.rootNodeId);
+    } else {
+      _selectedNodeIds.removeWhere((id) => !previous.nodes.containsKey(id));
     }
     _updateIndexSummaryFor(previous);
     _scheduleSave();
@@ -2192,7 +2318,9 @@ class MindMapController extends ChangeNotifier {
     _activeProject = next;
     editingNodeId = null;
     if (selectedNodeId != null && !next.nodes.containsKey(selectedNodeId)) {
-      selectedNodeId = next.rootNodeId;
+      _setSingleSelectionInternal(next.rootNodeId);
+    } else {
+      _selectedNodeIds.removeWhere((id) => !next.nodes.containsKey(id));
     }
     _updateIndexSummaryFor(next);
     _scheduleSave();

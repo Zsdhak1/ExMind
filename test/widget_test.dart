@@ -11,6 +11,7 @@ import 'package:exmind/models/project_index.dart';
 import 'package:exmind/services/ai_service.dart';
 import 'package:exmind/storage/storage_repository.dart';
 import 'package:exmind/ui/node_inspector.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -907,6 +908,85 @@ void main() {
       expect(box[2] - box[0], greaterThan(20));
       expect(box[3] - box[1], greaterThan(20));
     }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('点击空白画布取消选中，左键拖出框选多选，右键拖动平移画布', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(ExMindApp(storage: _FakeStorage()));
+    await tester.pumpAndSettle();
+
+    final rootFinder = find
+        .ancestor(
+          of: find.descendant(
+            of: find.byType(MindMapCanvas),
+            matching: find.text('ExMind 开发路线图'),
+          ),
+          matching: find.byType(NodeCard),
+        )
+        .first;
+    final stage2Finder = find
+        .ancestor(
+          of: find.descendant(
+            of: find.byType(MindMapCanvas),
+            matching: find.text('阶段二：AI 差异化闭环'),
+          ),
+          matching: find.byType(NodeCard),
+        )
+        .first;
+
+    // 1. 默认根节点选中，点击空白画布后应取消选中
+    expect(tester.widget<NodeCard>(rootFinder).isSelected, true);
+    await tester.tapAt(const Offset(40, 120));
+    await tester.pumpAndSettle();
+    expect(tester.widget<NodeCard>(rootFinder).isSelected, false);
+
+    // 2. 左键从空白处拖动拉出选择框覆盖根节点与阶段二，应同时选中多个节点
+    final rootRect = tester.getRect(rootFinder);
+    final stage2Rect = tester.getRect(stage2Finder);
+    final boxStart = Offset(
+      (rootRect.left < stage2Rect.left ? rootRect.left : stage2Rect.left) - 40,
+      (rootRect.top < stage2Rect.top ? rootRect.top : stage2Rect.top) - 40,
+    );
+    final boxEnd = Offset(
+      (rootRect.right > stage2Rect.right ? rootRect.right : stage2Rect.right) +
+          20,
+      (rootRect.bottom > stage2Rect.bottom
+              ? rootRect.bottom
+              : stage2Rect.bottom) +
+          20,
+    );
+    final marqueeGesture = await tester.startGesture(boxStart);
+    await marqueeGesture.moveTo(boxEnd);
+    await tester.pump();
+    await marqueeGesture.up();
+    await tester.pumpAndSettle();
+
+    expect(tester.widget<NodeCard>(rootFinder).isSelected, true);
+    expect(tester.widget<NodeCard>(stage2Finder).isSelected, true);
+    expect(find.textContaining('已选:'), findsOneWidget);
+
+    // 按 Esc 取消多选
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(tester.widget<NodeCard>(rootFinder).isSelected, false);
+
+    // 3. 右键拖动平移画布：根节点屏幕坐标随拖动偏移同步平移
+    final beforePanCenter = tester.getCenter(rootFinder);
+    final rightPan = await tester.startGesture(
+      const Offset(80, 160),
+      buttons: kSecondaryMouseButton,
+    );
+    await rightPan.moveBy(const Offset(120, 60));
+    await tester.pump();
+    await rightPan.up();
+    await tester.pumpAndSettle();
+
+    final afterPanCenter = tester.getCenter(rootFinder);
+    expect(afterPanCenter.dx - beforePanCenter.dx, closeTo(120, 8));
+    expect(afterPanCenter.dy - beforePanCenter.dy, closeTo(60, 8));
     expect(tester.takeException(), isNull);
   });
 }

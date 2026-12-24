@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/mind_map_project.dart';
@@ -115,9 +116,17 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     return computed;
   }
 
-  // 平移状态
-  bool _isPanningWithMiddleButton = false;
-  Offset? _lastMiddlePointer;
+  // 右键/中键画布平移状态（支持从任意位置起手，右键移动超过阈值进入平移不弹菜单）
+  int? _panPointerId;
+  int _panButtons = 0;
+  Offset? _panStartLocal;
+  Offset? _lastPanLocal;
+  final ValueNotifier<bool> _isCanvasPanning = ValueNotifier<bool>(false);
+
+  // 左键空白画布框选状态（独立 ValueNotifier 驱动选框重绘，拖动期间零重建节点树）
+  Offset? _marqueeStartLocal;
+  Set<String> _marqueeBaseSelection = const <String>{};
+  final ValueNotifier<Rect?> _marqueeViewportRect = ValueNotifier<Rect?>(null);
 
   // 节点拖拽状态
   String? _draggingNodeId;
@@ -156,7 +165,53 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
   void dispose() {
     widget.viewportController._detach();
     _camera.dispose();
+    _isCanvasPanning.dispose();
+    _marqueeViewportRect.dispose();
     super.dispose();
+  }
+
+  void _beginMarquee(Offset originLocal, Offset currentLocal) {
+    if (widget.controller.isEditing) {
+      FocusManager.instance.primaryFocus?.unfocus();
+    }
+    final hw = HardwareKeyboard.instance;
+    final additive =
+        hw.isControlPressed || hw.isMetaPressed || hw.isShiftPressed;
+    _marqueeStartLocal = originLocal;
+    _marqueeBaseSelection = additive
+        ? Set<String>.from(widget.controller.selectedNodeIds)
+        : const <String>{};
+    _updateMarquee(currentLocal);
+  }
+
+  void _updateMarquee(Offset localPos) {
+    final start = _marqueeStartLocal;
+    if (start == null) return;
+    final vpRect = Rect.fromPoints(start, localPos);
+    _marqueeViewportRect.value = vpRect;
+
+    final worldRect = Rect.fromLTRB(
+      (vpRect.left - _panOffset.dx) / _scale,
+      (vpRect.top - _panOffset.dy) / _scale,
+      (vpRect.right - _panOffset.dx) / _scale,
+      (vpRect.bottom - _panOffset.dy) / _scale,
+    );
+
+    final hits = <String>{..._marqueeBaseSelection};
+    String? primaryHit;
+    for (final entry in _latestLayout.nodeRects.entries) {
+      if (entry.value.overlaps(worldRect)) {
+        hits.add(entry.key);
+        primaryHit ??= entry.key;
+      }
+    }
+    widget.controller.setSelectedNodes(hits, primaryId: primaryHit);
+  }
+
+  void _endMarquee() {
+    _marqueeStartLocal = null;
+    _marqueeBaseSelection = const <String>{};
+    _marqueeViewportRect.value = null;
   }
 
   Offset _globalToViewport(Offset globalPos) {
@@ -470,7 +525,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                   hiddenDescendantCount: project.nodes[entry.key]!.isCollapsed
                       ? widget.controller.countDescendants(entry.key)
                       : 0,
-                  isSelected: widget.controller.selectedNodeId == entry.key,
+                  isSelected: widget.controller.isNodeSelected(entry.key),
                   isEditing: widget.controller.editingNodeId == entry.key,
                   isDimmed: hasFocusFilter && !focusedIds.contains(entry.key),
                   isBeingDragged: project.layoutMode == LayoutMode.auto &&
@@ -480,7 +535,12 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                         widget.controller.editingNodeId != entry.key) {
                       FocusManager.instance.primaryFocus?.unfocus();
                     }
-                    widget.controller.selectNode(entry.key);
+                    final hw = HardwareKeyboard.instance;
+                    if (hw.isControlPressed || hw.isMetaPressed) {
+                      widget.controller.toggleNodeSelection(entry.key);
+                    } else {
+                      widget.controller.selectNode(entry.key);
+                    }
                   },
                   onDoubleTap: () => widget.controller.startEditing(entry.key),
                   onToggleDone: () => widget.controller.toggleDone(entry.key),
@@ -529,143 +589,199 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         }
       },
       onPointerDown: (event) {
-        if (event.buttons == kMiddleMouseButton) {
-          _isPanningWithMiddleButton = true;
-          _lastMiddlePointer = event.localPosition;
+        if (event.buttons == kSecondaryMouseButton ||
+            event.buttons == kMiddleMouseButton) {
+          _panPointerId = event.pointer;
+          _panButtons = event.buttons;
+          _panStartLocal = event.localPosition;
+          _lastPanLocal = event.localPosition;
+          if (event.buttons == kMiddleMouseButton) {
+            _isCanvasPanning.value = true;
+          }
         }
       },
       onPointerMove: (event) {
-        if (_isPanningWithMiddleButton && _lastMiddlePointer != null) {
-          final delta = event.localPosition - _lastMiddlePointer!;
-          _lastMiddlePointer = event.localPosition;
+        if (_panPointerId == event.pointer && _lastPanLocal != null) {
+          final delta = event.localPosition - _lastPanLocal!;
+          if (!_isCanvasPanning.value) {
+            final moved = (event.localPosition - (_panStartLocal ?? event.localPosition))
+                .distance;
+            if (_panButtons == kSecondaryMouseButton && moved < 4.0) {
+              return;
+            }
+            _isCanvasPanning.value = true;
+          }
+          _lastPanLocal = event.localPosition;
           _camera.panBy(delta);
         }
       },
-      onPointerUp: (_) {
-        _isPanningWithMiddleButton = false;
-        _lastMiddlePointer = null;
+      onPointerUp: (event) {
+        if (_panPointerId == event.pointer) {
+          _panPointerId = null;
+          _panButtons = 0;
+          _panStartLocal = null;
+          _lastPanLocal = null;
+          _isCanvasPanning.value = false;
+        }
       },
-      onPointerCancel: (_) {
-        _isPanningWithMiddleButton = false;
-        _lastMiddlePointer = null;
+      onPointerCancel: (event) {
+        if (_panPointerId == event.pointer) {
+          _panPointerId = null;
+          _panButtons = 0;
+          _panStartLocal = null;
+          _lastPanLocal = null;
+          _isCanvasPanning.value = false;
+        }
       },
-      child: ColoredBox(
-        color: canvasBg,
-        child: Stack(
-          key: _stackKey,
-          clipBehavior: Clip.hardEdge,
-          children: [
-            // 空白画布背景手势（拖拽平移、点击取消编辑）+ O(1) 平铺点阵
-            Positioned.fill(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () {
-                  if (widget.controller.isEditing) {
-                    FocusManager.instance.primaryFocus?.unfocus();
-                  }
-                },
-                onPanUpdate: (details) => _camera.panBy(details.delta),
-                child: gridLayer,
+      child: ValueListenableBuilder<bool>(
+        valueListenable: _isCanvasPanning,
+        builder: (context, panning, child) => MouseRegion(
+          cursor:
+              panning ? SystemMouseCursors.grabbing : SystemMouseCursors.basic,
+          child: child,
+        ),
+        child: ColoredBox(
+          color: canvasBg,
+          child: Stack(
+            key: _stackKey,
+            clipBehavior: Clip.hardEdge,
+            children: [
+              // 空白画布交互：单击取消选中/结束编辑，左键拖动拉出框选矩形（右键/中键拖动平移画布）
+              Positioned.fill(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () {
+                    _marqueeStartLocal = null;
+                    if (widget.controller.isEditing) {
+                      FocusManager.instance.primaryFocus?.unfocus();
+                    }
+                    widget.controller.clearSelection();
+                  },
+                  onPanDown: (details) {
+                    _marqueeStartLocal = details.localPosition;
+                  },
+                  onPanStart: (details) => _beginMarquee(
+                    _marqueeStartLocal ?? details.localPosition,
+                    details.localPosition,
+                  ),
+                  onPanUpdate: (details) =>
+                      _updateMarquee(details.localPosition),
+                  onPanEnd: (_) => _endMarquee(),
+                  onPanCancel: _endMarquee,
+                  child: gridLayer,
+                ),
               ),
-            ),
-            // 纯 GPU 变换的世界场景层（连线 + 全部节点卡片）
-            Positioned.fill(
-              child: ListenableBuilder(
-                listenable: _camera,
-                child: worldScene,
-                builder: (context, scene) {
-                  final pan = _camera.pan;
-                  final scale = _camera.scale;
-                  return OverflowBox(
-                    alignment: Alignment.topLeft,
-                    minWidth: 0,
-                    maxWidth: double.infinity,
-                    minHeight: 0,
-                    maxHeight: double.infinity,
-                    child: Transform(
-                      alignment: Alignment.topLeft,
-                      transform: Matrix4.identity()
-                        ..translateByDouble(
-                          pan.dx + worldOrigin.dx * scale,
-                          pan.dy + worldOrigin.dy * scale,
-                          0.0,
-                          1.0,
-                        )
-                        ..scaleByDouble(scale, scale, 1.0, 1.0),
-                      child: scene,
-                    ),
-                  );
-                },
-              ),
-            ),
-            // 选中节点旁边的 XMind 风格悬浮“+”快捷新增按钮（随相机同步平移，不触碰节点树）
-            if (selectedNode != null &&
-                selectedRect != null &&
-                !widget.controller.isEditing &&
-                _draggingNodeId == null)
+              // 纯 GPU 变换的世界场景层（连线 + 全部节点卡片）
               Positioned.fill(
                 child: ListenableBuilder(
                   listenable: _camera,
-                  builder: (context, _) => Stack(
-                    clipBehavior: Clip.none,
-                    children: _buildQuickAddButtons(
-                      structure: cs.structure,
-                      node: selectedNode,
-                      rect: selectedRect,
-                      rootRect: rootRect,
-                      accentColor: scheme.primary,
-                      surfaceColor: canvasBg,
+                  child: worldScene,
+                  builder: (context, scene) {
+                    final pan = _camera.pan;
+                    final scale = _camera.scale;
+                    return OverflowBox(
+                      alignment: Alignment.topLeft,
+                      minWidth: 0,
+                      maxWidth: double.infinity,
+                      minHeight: 0,
+                      maxHeight: double.infinity,
+                      child: Transform(
+                        alignment: Alignment.topLeft,
+                        transform: Matrix4.identity()
+                          ..translateByDouble(
+                            pan.dx + worldOrigin.dx * scale,
+                            pan.dy + worldOrigin.dy * scale,
+                            0.0,
+                            1.0,
+                          )
+                          ..scaleByDouble(scale, scale, 1.0, 1.0),
+                        child: scene,
+                      ),
+                    );
+                  },
+                ),
+              ),
+              // 左键框选蓝框覆盖层（纯 CustomPaint，拖动期间不重建节点树）
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: CustomPaint(
+                    painter: _MarqueeSelectionPainter(
+                      rectListenable: _marqueeViewportRect,
+                      color: scheme.primary,
                     ),
                   ),
                 ),
               ),
-            // 自动排版模式下的悬浮拖拽幽灵卡片
-            if (draggingAutoNode != null && _dragPointerLocal != null)
-              Positioned(
-                left: _dragPointerLocal!.dx + 12,
-                top: _dragPointerLocal!.dy - 18,
-                child: IgnorePointer(
-                  child: Material(
-                    elevation: 8,
-                    borderRadius: BorderRadius.circular(10),
-                    color: scheme.primaryContainer.withValues(alpha: 0.94),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 8,
+              // 选中单个节点旁边的 XMind 风格悬浮“+”快捷新增按钮（多选时隐藏保持画面整洁）
+              if (widget.controller.selectedCount == 1 &&
+                  selectedNode != null &&
+                  selectedRect != null &&
+                  !widget.controller.isEditing &&
+                  _draggingNodeId == null)
+                Positioned.fill(
+                  child: ListenableBuilder(
+                    listenable: _camera,
+                    builder: (context, _) => Stack(
+                      clipBehavior: Clip.none,
+                      children: _buildQuickAddButtons(
+                        structure: cs.structure,
+                        node: selectedNode,
+                        rect: selectedRect,
+                        rootRect: rootRect,
+                        accentColor: scheme.primary,
+                        surfaceColor: canvasBg,
                       ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            _dropTarget == null
-                                ? Icons.drag_indicator
-                                : (_dropTarget!.zone == DropZone.inside
-                                    ? Icons.subdirectory_arrow_right
-                                    : Icons.swap_vert_rounded),
-                            size: 16,
-                            color: scheme.onPrimaryContainer,
-                          ),
-                          const SizedBox(width: 6),
-                          ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 180),
-                            child: Text(
-                              draggingAutoNode.title,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: scheme.onPrimaryContainer,
+                    ),
+                  ),
+                ),
+              // 自动排版模式下的悬浮拖拽幽灵卡片
+              if (draggingAutoNode != null && _dragPointerLocal != null)
+                Positioned(
+                  left: _dragPointerLocal!.dx + 12,
+                  top: _dragPointerLocal!.dy - 18,
+                  child: IgnorePointer(
+                    child: Material(
+                      elevation: 8,
+                      borderRadius: BorderRadius.circular(10),
+                      color: scheme.primaryContainer.withValues(alpha: 0.94),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              _dropTarget == null
+                                  ? Icons.drag_indicator
+                                  : (_dropTarget!.zone == DropZone.inside
+                                      ? Icons.subdirectory_arrow_right
+                                      : Icons.swap_vert_rounded),
+                              size: 16,
+                              color: scheme.onPrimaryContainer,
+                            ),
+                            const SizedBox(width: 6),
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 180),
+                              child: Text(
+                                draggingAutoNode.title,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: scheme.onPrimaryContainer,
+                                ),
                               ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -825,5 +941,39 @@ class _QuickAddDotButtonState extends State<_QuickAddDotButton> {
         ),
       ),
     );
+  }
+}
+
+/// 左键空白画布拖出的半透明框选矩形，直接订阅 ValueNotifier 独立重绘，不触发节点树重建。
+class _MarqueeSelectionPainter extends CustomPainter {
+  _MarqueeSelectionPainter({
+    required this.rectListenable,
+    required this.color,
+  }) : super(repaint: rectListenable);
+
+  final ValueNotifier<Rect?> rectListenable;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = rectListenable.value;
+    if (rect == null || (rect.width < 2 && rect.height < 2)) return;
+
+    final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(4));
+    final fillPaint = Paint()
+      ..color = color.withValues(alpha: 0.12)
+      ..style = PaintingStyle.fill;
+    final strokePaint = Paint()
+      ..color = color.withValues(alpha: 0.78)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.25;
+    canvas.drawRRect(rrect, fillPaint);
+    canvas.drawRRect(rrect, strokePaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _MarqueeSelectionPainter oldDelegate) {
+    return oldDelegate.color != color ||
+        oldDelegate.rectListenable != rectListenable;
   }
 }
