@@ -42,7 +42,7 @@ Write-Host "[ExMind Web] Building version=$Version buildId=$BuildId builtAt=$bui
 
 Push-Location $repoRoot
 try {
-    & flutter build web --release `
+    & flutter build web --release --no-wasm-dry-run `
         "--dart-define=EXMIND_APP_VERSION=$Version" `
         "--dart-define=EXMIND_BUILD_ID=$BuildId" `
         "--dart-define=EXMIND_BUILT_AT=$builtAt"
@@ -104,13 +104,15 @@ try {
 
     $remoteCmd = @(
         "set -euo pipefail",
-        "rm -rf '$remoteStaging' '$remotePrev'",
-        "mkdir -p '$remoteStaging'",
-        "tar -xzf '$remoteArchive' -C '$remoteStaging'",
+        "sudo rm -rf '$remoteStaging' '$remotePrev'",
+        "sudo mkdir -p '$remoteStaging'",
+        "sudo tar -xzf '$remoteArchive' -C '$remoteStaging'",
         "rm -f '$remoteArchive'",
-        "if [ -d '$RemoteDir' ]; then mv '$RemoteDir' '$remotePrev'; fi",
-        "mv '$remoteStaging' '$RemoteDir'",
-        "rm -rf '$remotePrev'",
+        "sudo chown -R root:caddy '$remoteStaging'",
+        "sudo chmod -R a+rX '$remoteStaging'",
+        "if [ -d '$RemoteDir' ]; then sudo mv '$RemoteDir' '$remotePrev'; fi",
+        "sudo mv '$remoteStaging' '$RemoteDir'",
+        "sudo rm -rf '$remotePrev'",
         "cat '$RemoteDir/version.json'"
     ) -join ' && '
 
