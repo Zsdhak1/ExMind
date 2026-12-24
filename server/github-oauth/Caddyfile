@@ -1,4 +1,5 @@
 exmind.hljup.cn {
+	tls /etc/caddy/certs/exmind.hljup.cn/fullchain.pem /etc/caddy/certs/exmind.hljup.cn/privkey.pem
 	encode zstd gzip
 
 	header {
