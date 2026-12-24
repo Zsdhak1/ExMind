@@ -421,6 +421,18 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         if (key == LogicalKeyboardKey.keyL) {
           final project = ctrl.activeProject;
           final node = project?.nodes[selectedId];
+          if (isShift) {
+            final hasConnectedSelected = project != null &&
+                ctrl.selectedNodeIds.any((id) {
+                  final n = project.nodes[id];
+                  return n != null && !n.isRoot && !n.isFloating;
+                });
+            if ((node != null && !node.isRoot && !node.isFloating) ||
+                hasConnectedSelected) {
+              return _viewportController.detachNodeFromParent(selectedId);
+            }
+            return false;
+          }
           final hasFloatingSelected = project != null &&
               ctrl.selectedNodeIds
                   .any((id) => project.nodes[id]?.isFloating ?? false);
@@ -1780,6 +1792,12 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                   ? '已将 $count 个节点连接到「$targetTitle」'
                   : '已连接到「$targetTitle」',
               tone: AetherFeedbackTone.success,
+            ),
+            onNodesDetached: (count) => AetherToastManager.of(context).show(
+              count > 1
+                  ? '已断开 $count 个节点的上级连线（转为自由节点）'
+                  : '已断开与上一级连接（转为自由节点）',
+              tone: AetherFeedbackTone.info,
             ),
             onSaveNodeAsTemplate: (id) =>
                 unawaited(_handleSaveNodeAsTemplate(id)),

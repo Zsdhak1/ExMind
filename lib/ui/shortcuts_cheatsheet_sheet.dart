@@ -34,6 +34,7 @@ class ShortcutsCheatsheetSheet extends StatelessWidget {
         (keys: 'Ctrl + V', desc: '智能粘贴：节点 / 截图图片 / 网页书签 / Markdown'),
         (keys: '双击空白画布', desc: '创建独立自由主题节点'),
         (keys: 'Alt + L / 拖连线手柄', desc: '将自由节点连接到上一级父节点'),
+        (keys: 'Alt + Shift + L', desc: '断开节点与上一级连接（原地转为自由节点）'),
       ],
     ),
     (

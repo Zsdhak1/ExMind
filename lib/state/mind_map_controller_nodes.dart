@@ -1560,6 +1560,92 @@ extension MindMapControllerNodes on MindMapController {
     return true;
   }
 
+  /// 断开一个或多个已连接节点与上一级父节点的连线，原地转为独立自由节点（保留整棵子分支，一步可撤销）。
+  bool detachNodesToFloating(
+    List<String> nodeIds, {
+    Map<String, Offset>? relativeToRootPositions,
+  }) {
+    final project = _activeProject;
+    final root = project?.rootNode;
+    if (project == null || root == null || nodeIds.isEmpty) return false;
+
+    final rawSet = nodeIds.toSet();
+    final valid = <String>[];
+    final seen = <String>{};
+    for (final id in nodeIds) {
+      if (!seen.add(id)) continue;
+      if (id == project.rootNodeId) continue;
+      final node = project.nodes[id];
+      if (node == null || node.parentId == null || node.isFloating) continue;
+      // 若某个祖先已在本次断开列表内，保持其挂在祖先下方，只断开最顶层分支头
+      var hasSelectedAncestor = false;
+      var cursor = node.parentId;
+      while (cursor != null) {
+        if (rawSet.contains(cursor)) {
+          hasSelectedAncestor = true;
+          break;
+        }
+        cursor = project.nodes[cursor]?.parentId;
+      }
+      if (!hasSelectedAncestor) {
+        valid.add(id);
+      }
+    }
+    if (valid.isEmpty) return false;
+
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    final validSet = valid.toSet();
+
+    for (final id in valid) {
+      final pid = nodes[id]!.parentId!;
+      final oldParent = nodes[pid];
+      if (oldParent == null) continue;
+      nodes[pid] = oldParent.copyWith(
+        childrenIds: oldParent.childrenIds
+            .where((cid) => !validSet.contains(cid))
+            .toList(),
+        updatedAt: now,
+      );
+    }
+
+    final freshRoot = nodes[root.id]!;
+    final nextRootChildren = List<String>.from(freshRoot.childrenIds)
+      ..removeWhere(validSet.contains)
+      ..addAll(valid);
+    nodes[root.id] = freshRoot.copyWith(
+      childrenIds: nextRootChildren,
+      isCollapsed: false,
+      updatedAt: now,
+    );
+
+    for (var i = 0; i < valid.length; i++) {
+      final id = valid[i];
+      final n = nodes[id]!;
+      final targetPos = relativeToRootPositions?[id] ??
+          n.freePosition ??
+          Offset(240.0, 90.0 + i * 72.0);
+      nodes[id] = n.copyWith(
+        parentId: root.id,
+        freePosition: targetPos,
+        style: n.style.copyWith(edgeStyle: EdgeStyle.none),
+        updatedAt: now,
+      );
+    }
+
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+    if (valid.length == 1) {
+      _setSingleSelectionInternal(valid.first);
+    } else {
+      _selectedNodeIds
+        ..clear()
+        ..addAll(valid);
+      selectedNodeId = valid.first;
+    }
+    _safeNotify();
+    return true;
+  }
+
   /// 将单个自由定位节点恢复为自动排版（若是自由主题，同步恢复与上级的连线）。
   void resetNodeToAutoLayout(String nodeId) {
     final project = _activeProject;

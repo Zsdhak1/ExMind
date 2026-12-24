@@ -19,6 +19,7 @@ enum NodeContextAction {
   insertParent,
   connectToParent,
   connectToRoot,
+  detachFromParent,
   insertFromTemplate,
   insertImageChild,
   insertFileChild,
@@ -410,6 +411,14 @@ class _NodeCardState extends State<NodeCard> {
           onPressed: () =>
               widget.onContextAction(NodeContextAction.insertParent),
         ),
+        if (!widget.node.isFloating)
+          AetherMenuItem(
+            '断开与上一级连接',
+            icon: AetherIcons.openWith,
+            shortcut: 'Alt+Shift+L',
+            onPressed: () =>
+                widget.onContextAction(NodeContextAction.detachFromParent),
+          ),
       ],
       AetherMenuItem(
         '编辑正文 (Markdown)',

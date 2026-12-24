@@ -28,6 +28,7 @@ class CanvasViewportController extends ChangeNotifier {
   bool Function(String nodeId)? _onStartConnectToParent;
   bool Function()? _onCancelConnectToParent;
   bool Function()? _isConnectingToParent;
+  bool Function(String nodeId)? _onDetachFromParent;
 
   void _attach({
     required VoidCallback onFitToScreen,
@@ -40,6 +41,7 @@ class CanvasViewportController extends ChangeNotifier {
     required bool Function(String nodeId) onStartConnectToParent,
     required bool Function() onCancelConnectToParent,
     required bool Function() isConnectingToParent,
+    required bool Function(String nodeId) onDetachFromParent,
   }) {
     _onFitToScreen = onFitToScreen;
     _onResetZoom = onResetZoom;
@@ -51,6 +53,7 @@ class CanvasViewportController extends ChangeNotifier {
     _onStartConnectToParent = onStartConnectToParent;
     _onCancelConnectToParent = onCancelConnectToParent;
     _isConnectingToParent = isConnectingToParent;
+    _onDetachFromParent = onDetachFromParent;
   }
 
   void _detach() {
@@ -64,6 +67,7 @@ class CanvasViewportController extends ChangeNotifier {
     _onStartConnectToParent = null;
     _onCancelConnectToParent = null;
     _isConnectingToParent = null;
+    _onDetachFromParent = null;
   }
 
   void _updateScale(double value) {
@@ -85,6 +89,8 @@ class CanvasViewportController extends ChangeNotifier {
       _onStartConnectToParent?.call(nodeId) ?? false;
   bool cancelConnectToParent() => _onCancelConnectToParent?.call() ?? false;
   bool get isConnectingToParent => _isConnectingToParent?.call() ?? false;
+  bool detachNodeFromParent(String nodeId) =>
+      _onDetachFromParent?.call(nodeId) ?? false;
 }
 
 /// 无限画布：采用视口坐标定位所有节点，避免负坐标点击裁切，并支持双模式拖拽。
@@ -116,6 +122,7 @@ class MindMapCanvas extends StatefulWidget {
     this.onRelocateNodeMedia,
     this.onAiGenerateProject,
     this.onNodesConnected,
+    this.onNodesDetached,
   });
 
   final MindMapController controller;
@@ -147,6 +154,7 @@ class MindMapCanvas extends StatefulWidget {
   final ValueChanged<String>? onRelocateNodeMedia;
   final VoidCallback? onAiGenerateProject;
   final void Function(int connectedCount, String targetTitle)? onNodesConnected;
+  final ValueChanged<int>? onNodesDetached;
 
   @override
   State<MindMapCanvas> createState() => _MindMapCanvasState();
@@ -305,6 +313,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       onStartConnectToParent: _startConnectToParent,
       onCancelConnectToParent: _cancelConnectToParent,
       isConnectingToParent: () => _isConnectingToParent,
+      onDetachFromParent: _detachFromParent,
     );
   }
 
@@ -324,6 +333,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         onStartConnectToParent: _startConnectToParent,
         onCancelConnectToParent: _cancelConnectToParent,
         isConnectingToParent: () => _isConnectingToParent,
+        onDetachFromParent: _detachFromParent,
       );
     }
   }
@@ -456,6 +466,38 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       List<String>.from(_connectingNodeIds),
       targetParentId,
     );
+  }
+
+  bool _detachFromParent(String nodeId) {
+    final ctrl = widget.controller;
+    final project = ctrl.activeProject;
+    if (project == null) return false;
+    final targets = (ctrl.selectedCount > 1 && ctrl.isNodeSelected(nodeId))
+        ? ctrl
+            .topLevelSelectedNodeIds(excludeRoot: true)
+            .where((id) => !(project.nodes[id]?.isFloating ?? true))
+            .toList()
+        : <String>[nodeId];
+    if (targets.isEmpty) return false;
+
+    final rootTopLeft =
+        _latestLayout.nodeRects[project.rootNodeId]?.topLeft ?? Offset.zero;
+    final relPositions = <String, Offset>{};
+    for (final id in targets) {
+      final rect = _latestLayout.nodeRects[id];
+      if (rect != null) {
+        relPositions[id] = rect.topLeft - rootTopLeft;
+      }
+    }
+
+    final ok = ctrl.detachNodesToFloating(
+      targets,
+      relativeToRootPositions: relPositions,
+    );
+    if (ok) {
+      widget.onNodesDetached?.call(targets.length);
+    }
+    return ok;
   }
 
   void _beginMarquee(Offset originLocal, Offset currentLocal) {
@@ -1118,6 +1160,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
             project.rootNodeId,
           );
         }
+      case NodeContextAction.detachFromParent:
+        _detachFromParent(nodeId);
       case NodeContextAction.insertFromTemplate:
         widget.onInsertFromTemplate?.call(nodeId, null);
       case NodeContextAction.insertImageChild:

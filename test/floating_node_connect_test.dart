@@ -138,6 +138,29 @@ void main() {
       final edge = layout.edges.firstWhere((e) => e.childId == floatA);
       expect(edge.style, isNot(EdgeStyle.none));
       expect(edge.isLeftward, true);
+
+      // 4. 断开已连接分支与上一级连线：原地转为自由节点、保留整棵子分支、一步可撤销
+      final beforeDetachParentChildren =
+          List<String>.from(ctrl.activeProject!.nodes[stage1Id]!.childrenIds);
+      expect(
+        ctrl.detachNodesToFloating(
+          <String>[stage1Id],
+          relativeToRootPositions: <String, Offset>{
+            stage1Id: const Offset(190, -110),
+          },
+        ),
+        true,
+      );
+      final detachedStage1 = ctrl.activeProject!.nodes[stage1Id]!;
+      expect(detachedStage1.isFloating, true);
+      expect(detachedStage1.freePosition, const Offset(190, -110));
+      expect(detachedStage1.childrenIds, beforeDetachParentChildren);
+      // 根节点自身不可断开
+      expect(ctrl.detachNodesToFloating(<String>[rootId]), false);
+      // 一步撤销还原回原父节点
+      ctrl.undo();
+      expect(ctrl.activeProject!.nodes[stage1Id]!.isFloating, false);
+      expect(ctrl.activeProject!.nodes[stage1Id]!.parentId, rootId);
     });
   });
 
@@ -268,6 +291,40 @@ void main() {
     expect(connectedFreeNode.parentId, stage2Id);
     expect(connectedFreeNode.isFloating, false);
     expect(connectedFreeNode.isFreePositioned, true);
+
+    // 5. 右键已连接节点 -> 点击「断开与上一级连接」：原地转为自由节点且立刻出现连线手柄，不跳位
+    final rectBeforeDetach = tester.getRect(cardOf('自由模式保位连接'));
+    final rightClickConnected = await tester.startGesture(
+      tester.getCenter(cardOf('自由模式保位连接')),
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    await rightClickConnected.up();
+    await tester.pumpAndSettle();
+    expect(find.text('断开与上一级连接'), findsOneWidget);
+
+    await tester.tap(find.text('断开与上一级连接'));
+    await tester.pumpAndSettle();
+    expect(ctrl.activeProject!.nodes[float3]!.isFloating, true);
+    expect(find.byKey(const ValueKey('quick_connect_parent')), findsOneWidget);
+    final rectAfterDetach = tester.getRect(cardOf('自由模式保位连接'));
+    expect((rectAfterDetach.topLeft - rectBeforeDetach.topLeft).distance, lessThan(2.0));
+
+    // 6. 撤销恢复连接后，使用快捷键 Alt+Shift+L 一键断开
+    ctrl.undo();
+    await tester.pumpAndSettle();
+    expect(ctrl.activeProject!.nodes[float3]!.isFloating, false);
+    expect(ctrl.activeProject!.nodes[float3]!.parentId, stage2Id);
+
+    ctrl.selectNode(float3);
+    await tester.pumpAndSettle();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyL);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    await tester.pumpAndSettle();
+    expect(ctrl.activeProject!.nodes[float3]!.isFloating, true);
     expect(tester.takeException(), isNull);
   });
 }
