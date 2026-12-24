@@ -291,40 +291,63 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
                 ],
               ),
             ),
-                // 顶部等宽 KPI 概览条（纯中性表面 + 8px 栅格 + 等宽数字，去彩色竖条模板味）
+                // 顶部等宽 KPI 概览条（纯中性表面 + 8px 栅格 + 等宽数字，窄屏自动切 2×2）
                 Padding(
                   padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: _MetricTile(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final tiles = <Widget>[
+                        _MetricTile(
                           label: '核心交付物',
                           value: '${_items.length}',
                           emphasize: true,
                         ),
-                      ),
-                      const SizedBox(width: 16),
-                      Expanded(
-                        child: _MetricTile(
+                        _MetricTile(
                           label: '覆盖项目',
                           value: '${distinctProjects.length}',
                         ),
-                      ),
-                      const SizedBox(width: 16),
-                      Expanded(
-                        child: _MetricTile(
+                        _MetricTile(
                           label: '已完成',
                           value: '$completedCount',
                         ),
-                      ),
-                      const SizedBox(width: 16),
-                      Expanded(
-                        child: _MetricTile(
+                        _MetricTile(
                           label: '已选汇总',
                           value: '${_selectedItems.length}',
                         ),
-                      ),
-                    ],
+                      ];
+                      if (constraints.maxWidth >= 640) {
+                        return Row(
+                          children: [
+                            Expanded(child: tiles[0]),
+                            const SizedBox(width: 12),
+                            Expanded(child: tiles[1]),
+                            const SizedBox(width: 12),
+                            Expanded(child: tiles[2]),
+                            const SizedBox(width: 12),
+                            Expanded(child: tiles[3]),
+                          ],
+                        );
+                      }
+                      return Column(
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(child: tiles[0]),
+                              const SizedBox(width: 12),
+                              Expanded(child: tiles[1]),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          Row(
+                            children: [
+                              Expanded(child: tiles[2]),
+                              const SizedBox(width: 12),
+                              Expanded(child: tiles[3]),
+                            ],
+                          ),
+                        ],
+                      );
+                    },
                   ),
                 ),
                 // 主体双栏区（严格 16px 模块间距、24px 外边距）
@@ -631,7 +654,7 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
             child: Row(
               children: [
                 SizedBox(
-                  width: 148,
+                  width: 188,
                   child: AetherSegmentedControl<bool>(
                     size: AetherControlSize.small,
                     value: _previewMarkdown,
@@ -723,31 +746,34 @@ class _MetricTile extends StatelessWidget {
       magneticHover: false,
       elevateOnHover: false,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w500,
-              color: scheme.onSurfaceVariant,
+      child: SizedBox(
+        width: double.infinity,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w500,
+                color: scheme.onSurfaceVariant,
+              ),
             ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 22,
-              fontWeight: FontWeight.w700,
-              letterSpacing: -0.4,
-              color: emphasize ? scheme.primary : scheme.onSurface,
-              fontFeatures: const [FontFeature.tabularFigures()],
+            const SizedBox(height: 4),
+            Text(
+              value,
+              style: TextStyle(
+                fontSize: 22,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.4,
+                color: emphasize ? scheme.primary : scheme.onSurface,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -782,12 +808,15 @@ class _DeliverableCard extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 1),
-                child: AetherCheckBox(
-                  value: checked,
-                  size: AetherControlSize.small,
-                  onChanged: (_) => onToggleChecked(),
+              SizedBox(
+                width: 22,
+                height: 22,
+                child: Center(
+                  child: AetherCheckBox(
+                    value: checked,
+                    size: AetherControlSize.small,
+                    onChanged: (_) => onToggleChecked(),
+                  ),
                 ),
               ),
               const SizedBox(width: 8),

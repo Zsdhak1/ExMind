@@ -115,7 +115,7 @@ class _InspectorStyleTabState extends State<InspectorStyleTab> {
     );
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
       children: [
         // 选中节点摘要 + 次级主题语义预设
         Container(
@@ -239,9 +239,9 @@ class _InspectorStyleTabState extends State<InspectorStyleTab> {
               crossAxisCount: 3,
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
-              mainAxisSpacing: 5,
-              crossAxisSpacing: 5,
-              childAspectRatio: 1.68,
+              mainAxisSpacing: 6,
+              crossAxisSpacing: 6,
+              childAspectRatio: 1.42,
               children: [
                 for (final item in const [
                   (s: NodeShape.roundedRect, label: '圆角'),
@@ -266,32 +266,34 @@ class _InspectorStyleTabState extends State<InspectorStyleTab> {
                         elevateOnHover: false,
                         borderRadius: BorderRadius.circular(8),
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 2,
-                          vertical: 2,
+                          horizontal: 4,
+                          vertical: 6,
                         ),
                         onPressed: () => update((s) => s.copyWith(shape: item.s)),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            ShapeMiniPreview(
-                              shape: item.s,
-                              color: fg,
-                              size: const Size(26, 14),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              item.label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: selected
-                                    ? FontWeight.w700
-                                    : FontWeight.w500,
+                        child: SizedBox.expand(
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              ShapeMiniPreview(
+                                shape: item.s,
                                 color: fg,
+                                size: const Size(26, 14),
                               ),
-                            ),
-                          ],
+                              const SizedBox(height: 4),
+                              Text(
+                                item.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: selected
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                  color: fg,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       );
                     },

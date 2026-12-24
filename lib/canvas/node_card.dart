@@ -692,14 +692,15 @@ class _NodeCardState extends State<NodeCard> {
             : (variant == NodeCardVariant.accentBar
                 ? scheme.outlineVariant.withValues(alpha: isDark ? 0.55 : 0.72)
                 : accent.withValues(alpha: isDark ? 0.45 : 0.34)));
-    final effectiveBorderColor = widget.isSelected
-        ? (isSolid && fillColor.computeLuminance() < 0.45
+    final selectedBorderColor =
+        isSolid && fillColor.computeLuminance() < 0.45
             ? scheme.primary
-            : accent)
-        : rawBorderColor;
-    final effectiveBorderWidth = widget.isSelected
-        ? math.max(2.0, (style.borderWidth?.strokeWidth ?? 1.2) + 0.5)
-        : (style.borderWidth?.strokeWidth ?? (isUnderline ? 1.8 : 1.15));
+            : accent;
+    final restBorderWidth =
+        style.borderWidth?.strokeWidth ?? (isUnderline ? 1.8 : 1.15);
+    final selectedBorderWidth =
+        math.max(2.0, (style.borderWidth?.strokeWidth ?? 1.2) + 0.5);
+    final reduceMotion = AetherTheme.motionOf(context).reduceMotion;
 
     final fontSize = style.fontSize ?? (isRoot ? 15.5 : 13.5);
     final fontWeight =
@@ -1022,26 +1023,12 @@ class _NodeCardState extends State<NodeCard> {
               onPanUpdate: widget.isEditing ? null : widget.onDragUpdate,
               onPanEnd: widget.isEditing ? null : (_) => widget.onDragEnd(),
               onPanCancel: widget.isEditing ? null : widget.onDragCancel,
-              child: CustomPaint(
-                painter: _NodeShapePainter(
-                  shape: shape,
-                  fillColor: fillColor,
-                  borderColor: effectiveBorderColor,
-                  borderStyle:
-                      widget.isSelected && borderStyle == NodeBorderStyle.none
-                          ? NodeBorderStyle.solid
-                          : borderStyle,
-                  borderWidth: effectiveBorderWidth,
-                  radius: cardRadius,
-                  drawShadow: !isUnderline &&
-                      (fillMode != NodeFillMode.none ||
-                          borderStyle != NodeBorderStyle.none),
-                  shadowColor: (isSolid ? fillColor : Colors.black).withValues(
-                    alpha: isDark
-                        ? 0.30
-                        : (widget.isSelected ? 0.16 : 0.06),
-                  ),
-                ),
+              child: TweenAnimationBuilder<double>(
+                tween: Tween<double>(end: widget.isSelected ? 1.0 : 0.0),
+                duration: reduceMotion
+                    ? Duration.zero
+                    : const Duration(milliseconds: 145),
+                curve: Curves.easeOutCubic,
                 child: variant == NodeCardVariant.accentBar &&
                         shape == NodeShape.roundedRect
                     ? ClipRRect(
@@ -1069,6 +1056,38 @@ class _NodeCardState extends State<NodeCard> {
                         ),
                       )
                     : innerBody,
+                builder: (context, selT, cardChild) {
+                  final animBorderColor = Color.lerp(
+                        rawBorderColor,
+                        selectedBorderColor,
+                        selT,
+                      ) ??
+                      selectedBorderColor;
+                  final animBorderWidth = restBorderWidth +
+                      (selectedBorderWidth - restBorderWidth) * selT;
+                  final shadowAlpha = isDark
+                      ? (0.24 + 0.10 * selT)
+                      : (0.06 + 0.11 * selT);
+                  return CustomPaint(
+                    painter: _NodeShapePainter(
+                      shape: shape,
+                      fillColor: fillColor,
+                      borderColor: animBorderColor,
+                      borderStyle: selT > 0.05 &&
+                              borderStyle == NodeBorderStyle.none
+                          ? NodeBorderStyle.solid
+                          : borderStyle,
+                      borderWidth: animBorderWidth,
+                      radius: cardRadius,
+                      drawShadow: !isUnderline &&
+                          (fillMode != NodeFillMode.none ||
+                              borderStyle != NodeBorderStyle.none),
+                      shadowColor: (isSolid ? fillColor : Colors.black)
+                          .withValues(alpha: shadowAlpha),
+                    ),
+                    child: cardChild,
+                  );
+                },
               ),
             ),
           ),

@@ -379,4 +379,55 @@ void main() {
       );
     });
   });
+
+  group('Auto-Layout Branch Side & Edge Delete Detach', () {
+    test('setBranchSide and moveNode preserve manual left/right side in auto layout and JSON',
+        () async {
+      final ctrl = await createSeededController();
+      addTearDown(ctrl.dispose);
+
+      final rootId = ctrl.activeProject!.rootNodeId;
+      final rightNode = ctrl.addChildNode(rootId, startEdit: false)!;
+      ctrl.renameNode(rightNode, '可换边分支');
+      final childOfMoved = ctrl.addChildNode(rightNode, startEdit: false)!;
+      ctrl.renameNode(childOfMoved, '跟随子项');
+
+      // Initially placed on right side (+1) or auto side -> move explicitly to left (-1)
+      expect(ctrl.setBranchSide(<String>[rightNode], -1), isTrue);
+      final leftLayout = const TreeLayoutEngine().compute(ctrl.activeProject!);
+      expect(leftLayout.branchSides[rightNode], -1);
+      expect(leftLayout.branchSides[childOfMoved], -1);
+      expect(
+        leftLayout.nodeRects[rightNode]!.center.dx,
+        lessThan(leftLayout.nodeRects[rootId]!.center.dx),
+      );
+      expect(
+        leftLayout.nodeRects[childOfMoved]!.center.dx,
+        lessThan(leftLayout.nodeRects[rightNode]!.center.dx),
+      );
+
+      // JSON round-trip preserves branchSide
+      final roundTrip =
+          MindNode.fromJson(ctrl.activeProject!.nodes[rightNode]!.toJson());
+      expect(roundTrip.branchSide, -1);
+
+      // Move explicitly back to right (+1) via moveNode
+      expect(
+        ctrl.moveNode(rightNode, rootId, DropZone.inside, targetBranchSide: 1),
+        isTrue,
+      );
+      final rightLayout = const TreeLayoutEngine().compute(ctrl.activeProject!);
+      expect(rightLayout.branchSides[rightNode], 1);
+      expect(rightLayout.branchSides[childOfMoved], 1);
+      expect(
+        rightLayout.nodeRects[rightNode]!.center.dx,
+        greaterThan(rightLayout.nodeRects[rootId]!.center.dx),
+      );
+
+      // Undo restores left side
+      ctrl.undo();
+      final afterUndo = const TreeLayoutEngine().compute(ctrl.activeProject!);
+      expect(afterUndo.branchSides[rightNode], -1);
+    });
+  });
 }

@@ -1592,8 +1592,13 @@ extension MindMapControllerNodes on MindMapController {
     return false;
   }
 
-  /// 自动排版模式下移动节点：支持拖至目标上下边缘排序，或拖至中间变更父节点。
-  bool moveNode(String draggedId, String targetId, DropZone zone) {
+  /// 自动排版模式下移动节点：支持拖至目标上下边缘排序、拖至中间变更父节点，以及指定中心主题左/右侧分边（一步可撤销）。
+  bool moveNode(
+    String draggedId,
+    String targetId,
+    DropZone zone, {
+    int? targetBranchSide,
+  }) {
     final project = _activeProject;
     if (project == null) return false;
     if (draggedId == project.rootNodeId || draggedId == targetId) return false;
@@ -1621,12 +1626,18 @@ extension MindMapControllerNodes on MindMapController {
       updatedAt: now,
     );
 
+    final normalizedSide =
+        targetBranchSide == null ? null : (targetBranchSide < 0 ? -1 : 1);
+
     if (effectiveZone == DropZone.inside) {
       final freshTarget = nodes[targetId]!;
       final targetChildren = List<String>.from(freshTarget.childrenIds)
         ..remove(draggedId)
         ..add(draggedId);
+      final nextSide = targetId == project.rootNodeId ? normalizedSide : null;
+      final sideChanged = nextSide != null && nextSide != dragged.branchSide;
       if (!dragged.isFreePositioned &&
+          !sideChanged &&
           targetId == oldParent.id &&
           _sameStringList(targetChildren, oldParent.childrenIds)) {
         return false;
@@ -1639,6 +1650,9 @@ extension MindMapControllerNodes on MindMapController {
       nodes[draggedId] = dragged.copyWith(
         parentId: targetId,
         freePosition: null,
+        branchSide: targetId == project.rootNodeId
+            ? (normalizedSide ?? dragged.branchSide)
+            : null,
         style: dragged.style.edgeStyle == EdgeStyle.none
             ? dragged.style.copyWith(edgeStyle: null)
             : dragged.style,
@@ -1657,7 +1671,12 @@ extension MindMapControllerNodes on MindMapController {
         }
         newChildren.insert(targetIdx, draggedId);
       }
+      final nextSide = newParentId == project.rootNodeId
+          ? (normalizedSide ?? target.branchSide)
+          : null;
+      final sideChanged = nextSide != null && nextSide != dragged.branchSide;
       if (!dragged.isFreePositioned &&
+          !sideChanged &&
           newParentId == oldParent.id &&
           _sameStringList(newChildren, oldParent.childrenIds)) {
         return false;
@@ -1669,6 +1688,7 @@ extension MindMapControllerNodes on MindMapController {
       nodes[draggedId] = dragged.copyWith(
         parentId: newParentId,
         freePosition: null,
+        branchSide: newParentId == project.rootNodeId ? nextSide : null,
         style: dragged.style.edgeStyle == EdgeStyle.none
             ? dragged.style.copyWith(edgeStyle: null)
             : dragged.style,
@@ -1680,8 +1700,101 @@ extension MindMapControllerNodes on MindMapController {
     return true;
   }
 
+  /// 自动排版模式下将节点手动切换到中心主题左侧 (`-1`) 或右侧 (`1`) 排列，保持其余分支不跳边（一步可撤销）。
+  bool setBranchSide(List<String> nodeIds, int side) {
+    final project = _activeProject;
+    final root = project?.rootNode;
+    if (project == null || root == null || nodeIds.isEmpty) return false;
+
+    final normalizedSide = side < 0 ? -1 : 1;
+    final valid = nodeIds.where((id) {
+      if (id == root.id) return false;
+      final n = project.nodes[id];
+      return n != null && n.parentId != null;
+    }).toList();
+    if (valid.isEmpty) return false;
+
+    final currentLayout = const TreeLayoutEngine()
+        .compute(project, overrideRootId: drillDownRootId);
+    var hasEffectiveChange = false;
+    for (final id in valid) {
+      final n = project.nodes[id]!;
+      final currentResolvedSide = currentLayout.branchSides[id] ?? 1;
+      if (n.parentId != root.id ||
+          n.isFreePositioned ||
+          n.isFloating ||
+          currentResolvedSide != normalizedSide ||
+          n.branchSide != normalizedSide) {
+        hasEffectiveChange = true;
+        break;
+      }
+    }
+    if (!hasEffectiveChange) return false;
+
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    final validSet = valid.toSet();
+
+    // 固化其余自动一级分支的当前分边，防止单分支拖到另一侧时导致其他未指定分支意外换边
+    for (final cid in root.childrenIds) {
+      if (validSet.contains(cid)) continue;
+      final sibling = nodes[cid];
+      if (sibling == null ||
+          sibling.isFreePositioned ||
+          sibling.branchSide != null) {
+        continue;
+      }
+      final curSide = (currentLayout.branchSides[cid] ?? 1) < 0 ? -1 : 1;
+      nodes[cid] = sibling.copyWith(branchSide: curSide);
+    }
+
+    for (final id in valid) {
+      final node = nodes[id]!;
+      if (node.parentId != root.id) {
+        final oldParent = nodes[node.parentId!];
+        if (oldParent != null) {
+          nodes[oldParent.id] = oldParent.copyWith(
+            childrenIds:
+                oldParent.childrenIds.where((cid) => cid != id).toList(),
+            updatedAt: now,
+          );
+        }
+      }
+      nodes[id] = node.copyWith(
+        parentId: root.id,
+        freePosition: null,
+        branchSide: normalizedSide,
+        style: node.style.edgeStyle == EdgeStyle.none
+            ? node.style.copyWith(edgeStyle: null)
+            : node.style,
+        updatedAt: now,
+      );
+    }
+
+    final freshRoot = nodes[root.id]!;
+    final rootChildren = List<String>.from(freshRoot.childrenIds);
+    for (final id in valid) {
+      if (!rootChildren.contains(id)) {
+        rootChildren.add(id);
+      }
+    }
+    nodes[root.id] = freshRoot.copyWith(
+      childrenIds: rootChildren,
+      isCollapsed: false,
+      updatedAt: now,
+    );
+
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+    return true;
+  }
+
   /// 自动排版模式下批量移动多个选中节点到目标落点（一步可撤销，自动防循环嵌套）。
-  bool moveNodes(List<String> draggedIds, String targetId, DropZone zone) {
+  bool moveNodes(
+    List<String> draggedIds,
+    String targetId,
+    DropZone zone, {
+    int? targetBranchSide,
+  }) {
     final project = _activeProject;
     if (project == null || draggedIds.isEmpty) return false;
     final valid = draggedIds.where((id) {
@@ -1691,7 +1804,14 @@ extension MindMapControllerNodes on MindMapController {
       return n != null && n.parentId != null;
     }).toList();
     if (valid.isEmpty) return false;
-    if (valid.length == 1) return moveNode(valid.first, targetId, zone);
+    if (valid.length == 1) {
+      return moveNode(
+        valid.first,
+        targetId,
+        zone,
+        targetBranchSide: targetBranchSide,
+      );
+    }
 
     final target = project.nodes[targetId];
     if (target == null) return false;
@@ -1700,6 +1820,8 @@ extension MindMapControllerNodes on MindMapController {
     final now = DateTime.now().toUtc();
     final nodes = Map<String, MindNode>.from(project.nodes);
     final validSet = valid.toSet();
+    final normalizedSide =
+        targetBranchSide == null ? null : (targetBranchSide < 0 ? -1 : 1);
 
     for (final id in valid) {
       final pid = nodes[id]!.parentId!;
@@ -1737,9 +1859,16 @@ extension MindMapControllerNodes on MindMapController {
 
     for (final id in valid) {
       final n = nodes[id]!;
+      final nextSide = newParentId == project.rootNodeId
+          ? (normalizedSide ??
+              (effectiveZone == DropZone.inside
+                  ? n.branchSide
+                  : target.branchSide))
+          : null;
       nodes[id] = n.copyWith(
         parentId: newParentId,
         freePosition: null,
+        branchSide: nextSide,
         style: n.style.edgeStyle == EdgeStyle.none
             ? n.style.copyWith(edgeStyle: null)
             : n.style,

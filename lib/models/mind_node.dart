@@ -648,6 +648,7 @@ class MindNode {
     this.note = '',
     this.isCollapsed = false,
     this.freePosition,
+    this.branchSide,
     DateTime? createdAt,
     DateTime? updatedAt,
     this.style = const NodeStyle(),
@@ -689,6 +690,9 @@ class MindNode {
   /// 自由拖动后相对于父节点左上角的坐标偏移（根节点相对画布原点）；为空表示由自动排版接管。
   final Offset? freePosition;
 
+  /// 自动排版下用户手动指定的分支侧向（`-1` 左侧，`1` 右侧，`null` 由自动排版均衡分配）。
+  final int? branchSide;
+
   final DateTime createdAt;
   final DateTime updatedAt;
 
@@ -721,6 +725,7 @@ class MindNode {
     String? note,
     bool? isCollapsed,
     Object? freePosition = _unset,
+    Object? branchSide = _unset,
     DateTime? createdAt,
     DateTime? updatedAt,
     NodeStyle? style,
@@ -748,6 +753,9 @@ class MindNode {
       freePosition: identical(freePosition, _unset)
           ? this.freePosition
           : freePosition as Offset?,
+      branchSide: identical(branchSide, _unset)
+          ? this.branchSide
+          : branchSide as int?,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
       style: style ?? this.style,
@@ -777,6 +785,7 @@ class MindNode {
       'freePosition': freePosition == null
           ? null
           : <String, double>{'dx': freePosition!.dx, 'dy': freePosition!.dy},
+      if (branchSide != null) 'branchSide': branchSide,
       'createdAt': createdAt.toUtc().toIso8601String(),
       'updatedAt': updatedAt.toUtc().toIso8601String(),
       'style': style.toJson(),
@@ -818,6 +827,11 @@ class MindNode {
               (rawPos['dx'] as num?)?.toDouble() ?? 0,
               (rawPos['dy'] as num?)?.toDouble() ?? 0,
             ),
+      branchSide: switch ((json['branchSide'] as num?)?.toInt()) {
+        final int v when v < 0 => -1,
+        final int v when v > 0 => 1,
+        _ => null,
+      },
       createdAt: _parseDateTime(json['createdAt']),
       updatedAt: _parseDateTime(json['updatedAt']),
       style: NodeStyle.fromJson(json['style'] as Map<String, dynamic>?),

@@ -45,7 +45,7 @@ class InspectorCanvasTab extends StatelessWidget {
           physics: const NeverScrollableScrollPhysics(),
           mainAxisSpacing: 6,
           crossAxisSpacing: 6,
-          childAspectRatio: 2.05,
+          childAspectRatio: 1.92,
           children: [
             for (final item in const [
               (st: MapStructure.mindMap, label: '思维导图'),
@@ -65,34 +65,37 @@ class InspectorCanvasTab extends StatelessWidget {
                     elevateOnHover: false,
                     borderRadius: BorderRadius.circular(8),
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 4,
+                      horizontal: 8,
+                      vertical: 6,
                     ),
                     onPressed: () =>
                         update((c) => c.copyWith(structure: item.st)),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        StructureMiniPreview(
-                          structure: item.st,
-                          accentColor: selected
-                              ? scheme.primary
-                              : scheme.onSurface.withValues(alpha: 0.72),
-                          lineColor: scheme.onSurfaceVariant,
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          item.label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight:
-                                selected ? FontWeight.w700 : FontWeight.w500,
-                            color: selected ? scheme.primary : scheme.onSurface,
+                    child: SizedBox.expand(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          StructureMiniPreview(
+                            structure: item.st,
+                            accentColor: selected
+                                ? scheme.primary
+                                : scheme.onSurface.withValues(alpha: 0.72),
+                            lineColor: scheme.onSurfaceVariant,
                           ),
-                        ),
-                      ],
+                          const SizedBox(height: 4),
+                          Text(
+                            item.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight:
+                                  selected ? FontWeight.w700 : FontWeight.w500,
+                              color:
+                                  selected ? scheme.primary : scheme.onSurface,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   );
                 },
@@ -109,7 +112,7 @@ class InspectorCanvasTab extends StatelessWidget {
           physics: const NeverScrollableScrollPhysics(),
           mainAxisSpacing: 6,
           crossAxisSpacing: 6,
-          childAspectRatio: 1.72,
+          childAspectRatio: 1.62,
           children: [
             for (final palette in NodePalette.colorSchemes)
               ColorSchemeThumbnailCard(
@@ -124,10 +127,24 @@ class InspectorCanvasTab extends StatelessWidget {
 
         const InspectorSectionLabel('背景'),
         const SizedBox(height: 8),
-        InspectorLabeledRow(
-          label: '颜色',
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
           child: Row(
             children: [
+              const Expanded(
+                child: Text('颜色', style: TextStyle(fontSize: 12.5)),
+              ),
+              if (cs.backgroundColorHex != null) ...[
+                AetherButton(
+                  label: '恢复默认',
+                  variant: AetherButtonVariant.text,
+                  tone: AetherTone.neutral,
+                  size: AetherControlSize.small,
+                  onPressed: () =>
+                      update((c) => c.copyWith(backgroundColorHex: null)),
+                ),
+                const SizedBox(width: 6),
+              ],
               InspectorColorTile(
                 value: bgPreview,
                 swatches: bgSwatches,
@@ -143,16 +160,6 @@ class InspectorCanvasTab extends StatelessWidget {
                 onClear: () =>
                     update((c) => c.copyWith(backgroundColorHex: null)),
               ),
-              const SizedBox(width: 8),
-              if (cs.backgroundColorHex != null)
-                AetherButton(
-                  label: '恢复默认',
-                  variant: AetherButtonVariant.text,
-                  tone: AetherTone.neutral,
-                  size: AetherControlSize.small,
-                  onPressed: () =>
-                      update((c) => c.copyWith(backgroundColorHex: null)),
-                ),
             ],
           ),
         ),
@@ -207,17 +214,65 @@ class InspectorCanvasTab extends StatelessWidget {
           onChanged: (v) => update((c) => c.copyWith(rainbowBranch: v)),
         ),
         if (cs.rainbowBranch) ...[
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
+          const SizedBox(height: 4),
+          GridView.count(
+            crossAxisCount: 2,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            mainAxisSpacing: 6,
+            crossAxisSpacing: 6,
+            childAspectRatio: 3.3,
             children: [
               for (final rp in NodePalette.rainbowPalettes)
-                AetherTag(
-                  label: rp.name,
-                  checked: cs.rainbowPaletteId == rp.id,
-                  size: AetherControlSize.small,
-                  onChanged: (_) =>
-                      update((c) => c.copyWith(rainbowPaletteId: rp.id)),
+                Builder(
+                  builder: (_) {
+                    final selected = cs.rainbowPaletteId == rp.id;
+                    return AetherCard(
+                      compact: true,
+                      selected: selected,
+                      variant: AetherCardVariant.outlined,
+                      magneticHover: false,
+                      elevateOnHover: false,
+                      borderRadius: BorderRadius.circular(7),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      onPressed: () =>
+                          update((c) => c.copyWith(rainbowPaletteId: rp.id)),
+                      child: SizedBox.expand(
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            if (selected) ...[
+                              AetherIcon(
+                                AetherIcons.check,
+                                size: 12,
+                                color: scheme.primary,
+                              ),
+                              const SizedBox(width: 4),
+                            ],
+                            Flexible(
+                              child: Text(
+                                rp.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: selected
+                                      ? FontWeight.w600
+                                      : FontWeight.w500,
+                                  color: selected
+                                      ? scheme.primary
+                                      : scheme.onSurface,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
                 ),
             ],
           ),

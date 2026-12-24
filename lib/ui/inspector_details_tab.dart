@@ -288,11 +288,26 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
       children: [
         const InspectorSectionLabel('任务与交付物'),
         const SizedBox(height: 6),
-        InspectorAetherSwitchRow(
-          label: '可勾选任务',
-          fontSize: 13,
-          value: node.isTask,
-          onChanged: (_) => widget.controller.toggleTask(node.id),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Row(
+            children: [
+              AetherIcon(
+                AetherIcons.taskAlt,
+                size: 15,
+                color: node.isTask ? scheme.primary : scheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 6),
+              const Expanded(
+                child: Text('可勾选任务', style: TextStyle(fontSize: 13)),
+              ),
+              AetherSwitch(
+                value: node.isTask,
+                onChanged: (_) => widget.controller.toggleTask(node.id),
+                size: AetherControlSize.small,
+              ),
+            ],
+          ),
         ),
         if (node.isTask)
           Padding(

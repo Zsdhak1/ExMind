@@ -744,6 +744,13 @@ class _WorkbenchPageState extends State<WorkbenchPage>
       return _viewportController.navigateDirection(key);
     }
 
+    if (key == LogicalKeyboardKey.delete ||
+        key == LogicalKeyboardKey.backspace) {
+      if (_viewportController.detachSelectedEdge()) {
+        return true;
+      }
+    }
+
     // 以下单键/Shift 组合操作需要有选中节点
     final selectedId = ctrl.selectedNodeId;
     if (selectedId == null && ctrl.selectedCount == 0) return false;
@@ -1616,11 +1623,33 @@ class _WorkbenchPageState extends State<WorkbenchPage>
       widget.controller.updateNodePayload(
         nodeId,
         p.copyWith(
-          imageLocalPath: item.localPath,
-          imageNaturalWidth: item.naturalWidth ?? p.imageNaturalWidth,
-          imageNaturalHeight: item.naturalHeight ?? p.imageNaturalHeight,
+          imageLocalPath: item.localPath ?? p.imageLocalPath,
+          imageManagedPath: item.managedPath ?? p.imageManagedPath,
+          imageWebUrl: item.webUrl ?? p.imageWebUrl,
+          imageNaturalWidth:
+              item.naturalWidth ?? item.thumbnailWidth ?? p.imageNaturalWidth,
+          imageNaturalHeight:
+              item.naturalHeight ?? item.thumbnailHeight ?? p.imageNaturalHeight,
+          thumbnailBase64: item.thumbnailBase64,
+          thumbnailMime: item.thumbnailMime,
+          thumbnailWidth: item.thumbnailWidth,
+          thumbnailHeight: item.thumbnailHeight,
+          thumbnailSourceKey: item.thumbnailSourceKey,
         ),
+        title: item.name,
       );
+      if (item.thumbnailBase64 == null &&
+          item.localPath != null &&
+          item.localPath!.trim().isNotEmpty) {
+        unawaited(
+          _attachThumbnailInBackground(
+            nodeId,
+            localPath: item.localPath!,
+            fileName: item.name,
+            mimeType: inferMimeFromName(item.name),
+          ),
+        );
+      }
       AetherToastManager.of(context).show(
         '已重新定位图片：${item.name}',
         tone: AetherFeedbackTone.success,
@@ -1631,23 +1660,49 @@ class _WorkbenchPageState extends State<WorkbenchPage>
       final picked = await AttachmentService.instance.pickLocalFiles();
       if (!mounted || picked.isEmpty) return;
       final item = picked.first;
-      final stat = await MediaPreviewService.instance.statLocalFile(item.path);
+      final stat = item.path.trim().isNotEmpty
+          ? await MediaPreviewService.instance.statLocalFile(item.path)
+          : const LocalFileStatInfo(exists: false);
+      final badge = describeFileType(item.name, item.mimeType);
       final p = node.payload ?? NodePayload();
       final oldRef = p.fileRef;
+      final thumbAspect = (item.thumbnailWidth != null &&
+              item.thumbnailHeight != null &&
+              item.thumbnailHeight! > 0)
+          ? (item.thumbnailWidth! / item.thumbnailHeight!).clamp(0.45, 2.4)
+          : null;
       widget.controller.updateNodePayload(
         nodeId,
         p.copyWith(
           fileRef: (oldRef ?? AttachmentRef(id: node.id, name: item.name))
               .copyWith(
             name: item.name,
-            localPath: item.path,
+            localPath: item.path.trim().isEmpty ? oldRef?.localPath : item.path,
             mimeType: item.mimeType,
           ),
-          fileSizeBytes: stat.sizeBytes,
+          fileSizeBytes: item.sizeBytes ?? stat.sizeBytes,
+          previewAspectRatio: thumbAspect ?? p.previewAspectRatio,
           previewPage: 1,
+          thumbnailBase64: item.thumbnailBase64,
+          thumbnailMime: item.thumbnailMime,
+          thumbnailWidth: item.thumbnailWidth,
+          thumbnailHeight: item.thumbnailHeight,
+          thumbnailSourceKey: item.thumbnailSourceKey,
         ),
         title: item.name,
       );
+      if (item.thumbnailBase64 == null &&
+          item.path.trim().isNotEmpty &&
+          badge.supportsInlinePreview) {
+        unawaited(
+          _attachThumbnailInBackground(
+            nodeId,
+            localPath: item.path,
+            fileName: item.name,
+            mimeType: item.mimeType,
+          ),
+        );
+      }
       if (!mounted) return;
       AetherToastManager.of(context).show(
         '已重新定位文件：${item.name}',

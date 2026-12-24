@@ -279,7 +279,7 @@ class ColorSchemeThumbnailCard extends StatelessWidget {
             children: [
               Positioned.fill(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(8, 7, 8, 16),
+                  padding: const EdgeInsets.fromLTRB(8, 7, 8, 22),
                   child: CustomPaint(
                     painter: _MiniMapPalettePainter(
                       rootColor: palette.rootFill,
@@ -310,13 +310,15 @@ class ColorSchemeThumbnailCard extends StatelessWidget {
                         ),
                       ),
                     ),
-                    if (selected)
+                    if (selected) ...[
+                      const SizedBox(width: 4),
                       AetherIcon(
                         AetherIcons.checkCircle,
                         size: 13,
                         filled: true,
                         color: scheme.primary,
                       ),
+                    ],
                   ],
                 ),
               ),

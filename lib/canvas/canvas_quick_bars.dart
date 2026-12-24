@@ -584,7 +584,7 @@ class CanvasEdgeQuickBar extends StatelessWidget {
         _divider(),
         // 5. 断开连线 / 重置样式 / 关闭
         ExMindTooltip(
-          message: '断开此连线（转为自由节点）',
+          message: '断开此连线（转为自由节点 · Del）',
           child: AetherIconButton(
             key: const ValueKey('edge_detach_btn'),
             icon: AetherIcons.openWith,

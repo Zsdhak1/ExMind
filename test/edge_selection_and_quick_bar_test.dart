@@ -165,6 +165,20 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('edge_quick_style_bar')), findsNothing);
+
+    // 重新选中连线后直接按 Delete 键应断开节点连接（原地转为自由节点），且一步可撤销
+    await tester.tapAt(edgeMidScreen);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('edge_quick_style_bar')), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('edge_quick_style_bar')), findsNothing);
+    expect(ctrl.activeProject!.nodes[stage2Id]!.isFloating, isTrue);
+
+    ctrl.undo();
+    await tester.pumpAndSettle();
+    expect(ctrl.activeProject!.nodes[stage2Id]!.isFloating, isFalse);
     expect(tester.takeException(), isNull);
   });
 }

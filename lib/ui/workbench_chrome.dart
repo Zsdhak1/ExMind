@@ -232,7 +232,7 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
           ),
           const AetherMenuSeparator(),
           AetherMenuItem(
-            '导入与导出...',
+            '导入导出...',
             icon: AetherIcons.download,
             shortcut: 'Ctrl+Shift+E',
             onPressed: onImportExport,
@@ -581,7 +581,7 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
       ),
       AetherMenuItem(
         '帮助',
-        icon: AetherIcons.help,
+        icon: AetherIcons.info,
         submenu: <AetherMenuEntry>[
           if (cloudConnected) ...[
             AetherMenuSectionHeader('云账号 · ${gh.repoFullName}'),
@@ -640,7 +640,7 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
         if (mainMenu != null) ...[
           AetherMenu(
             onChanged: onProjectMenuChanged,
-            width: 244,
+            width: 256,
             items: _buildMainMenuEntries(mainMenu!, activeProject),
             trigger: (_, open) => WorkbenchToolbarIconButton(
               key: const ValueKey('app_main_menu_btn'),
@@ -708,7 +708,8 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
         ),
         if (activeProject != null) ...[
           const WorkbenchToolbarDivider(),
-          Flexible(
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 116),
             child: AetherMenu(
               onChanged: onProjectMenuChanged,
               width: 256,

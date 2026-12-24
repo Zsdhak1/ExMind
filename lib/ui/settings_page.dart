@@ -508,7 +508,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        '外观与光影设置',
+                        '偏好设置',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -1571,16 +1571,19 @@ class _SettingsPageState extends State<SettingsPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 spacing: 16,
                 children: [
-                  AetherSegmentedControl<int>(
-                    size: AetherControlSize.small,
-                    value: _mcpConfigTab,
-                    onChanged: (v) => setState(() => _mcpConfigTab = v),
-                    segments: const [
-                      AetherSegment(value: 0, label: 'MCP'),
-                      AetherSegment(value: 1, label: 'Codex'),
-                      AetherSegment(value: 2, label: 'Hook'),
-                      AetherSegment(value: 3, label: 'Agent 规则'),
-                    ],
+                  SizedBox(
+                    width: double.infinity,
+                    child: AetherSegmentedControl<int>(
+                      size: AetherControlSize.small,
+                      value: _mcpConfigTab,
+                      onChanged: (v) => setState(() => _mcpConfigTab = v),
+                      segments: const [
+                        AetherSegment(value: 0, label: 'MCP'),
+                        AetherSegment(value: 1, label: 'Codex'),
+                        AetherSegment(value: 2, label: 'Hook'),
+                        AetherSegment(value: 3, label: 'Agent 规则'),
+                      ],
+                    ),
                   ),
                   Container(
                     width: double.infinity,

@@ -41,6 +41,7 @@ class CanvasViewportController extends ChangeNotifier {
   bool Function()? _onCancelAddRelationship;
   bool Function()? _isAddingRelationship;
   bool Function()? _onClearEdgeSelection;
+  bool Function()? _onDetachSelectedEdge;
   Future<Uint8List?> Function({double pixelRatio})? _onCaptureScenePng;
 
   void _attach({
@@ -61,6 +62,7 @@ class CanvasViewportController extends ChangeNotifier {
     required bool Function() onCancelAddRelationship,
     required bool Function() isAddingRelationship,
     required bool Function() onClearEdgeSelection,
+    required bool Function() onDetachSelectedEdge,
     required Future<Uint8List?> Function({double pixelRatio})
         onCaptureScenePng,
   }) {
@@ -80,6 +82,7 @@ class CanvasViewportController extends ChangeNotifier {
     _onCancelAddRelationship = onCancelAddRelationship;
     _isAddingRelationship = isAddingRelationship;
     _onClearEdgeSelection = onClearEdgeSelection;
+    _onDetachSelectedEdge = onDetachSelectedEdge;
     _onCaptureScenePng = onCaptureScenePng;
   }
 
@@ -100,6 +103,7 @@ class CanvasViewportController extends ChangeNotifier {
     _onCancelAddRelationship = null;
     _isAddingRelationship = null;
     _onClearEdgeSelection = null;
+    _onDetachSelectedEdge = null;
     _onCaptureScenePng = null;
   }
 
@@ -131,6 +135,7 @@ class CanvasViewportController extends ChangeNotifier {
   bool cancelAddRelationship() => _onCancelAddRelationship?.call() ?? false;
   bool get isAddingRelationship => _isAddingRelationship?.call() ?? false;
   bool clearEdgeSelection() => _onClearEdgeSelection?.call() ?? false;
+  bool detachSelectedEdge() => _onDetachSelectedEdge?.call() ?? false;
   Future<Uint8List?> captureScenePngBytes({double pixelRatio = 2.0}) =>
       _onCaptureScenePng?.call(pixelRatio: pixelRatio) ??
       Future<Uint8List?>.value(null);
@@ -414,12 +419,13 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
   Offset? _blankSecondaryDownGlobal;
   Offset? _blankMenuRelativeToRoot;
 
-  // 节点拖拽状态（支持单节点与多选批量拖拽）
+  // 节点拖拽状态（支持单节点与多选批量拖拽，含自动排版左右分边手势）
   String? _draggingNodeId;
   List<String> _draggingNodeIds = const <String>[];
   Offset? _dragPointerLocal;
   Offset? _lastFreeGlobalPos;
   DropPreviewTarget? _dropTarget;
+  int? _dragBlankBranchSide;
 
   // 自由节点「连接到上一级」交互模式状态（连线预览纯 ValueNotifier 驱动，60fps 零节点重建）
   List<String> _connectingNodeIds = const <String>[];
@@ -465,6 +471,13 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     return true;
   }
 
+  bool _detachSelectedEdge() {
+    final cid = _selectedEdgeChildId;
+    if (cid == null) return false;
+    setState(() => _selectedEdgeChildId = null);
+    return _detachFromParent(cid);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -485,6 +498,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       onCancelAddRelationship: _cancelAddRelationship,
       isAddingRelationship: () => _isAddingRelationship,
       onClearEdgeSelection: _clearEdgeSelection,
+      onDetachSelectedEdge: _detachSelectedEdge,
       onCaptureScenePng: _captureScenePngBytes,
     );
   }
@@ -511,6 +525,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         onCancelAddRelationship: _cancelAddRelationship,
         isAddingRelationship: () => _isAddingRelationship,
         onClearEdgeSelection: _clearEdgeSelection,
+        onDetachSelectedEdge: _detachSelectedEdge,
         onCaptureScenePng: _captureScenePngBytes,
       );
     }
@@ -1575,11 +1590,19 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       final hitRect = rect.inflate(10);
       if (!hitRect.contains(worldPos)) continue;
 
+      final supportsManualSide =
+          project.canvasStyle.structure == MapStructure.mindMap ||
+              project.canvasStyle.structure == MapStructure.logicRight ||
+              project.canvasStyle.structure == MapStructure.logicLeft;
       if (candidateId == project.rootNodeId) {
+        final targetSide = supportsManualSide
+            ? (worldPos.dx < rect.center.dx ? -1 : 1)
+            : null;
         return DropPreviewTarget(
           targetId: candidateId,
           targetRect: rect,
           zone: DropZone.inside,
+          targetSide: targetSide,
         );
       }
 
@@ -1588,11 +1611,18 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       final zone = relativeY < 0.25
           ? DropZone.above
           : (relativeY > 0.75 ? DropZone.below : DropZone.inside);
+      final candidateNode = project.nodes[candidateId];
+      final targetSide = (zone != DropZone.inside &&
+              candidateNode?.parentId == project.rootNodeId &&
+              supportsManualSide)
+          ? (_latestLayout.branchSides[candidateId] ?? 1)
+          : null;
 
       return DropPreviewTarget(
         targetId: candidateId,
         targetRect: rect,
         zone: zone,
+        targetSide: targetSide,
       );
     }
     return null;
@@ -1680,9 +1710,36 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
 
     final localPos = _globalToViewport(details.globalPosition);
     final hit = _hitTestDropTarget(_draggingNodeIds, localPos);
+    int? blankBranchSide;
+    final supportsManualSide =
+        project.canvasStyle.structure == MapStructure.mindMap ||
+            project.canvasStyle.structure == MapStructure.logicRight ||
+            project.canvasStyle.structure == MapStructure.logicLeft;
+    if (hit == null &&
+        supportsManualSide &&
+        _draggingNodeIds.isNotEmpty) {
+      final rootRect = _latestLayout.nodeRects[project.rootNodeId];
+      if (rootRect != null) {
+        final worldPos = (localPos - _panOffset) / _scale;
+        final dxFromRoot = worldPos.dx - rootRect.center.dx;
+        if (dxFromRoot.abs() >= 32.0) {
+          final desiredSide = dxFromRoot < 0 ? -1 : 1;
+          final anyNeedsSwitch = _draggingNodeIds.any((id) {
+            final n = project.nodes[id];
+            if (n == null || n.isRoot || n.isFloating) return false;
+            final curSide = _latestLayout.branchSides[id] ?? 1;
+            return n.parentId == project.rootNodeId && curSide != desiredSide;
+          });
+          if (anyNeedsSwitch) {
+            blankBranchSide = desiredSide;
+          }
+        }
+      }
+    }
     setState(() {
       _dragPointerLocal = localPos;
       _dropTarget = hit;
+      _dragBlankBranchSide = blankBranchSide;
     });
   }
 
@@ -1696,24 +1753,39 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         _draggingNodeId = null;
         _draggingNodeIds = const <String>[];
         _lastFreeGlobalPos = null;
+        _dragBlankBranchSide = null;
       });
       return;
     }
 
     final drop = _dropTarget;
+    final blankSide = _dragBlankBranchSide;
     final dragIds = List<String>.from(_draggingNodeIds);
     setState(() {
       _draggingNodeId = null;
       _draggingNodeIds = const <String>[];
       _dragPointerLocal = null;
       _dropTarget = null;
+      _dragBlankBranchSide = null;
     });
     if (drop != null) {
       if (dragIds.length > 1) {
-        widget.controller.moveNodes(dragIds, drop.targetId, drop.zone);
+        widget.controller.moveNodes(
+          dragIds,
+          drop.targetId,
+          drop.zone,
+          targetBranchSide: drop.targetSide,
+        );
       } else {
-        widget.controller.moveNode(nodeId, drop.targetId, drop.zone);
+        widget.controller.moveNode(
+          nodeId,
+          drop.targetId,
+          drop.zone,
+          targetBranchSide: drop.targetSide,
+        );
       }
+    } else if (blankSide != null && dragIds.isNotEmpty) {
+      widget.controller.setBranchSide(dragIds, blankSide);
     }
   }
 
@@ -1728,6 +1800,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       _dragPointerLocal = null;
       _lastFreeGlobalPos = null;
       _dropTarget = null;
+      _dragBlankBranchSide = null;
     });
   }
 
@@ -2008,18 +2081,30 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
           Positioned.fill(
             child: IgnorePointer(
               child: RepaintBoundary(
-                child: CustomPaint(
-                  painter: MindMapEdgePainter(
-                    edges: layout.edges,
-                    braceGroups: layout.braceGroups,
-                    worldOrigin: worldOrigin,
-                    edgeColor: scheme.outline,
-                    activeEdgeColor: scheme.primary,
-                    dropAccentColor: scheme.primary,
-                    selectedPathIds: selectedPathIds,
-                    focusedIds: effectiveFocusedIds,
-                    dropTarget: _dropTarget,
-                    selectedEdgeChildId: _selectedEdgeChildId,
+                child: TweenAnimationBuilder<double>(
+                  key: ValueKey('edge_sel_${_selectedEdgeChildId ?? 'none'}'),
+                  tween: Tween<double>(
+                    begin: 0.0,
+                    end: _selectedEdgeChildId == null ? 0.0 : 1.0,
+                  ),
+                  duration: AetherTheme.motionOf(context).reduceMotion
+                      ? Duration.zero
+                      : const Duration(milliseconds: 150),
+                  curve: Curves.easeOutCubic,
+                  builder: (context, selProgress, _) => CustomPaint(
+                    painter: MindMapEdgePainter(
+                      edges: layout.edges,
+                      braceGroups: layout.braceGroups,
+                      worldOrigin: worldOrigin,
+                      edgeColor: scheme.outline,
+                      activeEdgeColor: scheme.primary,
+                      dropAccentColor: scheme.primary,
+                      selectedPathIds: selectedPathIds,
+                      focusedIds: effectiveFocusedIds,
+                      dropTarget: _dropTarget,
+                      selectedEdgeChildId: _selectedEdgeChildId,
+                      edgeSelectionProgress: selProgress,
+                    ),
                   ),
                 ),
               ),
@@ -3159,11 +3244,31 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                           Positioned(
                             left: left,
                             top: top,
-                            child: ConstrainedBox(
-                              constraints: BoxConstraints(
-                                maxWidth: math.max(240.0, _viewportSize.width - 24.0),
+                            child: TweenAnimationBuilder<double>(
+                              key: ValueKey('node_qb_anim_${selectedNode.id}'),
+                              tween: Tween<double>(begin: 0.0, end: 1.0),
+                              duration: AetherTheme.motionOf(context).reduceMotion
+                                  ? Duration.zero
+                                  : const Duration(milliseconds: 140),
+                              curve: Curves.easeOutCubic,
+                              builder: (ctx, t, child) => Opacity(
+                                opacity: t,
+                                child: Transform.translate(
+                                  offset: Offset(0, (1.0 - t) * 4.0),
+                                  child: Transform.scale(
+                                    scale: 0.97 + 0.03 * t,
+                                    child: child,
+                                  ),
+                                ),
                               ),
-                              child: CanvasNodeQuickBar(
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  maxWidth: math.max(
+                                    240.0,
+                                    _viewportSize.width - 24.0,
+                                  ),
+                                ),
+                                child: CanvasNodeQuickBar(
                                 node: selectedNode,
                                 selectedCount: widget.controller.selectedCount,
                                 onAddChild: () =>
@@ -3207,8 +3312,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                                 },
                                 onEditNote: () =>
                                     widget.onEditNote(selectedNode.id),
-                                onOpenStylePanel: () =>
-                                    widget.onEditStyle(selectedNode.id),
+                              onOpenStylePanel: () =>
+                                  widget.onEditStyle(selectedNode.id),
+                            ),
                               ),
                             ),
                           ),
@@ -3259,7 +3365,25 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                             Positioned(
                               left: left,
                               top: top,
-                              child: CanvasEdgeQuickBar(
+                              child: TweenAnimationBuilder<double>(
+                                key: ValueKey('edge_qb_anim_${edgeChild.id}'),
+                                tween: Tween<double>(begin: 0.0, end: 1.0),
+                                duration:
+                                    AetherTheme.motionOf(context).reduceMotion
+                                        ? Duration.zero
+                                        : const Duration(milliseconds: 140),
+                                curve: Curves.easeOutCubic,
+                                builder: (ctx, t, child) => Opacity(
+                                  opacity: t,
+                                  child: Transform.translate(
+                                    offset: Offset(0, (1.0 - t) * 4.0),
+                                    child: Transform.scale(
+                                      scale: 0.97 + 0.03 * t,
+                                      child: child,
+                                    ),
+                                  ),
+                                ),
+                                child: CanvasEdgeQuickBar(
                                 childNode: edgeChild,
                                 canvasStyle: cs,
                                 onChangeEdgeStyle: (style) => widget.controller
@@ -3298,6 +3422,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                                   ),
                                 ),
                                 onClose: _clearEdgeSelection,
+                                ),
                               ),
                             ),
                           ],
@@ -3358,14 +3483,26 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                             ConstrainedBox(
                               constraints: const BoxConstraints(maxWidth: 180),
                               child: Text(
-                                draggingAutoNode.isFloating &&
-                                        _dropTarget != null &&
-                                        project.nodes[_dropTarget!.targetId] !=
-                                            null
-                                    ? '连接到「${project.nodes[_dropTarget!.targetId]!.title.replaceAll('\n', ' ')}」'
-                                    : (_draggingNodeIds.length > 1
-                                        ? '移动 ${_draggingNodeIds.length} 个节点'
-                                        : draggingAutoNode.title),
+                                _dragBlankBranchSide != null
+                                    ? (_dragBlankBranchSide! < 0
+                                        ? '松手移至左侧排列'
+                                        : '松手移至右侧排列')
+                                    : (_dropTarget != null &&
+                                            _dropTarget!.targetId ==
+                                                project.rootNodeId &&
+                                            _dropTarget!.targetSide != null
+                                        ? (_dropTarget!.targetSide! < 0
+                                            ? '移至中心主题左侧'
+                                            : '移至中心主题右侧')
+                                        : (draggingAutoNode.isFloating &&
+                                                _dropTarget != null &&
+                                                project.nodes[
+                                                        _dropTarget!.targetId] !=
+                                                    null
+                                            ? '连接到「${project.nodes[_dropTarget!.targetId]!.title.replaceAll('\n', ' ')}」'
+                                            : (_draggingNodeIds.length > 1
+                                                ? '移动 ${_draggingNodeIds.length} 个节点'
+                                                : draggingAutoNode.title))),
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   fontSize: 13,
@@ -3487,12 +3624,14 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     late final Offset connectPos;
     const double connectSize = 20;
     final top = rect.top * _scale + _panOffset.dy;
+    final double childGap =
+        node.hasChildren ? (14.0 * _scale + 8.0) : gap;
     if (structure == MapStructure.orgChart) {
-      childPos = Offset(centerX - btnSize / 2, bottom + gap);
+      childPos = Offset(centerX - btnSize / 2, bottom + childGap);
       siblingPos = Offset(right + gap, cardCenterY - btnSize / 2);
       connectPos = Offset(centerX - connectSize / 2, top - connectSize - gap);
     } else if (expandLeft) {
-      childPos = Offset(left - btnSize - gap, cardCenterY - btnSize / 2);
+      childPos = Offset(left - btnSize - childGap, cardCenterY - btnSize / 2);
       // 放在卡片底边外侧 gap 处，避免与底边缩放手柄重叠；有下方悬浮胶囊时放在胶囊下方
       siblingPos = Offset(
         centerX - btnSize / 2,
@@ -3500,7 +3639,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       );
       connectPos = Offset(right + gap, cardCenterY - connectSize / 2);
     } else {
-      childPos = Offset(right + gap, cardCenterY - btnSize / 2);
+      childPos = Offset(right + childGap, cardCenterY - btnSize / 2);
       siblingPos = Offset(
         centerX - btnSize / 2,
         node.harness != null ? bottom + 3 : bottom + gap,

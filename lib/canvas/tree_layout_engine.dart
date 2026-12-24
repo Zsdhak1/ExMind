@@ -230,11 +230,27 @@ class TreeLayoutEngine {
       final parentW = sizes[nodeId]?.width ?? 0.0;
 
       if (depth == 0) {
-        final autoChildren = visibleChildren
-            .where((id) => !project.nodes[id]!.isFreePositioned)
+        final autoUnassigned = visibleChildren
+            .where((id) {
+              final n = project.nodes[id]!;
+              return !n.isFreePositioned && n.branchSide == null;
+            })
             .toList();
-        final splitIdx = (autoChildren.length + 1) ~/ 2;
-        final rightAutoSet = autoChildren.take(splitIdx).toSet();
+        var explicitRight = 0;
+        var explicitLeft = 0;
+        for (final cid in visibleChildren) {
+          final n = project.nodes[cid]!;
+          if (n.isFreePositioned || n.branchSide == null) continue;
+          if (n.branchSide! < 0) {
+            explicitLeft++;
+          } else {
+            explicitRight++;
+          }
+        }
+        final totalAuto = autoUnassigned.length + explicitRight + explicitLeft;
+        final desiredRight = (totalAuto + 1) ~/ 2;
+        final remainingRight = math.max(0, desiredRight - explicitRight);
+        final rightAutoSet = autoUnassigned.take(remainingRight).toSet();
 
         for (final cid in visibleChildren) {
           final child = project.nodes[cid]!;
@@ -250,6 +266,8 @@ class TreeLayoutEngine {
             nextSide = childCenterX < parentW * 0.5 ? -1 : 1;
           } else if (child.isFloating) {
             nextSide = structure == MapStructure.logicLeft ? -1 : 1;
+          } else if (supportsMirrorSide && child.branchSide != null) {
+            nextSide = child.branchSide! < 0 ? -1 : 1;
           } else if (structure == MapStructure.mindMap) {
             nextSide = rightAutoSet.contains(cid) ? 1 : -1;
           } else if (structure == MapStructure.logicLeft) {
@@ -404,7 +422,7 @@ class TreeLayoutEngine {
       if (autoChildren.isNotEmpty) {
         if (isOrgChart) {
           stackOrgChartGroup(autoChildren);
-        } else if (nodeId == root.id && structure == MapStructure.mindMap) {
+        } else if (nodeId == root.id && supportsMirrorSide) {
           final rightGroup =
               autoChildren.where((id) => (branchSide[id] ?? 1) >= 0).toList();
           final leftGroup =

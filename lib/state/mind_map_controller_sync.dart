@@ -139,13 +139,129 @@ extension MindMapControllerGitHubSync on MindMapController {
     });
   }
 
+  /// 后台为当前项目中尚未携带缩略图的存量图片/可预览文件节点自动生成并补齐小体积缩略图
+  /// （仅桌面端生效，避免旧项目同步至网页端后缺少缩略图，不污染撤销栈）。
+  Future<int> backfillMissingThumbnailsForActiveProject() async {
+    if (!MediaPreviewService.instance.supportsLocalMedia) return 0;
+    final initial = _activeProject;
+    if (initial == null) return 0;
+
+    final projectId = initial.id;
+    final pending = <({
+      String sheetId,
+      String nodeId,
+      String localPath,
+      String fileName,
+      String? mimeType,
+    })>[];
+
+    for (final sheet in initial.resolvedSheets) {
+      for (final node in sheet.nodes.values) {
+        final p = node.payload;
+        if (p == null || p.hasThumbnail) continue;
+        if (node.kind == NodeKind.image) {
+          final path = p.effectiveImageLocalPath;
+          if (path != null && path.isNotEmpty) {
+            pending.add((
+              sheetId: sheet.id,
+              nodeId: node.id,
+              localPath: path,
+              fileName: node.title,
+              mimeType: inferMimeFromName(path) ?? inferMimeFromName(node.title),
+            ));
+          }
+        } else if (node.kind == NodeKind.file) {
+          final ref = p.fileRef;
+          final path = ref?.localPath?.trim();
+          final fileName = ref?.name ?? node.title;
+          if (path != null &&
+              path.isNotEmpty &&
+              describeFileType(fileName, ref?.mimeType).supportsInlinePreview) {
+            pending.add((
+              sheetId: sheet.id,
+              nodeId: node.id,
+              localPath: path,
+              fileName: fileName,
+              mimeType: ref?.mimeType ?? inferMimeFromName(fileName),
+            ));
+          }
+        }
+      }
+    }
+
+    if (pending.isEmpty) return 0;
+
+    final generatedByKey = <String, CachedThumbnail>{};
+    for (final task in pending) {
+      if (_disposed || _activeProject?.id != projectId) return 0;
+      final thumb = await ThumbnailService.instance.generateThumbnailForLocalPath(
+        task.localPath,
+        fileName: task.fileName,
+        mimeType: task.mimeType,
+      );
+      if (thumb != null) {
+        generatedByKey['${task.sheetId}|${task.nodeId}'] = thumb;
+      }
+    }
+
+    if (generatedByKey.isEmpty || _disposed) return 0;
+    final current = _activeProject;
+    if (current == null || current.id != projectId) return 0;
+
+    var patchedCount = 0;
+    final nextSheets = <MindCanvasSheet>[];
+    Map<String, MindNode>? updatedActiveNodes;
+
+    for (final sheet in current.resolvedSheets) {
+      Map<String, MindNode>? nextNodes;
+      for (final entry in sheet.nodes.entries) {
+        final thumb = generatedByKey['${sheet.id}|${entry.key}'];
+        if (thumb == null) continue;
+        final node = entry.value;
+        final payload = node.payload;
+        if (payload == null || payload.hasThumbnail) continue;
+        nextNodes ??= Map<String, MindNode>.from(sheet.nodes);
+        nextNodes[entry.key] = node.copyWith(
+          payload: payload.copyWith(
+            thumbnailBase64: thumb.base64Data,
+            thumbnailMime: thumb.mimeType,
+            thumbnailWidth: thumb.width,
+            thumbnailHeight: thumb.height,
+            thumbnailSourceKey: thumb.sourceKey,
+            previewAspectRatio: payload.previewAspectRatio ??
+                (thumb.height > 0 ? thumb.width / thumb.height : null),
+          ),
+        );
+        patchedCount++;
+      }
+      if (nextNodes != null) {
+        nextSheets.add(sheet.copyWith(nodes: nextNodes));
+        if (sheet.id == current.activeSheetId) {
+          updatedActiveNodes = nextNodes;
+        }
+      } else {
+        nextSheets.add(sheet);
+      }
+    }
+
+    if (patchedCount == 0) return 0;
+    _activeProject = current.copyWith(
+      nodes: updatedActiveNodes ?? current.nodes,
+      sheets: nextSheets,
+      updatedAt: DateTime.now().toUtc(),
+    );
+    _scheduleSave();
+    _safeNotify();
+    return patchedCount;
+  }
+
   /// 将当前活动项目推送到 GitHub（支持 SHA 冲突检测与强制覆盖）。
   Future<GitHubPushResult> pushActiveProjectToGitHub({
     bool forceOverwrite = false,
     bool silent = false,
   }) async {
-    final project = _activeProject;
-    if (project == null) {
+    final initialProject = _activeProject;
+    if (initialProject == null) {
       return const GitHubPushResult(
         outcome: GitHubPushOutcome.failed,
         message: '当前无活动项目',
@@ -161,7 +277,15 @@ extension MindMapControllerGitHubSync on MindMapController {
     _isSyncingGitHub = true;
     _safeNotify();
     try {
+      await backfillMissingThumbnailsForActiveProject();
       await flushSave();
+      final project = _activeProject;
+      if (project == null) {
+        return const GitHubPushResult(
+          outcome: GitHubPushOutcome.failed,
+          message: '当前无活动项目',
+        );
+      }
       final knownSha = _githubSyncConfig.remoteShas[project.id];
       final res = await _githubSyncService.pushProject(
         _githubSyncConfig,

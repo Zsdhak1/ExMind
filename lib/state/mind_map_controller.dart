@@ -16,8 +16,11 @@ import '../models/node_chat.dart';
 import '../models/node_template.dart';
 import '../models/project_index.dart';
 import '../services/ai_service.dart';
+import '../services/attachment_service.dart';
 import '../services/github_sync_service.dart';
 import '../services/harness_bridge_service.dart';
+import '../services/media_preview_service.dart';
+import '../services/thumbnail_service.dart';
 import '../storage/storage_repository.dart';
 import '../theme/node_palette.dart';
 
@@ -322,6 +325,9 @@ class MindMapController extends ChangeNotifier {
       if (enableLocalBridge && _mcpEnabled && _harnessBridge.supportsLocalServer) {
         await startLocalMcpServer();
       }
+      if (MediaPreviewService.instance.supportsLocalMedia) {
+        unawaited(backfillMissingThumbnailsForActiveProject());
+      }
     } finally {
       isLoading = false;
       notifyListeners();
@@ -374,6 +380,9 @@ class MindMapController extends ChangeNotifier {
     _index = _index.copyWith(lastActiveProjectId: projectId);
     await _storage.saveIndex(_index);
     notifyListeners();
+    if (MediaPreviewService.instance.supportsLocalMedia) {
+      unawaited(backfillMissingThumbnailsForActiveProject());
+    }
   }
 
   Future<void> createProject(String rawName) async {

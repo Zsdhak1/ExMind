@@ -50,11 +50,15 @@ class DropPreviewTarget {
     required this.targetId,
     required this.targetRect,
     required this.zone,
+    this.targetSide,
   });
 
   final String targetId;
   final Rect targetRect;
   final DropZone zone;
+
+  /// 当拖拽落点指向中心主题左/右侧或一级同级分支时记录目标分边（`-1` 左，`1` 右）。
+  final int? targetSide;
 }
 
 /// 绘制节点间连线、花括号、终点箭头与自动排版拖拽指示器（固定在世界场景坐标内，相机平移/缩放零重绘）。
@@ -70,6 +74,7 @@ class MindMapEdgePainter extends CustomPainter {
     required this.focusedIds,
     required this.dropTarget,
     this.selectedEdgeChildId,
+    this.edgeSelectionProgress = 1.0,
   });
 
   final List<LayoutEdge> edges;
@@ -82,6 +87,7 @@ class MindMapEdgePainter extends CustomPainter {
   final Set<String> focusedIds;
   final DropPreviewTarget? dropTarget;
   final String? selectedEdgeChildId;
+  final double edgeSelectionProgress;
 
   /// 在世界坐标下沿所有可见连线的实际几何路径做精确命中检测，返回距离光标最近的连线。
   static LayoutEdge? hitTestEdge(
@@ -146,12 +152,14 @@ class MindMapEdgePainter extends CustomPainter {
           (focusedIds.contains(edge.parentId) &&
               focusedIds.contains(edge.childId));
 
+      final selT = isEdgeSelected ? edgeSelectionProgress.clamp(0.0, 1.0) : 0.0;
       final baseColor = edge.color ?? edgeColor;
       final strokeColor = isEdgeSelected
-          ? (edge.color ?? activeEdgeColor)
+          ? Color.lerp(baseColor, edge.color ?? activeEdgeColor, selT) ??
+              activeEdgeColor
           : (isOnSelectedPath ? (edge.color ?? activeEdgeColor) : baseColor);
       final effectiveWidth = isEdgeSelected
-          ? edge.strokeWidth + 1.2
+          ? edge.strokeWidth + 1.2 * selT
           : (isOnSelectedPath ? edge.strokeWidth + 0.8 : edge.strokeWidth);
       final resolvedColor = strokeColor.withValues(
         alpha: isFocused ? (isOnSelectedPath ? 0.98 : 0.72) : 0.14,
@@ -159,14 +167,14 @@ class MindMapEdgePainter extends CustomPainter {
 
       final path = buildEdgePath(edge);
 
-      // 连线被直接选中时绘制柔和外发光轨道与起止端点标识
-      if (isEdgeSelected) {
+      // 连线被直接选中时绘制柔和外发光轨道与起止端点标识（带短促过渡）
+      if (isEdgeSelected && selT > 0.01) {
         final haloPaint = Paint()
           ..style = PaintingStyle.stroke
           ..strokeCap = StrokeCap.round
           ..strokeJoin = StrokeJoin.round
-          ..strokeWidth = effectiveWidth + 7.0
-          ..color = activeEdgeColor.withValues(alpha: 0.22);
+          ..strokeWidth = effectiveWidth + 7.0 * selT
+          ..color = activeEdgeColor.withValues(alpha: 0.22 * selT);
         canvas.drawPath(path, haloPaint);
       }
 
@@ -196,15 +204,16 @@ class MindMapEdgePainter extends CustomPainter {
         );
       }
 
-      if (isEdgeSelected) {
-        final dotFill = Paint()..color = const Color(0xFFFFFFFF);
+      if (isEdgeSelected && selT > 0.01) {
+        final dotFill = Paint()..color = Color.fromRGBO(255, 255, 255, selT);
         final dotStroke = Paint()
-          ..color = activeEdgeColor
+          ..color = activeEdgeColor.withValues(alpha: selT)
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.8;
+        final radius = 2.6 + 1.6 * selT;
         for (final pt in <Offset>[edge.start, edge.end]) {
-          canvas.drawCircle(pt, 4.2, dotFill);
-          canvas.drawCircle(pt, 4.2, dotStroke);
+          canvas.drawCircle(pt, radius, dotFill);
+          canvas.drawCircle(pt, radius, dotStroke);
         }
       }
     }
@@ -497,8 +506,10 @@ class MindMapEdgePainter extends CustomPainter {
         oldDelegate.selectedPathIds != selectedPathIds ||
         oldDelegate.focusedIds != focusedIds ||
         oldDelegate.selectedEdgeChildId != selectedEdgeChildId ||
+        oldDelegate.edgeSelectionProgress != edgeSelectionProgress ||
         oldDelegate.dropTarget?.targetId != dropTarget?.targetId ||
         oldDelegate.dropTarget?.zone != dropTarget?.zone ||
+        oldDelegate.dropTarget?.targetSide != dropTarget?.targetSide ||
         oldDelegate.dropTarget?.targetRect != dropTarget?.targetRect;
   }
 }

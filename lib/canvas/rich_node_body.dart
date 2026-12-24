@@ -238,7 +238,11 @@ class ImageNodeBody extends StatelessWidget {
               color: stageBg,
               child: provider == null
                   ? _MissingMediaBox(
-                      label: localPath == null ? '未绑定图片路径' : '图片已移动或不存在',
+                      label: localPath == null
+                          ? '未绑定图片路径'
+                          : (MediaPreviewService.instance.supportsLocalMedia
+                              ? '图片已移动或不存在'
+                              : '暂无云端缩略图（点右侧重选或桌面端同步）'),
                       fg: mutedFg,
                       accentColor: accentColor,
                       onRelocate: onRelocateMedia,

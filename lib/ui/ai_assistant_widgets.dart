@@ -156,7 +156,7 @@ class _NodeAiChatTabState extends State<NodeAiChatTab> {
       children: [
         // 顶部节点上下文条 + 一键拆解子任务
         Container(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
           decoration: BoxDecoration(
             border: Border(
               bottom: BorderSide(
@@ -233,7 +233,7 @@ class _NodeAiChatTabState extends State<NodeAiChatTab> {
         Expanded(
           child: messages.isEmpty
               ? ListView(
-                  padding: const EdgeInsets.fromLTRB(12, 14, 12, 14),
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
                   children: [
                     Text(
                       '围绕「${plainTitle.isEmpty ? '当前节点' : plainTitle}」向 AI 提问，会自动带上父级路径、备注与附件信息。',
@@ -271,7 +271,7 @@ class _NodeAiChatTabState extends State<NodeAiChatTab> {
                 )
               : ListView.separated(
                   controller: _scrollController,
-                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
                   itemCount: messages.length + (isSending ? 1 : 0),
                   separatorBuilder: (_, _) => const SizedBox(height: 10),
                   itemBuilder: (context, index) {
@@ -320,7 +320,7 @@ class _NodeAiChatTabState extends State<NodeAiChatTab> {
         ),
         // 底部输入框
         Container(
-          padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
           decoration: BoxDecoration(
             border: Border(
               top: BorderSide(

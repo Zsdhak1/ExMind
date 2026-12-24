@@ -567,88 +567,97 @@ class _TodoItemRowState extends State<_TodoItemRow> {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Padding(
-                  padding: const EdgeInsets.only(right: 4),
-                  child: AetherCheckBox(
-                    key: ValueKey('todo_check_${item.key}'),
-                    value: item.isDone,
-                    size: AetherControlSize.small,
-                    onChanged: widget.onToggleChecked == null
-                        ? null
-                        : (_) => widget.onToggleChecked!(),
+                SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: Center(
+                    child: AetherCheckBox(
+                      key: ValueKey('todo_check_${item.key}'),
+                      value: item.isDone,
+                      size: AetherControlSize.small,
+                      onChanged: widget.onToggleChecked == null
+                          ? null
+                          : (_) => widget.onToggleChecked!(),
+                    ),
                   ),
                 ),
+                const SizedBox(width: 8),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        item.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          height: 1.32,
-                          fontWeight: FontWeight.w500,
-                          color: item.isDone
-                              ? scheme.onSurfaceVariant.withValues(alpha: 0.65)
-                              : colors.onSurface,
-                          decoration: item.isDone
-                              ? TextDecoration.lineThrough
-                              : null,
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          item.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            height: 1.32,
+                            fontWeight: FontWeight.w500,
+                            color: item.isDone
+                                ? scheme.onSurfaceVariant
+                                    .withValues(alpha: 0.65)
+                                : colors.onSurface,
+                            decoration: item.isDone
+                                ? TextDecoration.lineThrough
+                                : null,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 2),
-                      Row(
-                        children: [
-                          if (item.badge != null) ...[
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 4,
-                                vertical: 1,
+                        const SizedBox(height: 2),
+                        Row(
+                          children: [
+                            if (item.badge != null) ...[
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 4,
+                                  vertical: 1,
+                                ),
+                                margin: const EdgeInsets.only(right: 5),
+                                decoration: BoxDecoration(
+                                  color:
+                                      scheme.onSurface.withValues(alpha: 0.07),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Text(
+                                  item.badge!,
+                                  style: TextStyle(
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ),
                               ),
-                              margin: const EdgeInsets.only(right: 5),
-                              decoration: BoxDecoration(
-                                color: scheme.onSurface.withValues(alpha: 0.07),
-                                borderRadius: BorderRadius.circular(4),
-                              ),
+                            ],
+                            Expanded(
                               child: Text(
-                                item.badge!,
+                                item.contextLabel,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
-                                  fontSize: 9.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: scheme.onSurfaceVariant,
+                                  fontSize: 10.5,
+                                  color: scheme.onSurfaceVariant
+                                      .withValues(alpha: 0.8),
                                 ),
                               ),
                             ),
+                            if (item.dueDate != null &&
+                                item.dueDate!.isNotEmpty)
+                              Text(
+                                item.dueDate!,
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  color: scheme.primary,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
                           ],
-                          Expanded(
-                            child: Text(
-                              item.contextLabel,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 10.5,
-                                color: scheme.onSurfaceVariant
-                                    .withValues(alpha: 0.8),
-                              ),
-                            ),
-                          ),
-                          if (item.dueDate != null &&
-                              item.dueDate!.isNotEmpty)
-                            Text(
-                              item.dueDate!,
-                              style: TextStyle(
-                                fontSize: 10,
-                                color: scheme.primary,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
-                            ),
-                        ],
-                      ),
-                    ],
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ],
