@@ -91,6 +91,22 @@ foreach ($rel in $pruneRelPaths) {
     }
 }
 
+# 生成 Brotli-11 / Zstd-19 / Gzip-9 静态预压缩文件，供 Caddy precompressed 直接零 CPU 投递
+$precompressScript = Join-Path $repoRoot 'tool\precompress_web.py'
+if (Test-Path $precompressScript) {
+    $pyCmd = Get-Command python -ErrorAction SilentlyContinue
+    if (-not $pyCmd) { $pyCmd = Get-Command python3 -ErrorAction SilentlyContinue }
+    if ($pyCmd) {
+        Write-Host "[ExMind Web] Precompressing static assets (br-11 / zstd-19 / gzip-9)..." -ForegroundColor Cyan
+        & $pyCmd.Source $precompressScript $webOutDir --require-brotli
+        if ($LASTEXITCODE -ne 0) {
+            throw "precompress_web.py failed with exit code $LASTEXITCODE"
+        }
+    } else {
+        Write-Warning '[ExMind Web] Python not found; skipping precompression.'
+    }
+}
+
 if (-not $Upload) {
     Write-Host "[ExMind Web] Build complete (pass -Upload to deploy to $RemoteHost`:$RemoteDir)." -ForegroundColor Green
     exit 0

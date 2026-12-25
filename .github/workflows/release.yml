@@ -295,6 +295,10 @@ jobs:
           }
           EOF
 
+          # 生成 Brotli-11 / Zstd-19 / Gzip-9 预压缩伴生文件（供 Caddy precompressed 零 CPU 投递）
+          sudo apt-get update -qq && sudo apt-get install -y -qq brotli zstd
+          python3 tool/precompress_web.py build/web --require-brotli
+
           mkdir -p dist/web
           tar -czf "dist/web/ExMind-v${VER}-web.tar.gz" -C build/web .
           ls -lh dist/web

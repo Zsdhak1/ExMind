@@ -28,7 +28,9 @@ exmind.hljup.cn {
 		}
 		header @static_assets Cache-Control "public, max-age=2592000, immutable"
 
-		file_server
+		file_server {
+			precompressed br zstd gzip
+		}
 	}
 
 	handle /canvaskit/* {
@@ -39,7 +41,9 @@ exmind.hljup.cn {
 		}
 		header @existing_canvaskit Cache-Control "public, max-age=2592000, immutable"
 
-		file_server
+		file_server {
+			precompressed br zstd gzip
+		}
 	}
 
 	handle {
@@ -56,6 +60,8 @@ exmind.hljup.cn {
 		header @mutable Cache-Control "no-cache"
 
 		try_files {path} /index.html
-		file_server
+		file_server {
+			precompressed br zstd gzip
+		}
 	}
 }

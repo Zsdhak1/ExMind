@@ -197,10 +197,14 @@
   }
 
   function makeResponseFromCache(cached) {
+    var headers = new Headers(cached.headers || undefined);
+    // cached.buffer 已是解压后的明文载荷，移除预压缩响应自带的编码与压缩长度头，避免任何浏览器校验错配。
+    headers.delete('content-encoding');
+    headers.delete('content-length');
     return new Response(cached.buffer, {
       status: cached.status,
       statusText: cached.statusText,
-      headers: cached.headers
+      headers: headers
     });
   }
 
