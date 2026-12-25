@@ -359,5 +359,250 @@ void main() {
       await controller.stopLocalMcpServer();
       expect(controller.mcpServerState, HarnessServerState.stopped);
     });
+
+    test('M1：跨项目/跨画布寻址、并发写入锁、冲突保护、304 快照、SSE 与聚焦', () async {
+      final storage = _MemStorage();
+      final controller = MindMapController(
+        storage: storage,
+        persistAppearance: false,
+        enableLocalBridge: false,
+      );
+      addTearDown(controller.dispose);
+      await controller.initialize();
+
+      // 创建项目 A（并在其中加第二张画布）与项目 B（当前活动项目）
+      final projAId = controller.activeProject!.id;
+      final projARootId = controller.activeProject!.rootNodeId;
+      final sheet2Id = controller.addSheet(title: '架构图')!;
+      expect(sheet2Id, isNotEmpty);
+      controller.addChildNode(projARootId);
+      final sheet2ChildId = controller.activeProject!.nodes[projARootId]!.childrenIds.first;
+      await controller.flushSave();
+
+      await controller.createProject('项目B（当前视图）');
+      final projBId = controller.activeProject!.id;
+      final projBRootId = controller.activeProject!.rootNodeId;
+      await controller.flushSave();
+
+      await controller.startLocalMcpServer(port: 0);
+      final client = http.Client();
+      addTearDown(client.close);
+      final base = 'http://127.0.0.1:${controller.mcpActivePort}';
+
+      Future<Map<String, dynamic>> callTool(
+        int id,
+        String name,
+        Map<String, dynamic> args,
+      ) async {
+        final res = await client.post(
+          Uri.parse('$base/mcp'),
+          headers: const <String, String>{'Content-Type': 'application/json'},
+          body: jsonEncode(<String, dynamic>{
+            'jsonrpc': '2.0',
+            'id': id,
+            'method': 'tools/call',
+            'params': <String, dynamic>{'name': name, 'arguments': args},
+          }),
+        );
+        expect(res.statusCode, 200);
+        final decoded = jsonDecode(res.body) as Map<String, dynamic>;
+        final content = (decoded['result']['content'] as List<dynamic>).first
+            as Map<String, dynamic>;
+        return jsonDecode(content['text'] as String) as Map<String, dynamic>;
+      }
+
+      // 1. /health 返回 v1.2.0 与 capabilities + bootId
+      final healthJson =
+          jsonDecode((await client.get(Uri.parse('$base/health'))).body)
+              as Map<String, dynamic>;
+      expect(healthJson['version'], '1.2.0');
+      expect(healthJson['bootId'], isA<String>());
+      expect((healthJson['bootId'] as String).isNotEmpty, true);
+      expect(
+        healthJson['capabilities'],
+        containsAll(<String>[
+          'multi_project',
+          'multi_sheet',
+          'snapshot_304',
+          'sse_events',
+          'find_bindings',
+          'focus_node',
+          'node_toggle_done',
+        ]),
+      );
+
+      // 2. 连接 SSE /api/events 监听实时 change 广播
+      final sseReq = http.Request('GET', Uri.parse('$base/api/events'));
+      final sseRes = await client.send(sseReq);
+      expect(sseRes.statusCode, 200);
+      final sseEvents = <String>[];
+      final sseSub = sseRes.stream
+          .transform(utf8.decoder)
+          .listen((chunk) => sseEvents.add(chunk));
+      addTearDown(sseSub.cancel);
+
+      // 3. 在桌面端停留在项目 B 时，向非活动项目 A 的画布 2 发起绑定 + 更新
+      final bindA = await callTool(10, 'bind_harness_session', <String, dynamic>{
+        'projectId': projAId,
+        'sheetId': sheet2Id,
+        'nodeId': sheet2ChildId,
+        'harnessName': 'Antigravity',
+        'sessionId': 'conv-a',
+        'sessionTitle': '对话 A',
+        'workspacePath': r'G:\Projects\AGYProjects\ExMind',
+        'status': 'running',
+      });
+      expect(bindA['ok'], true);
+      expect(bindA['projectId'], projAId);
+      expect(bindA['sheetId'], sheet2Id);
+      // 活动视图依然留在项目 B，未被切走，且 lastActiveProjectId 仍为项目 B
+      expect(controller.activeProject!.id, projBId);
+      expect(controller.index.lastActiveProjectId, projBId);
+
+      // 4. 另一个会话尝试绑定同一活跃节点 -> SESSION_CONFLICT
+      final conflict = await callTool(11, 'bind_harness_session', <String, dynamic>{
+        'projectId': projAId,
+        'sheetId': sheet2Id,
+        'nodeId': sheet2ChildId,
+        'harnessName': 'Antigravity',
+        'sessionId': 'conv-x',
+        'status': 'running',
+      });
+      expect(conflict['ok'], false);
+      expect(conflict['code'], 'SESSION_CONFLICT');
+
+      // 显式 forceTakeover: true 可接管，随后再切回 conv-a
+      final takeover = await callTool(12, 'bind_harness_session', <String, dynamic>{
+        'projectId': projAId,
+        'sheetId': sheet2Id,
+        'nodeId': sheet2ChildId,
+        'harnessName': 'Antigravity',
+        'sessionId': 'conv-x',
+        'forceTakeover': true,
+      });
+      expect(takeover['ok'], true);
+
+      // 5. 并发 3 会话写入两个项目的不同节点，验证无串台
+      final results = await Future.wait(<Future<Map<String, dynamic>>>[
+        callTool(21, 'update_harness_todos', <String, dynamic>{
+          'projectId': projAId,
+          'sheetId': sheet2Id,
+          'nodeId': sheet2ChildId,
+          'sessionId': 'conv-a1',
+          'todos': <Map<String, dynamic>>[
+            <String, dynamic>{'title': 'A1任务', 'isDone': true, 'status': 'done'},
+          ],
+        }),
+        callTool(22, 'update_harness_todos', <String, dynamic>{
+          'projectId': projAId,
+          'sheetId': sheet2Id,
+          'nodeId': projARootId,
+          'sessionId': 'conv-a2',
+          'todos': <Map<String, dynamic>>[
+            <String, dynamic>{'title': 'A2任务', 'isDone': false, 'status': 'in_progress'},
+          ],
+        }),
+        callTool(23, 'update_harness_todos', <String, dynamic>{
+          'projectId': projBId,
+          'nodeId': projBRootId,
+          'sessionId': 'conv-b1',
+          'todos': <Map<String, dynamic>>[
+            <String, dynamic>{'title': 'B1任务', 'isDone': true, 'status': 'done'},
+          ],
+        }),
+      ]);
+      for (final r in results) {
+        expect(r['ok'], true);
+      }
+
+      // 5.5 乐观锁冲突保护：传入过期 expectedRevision 返回 VERSION_CONFLICT 且不篡改现有 todos
+      final staleConflict =
+          await callTool(24, 'update_harness_todos', <String, dynamic>{
+        'projectId': projBId,
+        'nodeId': projBRootId,
+        'sessionId': 'conv-b1',
+        'expectedRevision': 0,
+        'todos': <Map<String, dynamic>>[
+          <String, dynamic>{'title': 'SHOULD_NOT_APPLY', 'isDone': false},
+        ],
+      });
+      expect(staleConflict['ok'], false);
+      expect(staleConflict['code'], 'VERSION_CONFLICT');
+      final projBRootTodos =
+          controller.activeProject!.nodes[projBRootId]!.harness!.todos;
+      expect(projBRootTodos.map((t) => t.title), <String>['B1任务']);
+
+      // 6. GET /api/bindings 跨项目/跨画布精确检索
+      final bindRes = await client.get(
+        Uri.parse('$base/api/bindings?sessionId=conv-a1'),
+      );
+      expect(bindRes.statusCode, 200);
+      final foundBindings =
+          (jsonDecode(bindRes.body) as Map<String, dynamic>)['bindings']
+              as List<dynamic>;
+      expect(foundBindings.length, 1);
+      final found = foundBindings.first as Map<String, dynamic>;
+      expect(found['projectId'], projAId);
+      expect(found['sheetId'], sheet2Id);
+      expect(found['nodeId'], sheet2ChildId);
+
+      // 7. GET /api/map/snapshot 与 304 Not Modified
+      final snapRes = await client.get(
+        Uri.parse('$base/api/map/snapshot?projectId=$projAId&sheetId=$sheet2Id'),
+      );
+      expect(snapRes.statusCode, 200);
+      final snapJson = jsonDecode(snapRes.body) as Map<String, dynamic>;
+      expect(snapJson['projectId'], projAId);
+      expect(snapJson['sheetId'], sheet2Id);
+      final snapRev = snapJson['snapshotRevision'];
+      final notModRes = await client.get(
+        Uri.parse(
+          '$base/api/map/snapshot?projectId=$projAId&sheetId=$sheet2Id&sinceRevision=$snapRev',
+        ),
+      );
+      expect(notModRes.statusCode, 304);
+
+      // 8. POST /api/node/toggle_done 切换非活动项目节点完成状态
+      final toggleRes = await client.post(
+        Uri.parse('$base/api/node/toggle_done'),
+        headers: const <String, String>{'Content-Type': 'application/json'},
+        body: jsonEncode(<String, dynamic>{
+          'projectId': projAId,
+          'sheetId': sheet2Id,
+          'nodeId': sheet2ChildId,
+          'isDone': true,
+        }),
+      );
+      expect(toggleRes.statusCode, 200);
+      expect(
+        (jsonDecode(toggleRes.body) as Map<String, dynamic>)['isDone'],
+        true,
+      );
+
+      // 9. POST /api/ui/focus 将桌面端切换并聚焦到项目 A 的画布 2 子节点
+      final focusRes = await client.post(
+        Uri.parse('$base/api/ui/focus'),
+        headers: const <String, String>{'Content-Type': 'application/json'},
+        body: jsonEncode(<String, dynamic>{
+          'projectId': projAId,
+          'sheetId': sheet2Id,
+          'nodeId': sheet2ChildId,
+        }),
+      );
+      expect(focusRes.statusCode, 200);
+      expect(controller.activeProject!.id, projAId);
+      expect(controller.activeProject!.activeSheetId, sheet2Id);
+      expect(controller.selectedNodeId, sheet2ChildId);
+
+      // 10. SSE 应已收到 ready（含 bootId）与 change 广播
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      final combinedSse = sseEvents.join();
+      expect(combinedSse, contains('event: ready'));
+      expect(combinedSse, contains('"bootId":"${healthJson['bootId']}"'));
+      expect(combinedSse, contains('event: change'));
+
+      await sseSub.cancel();
+      await controller.stopLocalMcpServer();
+    });
   });
 }

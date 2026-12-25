@@ -54,4 +54,7 @@ class WebHarnessBridgeService implements HarnessBridgeService {
       message: '网页端无法打开本机工作目录，请在桌面端操作',
     );
   }
+
+  @override
+  void publishEvent(Map<String, dynamic> event) {}
 }

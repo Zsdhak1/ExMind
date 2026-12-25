@@ -22,6 +22,8 @@ class IoHarnessBridgeService implements HarnessBridgeService {
   HarnessServerState _state = HarnessServerState.stopped;
   int _activePort = HarnessBridgeService.defaultPort;
   String? _lastError;
+  final Set<HttpResponse> _sseClients = <HttpResponse>{};
+  Timer? _sseHeartbeatTimer;
 
   @override
   bool get supportsLocalServer => !Platform.isAndroid && !Platform.isIOS;
@@ -75,7 +77,61 @@ class IoHarnessBridgeService implements HarnessBridgeService {
   }
 
   @override
+  void publishEvent(Map<String, dynamic> event) {
+    if (_sseClients.isEmpty) return;
+    final frame = 'event: change\ndata: ${jsonEncode(event)}\n\n';
+    for (final client in List<HttpResponse>.from(_sseClients)) {
+      try {
+        client.write(frame);
+        unawaited(
+          client.flush().catchError((_) {
+            _sseClients.remove(client);
+          }),
+        );
+      } catch (_) {
+        _sseClients.remove(client);
+        try {
+          unawaited(client.close());
+        } catch (_) {}
+      }
+    }
+  }
+
+  void _ensureSseHeartbeat() {
+    _sseHeartbeatTimer ??= Timer.periodic(const Duration(seconds: 15), (_) {
+      if (_sseClients.isEmpty) {
+        _sseHeartbeatTimer?.cancel();
+        _sseHeartbeatTimer = null;
+        return;
+      }
+      for (final client in List<HttpResponse>.from(_sseClients)) {
+        try {
+          client.write(': heartbeat\n\n');
+          unawaited(
+            client.flush().catchError((_) {
+              _sseClients.remove(client);
+            }),
+          );
+        } catch (_) {
+          _sseClients.remove(client);
+        }
+      }
+    });
+  }
+
+  @override
   Future<void> stop() async {
+    _sseHeartbeatTimer?.cancel();
+    _sseHeartbeatTimer = null;
+    final clients = List<HttpResponse>.from(_sseClients);
+    _sseClients.clear();
+    for (final client in clients) {
+      try {
+        await client.close();
+      } catch (_) {
+        // 忽略关闭异常
+      }
+    }
     final server = _server;
     _server = null;
     if (server != null) {
@@ -162,29 +218,113 @@ class IoHarnessBridgeService implements HarnessBridgeService {
     final method = request.method.toUpperCase();
 
     if (method == 'GET' && path == '/health') {
-      final projects = callbacks.listProjects();
+      final projects = await callbacks.listProjects();
+      final revInfo = callbacks.getRevisionInfo?.call() ?? const <String, dynamic>{};
       await _writeJson(response, HttpStatus.ok, <String, dynamic>{
         'ok': true,
         'service': ExMindMcpProtocol.serverName,
         'version': ExMindMcpProtocol.serverVersion,
         'port': _activePort,
+        'capabilities': ExMindMcpProtocol.serverCapabilities,
+        'revision': revInfo['revision'] ?? projects['revision'] ?? 0,
+        'bootId': ?revInfo['bootId'],
         'activeProjectId': projects['activeProjectId'],
+        'activeSheetId': projects['activeSheetId'],
         'selectedNodeId': projects['selectedNodeId'],
       });
       return;
     }
 
     if (method == 'GET' && path == '/api/projects') {
-      await _writeJson(response, HttpStatus.ok, callbacks.listProjects());
+      await _writeJson(response, HttpStatus.ok, await callbacks.listProjects());
       return;
     }
 
     if (method == 'GET' && path == '/api/node/context') {
-      final nodeId = request.uri.queryParameters['nodeId'];
-      await _writeJson(
-        response,
-        HttpStatus.ok,
-        callbacks.getNodeContext(nodeId),
+      final qp = request.uri.queryParameters;
+      final payload = callbacks.getNodeContextWithArgs != null
+          ? await callbacks.getNodeContextWithArgs!(<String, dynamic>{
+              if (qp['projectId'] != null) 'projectId': qp['projectId'],
+              if (qp['sheetId'] != null) 'sheetId': qp['sheetId'],
+              if (qp['nodeId'] != null) 'nodeId': qp['nodeId'],
+            })
+          : await callbacks.getNodeContext(qp['nodeId']);
+      await _writeJson(response, HttpStatus.ok, payload);
+      return;
+    }
+
+    if (method == 'GET' && path == '/api/map/snapshot') {
+      final getSnapshot = callbacks.getMapSnapshot;
+      if (getSnapshot == null) {
+        await _writeJson(response, HttpStatus.notImplemented, <String, dynamic>{
+          'ok': false,
+          'code': 'UNSUPPORTED',
+          'error': 'Snapshot API not configured',
+        });
+        return;
+      }
+      final qp = request.uri.queryParameters;
+      final sinceRevRaw = qp['sinceRevision'];
+      final sinceRev =
+          sinceRevRaw == null ? null : int.tryParse(sinceRevRaw.trim());
+      final result = await getSnapshot(qp['projectId'], qp['sheetId']);
+      if (result['ok'] == true && sinceRev != null) {
+        final snapshotRev = (result['snapshotRevision'] as num?)?.toInt();
+        if (snapshotRev != null && sinceRev == snapshotRev) {
+          response.statusCode = HttpStatus.notModified;
+          await response.close();
+          return;
+        }
+      }
+      final code = result['code']?.toString();
+      final status = result['ok'] == true
+          ? HttpStatus.ok
+          : (code == 'PROJECT_NOT_FOUND' || code == 'SHEET_NOT_FOUND'
+              ? HttpStatus.notFound
+              : HttpStatus.badRequest);
+      await _writeJson(response, status, result);
+      return;
+    }
+
+    if (method == 'GET' && path == '/api/bindings') {
+      final findBindings = callbacks.findBindings;
+      if (findBindings == null) {
+        await _writeJson(response, HttpStatus.notImplemented, <String, dynamic>{
+          'ok': false,
+          'code': 'UNSUPPORTED',
+          'error': 'Bindings API not configured',
+        });
+        return;
+      }
+      final qp = request.uri.queryParameters;
+      final result = await findBindings(<String, dynamic>{
+        if (qp['sessionId'] != null) 'sessionId': qp['sessionId'],
+        if (qp['workspacePath'] != null) 'workspacePath': qp['workspacePath'],
+        if (qp['activeOnly'] == 'true' || qp['activeOnly'] == '1')
+          'activeOnly': true,
+      });
+      await _writeJson(response, HttpStatus.ok, result);
+      return;
+    }
+
+    if (method == 'GET' && path == '/api/events') {
+      response.statusCode = HttpStatus.ok;
+      response.headers.set('Content-Type', 'text/event-stream; charset=utf-8');
+      response.headers.set('Cache-Control', 'no-cache');
+      response.headers.set('Connection', 'keep-alive');
+      response.headers.set('X-Accel-Buffering', 'no');
+      response.bufferOutput = false;
+      final readyData = callbacks.getRevisionInfo?.call() ??
+          const <String, dynamic>{'revision': 0};
+      response.write('event: ready\ndata: ${jsonEncode(readyData)}\n\n');
+      await response.flush();
+      _sseClients.add(response);
+      _ensureSseHeartbeat();
+      unawaited(
+        response.done.then(
+          (_) => _sseClients.remove(response),
+          onError: (_) => _sseClients.remove(response),
+        ),
       );
       return;
     }
@@ -227,6 +367,30 @@ class IoHarnessBridgeService implements HarnessBridgeService {
             allowEmptyBody: true,
           );
           return;
+        case '/api/ui/focus':
+          final focusNode = callbacks.focusNode;
+          if (focusNode == null) {
+            await _writeJson(
+              response,
+              HttpStatus.notImplemented,
+              <String, dynamic>{'ok': false, 'code': 'UNSUPPORTED'},
+            );
+            return;
+          }
+          await _handleHookPost(request, focusNode);
+          return;
+        case '/api/node/toggle_done':
+          final toggleNodeDone = callbacks.toggleNodeDone;
+          if (toggleNodeDone == null) {
+            await _writeJson(
+              response,
+              HttpStatus.notImplemented,
+              <String, dynamic>{'ok': false, 'code': 'UNSUPPORTED'},
+            );
+            return;
+          }
+          await _handleHookPost(request, toggleNodeDone);
+          return;
       }
     }
 
@@ -239,7 +403,7 @@ class IoHarnessBridgeService implements HarnessBridgeService {
 
   Future<void> _handleHookPost(
     HttpRequest request,
-    Map<String, dynamic> Function(Map<String, dynamic>) handler, {
+    FutureOr<Map<String, dynamic>> Function(Map<String, dynamic>) handler, {
     bool allowEmptyBody = false,
   }) async {
     final body = await _readJsonBody(request, allowEmpty: allowEmptyBody);
@@ -251,12 +415,18 @@ class IoHarnessBridgeService implements HarnessBridgeService {
       );
       return;
     }
-    final result = handler(body);
-    await _writeJson(
-      request.response,
-      result['ok'] == true ? HttpStatus.ok : HttpStatus.badRequest,
-      result,
-    );
+    final result = await handler(body);
+    final code = result['code']?.toString();
+    final status = result['ok'] == true
+        ? HttpStatus.ok
+        : (code == 'SESSION_CONFLICT' || code == 'VERSION_CONFLICT'
+            ? HttpStatus.conflict
+            : (code == 'PROJECT_NOT_FOUND' ||
+                    code == 'SHEET_NOT_FOUND' ||
+                    code == 'NODE_NOT_FOUND'
+                ? HttpStatus.notFound
+                : HttpStatus.badRequest));
+    await _writeJson(request.response, status, result);
   }
 
   Future<void> _handleMcpPost(
@@ -297,7 +467,7 @@ class IoHarnessBridgeService implements HarnessBridgeService {
       final responses = <Map<String, dynamic>>[];
       for (final item in decoded) {
         if (item is Map<String, dynamic>) {
-          final res = ExMindMcpProtocol.handleJsonRpc(item, callbacks);
+          final res = await ExMindMcpProtocol.handleJsonRpc(item, callbacks);
           if (res != null) responses.add(res);
         }
       }
@@ -326,7 +496,7 @@ class IoHarnessBridgeService implements HarnessBridgeService {
       return;
     }
 
-    final reply = ExMindMcpProtocol.handleJsonRpc(decoded, callbacks);
+    final reply = await ExMindMcpProtocol.handleJsonRpc(decoded, callbacks);
     if (reply == null) {
       request.response.statusCode = HttpStatus.accepted;
       await request.response.close();

@@ -246,6 +246,7 @@ class MindMapController extends ChangeNotifier {
       <String, ({DateTime updatedAt, MindMapProject project})>{};
   bool _mcpEnabled = true;
   int _mcpPort = HarnessBridgeService.defaultPort;
+  final String _bridgeBootId = 'boot_${_uuid.v4().substring(0, 8)}';
   int _bridgeRevision = 1;
   final Map<String, int> _projectRevisions = <String, int>{};
   final Map<String, Future<void>> _projectWriteLocks = <String, Future<void>>{};
@@ -338,6 +339,7 @@ class MindMapController extends ChangeNotifier {
   bool get hasCompletedOnboarding => _onboardingCompleted;
   int get mcpConfiguredPort => _mcpPort;
   int get mcpActivePort => _harnessBridge.activePort;
+  String get bridgeBootId => _bridgeBootId;
   int get bridgeRevision => _bridgeRevision;
   int projectRevisionOf(String projectId) => _projectRevisions[projectId] ?? 1;
   HarnessServerState get mcpServerState => _harnessBridge.state;
@@ -643,9 +645,17 @@ class MindMapController extends ChangeNotifier {
     return loaded;
   }
 
+  Future<void> _awaitPendingProjectWriteLock(String projectId) async {
+    final pending = _projectWriteLocks[projectId];
+    if (pending != null) {
+      await pending.catchError((_) {});
+    }
+  }
+
   Future<void> switchProject(String projectId) async {
     if (_activeProject?.id == projectId) return;
     await flushSave();
+    await _awaitPendingProjectWriteLock(projectId);
     final loaded = await _storage.loadProject(projectId);
     if (loaded == null) return;
     _activeProject = loaded;
@@ -804,6 +814,7 @@ class MindMapController extends ChangeNotifier {
       return;
     }
 
+    await _awaitPendingProjectWriteLock(projectId);
     final loaded = await _storage.loadProject(projectId);
     if (loaded == null) return;
     final root = loaded.nodes[loaded.rootNodeId];
@@ -908,6 +919,7 @@ class MindMapController extends ChangeNotifier {
 
   Future<void> deleteProject(String projectId) async {
     await flushSave();
+    await _awaitPendingProjectWriteLock(projectId);
     final deletingProject = _activeProject?.id == projectId
         ? _activeProject
         : await _storage.loadProject(projectId);
@@ -1370,6 +1382,7 @@ class MindMapController extends ChangeNotifier {
     }
     _harnessBridge.publishEvent(<String, dynamic>{
       'type': eventType,
+      'bootId': _bridgeBootId,
       'projectId': effectiveProjectId,
       'sheetId': sheetId ?? _activeProject?.activeSheetId,
       'nodeId': nodeId ?? selectedNodeId,

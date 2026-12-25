@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import '../models/mind_node.dart';
@@ -12,7 +13,8 @@ enum HarnessServerState {
   unsupported,
 }
 
-/// 供 MCP / Hook 服务端回调到 MindMapController 的极简业务适配器。
+/// 供 MCP / Hook 服务端回调到 MindMapController 的业务适配器。
+/// 新增回调均为可选可空，保持既有调用方 100% 向后兼容。
 class HarnessBridgeCallbacks {
   const HarnessBridgeCallbacks({
     required this.listProjects,
@@ -22,15 +24,40 @@ class HarnessBridgeCallbacks {
     required this.updateTodos,
     required this.reportResult,
     required this.addChildNodes,
+    this.getNodeContextWithArgs,
+    this.getMapSnapshot,
+    this.findBindings,
+    this.focusNode,
+    this.toggleNodeDone,
+    this.getRevisionInfo,
   });
 
-  final Map<String, dynamic> Function() listProjects;
-  final Map<String, dynamic> Function(String? nodeId) getNodeContext;
-  final Map<String, dynamic> Function(Map<String, dynamic> args) bindSession;
-  final Map<String, dynamic> Function(Map<String, dynamic> args) unbindSession;
-  final Map<String, dynamic> Function(Map<String, dynamic> args) updateTodos;
-  final Map<String, dynamic> Function(Map<String, dynamic> args) reportResult;
-  final Map<String, dynamic> Function(Map<String, dynamic> args) addChildNodes;
+  final FutureOr<Map<String, dynamic>> Function() listProjects;
+  final FutureOr<Map<String, dynamic>> Function(String? nodeId) getNodeContext;
+  final FutureOr<Map<String, dynamic>> Function(Map<String, dynamic> args)
+      bindSession;
+  final FutureOr<Map<String, dynamic>> Function(Map<String, dynamic> args)
+      unbindSession;
+  final FutureOr<Map<String, dynamic>> Function(Map<String, dynamic> args)
+      updateTodos;
+  final FutureOr<Map<String, dynamic>> Function(Map<String, dynamic> args)
+      reportResult;
+  final FutureOr<Map<String, dynamic>> Function(Map<String, dynamic> args)
+      addChildNodes;
+
+  final FutureOr<Map<String, dynamic>> Function(Map<String, dynamic> args)?
+      getNodeContextWithArgs;
+  final FutureOr<Map<String, dynamic>> Function(
+    String? projectId,
+    String? sheetId,
+  )? getMapSnapshot;
+  final FutureOr<Map<String, dynamic>> Function(Map<String, dynamic> query)?
+      findBindings;
+  final FutureOr<Map<String, dynamic>> Function(Map<String, dynamic> args)?
+      focusNode;
+  final FutureOr<Map<String, dynamic>> Function(Map<String, dynamic> args)?
+      toggleNodeDone;
+  final Map<String, dynamic> Function()? getRevisionInfo;
 }
 
 /// 反向跳转现场的执行结果。
@@ -106,6 +133,9 @@ abstract class HarnessBridgeService {
   Future<HarnessJumpResult> jumpBackToSession(HarnessBinding binding);
 
   Future<HarnessJumpResult> openWorkspaceFolder(String workspacePath);
+
+  /// 向已连接的 SSE 事件订阅端广播轻量变更事件（默认空实现以兼容 Web / 测试桩）。
+  void publishEvent(Map<String, dynamic> event) {}
 }
 
 HarnessBridgeService createHarnessBridgeService() =>
@@ -117,7 +147,16 @@ class ExMindMcpProtocol {
 
   static const String protocolVersion = '2025-03-26';
   static const String serverName = 'exmind-local-mcp';
-  static const String serverVersion = '1.1.0';
+  static const String serverVersion = '1.2.0';
+  static const List<String> serverCapabilities = <String>[
+    'multi_project',
+    'multi_sheet',
+    'snapshot_304',
+    'sse_events',
+    'find_bindings',
+    'focus_node',
+    'node_toggle_done',
+  ];
 
   /// 注入给连接本 MCP 的 Agent 的核心自举协作指引（随 initialize.instructions 返回）。
   static const String serverInstructions = '''
@@ -245,10 +284,18 @@ class ExMindMcpProtocol {
       <String, dynamic>{
         'name': 'get_node_context',
         'description':
-            '[承接具体节点前调用] 读取指定节点的完整项目上下文（路径、标题、备注、附件、子节点与当前 Harness 状态）。省略 nodeId 时默认读取当前选中节点。',
+            '[承接具体节点前调用] 读取指定节点的完整项目上下文（路径、标题、备注、附件、子节点与当前 Harness 状态）。省略 nodeId 时默认读取当前选中节点，可显式指定 projectId/sheetId。',
         'inputSchema': <String, dynamic>{
           'type': 'object',
           'properties': <String, dynamic>{
+            'projectId': <String, dynamic>{
+              'type': 'string',
+              'description': '目标项目 ID（可选，留空默认当前活动项目）',
+            },
+            'sheetId': <String, dynamic>{
+              'type': 'string',
+              'description': '目标画布 ID（可选，留空默认项目活动画布）',
+            },
             'nodeId': <String, dynamic>{
               'type': 'string',
               'description': '目标节点 ID（可选，留空默认当前选中节点）',
@@ -264,9 +311,25 @@ class ExMindMcpProtocol {
           'type': 'object',
           'required': <String>['harnessName', 'sessionId'],
           'properties': <String, dynamic>{
+            'projectId': <String, dynamic>{
+              'type': 'string',
+              'description': '目标项目 ID（可选，留空默认当前活动项目）',
+            },
+            'sheetId': <String, dynamic>{
+              'type': 'string',
+              'description': '目标画布 ID（可选，留空默认项目活动画布）',
+            },
             'nodeId': <String, dynamic>{
               'type': 'string',
               'description': '目标节点 ID（可选，默认当前选中节点）',
+            },
+            'expectedRevision': <String, dynamic>{
+              'type': 'integer',
+              'description': '可选乐观锁版本号（传入且与服务端不一致时返回 VERSION_CONFLICT）',
+            },
+            'forceTakeover': <String, dynamic>{
+              'type': 'boolean',
+              'description': '当节点已被其他活跃会话占用时，为 true 才允许强制接管',
             },
             'harnessName': <String, dynamic>{
               'type': 'string',
@@ -321,9 +384,21 @@ class ExMindMcpProtocol {
           'type': 'object',
           'required': <String>['todos'],
           'properties': <String, dynamic>{
+            'projectId': <String, dynamic>{
+              'type': 'string',
+              'description': '目标项目 ID（可选，留空默认当前活动项目）',
+            },
+            'sheetId': <String, dynamic>{
+              'type': 'string',
+              'description': '目标画布 ID（可选，留空默认项目活动画布）',
+            },
             'nodeId': <String, dynamic>{
               'type': 'string',
               'description': '目标节点 ID（可选，默认当前选中节点）',
+            },
+            'expectedRevision': <String, dynamic>{
+              'type': 'integer',
+              'description': '可选乐观锁版本号',
             },
             'harnessName': <String, dynamic>{'type': 'string'},
             'sessionId': <String, dynamic>{'type': 'string'},
@@ -363,9 +438,21 @@ class ExMindMcpProtocol {
           'type': 'object',
           'required': <String>['status'],
           'properties': <String, dynamic>{
+            'projectId': <String, dynamic>{
+              'type': 'string',
+              'description': '目标项目 ID（可选，留空默认当前活动项目）',
+            },
+            'sheetId': <String, dynamic>{
+              'type': 'string',
+              'description': '目标画布 ID（可选，留空默认项目活动画布）',
+            },
             'nodeId': <String, dynamic>{
               'type': 'string',
               'description': '目标节点 ID（可选，默认当前选中节点）',
+            },
+            'expectedRevision': <String, dynamic>{
+              'type': 'integer',
+              'description': '可选乐观锁版本号',
             },
             'status': <String, dynamic>{
               'type': 'string',
@@ -394,9 +481,21 @@ class ExMindMcpProtocol {
           'type': 'object',
           'required': <String>['nodes'],
           'properties': <String, dynamic>{
+            'projectId': <String, dynamic>{
+              'type': 'string',
+              'description': '目标项目 ID（可选，留空默认当前活动项目）',
+            },
+            'sheetId': <String, dynamic>{
+              'type': 'string',
+              'description': '目标画布 ID（可选，留空默认项目活动画布）',
+            },
             'parentNodeId': <String, dynamic>{
               'type': 'string',
               'description': '目标父节点 ID（可选，默认当前选中节点）',
+            },
+            'expectedRevision': <String, dynamic>{
+              'type': 'integer',
+              'description': '可选乐观锁版本号',
             },
             'nodes': <String, dynamic>{
               'type': 'array',
@@ -422,9 +521,43 @@ class ExMindMcpProtocol {
         'inputSchema': <String, dynamic>{
           'type': 'object',
           'properties': <String, dynamic>{
+            'projectId': <String, dynamic>{
+              'type': 'string',
+              'description': '目标项目 ID（可选，留空默认当前活动项目）',
+            },
+            'sheetId': <String, dynamic>{
+              'type': 'string',
+              'description': '目标画布 ID（可选，留空默认项目活动画布）',
+            },
             'nodeId': <String, dynamic>{
               'type': 'string',
               'description': '目标节点 ID（可选，默认当前选中节点）',
+            },
+            'expectedRevision': <String, dynamic>{
+              'type': 'integer',
+              'description': '可选乐观锁版本号',
+            },
+          },
+        },
+      },
+      <String, dynamic>{
+        'name': 'find_binding_by_session',
+        'description':
+            '[恢复历史对话关联时调用] 跨所有导图项目与画布检索匹配 sessionId 或 workspacePath 的 Harness 绑定节点。',
+        'inputSchema': <String, dynamic>{
+          'type': 'object',
+          'properties': <String, dynamic>{
+            'sessionId': <String, dynamic>{
+              'type': 'string',
+              'description': '要检索的会话唯一标识（可选）',
+            },
+            'workspacePath': <String, dynamic>{
+              'type': 'string',
+              'description': '要检索的工作区本地目录路径（可选）',
+            },
+            'activeOnly': <String, dynamic>{
+              'type': 'boolean',
+              'description': '仅返回状态为 running/waiting 的活跃绑定',
             },
           },
         },
@@ -433,10 +566,10 @@ class ExMindMcpProtocol {
   }
 
   /// 处理单条 JSON-RPC 2.0 MCP 请求；若为 notification 返回 null（HTTP 侧响应 202）。
-  static Map<String, dynamic>? handleJsonRpc(
+  static Future<Map<String, dynamic>?> handleJsonRpc(
     Map<String, dynamic> request,
     HarnessBridgeCallbacks callbacks,
-  ) {
+  ) async {
     final id = request['id'];
     final method = request['method'] as String?;
     final params = request['params'] is Map<String, dynamic>
@@ -497,7 +630,7 @@ class ExMindMcpProtocol {
         if (toolName == null || toolName.isEmpty) {
           return _rpcError(id, -32602, 'Missing tool name');
         }
-        return _handleToolCall(id, toolName, arguments, callbacks);
+        return await _handleToolCall(id, toolName, arguments, callbacks);
       default:
         return _rpcError(id, -32601, 'Method not found: $method');
     }
@@ -540,28 +673,41 @@ class ExMindMcpProtocol {
         return '最终结果已回写至导图节点。开始下一任务前可调用 list_projects 定位下一目标。';
       case 'unbind_harness_session':
         return '已解除会话绑定。';
+      case 'find_binding_by_session':
+        final bindings = payload['bindings'];
+        if (bindings is List && bindings.isNotEmpty) {
+          return '已找到 ${bindings.length} 条绑定记录，可直接带 projectId/sheetId/nodeId 调用 update_harness_todos 或 get_node_context。';
+        }
+        return '未找到匹配的历史绑定，开始新任务前请调用 list_projects 并通过 bind_harness_session 绑定目标节点。';
       default:
         return null;
     }
   }
 
-  static Map<String, dynamic> _handleToolCall(
+  static Future<Map<String, dynamic>> _handleToolCall(
     Object? id,
     String toolName,
     Map<String, dynamic> args,
     HarnessBridgeCallbacks callbacks,
-  ) {
+  ) async {
     try {
       final Map<String, dynamic> payload = switch (toolName) {
-        'list_projects' => callbacks.listProjects(),
-        'get_node_context' => callbacks.getNodeContext(
-            args['nodeId'] as String?,
-          ),
-        'bind_harness_session' => callbacks.bindSession(args),
-        'unbind_harness_session' => callbacks.unbindSession(args),
-        'update_harness_todos' => callbacks.updateTodos(args),
-        'report_harness_result' => callbacks.reportResult(args),
-        'add_child_nodes' => callbacks.addChildNodes(args),
+        'list_projects' => await callbacks.listProjects(),
+        'get_node_context' => callbacks.getNodeContextWithArgs != null
+            ? await callbacks.getNodeContextWithArgs!(args)
+            : await callbacks.getNodeContext(args['nodeId'] as String?),
+        'bind_harness_session' => await callbacks.bindSession(args),
+        'unbind_harness_session' => await callbacks.unbindSession(args),
+        'update_harness_todos' => await callbacks.updateTodos(args),
+        'report_harness_result' => await callbacks.reportResult(args),
+        'add_child_nodes' => await callbacks.addChildNodes(args),
+        'find_binding_by_session' => callbacks.findBindings != null
+            ? await callbacks.findBindings!(args)
+            : <String, dynamic>{
+                'ok': false,
+                'code': 'UNSUPPORTED',
+                'error': '当前服务端未启用 find_binding_by_session',
+              },
         _ => throw ArgumentError('Unknown tool: $toolName'),
       };
       final isError = payload['ok'] == false;
