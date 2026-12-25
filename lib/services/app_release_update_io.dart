@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive.dart';
@@ -11,10 +10,123 @@ import 'android_platform_bridge.dart';
 import 'app_release_update_service.dart';
 import 'attachment_service_io.dart';
 
+/// Windows 原生独立更新程序（`exmind_updater.exe`）的路径定位、参数构建与残留清理工具。
+///
+/// 全程直接拉起纯 Win32 可执行文件，不经过 PowerShell / cmd.exe / 脚本解释器，
+/// 彻底避免 PowerShell `DETACHED_PROCESS` 启动中止及安全软件（如火绒）对脚本行为的拦截。
+class WindowsUpdaterLauncher {
+  const WindowsUpdaterLauncher._();
+
+  static const String updaterExeName = 'exmind_updater.exe';
+  static const String updatesFolderName = 'exmind_updates';
+  static const String logFileName = 'last_update.log';
+
+  /// 持久化更新诊断日志路径：`%TEMP%\exmind_updates\last_update.log`。
+  static String resolveDefaultLogPath({Directory? tempRoot}) {
+    final base = tempRoot ?? Directory.systemTemp;
+    final sep = Platform.pathSeparator;
+    return '${base.path}$sep$updatesFolderName$sep$logFileName';
+  }
+
+  /// 优先使用更新包内自带的最新版 `exmind_updater.exe`，其次回退到当前安装目录已有副本。
+  static File? resolveUpdaterExecutable({
+    required Directory payloadDir,
+    required Directory installDir,
+  }) {
+    final sep = Platform.pathSeparator;
+    final fromPayload = File('${payloadDir.path}$sep$updaterExeName');
+    if (fromPayload.existsSync()) return fromPayload;
+    final fromInstall = File('${installDir.path}$sep$updaterExeName');
+    if (fromInstall.existsSync()) return fromInstall;
+    return null;
+  }
+
+  /// 构建传给 `exmind_updater.exe` 的原生命令行参数列表。
+  static List<String> buildUpdaterArguments({
+    required int parentPid,
+    required String sourceDir,
+    required String targetDir,
+    required String targetExe,
+    required String cleanupDir,
+    required String logPath,
+  }) {
+    return <String>[
+      '--pid',
+      '$parentPid',
+      '--source',
+      sourceDir,
+      '--target',
+      targetDir,
+      '--exe',
+      targetExe,
+      '--cleanup',
+      cleanupDir,
+      '--log',
+      logPath,
+    ];
+  }
+
+  /// 清理上次更新遗留的临时版本目录（保留 `last_update.log`）以及安装目录中的 `.old_pending` 改名文件。
+  static Future<void> cleanupStaleUpdateArtifacts({
+    required Directory tempUpdatesRoot,
+    Directory? installDir,
+    String? activeDirPath,
+  }) async {
+    final activeNorm = activeDirPath == null
+        ? null
+        : File(activeDirPath).absolute.path.toLowerCase();
+
+    if (await tempUpdatesRoot.exists()) {
+      try {
+        await for (final entity in tempUpdatesRoot.list(followLinks: false)) {
+          if (entity is! Directory) continue;
+          final entityNorm = entity.absolute.path.toLowerCase();
+          if (activeNorm != null && entityNorm == activeNorm) continue;
+          try {
+            await entity.delete(recursive: true);
+          } catch (_) {
+            // 正在被外部进程占用时静默跳过，下次启动继续清理
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (installDir != null && await installDir.exists()) {
+      try {
+        await for (final entity in installDir.list(
+          recursive: true,
+          followLinks: false,
+        )) {
+          if (entity is File &&
+              entity.path.toLowerCase().endsWith('.old_pending')) {
+            try {
+              await entity.delete();
+            } catch (_) {}
+          }
+        }
+      } catch (_) {}
+    }
+  }
+}
+
 AppReleasePlatformDelegate createAppReleasePlatformDelegate() =>
     _IoAppReleasePlatformDelegate();
 
 class _IoAppReleasePlatformDelegate implements AppReleasePlatformDelegate {
+  _IoAppReleasePlatformDelegate() {
+    if (isSupported && Platform.isWindows) {
+      final updatesRoot = Directory(
+        '${Directory.systemTemp.path}${Platform.pathSeparator}${WindowsUpdaterLauncher.updatesFolderName}',
+      );
+      final installDir = File(Platform.resolvedExecutable).absolute.parent;
+      unawaited(
+        WindowsUpdaterLauncher.cleanupStaleUpdateArtifacts(
+          tempUpdatesRoot: updatesRoot,
+          installDir: installDir,
+        ),
+      );
+    }
+  }
   @override
   bool get isSupported =>
       (Platform.isWindows || Platform.isAndroid) &&
@@ -224,64 +336,47 @@ class _IoAppReleasePlatformDelegate implements AppReleasePlatformDelegate {
 
     final currentExe = File(Platform.resolvedExecutable).absolute;
     final installDir = currentExe.parent;
-    final scriptFile = File(
-      '${parentDir.path}${Platform.pathSeparator}apply_exmind_update.ps1',
+    final updaterSource = WindowsUpdaterLauncher.resolveUpdaterExecutable(
+      payloadDir: payloadDir,
+      installDir: installDir,
+    );
+    if (updaterSource == null) {
+      return (
+        started: false,
+        message:
+            '未找到独立更新程序 ${WindowsUpdaterLauncher.updaterExeName}，请前往 GitHub Release 下载完整安装包进行更新',
+      );
+    }
+
+    // 将独立更新程序复制到安装目录与 staged 之外的临时目录运行，
+    // 确保更新期间安装目录内零文件被占用，且支持更新程序自身升级。
+    final tempUpdaterExe = File(
+      '${parentDir.path}${Platform.pathSeparator}${WindowsUpdaterLauncher.updaterExeName}',
+    );
+    if (await tempUpdaterExe.exists()) {
+      await tempUpdaterExe.delete();
+    }
+    await updaterSource.copy(tempUpdaterExe.path);
+
+    final logPath = WindowsUpdaterLauncher.resolveDefaultLogPath();
+    final updaterArgs = WindowsUpdaterLauncher.buildUpdaterArguments(
+      parentPid: pid,
+      sourceDir: payloadDir.absolute.path,
+      targetDir: installDir.absolute.path,
+      targetExe: currentExe.path,
+      cleanupDir: parentDir.absolute.path,
+      logPath: logPath,
     );
 
-    final escapedSrc = payloadDir.absolute.path.replaceAll("'", "''");
-    final escapedDst = installDir.absolute.path.replaceAll("'", "''");
-    final escapedExe = currentExe.path.replaceAll("'", "''");
-    final escapedClean = parentDir.absolute.path.replaceAll("'", "''");
-
-    final psScript = '''
-\$ErrorActionPreference = 'Stop'
-\$oldPid = $pid
-\$srcDir = '$escapedSrc'
-\$dstDir = '$escapedDst'
-\$targetExe = '$escapedExe'
-\$cleanupDir = '$escapedClean'
-
-for (\$i = 0; \$i -lt 40; \$i++) {
-  if (-not (Get-Process -Id \$oldPid -ErrorAction SilentlyContinue)) { break }
-  Start-Sleep -Milliseconds 350
-}
-Start-Sleep -Milliseconds 300
-
-for (\$attempt = 0; \$attempt -lt 5; \$attempt++) {
-  try {
-    Copy-Item -Path (Join-Path \$srcDir '*') -Destination \$dstDir -Recurse -Force
-    break
-  } catch {
-    if (\$attempt -eq 4) { throw }
-    Start-Sleep -Milliseconds 600
-  }
-}
-
-Start-Process -FilePath \$targetExe -WorkingDirectory \$dstDir
-Start-Sleep -Milliseconds 500
-Remove-Item -LiteralPath \$cleanupDir -Recurse -Force -ErrorAction SilentlyContinue
-''';
-
-    // UTF-8 with BOM 确保 Windows PowerShell 5.1 正确解析含中文安装路径
-    final bomBytes = <int>[0xEF, 0xBB, 0xBF, ...utf8.encode(psScript)];
-    await scriptFile.writeAsBytes(bomBytes, flush: true);
-
     await Process.start(
-      'powershell',
-      <String>[
-        '-NoProfile',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-WindowStyle',
-        'Hidden',
-        '-File',
-        scriptFile.path,
-      ],
+      tempUpdaterExe.path,
+      updaterArgs,
+      workingDirectory: Directory.systemTemp.path,
       mode: ProcessStartMode.detached,
     );
 
     Timer(const Duration(milliseconds: 220), () => exit(0));
-    return (started: true, message: '更新程序已接管，正在自动替换并重启 ExMind...');
+    return (started: true, message: '独立更新程序已接管，正在自动替换并重启 ExMind...');
   }
 
   @override

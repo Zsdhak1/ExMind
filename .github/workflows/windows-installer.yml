@@ -164,6 +164,7 @@ jobs:
 
           $expectedInstalled = @(
             'exmind.exe',
+            'exmind_updater.exe',
             'flutter_windows.dll',
             'aether_window_plugin.dll',
             'desktop_drop_plugin.dll',

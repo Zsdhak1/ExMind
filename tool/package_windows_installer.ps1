@@ -108,6 +108,7 @@ if (-not (Test-Path $issFull)) {
 # 1. 严格校验核心运行依赖完整性
 $requiredFiles = @(
   'exmind.exe',
+  'exmind_updater.exe',
   'flutter_windows.dll',
   'aether_window_plugin.dll',
   'desktop_drop_plugin.dll',

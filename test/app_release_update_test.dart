@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:aether_ui/aether_ui.dart';
 import 'package:exmind/models/mind_map_project.dart';
 import 'package:exmind/models/node_chat.dart';
 import 'package:exmind/models/project_index.dart';
+import 'package:exmind/services/app_release_update_io.dart';
 import 'package:exmind/services/app_release_update_service.dart';
 import 'package:exmind/services/app_version_info.dart';
 import 'package:exmind/state/mind_map_controller.dart';
@@ -728,6 +730,118 @@ void main() {
 
       await tester.pump(const Duration(seconds: 5));
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('Windows 独立原生更新程序（WindowsUpdaterLauncher）测试', () {
+    test('优先定位更新包中的 exmind_updater.exe，缺失时回退安装目录，均缺失返回 null', () async {
+      final root = await Directory.systemTemp.createTemp('exmind_upd_test_');
+      addTearDown(() async {
+        if (await root.exists()) await root.delete(recursive: true);
+      });
+
+      final payloadDir = Directory('${root.path}${Platform.pathSeparator}payload');
+      final installDir = Directory('${root.path}${Platform.pathSeparator}install');
+      await payloadDir.create(recursive: true);
+      await installDir.create(recursive: true);
+
+      // 1. 两侧均不存在 -> null
+      expect(
+        WindowsUpdaterLauncher.resolveUpdaterExecutable(
+          payloadDir: payloadDir,
+          installDir: installDir,
+        ),
+        isNull,
+      );
+
+      // 2. 仅安装目录存在 -> 回退安装目录
+      final installUpdater = File(
+        '${installDir.path}${Platform.pathSeparator}${WindowsUpdaterLauncher.updaterExeName}',
+      );
+      await installUpdater.writeAsString('old-updater');
+      final resolvedFallback = WindowsUpdaterLauncher.resolveUpdaterExecutable(
+        payloadDir: payloadDir,
+        installDir: installDir,
+      );
+      expect(resolvedFallback?.path, installUpdater.path);
+
+      // 3. 更新包内存在新版更新程序 -> 优先使用更新包内副本
+      final payloadUpdater = File(
+        '${payloadDir.path}${Platform.pathSeparator}${WindowsUpdaterLauncher.updaterExeName}',
+      );
+      await payloadUpdater.writeAsString('new-updater');
+      final resolvedPreferred = WindowsUpdaterLauncher.resolveUpdaterExecutable(
+        payloadDir: payloadDir,
+        installDir: installDir,
+      );
+      expect(resolvedPreferred?.path, payloadUpdater.path);
+    });
+
+    test('命令行参数构建完整透传中文与空格路径，不含任何 shell/PowerShell 包装', () {
+      final args = WindowsUpdaterLauncher.buildUpdaterArguments(
+        parentPid: 12345,
+        sourceDir: r'C:\Users\测试 用户\AppData\Local\Temp\exmind_updates\v1.0.2\staged',
+        targetDir: r'C:\Program Files\ExMind 桌面版',
+        targetExe: r'C:\Program Files\ExMind 桌面版\exmind.exe',
+        cleanupDir: r'C:\Users\测试 用户\AppData\Local\Temp\exmind_updates\v1.0.2',
+        logPath: r'C:\Users\测试 用户\AppData\Local\Temp\exmind_updates\last_update.log',
+      );
+
+      expect(args, <String>[
+        '--pid',
+        '12345',
+        '--source',
+        r'C:\Users\测试 用户\AppData\Local\Temp\exmind_updates\v1.0.2\staged',
+        '--target',
+        r'C:\Program Files\ExMind 桌面版',
+        '--exe',
+        r'C:\Program Files\ExMind 桌面版\exmind.exe',
+        '--cleanup',
+        r'C:\Users\测试 用户\AppData\Local\Temp\exmind_updates\v1.0.2',
+        '--log',
+        r'C:\Users\测试 用户\AppData\Local\Temp\exmind_updates\last_update.log',
+      ]);
+      expect(
+        args.any((a) => a.toLowerCase().contains('powershell')),
+        isFalse,
+      );
+    });
+
+    test('残留清理保留 last_update.log 与当前活跃目录，清除历史版本目录和 .old_pending 文件', () async {
+      final root = await Directory.systemTemp.createTemp('exmind_clean_test_');
+      addTearDown(() async {
+        if (await root.exists()) await root.delete(recursive: true);
+      });
+
+      final sep = Platform.pathSeparator;
+      final updatesRoot = Directory('${root.path}${sep}exmind_updates');
+      final oldVerDir = Directory('${updatesRoot.path}${sep}v1.0.1-beta.1');
+      final activeVerDir = Directory('${updatesRoot.path}${sep}v1.0.1-beta.3');
+      final installDir = Directory('${root.path}${sep}install');
+      await oldVerDir.create(recursive: true);
+      await activeVerDir.create(recursive: true);
+      await installDir.create(recursive: true);
+
+      final logFile = File('${updatesRoot.path}$sep${WindowsUpdaterLauncher.logFileName}');
+      await logFile.writeAsString('previous update log');
+      await File('${oldVerDir.path}${sep}exmind_updater.exe').writeAsString('old');
+      await File('${activeVerDir.path}${sep}exmind_updater.exe').writeAsString('active');
+      final pendingFile = File('${installDir.path}${sep}flutter_windows.dll.old_pending');
+      final normalFile = File('${installDir.path}${sep}exmind.exe');
+      await pendingFile.writeAsString('stale');
+      await normalFile.writeAsString('keep');
+
+      await WindowsUpdaterLauncher.cleanupStaleUpdateArtifacts(
+        tempUpdatesRoot: updatesRoot,
+        installDir: installDir,
+        activeDirPath: activeVerDir.path,
+      );
+
+      expect(await oldVerDir.exists(), isFalse);
+      expect(await activeVerDir.exists(), isTrue);
+      expect(await logFile.exists(), isTrue);
+      expect(await pendingFile.exists(), isFalse);
+      expect(await normalFile.exists(), isTrue);
     });
   });
 }
