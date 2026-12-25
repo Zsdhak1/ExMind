@@ -20,10 +20,7 @@
   <title>ExMind</title>
   <link rel="manifest" href="manifest.json">
 
-  <!-- 提前并行预加载应用核心脚本，避免等 bootstrap 解析完才开始下载 -->
-  <link rel="preload" href="main.dart.js" as="script">
-
-  <!-- 首帧渲染前同步读取已保存的主题模式与强调色种子（零闪烁、零阻塞） -->
+  <!-- 首帧绘制前同步读取已保存的主题偏好（零闪烁、零阻塞） -->
   <script>
     (function () {
       try {
@@ -34,186 +31,51 @@
         } else if (savedMode === '2') {
           root.setAttribute('data-theme', 'dark');
         }
-        var savedSeed = window.localStorage.getItem('flutter.exmind.appearance.accentSeed');
-        if (savedSeed) {
-          var argb = Number(savedSeed);
-          if (isFinite(argb)) {
-            var u = argb >>> 0;
-            var r = ((u >> 16) & 255) / 255;
-            var g = ((u >> 8) & 255) / 255;
-            var b = (u & 255) / 255;
-            var lin = function (c) { return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
-            var lr = lin(r), lg = lin(g), lb = lin(b);
-            var l = Math.cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb);
-            var m = Math.cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb);
-            var s = Math.cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb);
-            var okA = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s;
-            var okB = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s;
-            if (Math.hypot(okA, okB) > 0.02) {
-              var hue = (Math.atan2(okB, okA) * 180 / Math.PI + 360) % 360;
-              root.style.setProperty('--md-seed-h', hue.toFixed(1));
-            }
-          }
-        }
       } catch (_) {}
     })();
   </script>
 
   <style>
     /* =========================================================================
-       Material 3 (M3 Expressive) Tonal Palette & Color Role System
-       - 所有颜色角色均由单一主色种子 (--md-seed-h) 经 OKLCH 五组 Tonal Palette 派生
-       - 浅色 / 深色主题自动适配，零硬编码杂色，对比度全量达标
+       ExMind / D8 Tide — Full-Bleed Ribbon Progress Splash
+       - 纯净画布底面（贴合 ExMind-D8 preview 的极净纸白 / 曜石黑）
+       - 8 股 S 型平切丝带本身即真实进度条（中央严格锁定原版 Logo 黄金比例，两侧自然延展至视口边缘）
+       - 零 WebGL 负担，纯矢量路径 + GPU 合成退场，120–144fps 无锯齿
        ========================================================================= */
     :root {
-      --md-seed-h: 262;
-      --md-ref-hue-primary: var(--md-seed-h);
-      --md-ref-hue-secondary: calc(var(--md-seed-h) + 10);
-      --md-ref-hue-tertiary: calc(var(--md-seed-h) + 64);
-      --md-ref-hue-neutral: var(--md-seed-h);
-      --md-ref-hue-neutral-variant: var(--md-seed-h);
-
-      /* Primary Tonal Palette */
-      --md-ref-palette-primary10: oklch(22% 0.090 var(--md-ref-hue-primary));
-      --md-ref-palette-primary20: oklch(30% 0.120 var(--md-ref-hue-primary));
-      --md-ref-palette-primary30: oklch(39% 0.145 var(--md-ref-hue-primary));
-      --md-ref-palette-primary40: oklch(50% 0.175 var(--md-ref-hue-primary));
-      --md-ref-palette-primary80: oklch(81% 0.115 var(--md-ref-hue-primary));
-      --md-ref-palette-primary90: oklch(90% 0.064 var(--md-ref-hue-primary));
-      --md-ref-palette-primary100: oklch(100% 0 var(--md-ref-hue-primary));
-
-      /* Secondary Tonal Palette */
-      --md-ref-palette-secondary10: oklch(22% 0.036 var(--md-ref-hue-secondary));
-      --md-ref-palette-secondary20: oklch(30% 0.044 var(--md-ref-hue-secondary));
-      --md-ref-palette-secondary30: oklch(38% 0.056 var(--md-ref-hue-secondary));
-      --md-ref-palette-secondary40: oklch(48% 0.060 var(--md-ref-hue-secondary));
-      --md-ref-palette-secondary80: oklch(82% 0.052 var(--md-ref-hue-secondary));
-      --md-ref-palette-secondary90: oklch(90% 0.040 var(--md-ref-hue-secondary));
-      --md-ref-palette-secondary100: oklch(100% 0 var(--md-ref-hue-secondary));
-
-      /* Tertiary Tonal Palette (+64° Harmonic Expressive Shift) */
-      --md-ref-palette-tertiary10: oklch(22% 0.082 var(--md-ref-hue-tertiary));
-      --md-ref-palette-tertiary20: oklch(30% 0.105 var(--md-ref-hue-tertiary));
-      --md-ref-palette-tertiary30: oklch(40% 0.125 var(--md-ref-hue-tertiary));
-      --md-ref-palette-tertiary40: oklch(50% 0.145 var(--md-ref-hue-tertiary));
-      --md-ref-palette-tertiary80: oklch(82% 0.105 var(--md-ref-hue-tertiary));
-      --md-ref-palette-tertiary90: oklch(90% 0.060 var(--md-ref-hue-tertiary));
-      --md-ref-palette-tertiary100: oklch(100% 0 var(--md-ref-hue-tertiary));
-
-      /* Neutral Tonal Palette */
-      --md-ref-palette-neutral4: oklch(13% 0.008 var(--md-ref-hue-neutral));
-      --md-ref-palette-neutral6: oklch(16.5% 0.010 var(--md-ref-hue-neutral));
-      --md-ref-palette-neutral10: oklch(20.5% 0.012 var(--md-ref-hue-neutral));
-      --md-ref-palette-neutral12: oklch(23% 0.014 var(--md-ref-hue-neutral));
-      --md-ref-palette-neutral17: oklch(27.5% 0.016 var(--md-ref-hue-neutral));
-      --md-ref-palette-neutral22: oklch(32% 0.018 var(--md-ref-hue-neutral));
-      --md-ref-palette-neutral90: oklch(90.5% 0.014 var(--md-ref-hue-neutral));
-      --md-ref-palette-neutral92: oklch(92.8% 0.012 var(--md-ref-hue-neutral));
-      --md-ref-palette-neutral94: oklch(94.8% 0.010 var(--md-ref-hue-neutral));
-      --md-ref-palette-neutral96: oklch(96.6% 0.007 var(--md-ref-hue-neutral));
-      --md-ref-palette-neutral98: oklch(98.5% 0.005 var(--md-ref-hue-neutral));
-      --md-ref-palette-neutral100: oklch(100% 0 var(--md-ref-hue-neutral));
-
-      /* Neutral-Variant Tonal Palette */
-      --md-ref-palette-neutral-variant30: oklch(38% 0.020 var(--md-ref-hue-neutral-variant));
-      --md-ref-palette-neutral-variant50: oklch(55% 0.024 var(--md-ref-hue-neutral-variant));
-      --md-ref-palette-neutral-variant60: oklch(66% 0.024 var(--md-ref-hue-neutral-variant));
-      --md-ref-palette-neutral-variant80: oklch(83% 0.018 var(--md-ref-hue-neutral-variant));
-
-      /* Light Scheme M3 Color Roles */
-      --md-sys-color-primary: var(--md-ref-palette-primary40);
-      --md-sys-color-on-primary: var(--md-ref-palette-primary100);
-      --md-sys-color-primary-container: var(--md-ref-palette-primary90);
-      --md-sys-color-on-primary-container: var(--md-ref-palette-primary10);
-      --md-sys-color-secondary: var(--md-ref-palette-secondary40);
-      --md-sys-color-on-secondary: var(--md-ref-palette-secondary100);
-      --md-sys-color-secondary-container: var(--md-ref-palette-secondary90);
-      --md-sys-color-on-secondary-container: var(--md-ref-palette-secondary10);
-      --md-sys-color-tertiary: var(--md-ref-palette-tertiary40);
-      --md-sys-color-on-tertiary: var(--md-ref-palette-tertiary100);
-      --md-sys-color-tertiary-container: var(--md-ref-palette-tertiary90);
-      --md-sys-color-on-tertiary-container: var(--md-ref-palette-tertiary10);
-
-      --md-sys-color-surface: var(--md-ref-palette-neutral98);
-      --md-sys-color-on-surface: var(--md-ref-palette-neutral10);
-      --md-sys-color-on-surface-variant: var(--md-ref-palette-neutral-variant30);
-      --md-sys-color-surface-container-lowest: var(--md-ref-palette-neutral100);
-      --md-sys-color-surface-container-low: var(--md-ref-palette-neutral96);
-      --md-sys-color-surface-container: var(--md-ref-palette-neutral94);
-      --md-sys-color-surface-container-high: var(--md-ref-palette-neutral92);
-      --md-sys-color-surface-container-highest: var(--md-ref-palette-neutral90);
-      --md-sys-color-surface-tint: var(--md-sys-color-primary);
-      --md-sys-color-outline: var(--md-ref-palette-neutral-variant50);
-      --md-sys-color-outline-variant: var(--md-ref-palette-neutral-variant80);
-      /* Scrim role derived from Neutral Tone 10 (always dark for subtle plane separation) */
-      --md-sys-color-scrim: var(--md-ref-palette-neutral10);
-
-      /* M3 Shape, Typography & Motion Tokens */
-      --md-sys-shape-corner-full: 9999px;
-      --md-ref-typeface-plain: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
-      --md-sys-motion-easing-emphasized: cubic-bezier(0.2, 0, 0, 1);
-      --md-sys-motion-easing-emphasized-decelerate: cubic-bezier(0.05, 0.7, 0.1, 1);
-      --md-sys-motion-duration-medium1: 250ms;
-
-      --boot-progress: 0.06;
+      --tide-surface: #F4F5F7;
+      --tide-dot: rgba(15, 23, 42, 0.055);
+      --tide-track: rgba(15, 23, 42, 0.082);
+      --tide-fg: #14171F;
+      --tide-muted: #5C6475;
+      --tide-pct: #D9339C;
+      --tide-aura-opacity: 0.14;
+      --tide-sheen-alpha: 0.36;
+      --tide-font: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
     }
 
     @media (prefers-color-scheme: dark) {
       :root:not([data-theme="light"]) {
-        --md-sys-color-primary: var(--md-ref-palette-primary80);
-        --md-sys-color-on-primary: var(--md-ref-palette-primary20);
-        --md-sys-color-primary-container: var(--md-ref-palette-primary30);
-        --md-sys-color-on-primary-container: var(--md-ref-palette-primary90);
-        --md-sys-color-secondary: var(--md-ref-palette-secondary80);
-        --md-sys-color-on-secondary: var(--md-ref-palette-secondary20);
-        --md-sys-color-secondary-container: var(--md-ref-palette-secondary30);
-        --md-sys-color-on-secondary-container: var(--md-ref-palette-secondary90);
-        --md-sys-color-tertiary: var(--md-ref-palette-tertiary80);
-        --md-sys-color-on-tertiary: var(--md-ref-palette-tertiary20);
-        --md-sys-color-tertiary-container: var(--md-ref-palette-tertiary30);
-        --md-sys-color-on-tertiary-container: var(--md-ref-palette-tertiary90);
-
-        --md-sys-color-surface: var(--md-ref-palette-neutral6);
-        --md-sys-color-on-surface: var(--md-ref-palette-neutral90);
-        --md-sys-color-on-surface-variant: var(--md-ref-palette-neutral-variant80);
-        --md-sys-color-surface-container-lowest: var(--md-ref-palette-neutral4);
-        --md-sys-color-surface-container-low: var(--md-ref-palette-neutral10);
-        --md-sys-color-surface-container: var(--md-ref-palette-neutral12);
-        --md-sys-color-surface-container-high: var(--md-ref-palette-neutral17);
-        --md-sys-color-surface-container-highest: var(--md-ref-palette-neutral22);
-        --md-sys-color-surface-tint: var(--md-sys-color-primary);
-        --md-sys-color-outline: var(--md-ref-palette-neutral-variant60);
-        --md-sys-color-outline-variant: var(--md-ref-palette-neutral-variant30);
-        --md-sys-color-scrim: var(--md-ref-palette-neutral4);
+        --tide-surface: #0D1014;
+        --tide-dot: rgba(255, 255, 255, 0.045);
+        --tide-track: rgba(255, 255, 255, 0.075);
+        --tide-fg: #F1F3F7;
+        --tide-muted: #8E97A8;
+        --tide-pct: #FFB930;
+        --tide-aura-opacity: 0.20;
+        --tide-sheen-alpha: 0.28;
       }
     }
 
     :root[data-theme="dark"] {
-      --md-sys-color-primary: var(--md-ref-palette-primary80);
-      --md-sys-color-on-primary: var(--md-ref-palette-primary20);
-      --md-sys-color-primary-container: var(--md-ref-palette-primary30);
-      --md-sys-color-on-primary-container: var(--md-ref-palette-primary90);
-      --md-sys-color-secondary: var(--md-ref-palette-secondary80);
-      --md-sys-color-on-secondary: var(--md-ref-palette-secondary20);
-      --md-sys-color-secondary-container: var(--md-ref-palette-secondary30);
-      --md-sys-color-on-secondary-container: var(--md-ref-palette-secondary90);
-      --md-sys-color-tertiary: var(--md-ref-palette-tertiary80);
-      --md-sys-color-on-tertiary: var(--md-ref-palette-tertiary20);
-      --md-sys-color-tertiary-container: var(--md-ref-palette-tertiary30);
-      --md-sys-color-on-tertiary-container: var(--md-ref-palette-tertiary90);
-
-      --md-sys-color-surface: var(--md-ref-palette-neutral6);
-      --md-sys-color-on-surface: var(--md-ref-palette-neutral90);
-      --md-sys-color-on-surface-variant: var(--md-ref-palette-neutral-variant80);
-      --md-sys-color-surface-container-lowest: var(--md-ref-palette-neutral4);
-      --md-sys-color-surface-container-low: var(--md-ref-palette-neutral10);
-      --md-sys-color-surface-container: var(--md-ref-palette-neutral12);
-      --md-sys-color-surface-container-high: var(--md-ref-palette-neutral17);
-      --md-sys-color-surface-container-highest: var(--md-ref-palette-neutral22);
-      --md-sys-color-surface-tint: var(--md-sys-color-primary);
-      --md-sys-color-outline: var(--md-ref-palette-neutral-variant60);
-      --md-sys-color-outline-variant: var(--md-ref-palette-neutral-variant30);
-      --md-sys-color-scrim: var(--md-ref-palette-neutral4);
+      --tide-surface: #0D1014;
+      --tide-dot: rgba(255, 255, 255, 0.045);
+      --tide-track: rgba(255, 255, 255, 0.075);
+      --tide-fg: #F1F3F7;
+      --tide-muted: #8E97A8;
+      --tide-pct: #FFB930;
+      --tide-aura-opacity: 0.20;
+      --tide-sheen-alpha: 0.28;
     }
 
     html, body {
@@ -222,141 +84,105 @@
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background-color: var(--md-sys-color-surface);
-      color: var(--md-sys-color-on-surface);
-      font-family: var(--md-ref-typeface-plain);
+      background-color: var(--tide-surface);
+      color: var(--tide-fg);
+      font-family: var(--tide-font);
       -webkit-font-smoothing: antialiased;
     }
 
-    /* =========================================================================
-       Two-Zone M3 Expressive Motion-Reel Boot Layout:
-       - 上半屏 (60vh): edge-to-edge 全幅连续 M3 几何形状场（形变 · 融合 · 分裂）
-       - 下半屏 (40vh): 极简信息层，仅含 1 个小 M3 进度条 + 1~2 行真实进度文本
-       ========================================================================= */
     #exmind-boot-loader {
       position: fixed;
       inset: 0;
       z-index: 99999;
       display: flex;
       flex-direction: column;
-      background-color: var(--md-sys-color-surface);
+      justify-content: space-between;
+      background-color: var(--tide-surface);
+      background-image: radial-gradient(var(--tide-dot) 1.15px, transparent 1.15px);
+      background-size: 24px 24px;
+      background-position: center center;
       contain: layout style paint;
       will-change: opacity;
-      transition: opacity 380ms var(--md-sys-motion-easing-emphasized);
+      transition: opacity 340ms cubic-bezier(0.2, 0, 0, 1);
     }
 
-    .m3-field-stage {
+    /* 中上部：全幅 edge-to-edge ExMind-D8-Tide 丝带进度舞台 */
+    .tide-stage {
       position: relative;
-      flex: 0 0 60vh;
-      min-height: 270px;
+      flex: 1 1 auto;
       width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
       overflow: hidden;
-      background-color: var(--md-sys-color-surface-container);
-      border-bottom: 1px solid color-mix(in oklch, var(--md-sys-color-outline-variant) 50%, transparent);
-      will-change: transform, opacity;
-      transition:
-        transform 380ms var(--md-sys-motion-easing-emphasized),
-        opacity 340ms var(--md-sys-motion-easing-emphasized);
+      padding-top: 4vh;
+      box-sizing: border-box;
     }
 
-    #m3-shape-canvas {
+    /* 中央极克制的潮汐折射光晕（随真实进度温和亮起，无廉价霓虹溢出） */
+    .tide-aura {
+      position: absolute;
+      width: min(560px, 82vw);
+      height: min(340px, 46vh);
+      border-radius: 9999px;
+      background:
+        radial-gradient(ellipse 62% 54% at 38% 54%, rgba(155, 49, 211, 0.36) 0%, transparent 72%),
+        radial-gradient(ellipse 60% 52% at 64% 46%, rgba(255, 136, 35, 0.34) 0%, transparent 72%);
+      opacity: 0.04;
+      pointer-events: none;
+      will-change: transform, opacity;
+      transform: scale(0.92);
+      transition: opacity 420ms ease, transform 520ms cubic-bezier(0.2, 0, 0, 1);
+    }
+
+    #tide-svg {
+      position: relative;
+      z-index: 1;
       display: block;
       width: 100%;
-      height: 100%;
+      height: clamp(156px, 34vh, 264px);
+      overflow: visible;
+      will-change: transform, opacity;
     }
 
-    .m3-lower-info {
-      flex: 1 1 auto;
+    .tide-group-back,
+    .tide-group-front {
+      will-change: transform, opacity;
+      transition:
+        transform 360ms cubic-bezier(0.2, 0, 0, 1),
+        opacity 300ms cubic-bezier(0.2, 0, 0, 1);
+    }
+
+    /* 底部极简 1~2 行信息层（无冗余进度条） */
+    .tide-footer {
+      flex: 0 0 auto;
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      padding: 20px 24px 28px;
+      padding: 0 24px clamp(44px, 10vh, 92px);
       box-sizing: border-box;
-      will-change: transform, opacity;
-      animation: m3-info-enter 420ms var(--md-sys-motion-easing-emphasized-decelerate) 60ms backwards;
-      transition:
-        transform 320ms var(--md-sys-motion-easing-emphasized),
-        opacity 280ms var(--md-sys-motion-easing-emphasized);
-    }
-
-    .m3-progress-group {
-      width: min(260px, 76vw);
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-    }
-
-    .exmind-boot-track {
-      position: relative;
-      width: 100%;
-      height: 6px;
-      border-radius: var(--md-sys-shape-corner-full);
-      background-color: var(--md-sys-color-surface-container-highest);
-      overflow: hidden;
-      isolation: isolate;
-    }
-
-    #exmind-boot-bar {
-      position: absolute;
-      inset: 0;
-      border-radius: var(--md-sys-shape-corner-full);
-      background-color: var(--md-sys-color-primary);
-      transform-origin: left center;
-      transform: scaleX(var(--boot-progress));
-      will-change: transform;
-      transition: transform var(--md-sys-motion-duration-medium1) var(--md-sys-motion-easing-emphasized);
-    }
-
-    .m3-bar-sheen {
-      position: absolute;
-      inset: 0;
-      background: linear-gradient(
-        90deg,
-        transparent 0%,
-        color-mix(in oklch, var(--md-sys-color-on-primary) 32%, transparent) 50%,
-        transparent 100%
-      );
-      will-change: transform, opacity;
-      animation: m3-sheen 2.2s var(--md-sys-motion-easing-emphasized) infinite;
-    }
-
-    .m3-track-stop {
-      position: absolute;
-      right: 2px;
-      top: 50%;
-      width: 3px;
-      height: 3px;
-      margin-top: -1.5px;
-      border-radius: var(--md-sys-shape-corner-full);
-      background-color: var(--md-sys-color-primary);
-      opacity: 0.78;
-      pointer-events: none;
-      transition: opacity 120ms linear;
-    }
-
-    #exmind-boot-loader[data-ready="true"] .m3-track-stop {
-      opacity: 0;
-    }
-
-    .m3-status-lines {
-      margin-top: 14px;
-      width: min(360px, 88vw);
       text-align: center;
+      will-change: transform, opacity;
+      animation: tide-text-in 380ms cubic-bezier(0.05, 0.7, 0.1, 1) 40ms backwards;
+      transition:
+        transform 280ms cubic-bezier(0.2, 0, 0, 1),
+        opacity 240ms cubic-bezier(0.2, 0, 0, 1);
     }
 
-    .m3-status-row {
-      display: flex;
+    .tide-row-main {
+      display: inline-flex;
       align-items: baseline;
       justify-content: center;
-      gap: 8px;
+      gap: 10px;
+      max-width: min(460px, 90vw);
       line-height: 1.4;
     }
 
     #exmind-boot-step {
-      font-size: 13.5px;
+      font-size: 14px;
       font-weight: 500;
-      color: var(--md-sys-color-on-surface);
+      color: var(--tide-fg);
       letter-spacing: 0.01em;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -364,68 +190,72 @@
     }
 
     #exmind-boot-pct {
-      font-size: 13px;
-      font-weight: 600;
-      color: var(--md-sys-color-primary);
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--tide-pct);
       font-variant-numeric: tabular-nums;
+      letter-spacing: -0.01em;
       flex-shrink: 0;
     }
 
     #exmind-boot-detail {
-      margin-top: 4px;
+      margin-top: 6px;
+      max-width: min(460px, 90vw);
       font-size: 12px;
       font-weight: 400;
-      line-height: 1.4;
-      color: var(--md-sys-color-on-surface-variant);
+      line-height: 1.45;
+      color: var(--tide-muted);
       font-variant-numeric: tabular-nums;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
 
+    /* 首帧就绪退场：立即透传点击，前后股沿各自 S 切线方向顺势滑出消散 */
     #exmind-boot-loader.exmind-boot-exiting {
       pointer-events: none;
       opacity: 0;
     }
 
-    #exmind-boot-loader.exmind-boot-exiting .m3-field-stage {
-      transform: translate3d(0, -18px, 0) scale(1.025);
+    #exmind-boot-loader.exmind-boot-exiting .tide-group-front {
+      transform: translate3d(3.5vw, -10px, 0);
       opacity: 0;
     }
 
-    #exmind-boot-loader.exmind-boot-exiting .m3-lower-info {
-      transform: translate3d(0, 10px, 0);
+    #exmind-boot-loader.exmind-boot-exiting .tide-group-back {
+      transform: translate3d(3.5vw, 10px, 0);
       opacity: 0;
     }
 
-    @keyframes m3-info-enter {
-      from { opacity: 0; transform: translate3d(0, 12px, 0); }
+    #exmind-boot-loader.exmind-boot-exiting .tide-aura {
+      opacity: 0 !important;
+      transform: scale(1.12);
+    }
+
+    #exmind-boot-loader.exmind-boot-exiting .tide-footer {
+      transform: translate3d(0, 8px, 0);
+      opacity: 0;
+    }
+
+    @keyframes tide-text-in {
+      from { opacity: 0; transform: translate3d(0, 10px, 0); }
       to   { opacity: 1; transform: translate3d(0, 0, 0); }
     }
 
-    @keyframes m3-sheen {
-      0%   { transform: translate3d(-110%, 0, 0); opacity: 0; }
-      30%  { opacity: 0.85; }
-      70%  { opacity: 0.85; }
-      100% { transform: translate3d(115%, 0, 0); opacity: 0; }
-    }
-
     @media (prefers-reduced-motion: reduce) {
-      .m3-lower-info,
-      .m3-bar-sheen {
+      .tide-footer {
         animation: none !important;
       }
-      .m3-bar-sheen {
-        display: none !important;
-      }
       #exmind-boot-loader,
-      .m3-field-stage,
-      .m3-lower-info,
-      #exmind-boot-bar {
+      .tide-group-back,
+      .tide-group-front,
+      .tide-aura,
+      .tide-footer {
         transition-duration: 120ms !important;
       }
-      #exmind-boot-loader.exmind-boot-exiting .m3-field-stage,
-      #exmind-boot-loader.exmind-boot-exiting .m3-lower-info {
+      #exmind-boot-loader.exmind-boot-exiting .tide-group-front,
+      #exmind-boot-loader.exmind-boot-exiting .tide-group-back,
+      #exmind-boot-loader.exmind-boot-exiting .tide-footer {
         transform: none !important;
       }
     }
@@ -433,37 +263,109 @@
 </head>
 <body>
   <div id="exmind-boot-loader" data-stage="0" data-ready="false" role="status" aria-live="polite">
-    <!-- 上半屏：edge-to-edge 全幅 M3 形状场（连续形变 · 隐式场液态融合 · 拓扑分裂） -->
-    <div class="m3-field-stage" aria-hidden="true">
-      <canvas id="m3-shape-canvas"></canvas>
+    <!-- 中上部：全幅横贯 ExMind-D8-Tide 丝带进度条（图标本身即进度条） -->
+    <div
+      class="tide-stage"
+      id="exmind-boot-progressbar"
+      role="progressbar"
+      aria-label="ExMind 加载进度"
+      aria-valuemin="0"
+      aria-valuemax="100"
+      aria-valuenow="2"
+      aria-valuetext="2% · 正在连接服务并准备启动..."
+    >
+      <div class="tide-aura" id="tide-aura" aria-hidden="true"></div>
+
+      <svg id="tide-svg" viewBox="0 0 500 100" preserveAspectRatio="none" aria-hidden="true">
+        <defs>
+          <!-- 严格还原 ExMind-D8-Tide 中心宽幅负空间切割遮罩 -->
+          <mask id="exD8gap" maskUnits="userSpaceOnUse" x="0" y="0" width="500" height="100">
+            <rect id="tide-mask-bg" x="0" y="0" width="500" height="100" fill="white"/>
+            <path id="tide-mask-cut" stroke="black" fill="none" stroke-width="40.12" stroke-linecap="butt"
+              d="M0 75.5 H220 C252 75.5 248 24.5 280 24.5 H500"/>
+          </mask>
+
+          <!-- 原版 ExMind-D8-Tide 后股 4 组棱镜色散渐变 -->
+          <linearGradient id="exD8back0" gradientUnits="userSpaceOnUse" x1="0" y1="14" x2="500" y2="86">
+            <stop offset="0" stop-color="#FF7F4A"/><stop offset="0.25" stop-color="#E23C66"/><stop offset="0.5" stop-color="#611C5B"/><stop offset="0.75" stop-color="#4731B9"/><stop offset="1" stop-color="#5F78FF"/>
+          </linearGradient>
+          <linearGradient id="exD8back1" gradientUnits="userSpaceOnUse" x1="0" y1="14" x2="500" y2="86">
+            <stop offset="0" stop-color="#FD5759"/><stop offset="0.25" stop-color="#C62B70"/><stop offset="0.5" stop-color="#511553"/><stop offset="0.75" stop-color="#4632CE"/><stop offset="1" stop-color="#6963FC"/>
+          </linearGradient>
+          <linearGradient id="exD8back2" gradientUnits="userSpaceOnUse" x1="0" y1="14" x2="500" y2="86">
+            <stop offset="0" stop-color="#E13482"/><stop offset="0.25" stop-color="#A51E83"/><stop offset="0.5" stop-color="#421268"/><stop offset="0.75" stop-color="#5125BA"/><stop offset="1" stop-color="#8056F9"/>
+          </linearGradient>
+          <linearGradient id="exD8back3" gradientUnits="userSpaceOnUse" x1="0" y1="14" x2="500" y2="86">
+            <stop offset="0" stop-color="#AF2BAD"/><stop offset="0.25" stop-color="#731A80"/><stop offset="0.5" stop-color="#300F64"/><stop offset="0.75" stop-color="#712DC4"/><stop offset="1" stop-color="#B365FB"/>
+          </linearGradient>
+
+          <!-- 原版 ExMind-D8-Tide 前股 4 组冷紫蓝 -> 绯红 -> 炽橙 -> 晨光浅金渐变 -->
+          <linearGradient id="exD8front0" gradientUnits="userSpaceOnUse" x1="0" y1="38" x2="500" y2="62">
+            <stop offset="0" stop-color="#6237E8"/><stop offset="0.25" stop-color="#C625AE"/><stop offset="0.5" stop-color="#FF5044"/><stop offset="0.75" stop-color="#FF7216"/><stop offset="1" stop-color="#FF8837"/>
+          </linearGradient>
+          <linearGradient id="exD8front1" gradientUnits="userSpaceOnUse" x1="0" y1="38" x2="500" y2="62">
+            <stop offset="0" stop-color="#9B31D3"/><stop offset="0.25" stop-color="#EC3084"/><stop offset="0.5" stop-color="#FF6026"/><stop offset="0.75" stop-color="#FF9D21"/><stop offset="1" stop-color="#FFB234"/>
+          </linearGradient>
+          <linearGradient id="exD8front2" gradientUnits="userSpaceOnUse" x1="0" y1="38" x2="500" y2="62">
+            <stop offset="0" stop-color="#D9339C"/><stop offset="0.25" stop-color="#FC424E"/><stop offset="0.5" stop-color="#FF8823"/><stop offset="0.75" stop-color="#FFB930"/><stop offset="1" stop-color="#FFD568"/>
+          </linearGradient>
+          <linearGradient id="exD8front3" gradientUnits="userSpaceOnUse" x1="0" y1="38" x2="500" y2="62">
+            <stop offset="0" stop-color="#F44476"/><stop offset="0.25" stop-color="#FF6047"/><stop offset="0.5" stop-color="#FFAC37"/><stop offset="0.75" stop-color="#FFD86C"/><stop offset="1" stop-color="#FFE18B"/>
+          </linearGradient>
+
+          <!-- 已填充丝带内部的克制高光流动带（严格限定在已填充进度内，不虚报进度） -->
+          <linearGradient id="exD8sheen" gradientUnits="userSpaceOnUse" x1="-120" y1="0" x2="80" y2="0">
+            <stop offset="0" stop-color="#FFFFFF" stop-opacity="0"/>
+            <stop offset="0.48" stop-color="#FFFFFF" stop-opacity="0.34"/>
+            <stop offset="0.52" stop-color="#FFFFFF" stop-opacity="0.34"/>
+            <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+          </linearGradient>
+        </defs>
+
+        <!-- 1) 后股丝带组（带中心负空间切割）：暗轨底架 + 实时进度光谱 + 内部微光 -->
+        <g class="tide-group-back" mask="url(#exD8gap)">
+          <!-- 未填充暗轨 -->
+          <path class="tide-p-track" data-strand="0" fill="none" stroke="var(--tide-track)" stroke-width="6.12" stroke-linecap="butt" d="M0 11 H220 C252 11 248 62 280 62 H500"/>
+          <path class="tide-p-track" data-strand="1" fill="none" stroke="var(--tide-track)" stroke-width="6.12" stroke-linecap="butt" d="M0 20 H220 C252 20 248 71 280 71 H500"/>
+          <path class="tide-p-track" data-strand="2" fill="none" stroke="var(--tide-track)" stroke-width="6.12" stroke-linecap="butt" d="M0 29 H220 C252 29 248 80 280 80 H500"/>
+          <path class="tide-p-track" data-strand="3" fill="none" stroke="var(--tide-track)" stroke-width="6.12" stroke-linecap="butt" d="M0 38 H220 C252 38 248 89 280 89 H500"/>
+          <!-- 真实进度填充光谱 -->
+          <path class="tide-p-fill tide-back-fill" data-strand="0" pathLength="1000" stroke-dasharray="1000 1000" stroke-dashoffset="980" fill="none" stroke="url(#exD8back0)" stroke-width="6.12" stroke-linecap="butt" d="M0 11 H220 C252 11 248 62 280 62 H500"/>
+          <path class="tide-p-fill tide-back-fill" data-strand="1" pathLength="1000" stroke-dasharray="1000 1000" stroke-dashoffset="980" fill="none" stroke="url(#exD8back1)" stroke-width="6.12" stroke-linecap="butt" d="M0 20 H220 C252 20 248 71 280 71 H500"/>
+          <path class="tide-p-fill tide-back-fill" data-strand="2" pathLength="1000" stroke-dasharray="1000 1000" stroke-dashoffset="980" fill="none" stroke="url(#exD8back2)" stroke-width="6.12" stroke-linecap="butt" d="M0 29 H220 C252 29 248 80 280 80 H500"/>
+          <path class="tide-p-fill tide-back-fill" data-strand="3" pathLength="1000" stroke-dasharray="1000 1000" stroke-dashoffset="980" fill="none" stroke="url(#exD8back3)" stroke-width="6.12" stroke-linecap="butt" d="M0 38 H220 C252 38 248 89 280 89 H500"/>
+        </g>
+
+        <!-- 2) 前股丝带组（垂直翻转：左下电光紫蓝 -> 中央穿插跃升 -> 右上晨光浅金） -->
+        <g class="tide-group-front">
+          <g transform="translate(0 100) scale(1 -1)">
+            <!-- 未填充暗轨 -->
+            <path class="tide-p-track" data-strand="0" fill="none" stroke="var(--tide-track)" stroke-width="6.12" stroke-linecap="butt" d="M0 11 H220 C252 11 248 62 280 62 H500"/>
+            <path class="tide-p-track" data-strand="1" fill="none" stroke="var(--tide-track)" stroke-width="6.12" stroke-linecap="butt" d="M0 20 H220 C252 20 248 71 280 71 H500"/>
+            <path class="tide-p-track" data-strand="2" fill="none" stroke="var(--tide-track)" stroke-width="6.12" stroke-linecap="butt" d="M0 29 H220 C252 29 248 80 280 80 H500"/>
+            <path class="tide-p-track" data-strand="3" fill="none" stroke="var(--tide-track)" stroke-width="6.12" stroke-linecap="butt" d="M0 38 H220 C252 38 248 89 280 89 H500"/>
+            <!-- 真实进度填充光谱 -->
+            <path class="tide-p-fill tide-front-fill" data-strand="0" pathLength="1000" stroke-dasharray="1000 1000" stroke-dashoffset="980" fill="none" stroke="url(#exD8front0)" stroke-width="6.12" stroke-linecap="butt" d="M0 11 H220 C252 11 248 62 280 62 H500"/>
+            <path class="tide-p-fill tide-front-fill" data-strand="1" pathLength="1000" stroke-dasharray="1000 1000" stroke-dashoffset="980" fill="none" stroke="url(#exD8front1)" stroke-width="6.12" stroke-linecap="butt" d="M0 20 H220 C252 20 248 71 280 71 H500"/>
+            <path class="tide-p-fill tide-front-fill" data-strand="2" pathLength="1000" stroke-dasharray="1000 1000" stroke-dashoffset="980" fill="none" stroke="url(#exD8front2)" stroke-width="6.12" stroke-linecap="butt" d="M0 29 H220 C252 29 248 80 280 80 H500"/>
+            <path class="tide-p-fill tide-front-fill" data-strand="3" pathLength="1000" stroke-dasharray="1000 1000" stroke-dashoffset="980" fill="none" stroke="url(#exD8front3)" stroke-width="6.12" stroke-linecap="butt" d="M0 38 H220 C252 38 248 89 280 89 H500"/>
+            <!-- 已填充段内的克制流光脉冲 -->
+            <path class="tide-p-sheen" data-strand="0" pathLength="1000" stroke-dasharray="1000 1000" stroke-dashoffset="980" fill="none" stroke="url(#exD8sheen)" stroke-width="6.12" stroke-linecap="butt" d="M0 11 H220 C252 11 248 62 280 62 H500"/>
+            <path class="tide-p-sheen" data-strand="1" pathLength="1000" stroke-dasharray="1000 1000" stroke-dashoffset="980" fill="none" stroke="url(#exD8sheen)" stroke-width="6.12" stroke-linecap="butt" d="M0 20 H220 C252 20 248 71 280 71 H500"/>
+            <path class="tide-p-sheen" data-strand="2" pathLength="1000" stroke-dasharray="1000 1000" stroke-dashoffset="980" fill="none" stroke="url(#exD8sheen)" stroke-width="6.12" stroke-linecap="butt" d="M0 29 H220 C252 29 248 80 280 80 H500"/>
+            <path class="tide-p-sheen" data-strand="3" pathLength="1000" stroke-dasharray="1000 1000" stroke-dashoffset="980" fill="none" stroke="url(#exD8sheen)" stroke-width="6.12" stroke-linecap="butt" d="M0 38 H220 C252 38 248 89 280 89 H500"/>
+          </g>
+        </g>
+      </svg>
     </div>
 
-    <!-- 下半屏：极简信息层（仅含 1 个小进度条 + 1~2 行真实加载文案） -->
-    <div class="m3-lower-info">
-      <div class="m3-progress-group">
-        <div
-          class="exmind-boot-track"
-          id="exmind-boot-progressbar"
-          role="progressbar"
-          aria-label="ExMind 加载进度"
-          aria-valuemin="0"
-          aria-valuemax="100"
-          aria-valuenow="6"
-          aria-valuetext="6% · 正在连接服务并准备启动..."
-        >
-          <div id="exmind-boot-bar">
-            <span class="m3-bar-sheen" aria-hidden="true"></span>
-          </div>
-          <span class="m3-track-stop" aria-hidden="true"></span>
-        </div>
-        <div class="m3-status-lines">
-          <div class="m3-status-row">
-            <span id="exmind-boot-step">正在连接服务并准备启动...</span>
-            <span id="exmind-boot-pct">6%</span>
-          </div>
-          <div id="exmind-boot-detail">引导 · 正在初始化引导程序</div>
-        </div>
+    <!-- 下部极简 1~2 行信息层 -->
+    <div class="tide-footer">
+      <div class="tide-row-main">
+        <span id="exmind-boot-step">正在连接服务并准备启动...</span>
+        <span id="exmind-boot-pct">2%</span>
       </div>
+      <div id="exmind-boot-detail">正在初始化引导程序</div>
     </div>
   </div>
 
@@ -478,1046 +380,210 @@
     }, { capture: true });
 
     // =========================================================================
-    // 1. M3 Expressive Upper-Half Shape Field Engine (WebGL Real-Time 2D SDF)
-    //    - 4 Pure Tonal Planes (28 shapes, strictly resolved from CSS M3 tokens)
-    //    - 7 Canonical M3 Expressive SDF Primitives (origin-singularity-free!)
-    //    - Hold -> Snap-Morph M3 Emphasized choreography
-    //    - Cubic smin liquid metaball fusion within each clean tonal plane
-    //    - Real topological fission (mitosis splitting) <-> fusion conservation
-    //    - Crisp editorial flat M3 tonal elevation + directional motion echoes
+    // ExMind / D8 Tide Ribbon Progress Controller
+    // - 视口任意宽高下动态计算 viewBox 宽度，中央 S 交叉段严格锁定原版 60x100 黄金比例，
+    //   左右水平直段自然拉展至视口边缘（edge-to-edge）
+    // - 8 股丝带沿真实贝塞尔路径同步映射真实全局下载进度（带柔和梯队错相与流光）
     // =========================================================================
     (function () {
-      var canvas = document.getElementById('m3-shape-canvas');
-      var stageEl = canvas ? canvas.parentElement : null;
-      if (!canvas || !stageEl) return;
+      var loader = document.getElementById('exmind-boot-loader');
+      var svg = document.getElementById('tide-svg');
+      var auraEl = document.getElementById('tide-aura');
+      var maskEl = document.getElementById('exD8gap');
+      var maskBg = document.getElementById('tide-mask-bg');
+      var maskCut = document.getElementById('tide-mask-cut');
+      var sheenGrad = document.getElementById('exD8sheen');
+      var stepEl = document.getElementById('exmind-boot-step');
+      var pctEl = document.getElementById('exmind-boot-pct');
+      var detailEl = document.getElementById('exmind-boot-detail');
+      var progressbarEl = document.getElementById('exmind-boot-progressbar');
+
+      var trackPaths = svg ? svg.querySelectorAll('.tide-p-track') : [];
+      var backFillPaths = svg ? svg.querySelectorAll('.tide-back-fill') : [];
+      var frontFillPaths = svg ? svg.querySelectorAll('.tide-front-fill') : [];
+      var sheenPaths = svg ? svg.querySelectorAll('.tide-p-sheen') : [];
+
+      var gradIds = [
+        'exD8back0', 'exD8back1', 'exD8back2', 'exD8back3',
+        'exD8front0', 'exD8front1', 'exD8front2', 'exD8front3'
+      ];
+      var grads = [];
+      for (var g = 0; g < gradIds.length; g++) {
+        var el = document.getElementById(gradIds[g]);
+        if (el) grads.push(el);
+      }
+
+      // 原版 ExMind-D8-Tide 4 股垂直起止坐标（间距 9.0，线宽 6.12）
+      var STRAND_Y = [
+        [11, 62],
+        [20, 71],
+        [29, 80],
+        [38, 89]
+      ];
+      // 4 股柔顺梯队错相（在 0% 与 100% 时自动收敛为 0，保证两端完全平齐）
+      var FRONT_STAGGER = [-0.016, -0.005, 0.006, 0.018];
+      var BACK_STAGGER = [0.004, -0.006, -0.016, -0.024];
 
       var prefersReduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+      var viewW = 500;
+      var targetPct = 2;
+      var displayPct = 2;
+      var currentStage = 0;
+      var dismissed = false;
       var stopped = false;
+      var startAt = performance.now();
+      var lastTs = startAt;
       var rafId = 0;
-
-      // M3 Emphasized Easing cubic-bezier(0.2, 0, 0, 1)
-      function bezierCoord(t, p1, p2) {
-        var u = 1 - t;
-        return 3 * u * u * t * p1 + 3 * u * t * t * p2 + t * t * t;
-      }
-      function m3Emphasized(x) {
-        if (x <= 0) return 0;
-        if (x >= 1) return 1;
-        var lo = 0, hi = 1, t = x;
-        for (var i = 0; i < 6; i++) {
-          var cx = bezierCoord(t, 0.2, 0.0);
-          if (cx < x) lo = t; else hi = t;
-          t = 0.5 * (lo + hi);
-        }
-        return bezierCoord(t, 0.0, 1.0);
-      }
-
-      // Resolve live OKLCH / color-mix CSS variables to sRGB floats without hardcoding hex
-      var colorProbe = document.createElement('canvas');
-      colorProbe.width = 1;
-      colorProbe.height = 1;
-      var probeCtx = colorProbe.getContext('2d', { willReadFrequently: true });
-      function readCssRgb(varName) {
-        if (!probeCtx) return [0.5, 0.5, 0.5];
-        var val = getComputedStyle(document.documentElement).getPropertyValue(varName).trim();
-        probeCtx.clearRect(0, 0, 1, 1);
-        probeCtx.fillStyle = val || '#808080';
-        probeCtx.fillRect(0, 0, 1, 1);
-        var d = probeCtx.getImageData(0, 0, 1, 1).data;
-        return [d[0] / 255, d[1] / 255, d[2] / 255];
-      }
-
-      function readPalette() {
-        return {
-          bg: readCssRgb('--md-sys-color-surface-container'),
-          surfLow: readCssRgb('--md-sys-color-surface-container-low'),
-          surfHigh: readCssRgb('--md-sys-color-surface-container-high'),
-          surfHighest: readCssRgb('--md-sys-color-surface-container-highest'),
-          primary: readCssRgb('--md-sys-color-primary'),
-          primaryCont: readCssRgb('--md-sys-color-primary-container'),
-          secondary: readCssRgb('--md-sys-color-secondary'),
-          secondaryCont: readCssRgb('--md-sys-color-secondary-container'),
-          tertiary: readCssRgb('--md-sys-color-tertiary'),
-          tertiaryCont: readCssRgb('--md-sys-color-tertiary-container'),
-          scrim: readCssRgb('--md-sys-color-scrim'),
-          outlineVar: readCssRgb('--md-sys-color-outline-variant')
-        };
-      }
-
-      // 28 shapes partitioned into 4 pure, non-muddy M3 tonal planes:
-      // Plane 0 (0..6):   7 oversized edge-to-edge architectural tonal bedrock tiles
-      // Plane 1 (7..14):  8 large luminous container liquid shapes (primary-container / secondary-container)
-      // Plane 2 (15..21): 7 bold hero Primary liquid shapes (pure M3 primary!)
-      // Plane 3 (22..27): 6 expressive Tertiary contrast liquid shapes (tertiary-container / tertiary)
-      var MAX_SHAPES = 28;
-      var PLANES = [
-        { start: 0,  end: 7,  minActive: 7, minR: 0.64, maxR: 0.88, isBg: true },
-        { start: 7,  end: 15, minActive: 6, minR: 0.34, maxR: 0.50, isBg: false },
-        { start: 15, end: 22, minActive: 5, minR: 0.25, maxR: 0.39, isBg: false },
-        { start: 22, end: 28, minActive: 4, minR: 0.19, maxR: 0.31, isBg: false }
-      ];
-
-      var STATE_OFF = 0;
-      var STATE_IDLE = 1;
-      var STATE_SPLIT_STRETCH = 2;
-      var STATE_SPLIT_PINCH = 3;
-      var STATE_MERGE_ATTRACT = 4;
-      var STATE_MERGE_COALESCE = 5;
-
-      var shapes = [];
-      var seedRng = 482711;
-      function rand() {
-        seedRng = (seedRng * 1664525 + 1013904223) >>> 0;
-        return seedRng / 4294967296;
-      }
-      function pickNextPrim(exclude) {
-        var p = Math.floor(rand() * 7);
-        if (p === exclude) p = (p + 1 + Math.floor(rand() * 5)) % 7;
-        return p;
-      }
-
-      var aspect = Math.max(1.0, (stageEl.clientWidth || 1280) / Math.max(1, stageEl.clientHeight || 480));
-      function fieldScale() {
-        return Math.max(0.84, Math.min(1.24, Math.sqrt(aspect / 1.85)));
-      }
-
-      function makeShape(id, layer, active, x, y, r, prim, morphClock, morphDur, colorMix, driftFreq) {
-        return {
-          id: id, layer: layer, state: active ? STATE_IDLE : STATE_OFF,
-          x: x, y: y, homeX: x, homeY: y,
-          vx: 0, vy: 0,
-          r: active ? r : 0, baseR: r,
-          rot: rand() * Math.PI * 2,
-          rotSpeed: (id % 2 === 0 ? 1 : -1) * (layer === 0 ? 0.14 : (0.26 + rand() * 0.28)),
-          shapeA: prim, shapeB: pickNextPrim(prim),
-          morphClock: morphClock, morphDur: morphDur,
-          colorMix: colorMix,
-          squash: 0, squashVel: 0, stretchAng: 0,
-          driftPhase: rand() * 6.28, driftFreq: driftFreq,
-          partner: -1, opT: 0, opDur: 1,
-          ox: x, oy: y, tx: x, ty: y, startR: r, targetR: r, splitAng: 0
-        };
-      }
-
-      function initShapes() {
-        shapes = [];
-        var fs = fieldScale();
-
-        // Plane 0 (0..6): 7 mega architectural forms saturating all 4 corners & edges
-        var p0Coords = [
-          [-1.02, -0.58], [-0.66, 0.62], [-0.30, -0.54], [0.02, 0.56],
-          [0.36, -0.56], [0.70, 0.58], [1.02, -0.46]
-        ];
-        for (var i0 = 0; i0 < 7; i0++) {
-          var r0 = (0.68 + (i0 % 3) * 0.085) * fs;
-          shapes.push(makeShape(
-            i0, 0, true,
-            p0Coords[i0][0] * aspect, p0Coords[i0][1],
-            r0, (i0 * 2) % 7, (i0 * 0.17) % 1, 3.8 + rand() * 1.1,
-            i0 % 2 === 0 ? 0.0 : 1.0, 0.30 + rand() * 0.18
-          ));
-        }
-
-        // Plane 1 (7..14): 8 large soft-container liquid forms (7 active + 1 split slot)
-        var p1Coords = [
-          [-0.95, 0.44], [-0.62, -0.44], [-0.26, 0.38], [0.06, -0.34],
-          [0.40, 0.44], [0.74, -0.44], [0.98, 0.36], [0.0, 0.0]
-        ];
-        for (var i1 = 0; i1 < 8; i1++) {
-          var active1 = i1 < 7;
-          var r1 = (0.37 + (i1 % 3) * 0.055) * fs;
-          shapes.push(makeShape(
-            7 + i1, 1, active1,
-            p1Coords[i1][0] * aspect, p1Coords[i1][1],
-            r1, (i1 * 3 + 1) % 7, (i1 * 0.23) % 1, 2.4 + rand() * 0.9,
-            i1 % 2 === 0 ? 0.0 : 1.0, 0.48 + rand() * 0.24
-          ));
-        }
-
-        // Plane 2 (15..21): 7 bold hero M3 Primary liquid shapes (6 active + 1 split slot)
-        var p2Coords = [
-          [-0.86, -0.34], [-0.42, 0.30], [-0.04, -0.10],
-          [0.32, -0.42], [0.64, 0.28], [0.94, -0.22], [0.0, 0.0]
-        ];
-        for (var i2 = 0; i2 < 7; i2++) {
-          var active2 = i2 < 6;
-          var r2 = (0.28 + (i2 % 3) * 0.045) * fs;
-          shapes.push(makeShape(
-            15 + i2, 2, active2,
-            p2Coords[i2][0] * aspect, p2Coords[i2][1],
-            r2, (i2 * 2 + 4) % 7, (i2 * 0.29) % 1, 2.0 + rand() * 0.8,
-            0.0, 0.58 + rand() * 0.28
-          ));
-        }
-
-        // Plane 3 (22..27): 6 expressive Tertiary liquid shapes (5 active + 1 split slot)
-        var p3Coords = [
-          [-0.72, 0.48], [-0.24, -0.52], [0.16, 0.44],
-          [0.54, -0.14], [0.84, 0.52], [0.0, 0.0]
-        ];
-        for (var i3 = 0; i3 < 6; i3++) {
-          var active3 = i3 < 5;
-          var r3 = (0.21 + (i3 % 3) * 0.040) * fs;
-          shapes.push(makeShape(
-            22 + i3, 3, active3,
-            p3Coords[i3][0] * aspect, p3Coords[i3][1],
-            r3, (i3 * 3 + 3) % 7, (i3 * 0.37) % 1, 1.85 + rand() * 0.75,
-            i3 % 2 === 0 ? 0.0 : 1.0, 0.66 + rand() * 0.30
-          ));
-        }
-
-        // Start immediate choreographed Merge on Plane 1 + Split on Plane 2 + Split on Plane 3
-        // so all three real behaviors (Morph + Merge + Split) are vividly visible from the very first second!
-        startMergePair(7 + 2, 7 + 3);
-        startSplitOn(15 + 2, 15 + 6);
-        startSplitOn(22 + 3, 22 + 5);
-      }
-
-      function countActive(start, end) {
-        var c = 0;
-        for (var i = start; i < end; i++) if (shapes[i].state !== STATE_OFF) c++;
-        return c;
-      }
-
-      function findFreeSlot(start, end) {
-        for (var i = start; i < end; i++) if (shapes[i].state === STATE_OFF) return i;
-        return -1;
-      }
-
-      function startSplitOn(parentIdx, childIdx) {
-        var p = shapes[parentIdx];
-        var c = shapes[childIdx];
-        if (!p || !c || p.state !== STATE_IDLE || c.state !== STATE_OFF) return false;
-        var fs = fieldScale();
-        var pl = PLANES[p.layer];
-
-        var ang = (rand() - 0.5) * 1.9 + (p.x > 0 ? Math.PI : 0);
-        if (Math.abs(p.y) > 0.52) {
-          ang = (p.y > 0 ? -Math.PI * 0.5 : Math.PI * 0.5) + (rand() - 0.5) * 1.2;
-        }
-
-        var parentTargetR = Math.max(pl.minR * fs, p.r * 0.80);
-        var childTargetR = Math.max(pl.minR * fs * 0.94, p.r * 0.74);
-        var sep = (parentTargetR + childTargetR) * 1.44;
-
-        p.state = STATE_SPLIT_STRETCH;
-        p.partner = childIdx;
-        p.opT = 0;
-        p.opDur = 0.42;
-        p.ox = p.x; p.oy = p.y;
-        p.tx = Math.max(-aspect * 0.96, Math.min(aspect * 0.96, p.x - Math.cos(ang) * sep * 0.48));
-        p.ty = Math.max(-0.80, Math.min(0.80, p.y - Math.sin(ang) * sep * 0.48));
-        p.startR = p.r;
-        p.targetR = parentTargetR;
-        p.splitAng = ang;
-        p.stretchAng = ang;
-
-        c.state = STATE_SPLIT_STRETCH;
-        c.partner = parentIdx;
-        c.opT = 0;
-        c.opDur = 0.42;
-        c.x = p.x; c.y = p.y;
-        c.ox = p.x; c.oy = p.y;
-        c.tx = Math.max(-aspect * 0.96, Math.min(aspect * 0.96, p.x + Math.cos(ang) * sep * 0.52));
-        c.ty = Math.max(-0.80, Math.min(0.80, p.y + Math.sin(ang) * sep * 0.52));
-        c.vx = 0; c.vy = 0;
-        c.r = Math.max(0.06, p.r * 0.36);
-        c.startR = c.r;
-        c.targetR = childTargetR;
-        c.baseR = childTargetR;
-        c.shapeA = p.shapeB;
-        c.shapeB = pickNextPrim(p.shapeB);
-        c.morphClock = 0.02;
-        c.morphDur = (p.layer === 1 ? 2.2 : 1.8) + rand() * 0.7;
-        c.rot = p.rot + 0.65;
-        // Same tonal family as parent so the mitotic liquid bridge stays razor-clean and cohesive!
-        c.colorMix = p.colorMix;
-        c.splitAng = ang;
-        c.stretchAng = ang;
-        c.squash = 0;
-        c.squashVel = 0;
-        return true;
-      }
-
-      function startMergePair(aIdx, bIdx) {
-        var a = shapes[aIdx];
-        var b = shapes[bIdx];
-        if (!a || !b || a.state !== STATE_IDLE || b.state !== STATE_IDLE) return false;
-        var pl = PLANES[a.layer];
-        var fs = fieldScale();
-        var mx = (a.x * a.r + b.x * b.r) / Math.max(0.01, a.r + b.r);
-        var my = (a.y * a.r + b.y * b.r) / Math.max(0.01, a.r + b.r);
-        var combinedR = Math.min(pl.maxR * fs, Math.hypot(a.r, b.r) * 0.85);
-        var ang = Math.atan2(b.y - a.y, b.x - a.x);
-
-        a.state = STATE_MERGE_ATTRACT;
-        a.partner = bIdx;
-        a.opT = 0;
-        a.opDur = 0.78;
-        a.ox = a.x; a.oy = a.y;
-        a.tx = mx; a.ty = my;
-        a.startR = a.r;
-        a.targetR = combinedR;
-        a.stretchAng = ang;
-
-        b.state = STATE_MERGE_ATTRACT;
-        b.partner = aIdx;
-        b.opT = 0;
-        b.opDur = 0.78;
-        b.ox = b.x; b.oy = b.y;
-        b.tx = mx; b.ty = my;
-        b.startR = b.r;
-        b.targetR = 0.0;
-        b.stretchAng = ang;
-        return true;
-      }
-
-      var planeTimers = [99, 0.72, 0.45, 0.95];
-      var planeLastOp = ['none', 'merge', 'split', 'split'];
-
-      function triggerPlaneChoreography(layerIdx) {
-        var pl = PLANES[layerIdx];
-        var freeSlot = findFreeSlot(pl.start, pl.end);
-        var active = countActive(pl.start, pl.end);
-        var wantSplit = freeSlot !== -1 && (planeLastOp[layerIdx] === 'merge' || active <= pl.minActive);
-
-        if (wantSplit) {
-          var bestP = -1, bestScore = -1;
-          for (var i = pl.start; i < pl.end; i++) {
-            var s = shapes[i];
-            if (s.state !== STATE_IDLE) continue;
-            var edgePen = (Math.abs(s.x) > aspect * 0.88 ? 0.14 : 0) + (Math.abs(s.y) > 0.74 ? 0.14 : 0);
-            var score = s.r - edgePen + rand() * 0.06;
-            if (score > bestScore) { bestScore = score; bestP = i; }
-          }
-          if (bestP !== -1 && startSplitOn(bestP, freeSlot)) {
-            planeLastOp[layerIdx] = 'split';
-            return;
-          }
-        }
-
-        // Trigger a liquid metaball merge between the closest eligible idle pair
-        var bestA = -1, bestB = -1, bestDist = 999;
-        var fs = fieldScale();
-        for (var a = pl.start; a < pl.end; a++) {
-          if (shapes[a].state !== STATE_IDLE) continue;
-          for (var b = a + 1; b < pl.end; b++) {
-            if (shapes[b].state !== STATE_IDLE) continue;
-            var d = Math.hypot(shapes[a].x - shapes[b].x, shapes[a].y - shapes[b].y);
-            if (d < bestDist && d < 1.9 * fs) {
-              bestDist = d; bestA = a; bestB = b;
-            }
-          }
-        }
-        if (bestA !== -1 && bestB !== -1 && startMergePair(bestA, bestB)) {
-          planeLastOp[layerIdx] = 'merge';
-        }
-      }
-
-      function onRealStageAdvance() {
-        if (stopped || prefersReduced) return;
-        for (var i = 7; i < MAX_SHAPES; i++) {
-          var s = shapes[i];
-          if (s.state === STATE_IDLE) {
-            if (s.morphClock > 0.45) {
-              s.shapeA = s.shapeB;
-              s.shapeB = pickNextPrim(s.shapeA);
-              s.morphClock = 0.02;
-            }
-            s.squashVel += 1.6;
-          }
-        }
-        planeTimers[1] = Math.min(planeTimers[1], 0.16);
-        planeTimers[2] = Math.min(planeTimers[2], 0.10);
-        planeTimers[3] = Math.min(planeTimers[3], 0.24);
-      }
-
-      function stepSimulation(dt, nowSec) {
-        var fs = fieldScale();
-
-        // Independent staggered Split <-> Merge choreography across Planes 1, 2, and 3
-        for (var pIdx = 1; pIdx <= 3; pIdx++) {
-          planeTimers[pIdx] -= dt;
-          if (planeTimers[pIdx] <= 0) {
-            triggerPlaneChoreography(pIdx);
-            planeTimers[pIdx] = (pIdx === 1 ? 1.25 : (pIdx === 2 ? 1.05 : 1.15)) + rand() * 0.55;
-          }
-        }
-
-        for (var i = 0; i < MAX_SHAPES; i++) {
-          var s = shapes[i];
-          if (s.state === STATE_OFF) continue;
-
-          var prevX = s.x, prevY = s.y;
-
-          // 1) Google M3 Motion-Reel "Snap-Morph -> Iconic Hold" cycle
-          //    First 58% = expressive M3 emphasized morph; final 42% = crisp silhouette hold!
-          s.morphClock += dt / s.morphDur;
-          if (s.morphClock >= 1.0) {
-            s.morphClock -= 1.0;
-            s.shapeA = s.shapeB;
-            s.shapeB = pickNextPrim(s.shapeA);
-          }
-
-          var morphImpulse = s.morphClock < 0.58 ? Math.sin((s.morphClock / 0.58) * Math.PI) : 0;
-          s.rot += (s.rotSpeed + morphImpulse * 0.58 * (s.rotSpeed >= 0 ? 1 : -1)) * dt;
-
-          // Elastic damped spring for split/merge squash-and-stretch recoil
-          s.squashVel += (-64.0 * s.squash - 8.2 * s.squashVel) * dt;
-          s.squash += s.squashVel * dt;
-
-          // 2) Lifecycle State Machine
-          if (s.state === STATE_IDLE) {
-            if (s.layer === 0) {
-              var tx0 = s.homeX + Math.sin(nowSec * s.driftFreq + s.driftPhase) * 0.26 * fs;
-              var ty0 = s.homeY + Math.cos(nowSec * s.driftFreq * 0.84 + s.driftPhase) * 0.20;
-              s.x += (tx0 - s.x) * Math.min(1, dt * 1.8);
-              s.y += (ty0 - s.y) * Math.min(1, dt * 1.8);
-            } else {
-              var fx = Math.sin(nowSec * s.driftFreq + s.driftPhase + s.y * 1.35) * 0.40;
-              var fy = Math.cos(nowSec * s.driftFreq * 0.92 + s.driftPhase + s.x * 1.15) * 0.34;
-              var pl = PLANES[s.layer];
-
-              // Gentle spatial spreading keeps all quadrants and edges richly filled
-              for (var n = pl.start; n < pl.end; n++) {
-                if (n === i) continue;
-                var o = shapes[n];
-                if (o.state === STATE_OFF) continue;
-                var dx = s.x - o.x;
-                var dy = s.y - o.y;
-                var dist = Math.hypot(dx, dy) + 1e-4;
-                var minSep = (s.r + o.r) * 1.24;
-                if (dist < minSep) {
-                  var push = (minSep - dist) * 1.75;
-                  fx += (dx / dist) * push;
-                  fy += (dy / dist) * push;
-                }
-              }
-
-              // Edge-to-edge full-bleed containment (shapes comfortably touch & crop across all edges)
-              var boundX = aspect * 1.02;
-              var boundY = 0.88;
-              if (s.x < -boundX) fx += (-boundX - s.x) * 3.8;
-              if (s.x > boundX)  fx += (boundX - s.x) * 3.8;
-              if (s.y < -boundY) fy += (-boundY - s.y) * 4.2;
-              if (s.y > boundY)  fy += (boundY - s.y) * 4.2;
-
-              s.vx = (s.vx + fx * dt) * Math.exp(-2.1 * dt);
-              s.vy = (s.vy + fy * dt) * Math.exp(-2.1 * dt);
-              s.x += s.vx * dt;
-              s.y += s.vy * dt;
-              if (Math.hypot(s.vx, s.vy) > 0.08) s.stretchAng = Math.atan2(s.vy, s.vx);
-            }
-          } else if (s.state === STATE_SPLIT_STRETCH) {
-            s.opT += dt / s.opDur;
-            var e1 = m3Emphasized(Math.min(1, s.opT));
-            s.x = s.ox + (s.tx - s.ox) * (e1 * 0.34);
-            s.y = s.oy + (s.ty - s.oy) * (e1 * 0.34);
-            s.r = s.startR + (s.targetR - s.startR) * (e1 * 0.65);
-            s.squash = 0.25 * e1;
-            if (s.opT >= 1.0) {
-              s.state = STATE_SPLIT_PINCH;
-              s.opT = 0;
-              s.opDur = 0.54;
-              s.ox = s.x; s.oy = s.y;
-              s.startR = s.r;
-            }
-          } else if (s.state === STATE_SPLIT_PINCH) {
-            s.opT += dt / s.opDur;
-            var e2 = m3Emphasized(Math.min(1, s.opT));
-            s.x = s.ox + (s.tx - s.ox) * e2;
-            s.y = s.oy + (s.ty - s.oy) * e2;
-            s.r = s.startR + (s.targetR - s.startR) * e2;
-            if (s.opT < 0.52) {
-              s.squash = 0.25 * (1 - s.opT * 0.85);
-            } else if (s.opT >= 0.52 && s.opT - dt / s.opDur < 0.52) {
-              // Crisp elastic surface-tension rebound when the liquid neck snaps apart!
-              s.squashVel = -4.6;
-            }
-            if (s.opT >= 1.0) {
-              s.state = STATE_IDLE;
-              s.partner = -1;
-              s.baseR = s.targetR;
-              s.shapeA = s.shapeB;
-              s.shapeB = pickNextPrim(s.shapeA);
-              s.morphClock = 0.02;
-              s.vx = (s.tx - s.ox) * 0.45;
-              s.vy = (s.ty - s.oy) * 0.45;
-            }
-          } else if (s.state === STATE_MERGE_ATTRACT) {
-            s.opT += dt / s.opDur;
-            var em = m3Emphasized(Math.min(1, s.opT));
-            var arc = Math.sin(em * Math.PI) * 0.085 * (s.id % 2 === 0 ? 1 : -1);
-            var nx = -Math.sin(s.stretchAng), ny = Math.cos(s.stretchAng);
-            s.x = s.ox + (s.tx - s.ox) * (em * 0.78) + nx * arc;
-            s.y = s.oy + (s.ty - s.oy) * (em * 0.78) + ny * arc;
-            if (s.targetR > 0) s.r = s.startR + (s.targetR - s.startR) * (em * 0.45);
-            s.squash = 0.15 * Math.sin(em * Math.PI);
-            if (s.opT >= 1.0) {
-              s.state = STATE_MERGE_COALESCE;
-              s.opT = 0;
-              s.opDur = 0.34;
-              s.ox = s.x; s.oy = s.y;
-              s.startR = s.r;
-            }
-          } else if (s.state === STATE_MERGE_COALESCE) {
-            s.opT += dt / s.opDur;
-            var ec = m3Emphasized(Math.min(1, s.opT));
-            s.x = s.ox + (s.tx - s.ox) * ec;
-            s.y = s.oy + (s.ty - s.oy) * ec;
-            s.r = s.startR + (s.targetR - s.startR) * ec;
-            if (s.opT >= 1.0) {
-              if (s.targetR <= 0.001) {
-                s.state = STATE_OFF;
-                s.r = 0;
-                s.partner = -1;
-              } else {
-                s.state = STATE_IDLE;
-                s.partner = -1;
-                s.baseR = s.targetR;
-                s.squashVel = 4.2;
-                s.shapeA = s.shapeB;
-                s.shapeB = pickNextPrim(s.shapeA);
-                s.morphClock = 0.02;
-              }
-            }
-          }
-
-          var instVx = (s.x - prevX) / Math.max(0.008, dt);
-          var instVy = (s.y - prevY) / Math.max(0.008, dt);
-          s.vx = s.vx * 0.70 + instVx * 0.30;
-          s.vy = s.vy * 0.70 + instVy * 0.30;
-        }
-      }
-
-      // =========================================================================
-      // WebGL 1.0 Real-Time Analytical SDF Shader
-      // 4 Pure M3 Tonal Planes · Zero Origin Artifacts · Zero Dark-Mode Halo
-      // =========================================================================
-      var gl = canvas.getContext('webgl', {
-        alpha: false,
-        antialias: false,
-        depth: false,
-        stencil: false,
-        powerPreference: 'high-performance',
-        preserveDrawingBuffer: false
-      });
-
-      var isSoftwareGl = false;
-      if (gl) {
-        try {
-          var dbg = gl.getExtension('WEBGL_debug_renderer_info');
-          if (dbg) {
-            var ren = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '');
-            if (/swiftshader|llvmpipe|software|basic render/i.test(ren)) isSoftwareGl = true;
-          }
-        } catch (_) {}
-      }
-
-      var VERT_SRC =
-        'attribute vec2 aPos;' +
-        'varying vec2 vUv;' +
-        'void main(){' +
-        '  vUv = aPos * 0.5 + 0.5;' +
-        '  gl_Position = vec4(aPos, 0.0, 1.0);' +
-        '}';
-
-      var FRAG_SRC = [
-        'precision highp float;',
-        'varying vec2 vUv;',
-        'uniform vec2 uRes;',
-        'uniform vec3 uPal[12];',
-        // uGeo[i] = (x, y, radius, rotation)
-        'uniform vec4 uGeo[28];',
-        // uMorph[i] = (shapeA, shapeB, easedMorphT, colorMix)
-        'uniform vec4 uMorph[28];',
-        // uKin[i] = (vx, vy, squash, stretchAngle)
-        'uniform vec4 uKin[28];',
-        '',
-        'mat2 rot2(float a){ float c = cos(a), s = sin(a); return mat2(c, -s, s, c); }',
-        '',
-        '// 7 Canonical M3 Expressive Analytical SDF Primitives (origin-singularity-free)',
-        'float sdSquircle(vec2 p, float r){',
-        '  vec2 b = vec2(r * 0.79);',
-        '  float cr = r * 0.34;',
-        '  vec2 q = abs(p) - b + cr;',
-        '  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - cr;',
-        '}',
-        'float sdPill(vec2 p, float r){',
-        '  float hl = r * 0.56;',
-        '  float th = r * 0.49;',
-        '  vec2 q = p;',
-        '  q.x -= clamp(q.x, -hl, hl);',
-        '  return length(q) - th;',
-        '}',
-        'float sdTriangle(vec2 p, float r){',
-        '  float cr = r * 0.25;',
-        '  const float k = 1.7320508;',
-        '  float s = r * 0.70;',
-        '  vec2 q = p;',
-        '  q.y += r * 0.12;',
-        '  q.x = abs(q.x) - s;',
-        '  q.y = q.y + s / k;',
-        '  if(q.x + k * q.y > 0.0) q = vec2(q.x - k * q.y, -k * q.x - q.y) * 0.5;',
-        '  q.x -= clamp(q.x, -2.0 * s, 0.0);',
-        '  return -length(q) * sign(q.y) - cr;',
-        '}',
-        'float sdClover4(vec2 p, float r){',
-        '  float len = length(p);',
-        '  float a = atan(p.y, p.x + 1e-5);',
-        '  float amp = 0.175 * smoothstep(0.0, r * 0.42, len);',
-        '  return (len - r * (0.83 + amp * cos(4.0 * a))) * 0.82;',
-        '}',
-        'float sdCookie8(vec2 p, float r){',
-        '  float len = length(p);',
-        '  float a = atan(p.y, p.x + 1e-5);',
-        '  float amp = 0.115 * smoothstep(0.0, r * 0.45, len);',
-        '  return (len - r * (0.89 + amp * cos(8.0 * a))) * 0.75;',
-        '}',
-        'float sdSunny12(vec2 p, float r){',
-        '  float len = length(p);',
-        '  float a = atan(p.y, p.x + 1e-5);',
-        '  float amp = 0.095 * smoothstep(0.0, r * 0.50, len);',
-        '  return (len - r * (0.91 + amp * cos(12.0 * a))) * 0.68;',
-        '}',
-        'float sdArch(vec2 p, float r){',
-        '  vec2 b = vec2(r * 0.76, r * 0.80);',
-        '  float cr = (p.y > 0.0) ? (r * 0.72) : (r * 0.28);',
-        '  vec2 q = abs(p) - b + cr;',
-        '  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - cr;',
-        '}',
-        '',
-        'float evalPrim(vec2 p, float id, float r){',
-        '  if(id < 0.5) return sdSquircle(p, r);',
-        '  if(id < 1.5) return sdPill(p, r);',
-        '  if(id < 2.5) return sdTriangle(p, r);',
-        '  if(id < 3.5) return sdClover4(p, r);',
-        '  if(id < 4.5) return sdCookie8(p, r);',
-        '  if(id < 5.5) return sdSunny12(p, r);',
-        '  return sdArch(p, r);',
-        '}',
-        '',
-        'float evalShape(vec2 p, vec4 geo, vec4 morph, vec4 kin){',
-        '  vec2 q = p - geo.xy;',
-        '  float sq = clamp(kin.z, -0.26, 0.28);',
-        '  if(abs(sq) > 0.004){',
-        '    mat2 rs = rot2(-kin.w);',
-        '    q = rs * q;',
-        '    q.x /= (1.0 + sq);',
-        '    q.y *= (1.0 + sq * 0.85);',
-        '    q = rot2(kin.w) * q;',
-        '  }',
-        '  vec2 pr = rot2(-geo.w) * q;',
-        '  float dA = evalPrim(pr, morph.x, geo.z);',
-        '  if(morph.z <= 0.002) return dA;',
-        '  if(morph.z >= 0.998) return evalPrim(pr, morph.y, geo.z);',
-        '  float dB = evalPrim(pr, morph.y, geo.z);',
-        '  return mix(dA, dB, morph.z);',
-        '}',
-        '',
-        'vec2 sminCubic(float a, float b, float k){',
-        '  float h = max(k - abs(a - b), 0.0) / k;',
-        '  float m = h * h * h * 0.5;',
-        '  float s = m * k * (1.0 / 3.0);',
-        '  return (a < b) ? vec2(a - s, m) : vec2(b - s, 1.0 - m);',
-        '}',
-        '',
-        'vec3 palColor(int layer, float cm){',
-        '  if(layer == 0) return mix(uPal[2], uPal[3], cm);',
-        '  if(layer == 1) return mix(uPal[5], uPal[7], cm * 0.85);',
-        '  if(layer == 2) return uPal[4];',
-        '  return mix(uPal[9], uPal[8], cm);',
-        '}',
-        '',
-        'void evalPlane(vec2 p, int startIdx, int endIdx, int layer, float kSmooth, bool doTrail, out float outD, out vec3 outCol, out float outTrail){',
-        '  float dAcc = 10.0;',
-        '  vec3 cAcc = uPal[0];',
-        '  float trailD = 10.0;',
-        '  for(int i = 0; i < 28; i++){',
-        '    if(i < startIdx || i >= endIdx) continue;',
-        '    vec4 geo = uGeo[i];',
-        '    if(geo.z <= 0.002) continue;',
-        '    vec2 dq = p - geo.xy;',
-        '    float rBound = geo.z * 1.48 + kSmooth + 0.14;',
-        '    if(dot(dq, dq) > rBound * rBound) continue;',
-        '    vec4 morph = uMorph[i];',
-        '    vec4 kin = uKin[i];',
-        '    float d = evalShape(p, geo, morph, kin);',
-        '    vec3 col = palColor(layer, morph.w);',
-        '    if(dAcc > 5.0){',
-        '      dAcc = d; cAcc = col;',
-        '    } else {',
-        '      vec2 sm = sminCubic(dAcc, d, kSmooth);',
-        '      dAcc = sm.x;',
-        '      cAcc = mix(cAcc, col, sm.y);',
-        '    }',
-        '    if(doTrail){',
-        '      float spd = length(kin.xy);',
-        '      if(spd > 0.16){',
-        '        vec2 dir = kin.xy / spd;',
-        '        float off = min(0.10, spd * 0.052);',
-        '        float dTr = evalShape(p + dir * off, geo, morph, kin) + 0.010;',
-        '        trailD = min(trailD, dTr);',
-        '      }',
-        '    }',
-        '  }',
-        '  outD = dAcc;',
-        '  outCol = cAcc;',
-        '  outTrail = trailD;',
-        '}',
-        '',
-        'void main(){',
-        '  float aspect = uRes.x / max(1.0, uRes.y);',
-        '  vec2 p = vec2((vUv.x * 2.0 - 1.0) * aspect, 1.0 - vUv.y * 2.0);',
-        '  float px = 2.0 / max(1.0, uRes.y);',
-        '  float aa = px * 1.25;',
-        '  float fs = clamp(sqrt(aspect / 1.85), 0.84, 1.24);',
-        '',
-        '  // Base M3 Surface Container Backdrop + subtle tonal dot matrix',
-        '  vec3 color = mix(uPal[0], uPal[1], vUv.y * 0.45);',
-        '  vec2 gridCell = fract(gl_FragCoord.xy / max(1.0, (uRes.y / 20.0))) - 0.5;',
-        '  float dotMask = 1.0 - smoothstep(0.032, 0.068, length(gridCell));',
-        '  color = mix(color, uPal[11], dotMask * 0.24);',
-        '',
-        '  // Plane 0: Oversized Edge-to-Edge Architectural Tonal Bedrock',
-        '  float d0, tr0; vec3 c0;',
-        '  evalPlane(p, 0, 7, 0, 0.26 * fs, false, d0, c0, tr0);',
-        '  color = mix(color, c0, 1.0 - smoothstep(-aa, aa, d0));',
-        '',
-        '  // Plane 1: Luminous Soft Container Liquid Field (Primary-Container / Secondary-Container)',
-        '  float d1, tr1; vec3 c1;',
-        '  evalPlane(p, 7, 15, 1, 0.19 * fs, true, d1, c1, tr1);',
-        '  float a1 = 1.0 - smoothstep(-aa, aa, d1);',
-        '  float sh1 = (1.0 - smoothstep(0.0, 0.042 * fs, d1)) * (1.0 - a1);',
-        '  color = mix(color, uPal[10], sh1 * 0.08);',
-        '  float trA1 = (1.0 - smoothstep(-aa * 2.0, aa * 4.0, tr1)) * (1.0 - a1);',
-        '  color = mix(color, c1, trA1 * 0.22);',
-        '  color = mix(color, c1, a1);',
-        '',
-        '  // Plane 2: Hero Bold Primary Liquid Field (Pure M3 Primary!)',
-        '  float d2, tr2; vec3 c2;',
-        '  evalPlane(p, 15, 22, 2, 0.16 * fs, true, d2, c2, tr2);',
-        '  float a2 = 1.0 - smoothstep(-aa, aa, d2);',
-        '  float sh2 = (1.0 - smoothstep(0.0, 0.038 * fs, d2)) * (1.0 - a2);',
-        '  color = mix(color, uPal[10], sh2 * 0.11);',
-        '  float trA2 = (1.0 - smoothstep(-aa * 2.0, aa * 4.5, tr2)) * (1.0 - a2);',
-        '  color = mix(color, c2, trA2 * 0.25);',
-        '  color = mix(color, c2, a2);',
-        '',
-        '  // Plane 3: Expressive Tertiary Accent Field (Crisp Contrast Fission & Fusion)',
-        '  float d3, tr3; vec3 c3;',
-        '  evalPlane(p, 22, 28, 3, 0.145 * fs, true, d3, c3, tr3);',
-        '  float a3 = 1.0 - smoothstep(-aa, aa, d3);',
-        '  float sh3 = (1.0 - smoothstep(0.0, 0.034 * fs, d3)) * (1.0 - a3);',
-        '  color = mix(color, uPal[10], sh3 * 0.12);',
-        '  float trA3 = (1.0 - smoothstep(-aa * 2.0, aa * 4.5, tr3)) * (1.0 - a3);',
-        '  color = mix(color, c3, trA3 * 0.26);',
-        '  color = mix(color, c3, a3);',
-        '',
-        '  gl_FragColor = vec4(color, 1.0);',
-        '}'
-      ].join('\n');
-
-      var program = null;
-      var locs = null;
-      var geoBuf = new Float32Array(MAX_SHAPES * 4);
-      var morphBuf = new Float32Array(MAX_SHAPES * 4);
-      var kinBuf = new Float32Array(MAX_SHAPES * 4);
-      var palBuf = new Float32Array(12 * 3);
-
-      function uploadPalette() {
-        var pal = readPalette();
-        var list = [
-          pal.bg, pal.surfLow, pal.surfHigh, pal.surfHighest,
-          pal.primary, pal.primaryCont, pal.secondary, pal.secondaryCont,
-          pal.tertiary, pal.tertiaryCont, pal.scrim, pal.outlineVar
-        ];
-        for (var i = 0; i < 12; i++) {
-          palBuf[i * 3] = list[i][0];
-          palBuf[i * 3 + 1] = list[i][1];
-          palBuf[i * 3 + 2] = list[i][2];
-        }
-        if (gl && locs) {
-          gl.useProgram(program);
-          gl.uniform3fv(locs.pal, palBuf);
-        }
-      }
-
-      function initWebGL() {
-        if (!gl) return false;
-        function compile(type, src) {
-          var sh = gl.createShader(type);
-          gl.shaderSource(sh, src);
-          gl.compileShader(sh);
-          if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
-            gl.deleteShader(sh);
-            return null;
-          }
-          return sh;
-        }
-        var vs = compile(gl.VERTEX_SHADER, VERT_SRC);
-        var fs = compile(gl.FRAGMENT_SHADER, FRAG_SRC);
-        if (!vs || !fs) return false;
-        program = gl.createProgram();
-        gl.attachShader(program, vs);
-        gl.attachShader(program, fs);
-        gl.linkProgram(program);
-        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return false;
-        gl.useProgram(program);
-
-        var quad = gl.createBuffer();
-        gl.bindBuffer(gl.ARRAY_BUFFER, quad);
-        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-        var aPos = gl.getAttribLocation(program, 'aPos');
-        gl.enableVertexAttribArray(aPos);
-        gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
-
-        locs = {
-          res: gl.getUniformLocation(program, 'uRes'),
-          pal: gl.getUniformLocation(program, 'uPal'),
-          geo: gl.getUniformLocation(program, 'uGeo'),
-          morph: gl.getUniformLocation(program, 'uMorph'),
-          kin: gl.getUniformLocation(program, 'uKin')
-        };
-        uploadPalette();
-        return true;
-      }
-
-      function resizeCanvas() {
-        var w = Math.max(1, stageEl.clientWidth);
-        var h = Math.max(1, stageEl.clientHeight);
-        var maxDpr = isSoftwareGl ? 1.0 : 1.75;
-        var dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
-        var pw = Math.round(w * dpr);
-        var ph = Math.round(h * dpr);
-        if (canvas.width !== pw || canvas.height !== ph) {
-          canvas.width = pw;
-          canvas.height = ph;
-        }
-        aspect = w / h;
-        if (gl) gl.viewport(0, 0, pw, ph);
-      }
-
-      function renderGlFrame() {
-        if (!gl || !locs) return;
-        for (var i = 0; i < MAX_SHAPES; i++) {
-          var s = shapes[i];
-          var b = i * 4;
-          geoBuf[b] = s.x;
-          geoBuf[b + 1] = s.y;
-          geoBuf[b + 2] = s.state === STATE_OFF ? 0.0 : s.r;
-          geoBuf[b + 3] = s.rot;
-
-          // Hold crisply in the target iconic M3 shape for the final 42% of each cycle!
-          var rawM = Math.min(1, s.morphClock / 0.58);
-          morphBuf[b] = s.shapeA;
-          morphBuf[b + 1] = s.shapeB;
-          morphBuf[b + 2] = m3Emphasized(rawM);
-          morphBuf[b + 3] = s.colorMix;
-
-          kinBuf[b] = s.vx;
-          kinBuf[b + 1] = s.vy;
-          kinBuf[b + 2] = s.squash;
-          kinBuf[b + 3] = s.stretchAng;
-        }
-
-        gl.uniform2f(locs.res, canvas.width, canvas.height);
-        gl.uniform4fv(locs.geo, geoBuf);
-        gl.uniform4fv(locs.morph, morphBuf);
-        gl.uniform4fv(locs.kin, kinBuf);
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-      }
-
-      // Lightweight Canvas 2D fallback only when WebGL is completely unavailable
-      var ctx2d = null;
-      function render2dFallback() {
-        if (!ctx2d) ctx2d = canvas.getContext('2d');
-        if (!ctx2d) return;
-        var w = canvas.width, h = canvas.height;
-        var pal = readPalette();
-        var toCss = function (c) { return 'rgb(' + Math.round(c[0] * 255) + ',' + Math.round(c[1] * 255) + ',' + Math.round(c[2] * 255) + ')'; };
-        ctx2d.fillStyle = toCss(pal.bg);
-        ctx2d.fillRect(0, 0, w, h);
-        for (var i = 0; i < MAX_SHAPES; i++) {
-          var s = shapes[i];
-          if (s.state === STATE_OFF || s.r <= 0.01) continue;
-          var cx = (s.x / aspect * 0.5 + 0.5) * w;
-          var cy = (0.5 - s.y * 0.5) * h;
-          var rad = s.r * h * 0.48;
-          ctx2d.save();
-          ctx2d.translate(cx, cy);
-          ctx2d.rotate(s.rot);
-          ctx2d.fillStyle = s.layer === 0 ? toCss(pal.surfHigh) : (s.layer === 1 ? toCss(pal.primaryCont) : (s.layer === 2 ? toCss(pal.primary) : toCss(pal.tertiaryCont)));
-          ctx2d.beginPath();
-          var lobes = s.shapeB === 4 ? 8 : (s.shapeB === 5 ? 12 : (s.shapeB === 3 ? 4 : 0));
-          for (var a = 0; a <= 48; a++) {
-            var th = (a / 48) * Math.PI * 2;
-            var rr = lobes > 0 ? rad * (0.88 + 0.12 * Math.cos(lobes * th)) : rad;
-            var px = Math.cos(th) * rr, py = Math.sin(th) * rr;
-            if (a === 0) ctx2d.moveTo(px, py); else ctx2d.lineTo(px, py);
-          }
-          ctx2d.closePath();
-          ctx2d.fill();
-          ctx2d.restore();
-        }
-      }
-
-      var hasGl = initWebGL();
-      resizeCanvas();
-      initShapes();
-
-      var onResize = function () {
-        resizeCanvas();
-        if (prefersReduced) {
-          if (hasGl) renderGlFrame(); else render2dFallback();
-        }
-      };
-      window.addEventListener('resize', onResize, { passive: true });
-
-      var darkMq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
-      var onThemeChange = function () {
-        uploadPalette();
-        if (prefersReduced) {
-          if (hasGl) renderGlFrame(); else render2dFallback();
-        }
-      };
-      if (darkMq && darkMq.addEventListener) darkMq.addEventListener('change', onThemeChange);
-
-      var lastTs = performance.now();
-      var startTs = lastTs;
       var frameCount = 0;
+
+      function buildPath(y1, y2, w) {
+        var cx = w * 0.5;
+        var xL = cx - 30;
+        var xR = cx + 30;
+        var c1x = xL + 32;
+        var c2x = xR - 32;
+        return 'M0 ' + y1 + ' H' + xL.toFixed(2) +
+          ' C' + c1x.toFixed(2) + ' ' + y1 + ' ' + c2x.toFixed(2) + ' ' + y2 + ' ' + xR.toFixed(2) + ' ' + y2 +
+          ' H' + w.toFixed(2);
+      }
+
+      function syncGeometry() {
+        if (!svg) return;
+        var rect = svg.getBoundingClientRect();
+        var pxW = Math.max(1, rect.width || window.innerWidth || 1280);
+        var pxH = Math.max(1, rect.height || 240);
+        // 锁定 100 纵向单位 == pxH 像素，横向自然延展至视口边缘（绝不压扁或拉斜中央 S 交叉段）
+        viewW = Math.max(108, (pxW / pxH) * 100);
+        var wStr = viewW.toFixed(2);
+
+        svg.setAttribute('viewBox', '0 0 ' + wStr + ' 100');
+        if (maskEl) maskEl.setAttribute('width', wStr);
+        if (maskBg) maskBg.setAttribute('width', wStr);
+        if (maskCut) maskCut.setAttribute('d', buildPath(75.5, 24.5, viewW));
+
+        // 渐变横向全幅映射（左侧电光紫蓝 -> 中央绯红 -> 右侧晨光浅金）
+        for (var i = 0; i < grads.length; i++) {
+          grads[i].setAttribute('x1', '0');
+          grads[i].setAttribute('x2', wStr);
+        }
+
+        var dList = [
+          buildPath(STRAND_Y[0][0], STRAND_Y[0][1], viewW),
+          buildPath(STRAND_Y[1][0], STRAND_Y[1][1], viewW),
+          buildPath(STRAND_Y[2][0], STRAND_Y[2][1], viewW),
+          buildPath(STRAND_Y[3][0], STRAND_Y[3][1], viewW)
+        ];
+
+        for (var t = 0; t < trackPaths.length; t++) {
+          var sIdx = parseInt(trackPaths[t].getAttribute('data-strand') || '0', 10);
+          trackPaths[t].setAttribute('d', dList[sIdx]);
+        }
+        for (var b = 0; b < backFillPaths.length; b++) {
+          backFillPaths[b].setAttribute('d', dList[b]);
+        }
+        for (var f = 0; f < frontFillPaths.length; f++) {
+          frontFillPaths[f].setAttribute('d', dList[f]);
+        }
+        for (var s = 0; s < sheenPaths.length; s++) {
+          sheenPaths[s].setAttribute('d', dList[s]);
+        }
+      }
+
+      function applyProgressToRibbons(pctFloat) {
+        var p = Math.max(0, Math.min(1, pctFloat / 100));
+        // 在 0% 和 100% 时梯队错相自动收敛至 0，中段呈现优雅四股潮头层次
+        var env = prefersReduced ? 0 : Math.sin(p * Math.PI);
+
+        for (var i = 0; i < frontFillPaths.length; i++) {
+          var fp = Math.max(0, Math.min(1, p + FRONT_STAGGER[i] * env));
+          var fOff = (1000 * (1 - fp)).toFixed(2);
+          frontFillPaths[i].style.strokeDashoffset = fOff;
+          if (sheenPaths[i]) sheenPaths[i].style.strokeDashoffset = fOff;
+        }
+        for (var j = 0; j < backFillPaths.length; j++) {
+          var bp = Math.max(0, Math.min(1, p + BACK_STAGGER[j] * env));
+          backFillPaths[j].style.strokeDashoffset = (1000 * (1 - bp)).toFixed(2);
+        }
+
+        if (auraEl) {
+          var maxAura = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--tide-aura-opacity')) || 0.16;
+          auraEl.style.opacity = (0.04 + p * maxAura).toFixed(3);
+          if (!prefersReduced) {
+            auraEl.style.transform = 'scale(' + (0.92 + p * 0.14).toFixed(3) + ')';
+          }
+        }
+      }
 
       function tick(now) {
         if (stopped) return;
         var dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
         lastTs = now;
-        var elapsed = (now - startTs) / 1000;
-        stepSimulation(dt, elapsed);
-        if (hasGl) renderGlFrame(); else render2dFallback();
+
+        // 临界阻尼平滑追踪真实进度（永不超前造假，响应迅捷跟手）
+        var diff = targetPct - displayPct;
+        if (Math.abs(diff) < 0.04) {
+          displayPct = targetPct;
+        } else {
+          var rate = dismissed ? 20.0 : 12.5;
+          displayPct += diff * (1 - Math.exp(-rate * dt));
+        }
+
+        applyProgressToRibbons(displayPct);
+
+        // 已填充段内的克制流光波（2.6s 轻掠一次，严格裁剪在已填充弧长内）
+        if (sheenGrad && !prefersReduced) {
+          var cycle = ((now - startAt) % 2600) / 2600;
+          var span = viewW * 0.24;
+          var xStart = -span + cycle * (viewW + span * 2);
+          sheenGrad.setAttribute('x1', xStart.toFixed(1));
+          sheenGrad.setAttribute('x2', (xStart + span).toFixed(1));
+        }
+
         frameCount++;
         rafId = requestAnimationFrame(tick);
       }
 
-      if (prefersReduced) {
-        rafId = requestAnimationFrame(function () {
-          if (stopped) return;
-          if (hasGl) renderGlFrame(); else render2dFallback();
-        });
-      } else {
-        rafId = requestAnimationFrame(tick);
-      }
-
-      window.__exmindShapeField = {
-        onStageAdvance: onRealStageAdvance,
-        refreshPalette: uploadPalette,
-        getStats: function () {
-          var elapsedSec = Math.max(0.001, (performance.now() - startTs) / 1000);
-          return {
-            renderer: hasGl ? (isSoftwareGl ? 'webgl-sw' : 'webgl-gpu') : 'canvas2d',
-            frames: frameCount,
-            avgFps: Math.round(frameCount / elapsedSec),
-            activeShapes: countActive(0, MAX_SHAPES)
-          };
-        },
-        destroy: function () {
-          if (stopped) return;
-          stopped = true;
-          if (rafId) cancelAnimationFrame(rafId);
-          window.removeEventListener('resize', onResize);
-          if (darkMq && darkMq.removeEventListener) darkMq.removeEventListener('change', onThemeChange);
-          if (gl) {
-            try {
-              var lose = gl.getExtension('WEBGL_lose_context');
-              if (lose) lose.loseContext();
-            } catch (_) {}
-          }
-        }
+      var onResize = function () {
+        syncGeometry();
+        applyProgressToRibbons(displayPct);
       };
-    })();
+      window.addEventListener('resize', onResize, { passive: true });
 
-    // =========================================================================
-    // 2. Real Loading Progress Controller (Strictly Driven by Real Boot Events)
-    // =========================================================================
-    (function () {
-      var loader = document.getElementById('exmind-boot-loader');
-      var stepEl = document.getElementById('exmind-boot-step');
-      var pctEl = document.getElementById('exmind-boot-pct');
-      var detailEl = document.getElementById('exmind-boot-detail');
-      var progressbarEl = document.getElementById('exmind-boot-progressbar');
-      var stageNames = ['引导', '引擎', '字体', '工作台'];
-
-      var currentPct = 6;
-      var currentStage = 0;
-      var dismissed = false;
-      var startAt = performance.now();
-      var pendingFrame = 0;
-      var pendingState = null;
-
-      var prefersReduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-
-      function formatDetail(stageIdx, rawDetail) {
-        var prefix = stageNames[stageIdx] || '';
-        if (!rawDetail) return prefix;
-        if (prefix && rawDetail.indexOf(prefix + ' ·') === 0) return rawDetail;
-        return prefix ? (prefix + ' · ' + rawDetail) : rawDetail;
-      }
-
-      function flushRender() {
-        pendingFrame = 0;
-        if (!pendingState || !loader) return;
-        var s = pendingState;
-        pendingState = null;
-
-        loader.style.setProperty('--boot-progress', (s.pct / 100).toFixed(4));
-        if (pctEl) pctEl.textContent = s.pct + '%';
-        if (s.stepText && stepEl) stepEl.textContent = s.stepText;
-        if (detailEl) detailEl.textContent = formatDetail(s.stageIdx, s.detailText);
-        if (progressbarEl) {
-          progressbarEl.setAttribute('aria-valuenow', String(s.pct));
-          if (s.stepText) progressbarEl.setAttribute('aria-valuetext', s.pct + '% · ' + s.stepText);
-        }
-        if (s.stageChanged) {
-          loader.setAttribute('data-stage', String(s.stageIdx));
-          if (window.__exmindShapeField && typeof window.__exmindShapeField.onStageAdvance === 'function') {
-            window.__exmindShapeField.onStageAdvance();
-          }
-        }
+      syncGeometry();
+      applyProgressToRibbons(displayPct);
+      if (!prefersReduced) {
+        rafId = requestAnimationFrame(tick);
+      } else if (sheenGrad) {
+        for (var k = 0; k < sheenPaths.length; k++) sheenPaths[k].style.display = 'none';
       }
 
       function update(pct, stepText, detailText, stageIdx) {
         if (dismissed) return;
-        currentPct = Math.max(currentPct, Math.min(100, Math.round(pct)));
+        var clamped = Math.max(targetPct, Math.min(100, Number(pct) || 0));
+        targetPct = clamped;
+        var rounded = Math.round(clamped);
 
-        var stageChanged = false;
         if (typeof stageIdx === 'number') {
-          var clampedStage = Math.max(currentStage, Math.min(3, stageIdx));
-          if (clampedStage !== currentStage) {
-            currentStage = clampedStage;
-            stageChanged = true;
-          }
+          currentStage = Math.max(currentStage, Math.min(3, stageIdx));
+          if (loader) loader.setAttribute('data-stage', String(currentStage));
         }
-
-        var prevChanged = pendingState ? pendingState.stageChanged : false;
-        pendingState = {
-          pct: currentPct,
-          stepText: stepText || (pendingState ? pendingState.stepText : ''),
-          detailText: typeof detailText === 'string' ? detailText : (pendingState ? pendingState.detailText : ''),
-          stageIdx: currentStage,
-          stageChanged: prevChanged || stageChanged
-        };
-
-        if (!pendingFrame) {
-          pendingFrame = requestAnimationFrame(flushRender);
+        if (pctEl) pctEl.textContent = rounded + '%';
+        if (stepText && stepEl) stepEl.textContent = stepText;
+        if (typeof detailText === 'string' && detailEl) detailEl.textContent = detailText;
+        if (progressbarEl) {
+          progressbarEl.setAttribute('aria-valuenow', String(rounded));
+          if (stepText) progressbarEl.setAttribute('aria-valuetext', rounded + '% · ' + stepText);
+        }
+        if (prefersReduced) {
+          displayPct = clamped;
+          applyProgressToRibbons(displayPct);
         }
       }
 
       function dismiss() {
         if (dismissed) return;
         dismissed = true;
-        if (pendingFrame) {
-          cancelAnimationFrame(pendingFrame);
-          pendingFrame = 0;
-        }
+        targetPct = 100;
         var elapsed = ((performance.now() - startAt) / 1000).toFixed(2);
         window.__exmindBootElapsedMs = Math.round(performance.now() - startAt);
         if (typeof window.__exmindRestoreFetch === 'function') {
@@ -1525,8 +591,8 @@
         }
         if (!loader) return;
 
+        // 首帧到达瞬间立即放开交互透传，零延长 TTI
         loader.style.pointerEvents = 'none';
-        loader.style.setProperty('--boot-progress', '1');
         loader.setAttribute('data-stage', '3');
         loader.setAttribute('data-ready', 'true');
         if (pctEl) pctEl.textContent = '100%';
@@ -1536,17 +602,23 @@
           progressbarEl.setAttribute('aria-valuenow', '100');
           progressbarEl.setAttribute('aria-valuetext', '100% · 工作台已就绪');
         }
+        if (prefersReduced) {
+          displayPct = 100;
+          applyProgressToRibbons(100);
+        }
 
-        var holdMs = prefersReduced ? 0 : 60;
-        var exitMs = prefersReduced ? 130 : 390;
+        var holdMs = prefersReduced ? 0 : 120;
+        var exitMs = prefersReduced ? 140 : 360;
 
         setTimeout(function () {
           if (!loader) return;
+          displayPct = 100;
+          applyProgressToRibbons(100);
           loader.classList.add('exmind-boot-exiting');
           setTimeout(function () {
-            if (window.__exmindShapeField && typeof window.__exmindShapeField.destroy === 'function') {
-              window.__exmindShapeField.destroy();
-            }
+            stopped = true;
+            if (rafId) cancelAnimationFrame(rafId);
+            window.removeEventListener('resize', onResize);
             if (loader && loader.parentNode) loader.parentNode.removeChild(loader);
           }, exitMs);
         }, holdMs);
@@ -1555,7 +627,18 @@
       window.__exmindBoot = {
         update: update,
         dismiss: dismiss,
-        isDismissed: function () { return dismissed; }
+        isDismissed: function () { return dismissed; },
+        getStats: function () {
+          var elapsedSec = Math.max(0.001, (performance.now() - startAt) / 1000);
+          return {
+            renderer: 'svg-tide-vector',
+            viewW: Math.round(viewW),
+            frames: frameCount,
+            avgFps: prefersReduced ? 0 : Math.round(frameCount / elapsedSec),
+            targetPct: targetPct,
+            displayPct: Math.round(displayPct)
+          };
+        }
       };
 
       window.addEventListener('exmind-first-frame', dismiss, { once: true });

@@ -10,6 +10,7 @@ import '../services/github_oauth_helper.dart';
 import '../services/github_sync_service.dart';
 import '../services/web_update_service.dart';
 import '../state/mind_map_controller.dart';
+import 'exmind_brand_mark.dart';
 import 'exmind_tooltip.dart';
 
 /// 左上角主应用级联菜单的操作回调与当前视图状态快照。
@@ -631,7 +632,6 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = AetherTheme.colorsOf(context);
     final activeProject = controller.activeProject;
 
     return AetherFloatingBar(
@@ -689,19 +689,7 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
         ),
         if (!ultraCompact) ...[
           const SizedBox(width: 4),
-          Container(
-            width: 22,
-            height: 22,
-            decoration: BoxDecoration(
-              color: colors.primary,
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: AetherIcon(
-              AetherIcons.hub,
-              size: 13,
-              color: colors.onPrimary,
-            ),
-          ),
+          const ExMindBrandMark(size: 22),
         ],
         if (!compact && !ultraCompact) ...[
           const SizedBox(width: 7),

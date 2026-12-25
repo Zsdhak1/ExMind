@@ -26,6 +26,7 @@ import '../theme/node_palette.dart';
 import 'ai_assistant_widgets.dart';
 import 'canvas_find_bar.dart';
 import 'deliverables_hub_page.dart';
+import 'exmind_brand_mark.dart';
 import 'exmind_dialog.dart';
 import 'github_auth_dialog.dart';
 import 'harness_widgets.dart';
@@ -2397,15 +2398,11 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     await showAetherDialog<void>(
       context: context,
       width: 420,
-      header: Row(
+      header: const Row(
         children: [
-          AetherIcon(
-            AetherIcons.hub,
-            size: 18,
-            color: AetherTheme.colorsOf(context).primary,
-          ),
-          const SizedBox(width: 8),
-          const Text('关于 ExMind'),
+          ExMindBrandMark(size: 22),
+          SizedBox(width: 8),
+          Text('关于 ExMind'),
         ],
       ),
       builder: (dialogCtx) => ListenableBuilder(
