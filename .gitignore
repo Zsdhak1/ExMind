@@ -50,7 +50,3 @@ app.*.map.json
 # Local UI reference screenshots
 /reference/
 
-# Antigravity plugin build & local deps
-plugins/antigravity/node_modules/
-plugins/antigravity/.tmp/
-
