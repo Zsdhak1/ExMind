@@ -227,8 +227,8 @@
 
     var norm = normalizePath(url);
 
-    // 1) 强制刷新 Manifest，自愈老客户端历史 immutable 磁盘缓存
-    if (/(^|\/)assets\/(FontManifest\.json|AssetManifest\.[^/?#]+)$/i.test(norm)) {
+    // 1) 强制刷新 Manifest 与随版本树摇变动的图标字体，自愈老客户端历史 immutable 磁盘缓存
+    if (/(^|\/)assets\/(FontManifest\.json|AssetManifest\.[^/?#]+|fonts\/MaterialIcons-Regular\.otf|packages\/aether_ui\/assets\/fonts\/MaterialSymbolsRounded[^/?#]*\.ttf)$/i.test(norm)) {
       var manifestInit = Object.assign({}, init || {}, { cache: 'reload' });
       return nativeFetch(input, manifestInit);
     }

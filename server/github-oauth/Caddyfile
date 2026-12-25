@@ -18,13 +18,13 @@ exmind.hljup.cn {
 		root * /srv/exmind-web
 
 		@mutable_manifest {
-			path /assets/FontManifest.json /assets/AssetManifest.json /assets/AssetManifest.bin /assets/AssetManifest.bin.json
+			path /assets/FontManifest.json /assets/AssetManifest.json /assets/AssetManifest.bin /assets/AssetManifest.bin.json /assets/fonts/* /assets/packages/aether_ui/assets/fonts/*
 		}
 		header @mutable_manifest Cache-Control "no-cache"
 
 		@static_assets {
 			file
-			path /assets/assets/fonts/* /assets/fonts/* /assets/packages/* /assets/shaders/*
+			path /assets/assets/fonts/* /assets/shaders/*
 		}
 		header @static_assets Cache-Control "public, max-age=2592000, immutable"
 
