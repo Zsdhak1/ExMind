@@ -8,11 +8,11 @@
     isDismissed: function () { return true; }
   };
 
-  boot.update(12, '正在下载应用脚本与图形引擎...', '并行拉取核心程序与本地 CanvasKit', 1);
+  boot.update(12, '正在加载引导脚本与核心程序...', '清理旧缓存并拉取 main.dart.js', 0);
 
   // 启动期轻量 fetch 观测器：
   // 1) 对同一份子集字体 URL 做并发去重（避免 FontManifest 多别名触发重复下载）；
-  // 2) 实时统计 canvaskit.wasm 与中文字体的流式下载字节并更新真实进度条；
+  // 2) 按引擎 (canvaskit.wasm) 与中文字体 (MiSans.subset.ttf) 分别统计真实流式字节并驱动进度条；
   // 3) 首帧渲染完成后自动还原原生 window.fetch。
   var nativeFetch = window.fetch.bind(window);
   var tracked = {};
@@ -34,34 +34,40 @@
 
   function refreshDownloadProgress() {
     if (!bootFetchActive || boot.isDismissed()) return;
-    var loaded = 0;
-    var total = 0;
-    var hasFont = false;
+    var wasmLoaded = 0, wasmTotal = 0;
+    var fontLoaded = 0, fontTotal = 0;
     var keys = Object.keys(tracked);
     for (var i = 0; i < keys.length; i++) {
       var item = tracked[keys[i]];
-      loaded += item.loaded;
-      total += item.total;
-      if (item.kind === 'font') hasFont = true;
+      if (item.kind === 'font') {
+        fontLoaded += item.loaded;
+        fontTotal += item.total;
+      } else {
+        wasmLoaded += item.loaded;
+        wasmTotal += item.total;
+      }
     }
-    if (loaded <= 0) return;
 
-    var ratio = total > 0 ? Math.min(1, loaded / total) : Math.min(0.92, loaded / (5.2 * 1024 * 1024));
-    if (hasFont && engineDone) {
-      var pctFont = 68 + Math.round(ratio * 18);
+    if (fontLoaded > 0 && (engineDone || wasmLoaded === 0)) {
+      var fontRatio = fontTotal > 0 ? Math.min(1, fontLoaded / fontTotal) : Math.min(0.95, fontLoaded / (3.3 * 1024 * 1024));
+      var pctFont = 66 + Math.round(fontRatio * 22);
       boot.update(
         pctFont,
         '正在加载 MiSans 精简中文字体...',
-        '已下载 ' + formatSize(loaded) + (total > 0 ? ' / ' + formatSize(total) : ''),
+        '已下载 ' + formatSize(fontLoaded) + (fontTotal > 0 ? ' / ' + formatSize(fontTotal) : ''),
         2
       );
-    } else {
-      var pctEngine = 16 + Math.round(ratio * 44);
+      return;
+    }
+
+    if (wasmLoaded > 0) {
+      var wasmRatio = wasmTotal > 0 ? Math.min(1, wasmLoaded / wasmTotal) : Math.min(0.95, wasmLoaded / (5.4 * 1024 * 1024));
+      var pctEngine = 24 + Math.round(wasmRatio * 38);
       boot.update(
         pctEngine,
-        hasFont ? '正在下载引擎与中文字体...' : '正在下载 CanvasKit 图形引擎...',
-        '已下载 ' + formatSize(loaded) + (total > 0 ? ' / ' + formatSize(total) : ''),
-        hasFont ? 2 : 1
+        '正在下载 CanvasKit 图形引擎...',
+        '已下载 ' + formatSize(wasmLoaded) + (wasmTotal > 0 ? ' / ' + formatSize(wasmTotal) : ''),
+        1
       );
     }
   }
@@ -244,14 +250,14 @@
         canvasKitBaseUrl: 'canvaskit/'
       },
       onEntrypointLoaded: async function (engineInitializer) {
-        boot.update(64, '正在初始化 CanvasKit 图形引擎...', '编译 WebAssembly 并载入字体清单', 2);
+        boot.update(24, '正在下载并初始化 CanvasKit 图形引擎...', '载入本地 WebAssembly 渲染内核', 1);
         var appRunner = await engineInitializer.initializeEngine({
           canvasKitBaseUrl: 'canvaskit/'
         });
         engineDone = true;
-        boot.update(86, '正在挂载工作台与恢复项目...', '准备渲染导图画布', 3);
+        boot.update(66, '正在载入 MiSans 精简中文字体...', '同步字体清单并解压常用字形', 2);
         await appRunner.runApp();
-        boot.update(95, '正在绘制首帧画布...', '即将进入工作台', 3);
+        boot.update(92, '正在挂载工作台并绘制首帧画布...', '即将进入导图空间', 3);
         // 兜底：若 4 秒内未收到 Dart 首帧事件仍自动淡出，绝不阻塞交互
         setTimeout(function () {
           boot.dismiss();
