@@ -22,6 +22,12 @@ class _WebGitHubOAuthHelper extends GitHubOAuthHelper {
   bool get supportsWebOAuthPopup => true;
 
   @override
+  bool get supportsNativeBrowserOAuth => false;
+
+  @override
+  bool get isMobilePlatform => false;
+
+  @override
   String get webOrigin => web.window.location.origin;
 
   @override

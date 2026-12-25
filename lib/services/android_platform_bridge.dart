@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 /// Android 原生系统能力通道（通过 `MainActivity.kt` 提供，零额外第三方插件依赖）：
 /// - 系统浏览器打开链接（支撑 GitHub OAuth 登录与外部附件链接）
+/// - `exmind://auth/...` OAuth 回调 Deep Link 监听
 /// - Storage Access Framework（SAF）选择图片与文件、导出保存文件
 /// - FileProvider 安全调起第三方应用打开附件与安装 APK 更新包
 /// - 读取设备支持的 CPU ABI 列表（支撑多架构精准匹配 APK 更新）
@@ -10,6 +13,47 @@ class AndroidPlatformBridge {
   const AndroidPlatformBridge._();
 
   static const MethodChannel _channel = MethodChannel('exmind/android_platform');
+  static final StreamController<Uri> _oauthCallbackController =
+      StreamController<Uri>.broadcast();
+  static bool _handlerRegistered = false;
+
+  static void _ensureMethodCallHandler() {
+    if (_handlerRegistered || !isAndroid) return;
+    _handlerRegistered = true;
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'onOAuthCallbackUri') {
+        final raw = call.arguments?.toString().trim() ?? '';
+        final parsed = Uri.tryParse(raw);
+        if (parsed != null && parsed.scheme == 'exmind') {
+          _oauthCallbackController.add(parsed);
+        }
+      }
+      return null;
+    });
+  }
+
+  /// Android `exmind://auth/...` 回调事件流（用于在浏览器授权完成后立即触发凭证领取）。
+  static Stream<Uri> get oauthCallbackUris {
+    _ensureMethodCallHandler();
+    return _oauthCallbackController.stream;
+  }
+
+  /// 消费应用在恢复前台瞬间收到的最近一次 `exmind://auth/...` 回调 URI。
+  static Future<Uri?> consumePendingOAuthCallbackUri() async {
+    if (!isAndroid) return null;
+    _ensureMethodCallHandler();
+    try {
+      final raw = await _channel.invokeMethod<String>(
+        'consumePendingOAuthCallbackUri',
+      );
+      if (raw == null || raw.trim().isEmpty) return null;
+      return Uri.tryParse(raw.trim());
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
 
   static bool get isAndroid =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;

@@ -40,7 +40,12 @@ GITHUB_AUTHORIZE_URL = "https://github.com/login/oauth/authorize"
 GITHUB_TOKEN_URL = "https://github.com/login/oauth/access_token"
 STATE_COOKIE_NAME = "exmind_oauth_state"
 STATE_TTL_SECONDS = 600
+NATIVE_SESSION_TTL_SECONDS = 300
+NATIVE_COMPLETED_TTL_SECONDS = 120
+NATIVE_MAX_SESSIONS = 2000
+NATIVE_POLL_INTERVAL_MS = 1200
 NONCE_PATTERN = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
+NATIVE_SESSION_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{16,96}$")
 SHARE_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{6,32}$")
 SHARE_PRUNE_INTERVAL_SECONDS = 60.0
 
@@ -210,6 +215,168 @@ def _format_utc_iso(epoch: float) -> str:
         .isoformat()
         .replace("+00:00", "Z")
     )
+
+
+class NativeOAuthSessionStore:
+    """Thread-safe in-memory one-time session store for Android / Desktop OAuth.
+
+    Access tokens are kept strictly in RAM for at most NATIVE_COMPLETED_TTL_SECONDS,
+    never written to disk or logs, and deleted atomically on first successful poll.
+    """
+
+    def __init__(
+        self,
+        *,
+        pending_ttl_seconds: int = NATIVE_SESSION_TTL_SECONDS,
+        completed_ttl_seconds: int = NATIVE_COMPLETED_TTL_SECONDS,
+        max_sessions: int = NATIVE_MAX_SESSIONS,
+    ) -> None:
+        self._pending_ttl = max(30, int(pending_ttl_seconds))
+        self._completed_ttl = max(15, int(completed_ttl_seconds))
+        self._max_sessions = max(16, int(max_sessions))
+        self._lock = threading.Lock()
+        self._sessions: dict[str, dict[str, Any]] = {}
+
+    def _prune_locked(self, now: float) -> None:
+        expired = [
+            sid
+            for sid, item in self._sessions.items()
+            if now > float(item.get("expiresAt", 0))
+        ]
+        for sid in expired:
+            self._sessions.pop(sid, None)
+        if len(self._sessions) >= self._max_sessions:
+            ordered = sorted(
+                self._sessions.items(),
+                key=lambda kv: float(kv[1].get("createdAt", 0)),
+            )
+            drop_count = len(self._sessions) - self._max_sessions + 1
+            for sid, _ in ordered[:drop_count]:
+                self._sessions.pop(sid, None)
+
+    def create_session(self, *, platform: str = "android") -> dict[str, Any]:
+        norm_platform = platform.strip().lower()
+        if norm_platform not in ("android", "desktop", "ios"):
+            norm_platform = "android"
+        now = time.time()
+        session_id = secrets.token_urlsafe(24)
+        poll_secret = secrets.token_urlsafe(32)
+        poll_secret_hash = hashlib.sha256(poll_secret.encode("utf-8")).hexdigest()
+        with self._lock:
+            self._prune_locked(now)
+            self._sessions[session_id] = {
+                "sessionId": session_id,
+                "pollSecretHash": poll_secret_hash,
+                "platform": norm_platform,
+                "status": "pending",
+                "accessToken": None,
+                "error": None,
+                "createdAt": now,
+                "expiresAt": now + self._pending_ttl,
+            }
+        return {
+            "sessionId": session_id,
+            "pollSecret": poll_secret,
+            "platform": norm_platform,
+            "expiresIn": self._pending_ttl,
+            "pollIntervalMs": NATIVE_POLL_INTERVAL_MS,
+        }
+
+    def get_pending(self, session_id: str) -> dict[str, Any] | None:
+        if not NATIVE_SESSION_ID_PATTERN.match(session_id):
+            return None
+        now = time.time()
+        with self._lock:
+            self._prune_locked(now)
+            item = self._sessions.get(session_id)
+            if item is None or item.get("status") != "pending":
+                return None
+            return {
+                "sessionId": item["sessionId"],
+                "platform": item["platform"],
+            }
+
+    def complete_session(
+        self,
+        session_id: str,
+        *,
+        access_token: str | None = None,
+        error: str | None = None,
+    ) -> bool:
+        if not NATIVE_SESSION_ID_PATTERN.match(session_id):
+            return False
+        now = time.time()
+        with self._lock:
+            self._prune_locked(now)
+            item = self._sessions.get(session_id)
+            if item is None or item.get("status") != "pending":
+                return False
+            if access_token:
+                item["status"] = "authorized"
+                item["accessToken"] = access_token
+                item["error"] = None
+            else:
+                item["status"] = "error"
+                item["accessToken"] = None
+                item["error"] = error or "GitHub 授权未完成"
+            item["expiresAt"] = now + self._completed_ttl
+            return True
+
+    def poll_session(self, session_id: str, poll_secret: str) -> tuple[int, dict[str, Any]]:
+        if not NATIVE_SESSION_ID_PATTERN.match(session_id):
+            return (
+                HTTPStatus.BAD_REQUEST,
+                {"ok": False, "error": "invalid_session", "message": "无效的登录会话 ID"},
+            )
+        now = time.time()
+        with self._lock:
+            self._prune_locked(now)
+            item = self._sessions.get(session_id)
+            if item is None:
+                return (
+                    HTTPStatus.NOT_FOUND,
+                    {
+                        "ok": False,
+                        "status": "expired",
+                        "error": "session_not_found",
+                        "message": "登录会话不存在或已过期，请重新点击登录",
+                    },
+                )
+            expected_hash = str(item.get("pollSecretHash", ""))
+            actual_hash = hashlib.sha256(poll_secret.encode("utf-8")).hexdigest()
+            if (
+                not poll_secret
+                or not expected_hash
+                or not hmac.compare_digest(expected_hash, actual_hash)
+            ):
+                return (
+                    HTTPStatus.FORBIDDEN,
+                    {"ok": False, "error": "forbidden", "message": "会话密钥校验失败"},
+                )
+
+            status = item.get("status")
+            if status == "pending":
+                return (HTTPStatus.OK, {"ok": True, "status": "pending"})
+
+            # One-time read: purge token/result from RAM immediately on claim.
+            self._sessions.pop(session_id, None)
+            if status == "authorized":
+                return (
+                    HTTPStatus.OK,
+                    {
+                        "ok": True,
+                        "status": "authorized",
+                        "accessToken": str(item.get("accessToken") or ""),
+                    },
+                )
+            return (
+                HTTPStatus.OK,
+                {
+                    "ok": False,
+                    "status": "error",
+                    "error": str(item.get("error") or "GitHub 授权未完成"),
+                },
+            )
 
 
 class ShareStore:
@@ -589,16 +756,90 @@ def _render_result_html(
     return page.encode("utf-8")
 
 
+def _render_native_result_html(
+    *,
+    title: str,
+    message: str,
+    is_error: bool,
+    app_redirect_url: str | None = None,
+) -> bytes:
+    accent = "#dc2626" if is_error else "#059669"
+    escaped_title = html.escape(title)
+    escaped_message = html.escape(message)
+
+    action_html = ""
+    script_block = ""
+    if app_redirect_url:
+        escaped_href = html.escape(app_redirect_url, quote=True)
+        safe_url = _safe_json_for_script({"u": app_redirect_url})
+        action_html = (
+            f'<a class="btn primary" href="{escaped_href}">返回 ExMind</a>'
+            '<p class="hint">如未自动跳转，请点击上方按钮或直接切回 ExMind 应用即可完成登录。</p>'
+        )
+        script_block = f"""
+<script>
+(function() {{
+  var target = ({safe_url}).u;
+  setTimeout(function() {{
+    try {{ window.location.href = target; }} catch (_) {{}}
+  }}, 120);
+}})();
+</script>"""
+    else:
+        action_html = (
+            '<p class="hint">现在可以直接切回 ExMind 应用继续操作，此浏览器标签页可关闭。</p>'
+        )
+
+    page = f"""<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{escaped_title} - ExMind</title>
+<style>
+  body {{
+    margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+    background: #0f1117; color: #e5e7eb; padding: 24px; box-sizing: border-box;
+  }}
+  .card {{
+    max-width: 420px; width: 100%; padding: 28px 24px; border-radius: 16px;
+    background: #171b24; border: 1px solid rgba(255,255,255,0.08); text-align: center;
+  }}
+  h1 {{ margin: 0 0 10px; font-size: 18px; color: {accent}; }}
+  p {{ margin: 0; font-size: 14px; line-height: 1.6; color: #cbd5e1; }}
+  .hint {{ margin-top: 14px; font-size: 12.5px; color: #94a3b8; }}
+  .btn {{
+    display: inline-block; margin-top: 18px; padding: 10px 22px; border-radius: 10px;
+    text-decoration: none; font-size: 14px; font-weight: 600;
+  }}
+  .btn.primary {{ background: #2563eb; color: #ffffff; }}
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>{escaped_title}</h1>
+    <p>{escaped_message}</p>
+    {action_html}
+  </div>
+  {script_block}
+</body>
+</html>"""
+    return page.encode("utf-8")
+
+
 def build_handler_class(
     config: OAuthConfig,
     exchanger: TokenExchanger = default_exchange_code,
     share_store: ShareStore | None = None,
+    native_store: NativeOAuthSessionStore | None = None,
 ) -> type[BaseHTTPRequestHandler]:
     store = share_store or ShareStore(
         config.share_store_dir,
         default_ttl_hours=config.share_default_ttl_hours,
         max_ttl_hours=config.share_max_ttl_hours,
     )
+    native_sessions = native_store or NativeOAuthSessionStore()
 
     class ExMindOAuthHandler(BaseHTTPRequestHandler):
         # Never log query strings (which contain temporary OAuth codes) or tokens.
@@ -705,10 +946,16 @@ def build_handler_class(
 
         def do_POST(self) -> None:
             parsed = urlparse(self.path)
-            if parsed.path != "/api/share":
-                self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not_found"})
+            if parsed.path == "/api/share":
+                self._handle_share_create()
                 return
-            self._handle_share_create()
+            if parsed.path == "/auth/github/native/start":
+                self._handle_native_start()
+                return
+            if parsed.path == "/auth/github/native/poll":
+                self._handle_native_poll()
+                return
+            self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not_found"})
 
         def do_DELETE(self) -> None:
             parsed = urlparse(self.path)
@@ -735,7 +982,9 @@ def build_handler_class(
                     {
                         "ok": True,
                         "configured": config.is_configured,
+                        "nativeSupported": True,
                         "loginUrl": f"{config.public_base_url}/auth/github/login",
+                        "nativeStartUrl": f"{config.public_base_url}/auth/github/native/start",
                         "callbackUrl": config.callback_url,
                         "scope": config.scope,
                     },
@@ -884,6 +1133,74 @@ def build_handler_class(
                 allow_share_cors=True,
             )
 
+        def _read_small_json_body(self, max_bytes: int = 8192) -> dict[str, Any] | None:
+            raw_len = self.headers.get("Content-Length")
+            if raw_len is None:
+                return {}
+            try:
+                content_length = int(raw_len.strip())
+            except ValueError:
+                return None
+            if content_length < 0 or content_length > max_bytes:
+                return None
+            if content_length == 0:
+                return {}
+            raw = self.rfile.read(content_length)
+            try:
+                parsed = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                return None
+            return parsed if isinstance(parsed, dict) else None
+
+        def _handle_native_start(self) -> None:
+            if not config.is_configured:
+                self._send_json(
+                    HTTPStatus.SERVICE_UNAVAILABLE,
+                    {
+                        "ok": False,
+                        "error": "not_configured",
+                        "message": "服务端尚未配置 GitHub OAuth 凭据",
+                    },
+                )
+                return
+            body = self._read_small_json_body()
+            if body is None:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"ok": False, "error": "invalid_json", "message": "请求体格式无效"},
+                )
+                return
+            platform = str(body.get("platform") or "android")
+            created = native_sessions.create_session(platform=platform)
+            login_url = (
+                f"{config.public_base_url}/auth/github/login?"
+                + urlencode({"mode": "native", "session": created["sessionId"]})
+            )
+            self._send_json(
+                HTTPStatus.CREATED,
+                {
+                    "ok": True,
+                    "sessionId": created["sessionId"],
+                    "pollSecret": created["pollSecret"],
+                    "loginUrl": login_url,
+                    "expiresIn": created["expiresIn"],
+                    "pollIntervalMs": created["pollIntervalMs"],
+                },
+            )
+
+        def _handle_native_poll(self) -> None:
+            body = self._read_small_json_body()
+            if body is None:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"ok": False, "error": "invalid_json", "message": "请求体格式无效"},
+                )
+                return
+            session_id = str(body.get("sessionId") or "").strip()
+            poll_secret = str(body.get("pollSecret") or "").strip()
+            status, payload = native_sessions.poll_session(session_id, poll_secret)
+            self._send_json(status, payload)
+
         def _handle_login(self, query: dict[str, list[str]]) -> None:
             if not config.is_configured:
                 body = _render_result_html(
@@ -895,6 +1212,47 @@ def build_handler_class(
                     is_error=True,
                 )
                 self._send_html(HTTPStatus.SERVICE_UNAVAILABLE, body)
+                return
+
+            mode = (query.get("mode") or ["web"])[0].strip().lower()
+            if mode == "native":
+                session_id = (query.get("session") or [""])[0].strip()
+                pending = native_sessions.get_pending(session_id)
+                if pending is None:
+                    body = _render_native_result_html(
+                        title="登录会话已失效",
+                        message="此次授权链接已过期或已完成，请返回 ExMind 重新点击登录。",
+                        is_error=True,
+                    )
+                    self._send_html(HTTPStatus.BAD_REQUEST, body)
+                    return
+                state = secrets.token_urlsafe(32)
+                cookie_token = config.sign_state_cookie(
+                    {
+                        "state": state,
+                        "mode": "native",
+                        "sessionId": pending["sessionId"],
+                        "platform": pending["platform"],
+                        "exp": int(time.time()) + STATE_TTL_SECONDS,
+                    }
+                )
+                authorize_params = urlencode(
+                    {
+                        "client_id": config.client_id,
+                        "redirect_uri": config.callback_url,
+                        "scope": config.scope,
+                        "state": state,
+                    }
+                )
+                location = f"{GITHUB_AUTHORIZE_URL}?{authorize_params}"
+                self.send_response(HTTPStatus.FOUND)
+                self.send_header("Location", location)
+                self.send_header(
+                    "Set-Cookie",
+                    self._format_state_cookie(cookie_token, max_age=STATE_TTL_SECONDS),
+                )
+                self._send_common_security_headers()
+                self.end_headers()
                 return
 
             requested_origin = (query.get("origin") or [None])[0]
@@ -978,6 +1336,10 @@ def build_handler_class(
                     is_error=True,
                 )
                 self._send_html(HTTPStatus.BAD_REQUEST, body, clear_cookie=True)
+                return
+
+            if str(cookie_payload.get("mode", "web")) == "native":
+                self._handle_native_callback(query, cookie_payload)
                 return
 
             target_origin = config.resolve_allowed_origin(str(cookie_payload.get("origin", "")))
@@ -1084,6 +1446,106 @@ def build_handler_class(
                     "accessToken": access_token,
                 },
                 target_origin=target_origin,
+            )
+            self._send_html(HTTPStatus.OK, body, clear_cookie=True)
+
+        def _handle_native_callback(
+            self,
+            query: dict[str, list[str]],
+            cookie_payload: dict[str, Any],
+        ) -> None:
+            session_id = str(cookie_payload.get("sessionId", "")).strip()
+            platform = str(cookie_payload.get("platform", "android")).strip().lower()
+            use_app_scheme = platform in ("android", "ios")
+
+            def _app_redirect(ok_flag: bool) -> str | None:
+                if not use_app_scheme or not session_id:
+                    return None
+                return (
+                    "exmind://auth/github/callback?"
+                    + urlencode({"session": session_id, "ok": "1" if ok_flag else "0"})
+                )
+
+            gh_error = (query.get("error") or [""])[0]
+            if gh_error:
+                desc = (query.get("error_description") or [gh_error])[0]
+                native_sessions.complete_session(session_id, error=desc)
+                body = _render_native_result_html(
+                    title="已取消或授权失败",
+                    message=desc,
+                    is_error=True,
+                    app_redirect_url=_app_redirect(False),
+                )
+                self._send_html(HTTPStatus.OK, body, clear_cookie=True)
+                return
+
+            code = (query.get("code") or [""])[0].strip()
+            if not code:
+                msg = "GitHub 未返回授权码（code），请返回 ExMind 重新发起登录。"
+                native_sessions.complete_session(session_id, error=msg)
+                body = _render_native_result_html(
+                    title="缺少授权码",
+                    message=msg,
+                    is_error=True,
+                    app_redirect_url=_app_redirect(False),
+                )
+                self._send_html(HTTPStatus.BAD_REQUEST, body, clear_cookie=True)
+                return
+
+            try:
+                token_data = exchanger(
+                    config.client_id,
+                    config.client_secret,
+                    code,
+                    config.callback_url,
+                )
+            except (HTTPError, URLError, TimeoutError, ValueError) as exc:
+                msg = f"向 GitHub 换取令牌失败：{type(exc).__name__}"
+                native_sessions.complete_session(session_id, error=msg)
+                body = _render_native_result_html(
+                    title="令牌交换失败",
+                    message=msg,
+                    is_error=True,
+                    app_redirect_url=_app_redirect(False),
+                )
+                self._send_html(HTTPStatus.BAD_GATEWAY, body, clear_cookie=True)
+                return
+
+            access_token = str(token_data.get("access_token", "")).strip()
+            if not access_token:
+                err_desc = str(
+                    token_data.get("error_description")
+                    or token_data.get("error")
+                    or "GitHub 未返回 access_token，请检查 OAuth App 配置。"
+                )
+                native_sessions.complete_session(session_id, error=err_desc)
+                body = _render_native_result_html(
+                    title="登录失败",
+                    message=err_desc,
+                    is_error=True,
+                    app_redirect_url=_app_redirect(False),
+                )
+                self._send_html(HTTPStatus.BAD_REQUEST, body, clear_cookie=True)
+                return
+
+            saved = native_sessions.complete_session(
+                session_id, access_token=access_token
+            )
+            if not saved:
+                body = _render_native_result_html(
+                    title="登录会话已过期",
+                    message="授权耗时过长，登录会话已失效，请返回 ExMind 重新点击登录。",
+                    is_error=True,
+                    app_redirect_url=_app_redirect(False),
+                )
+                self._send_html(HTTPStatus.GONE, body, clear_cookie=True)
+                return
+
+            body = _render_native_result_html(
+                title="GitHub 登录成功",
+                message="授权已完成，正在带你返回 ExMind 并自动配置私有云端库…",
+                is_error=False,
+                app_redirect_url=_app_redirect(True),
             )
             self._send_html(HTTPStatus.OK, body, clear_cookie=True)
 

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:aether_ui/aether_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 
 import '../models/github_sync_config.dart';
@@ -14,6 +15,8 @@ import '../state/mind_map_controller.dart';
 Future<GitHubSetupSummary?> showGitHubAuthDialog(
   BuildContext context, {
   required MindMapController controller,
+  GitHubOAuthHelper? oauthHelper,
+  http.Client? httpClient,
 }) {
   return showAetherDialog<GitHubSetupSummary>(
     context: context,
@@ -25,21 +28,32 @@ Future<GitHubSetupSummary?> showGitHubAuthDialog(
         Expanded(child: Text('登录 GitHub 并自动配置私有库')),
       ],
     ),
-    builder: (_) => _GitHubAuthDialogBody(controller: controller),
+    builder: (_) => _GitHubAuthDialogBody(
+      controller: controller,
+      oauthHelper: oauthHelper,
+      httpClient: httpClient,
+    ),
   );
 }
 
 class _GitHubAuthDialogBody extends StatefulWidget {
-  const _GitHubAuthDialogBody({required this.controller});
+  const _GitHubAuthDialogBody({
+    required this.controller,
+    this.oauthHelper,
+    this.httpClient,
+  });
 
   final MindMapController controller;
+  final GitHubOAuthHelper? oauthHelper;
+  final http.Client? httpClient;
 
   @override
   State<_GitHubAuthDialogBody> createState() => _GitHubAuthDialogBodyState();
 }
 
-class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
-  final GitHubOAuthHelper _helper = GitHubOAuthHelper.instance;
+class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody>
+    with WidgetsBindingObserver {
+  late final GitHubOAuthHelper _helper;
   late final TextEditingController _repoNameCtrl;
   late final TextEditingController _clientIdCtrl;
   late final TextEditingController _patCtrl;
@@ -48,24 +62,29 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
   bool _ghCliAvailable = false;
   bool _ghCliLoggedIn = false;
   WebOAuthServerStatus? _webOAuthStatus;
+  WebOAuthServerStatus? _nativeOAuthStatus;
 
   bool _busy = false;
   bool _waitingWebPopup = false;
+  bool _waitingNativeOAuth = false;
   String? _statusText;
   String? _errorText;
 
-  // Device Flow / CLI Web Login 运行态
+  // Device Flow / CLI Web Login / 原生一键浏览器登录运行态
   String? _userCode;
   String? _verificationUri;
   Timer? _pollTimer;
   bool _cancelled = false;
   GhCliWebLoginSession? _cliSession;
+  NativeBrowserOAuthSession? _nativeSession;
 
   int _modeTab = 0; // 0: OAuth 浏览器登录, 1: Token 一键建库
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _helper = widget.oauthHelper ?? GitHubOAuthHelper.instance;
     final cfg = widget.controller.githubSyncConfig;
     _repoNameCtrl = TextEditingController(
       text: cfg.repo.trim().isNotEmpty
@@ -78,10 +97,19 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _waitingNativeOAuth) {
+      _nativeSession?.triggerImmediatePoll();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _cancelled = true;
     _pollTimer?.cancel();
     _cliSession?.cancel();
+    _nativeSession?.cancel();
     if (_waitingWebPopup) {
       _helper.cancelWebOAuthPopup();
     }
@@ -92,13 +120,21 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
   }
 
   Future<void> _probeAuthEnvironment() async {
+    if (mounted) {
+      setState(() {
+        _checkingEnv = true;
+      });
+    }
     if (_helper.supportsWebOAuthPopup) {
       final baseUri = GitHubOAuthHelper.resolveWebOAuthBaseUri(
         currentOrigin: _helper.webOrigin,
       );
       final status = baseUri == null
           ? WebOAuthServerStatus.unreachable
-          : await _helper.checkWebOAuthServer(baseUri);
+          : await _helper.checkWebOAuthServer(
+              baseUri,
+              client: widget.httpClient,
+            );
       if (!mounted) return;
       setState(() {
         _checkingEnv = false;
@@ -111,7 +147,7 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
       return;
     }
 
-    if (!_helper.supportsDeviceFlow) {
+    if (!_helper.supportsDeviceFlow && !_helper.supportsNativeBrowserOAuth) {
       if (mounted) {
         setState(() {
           _checkingEnv = false;
@@ -121,7 +157,19 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
       return;
     }
 
-    final available = await _helper.isGhCliAvailable();
+    final nativeBaseUri = _helper.supportsNativeBrowserOAuth
+        ? _helper.defaultNativeOAuthBaseUri
+        : null;
+    final nativeProbeFuture = nativeBaseUri == null
+        ? Future<WebOAuthServerStatus>.value(WebOAuthServerStatus.unreachable)
+        : _helper.checkWebOAuthServer(
+            nativeBaseUri,
+            client: widget.httpClient,
+          );
+    final ghAvailableFuture = _helper.isGhCliAvailable();
+
+    final nativeStatus = await nativeProbeFuture;
+    final available = await ghAvailableFuture;
     String? existingToken;
     if (available) {
       existingToken = await _helper.readGhCliToken();
@@ -129,6 +177,7 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
     if (!mounted) return;
     setState(() {
       _checkingEnv = false;
+      _nativeOAuthStatus = nativeStatus;
       _ghCliAvailable = available;
       _ghCliLoggedIn = existingToken != null && existingToken.isNotEmpty;
     });
@@ -158,6 +207,7 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
     setState(() {
       _busy = true;
       _waitingWebPopup = false;
+      _waitingNativeOAuth = false;
       _errorText = null;
       _statusText = '授权成功，正在读取账号信息并自动检查/创建私有仓库「$_preferredRepoName」...';
     });
@@ -232,6 +282,68 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
       setState(() {
         _busy = false;
         _waitingWebPopup = false;
+        _statusText = null;
+        _errorText = e.toString().replaceFirst('Exception: ', '');
+      });
+    }
+  }
+
+  /// 原生端（Android / Desktop）一键浏览器 OAuth 2.0 登录（复用线上 OAuth 服务端 + Deep Link/轮询双通道）。
+  Future<void> _startNativeBrowserOAuth() async {
+    if (_busy) return;
+    final baseUri = _helper.defaultNativeOAuthBaseUri;
+    if (baseUri == null) {
+      setState(() {
+        _errorText = '未配置有效的 OAuth 服务端地址，请改用 Token 一键建库';
+      });
+      return;
+    }
+
+    setState(() {
+      _busy = true;
+      _waitingNativeOAuth = true;
+      _errorText = null;
+      _userCode = null;
+      _verificationUri = null;
+      _statusText = _helper.isMobilePlatform
+          ? '正在打开系统浏览器，完成 GitHub 授权后将自动返回 ExMind...'
+          : '正在打开浏览器，请在页面中完成 GitHub 授权...';
+    });
+
+    try {
+      final session = await _helper.startNativeBrowserOAuth(
+        baseUri: baseUri,
+        client: widget.httpClient,
+      );
+      if (!mounted || _cancelled) {
+        session.cancel();
+        return;
+      }
+      _nativeSession = session;
+      setState(() {
+        _statusText = _helper.isMobilePlatform
+            ? '已打开浏览器，完成授权后会自动跳回 ExMind（如未自动跳转，切回应用即完成）'
+            : '已打开浏览器，请在 GitHub 页面点击确认授权...';
+      });
+
+      final token = await session.tokenFuture;
+      if (!mounted || _cancelled) return;
+      _nativeSession = null;
+      if (token == null || token.isEmpty) {
+        setState(() {
+          _busy = false;
+          _waitingNativeOAuth = false;
+          _statusText = null;
+        });
+        return;
+      }
+      await _finishWithToken(token, authMethod: 'oauth');
+    } catch (e) {
+      if (!mounted || _cancelled) return;
+      _nativeSession = null;
+      setState(() {
+        _busy = false;
+        _waitingNativeOAuth = false;
         _statusText = null;
         _errorText = e.toString().replaceFirst('Exception: ', '');
       });
@@ -413,12 +525,15 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
     _pollTimer?.cancel();
     _cliSession?.cancel();
     _cliSession = null;
+    _nativeSession?.cancel();
+    _nativeSession = null;
     if (_waitingWebPopup) {
       _helper.cancelWebOAuthPopup();
     }
     setState(() {
       _busy = false;
       _waitingWebPopup = false;
+      _waitingNativeOAuth = false;
       _userCode = null;
       _verificationUri = null;
       _statusText = null;
@@ -430,7 +545,12 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
     final colors = AetherTheme.colorsOf(context);
     final scheme = colors.scheme;
     final hasCustomClientId = _clientIdCtrl.text.trim().isNotEmpty;
-    final showOAuthTab = _helper.supportsDeviceFlow || _helper.supportsWebOAuthPopup;
+    final showOAuthTab = _helper.supportsDeviceFlow ||
+        _helper.supportsWebOAuthPopup ||
+        _helper.supportsNativeBrowserOAuth;
+    final nativeOAuthReady = _nativeOAuthStatus?.reachable == true &&
+        _nativeOAuthStatus?.configured == true &&
+        _nativeOAuthStatus?.nativeSupported == true;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -606,8 +726,77 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
                 onPressed: () => setState(() => _modeTab = 1),
               ),
             ),
-        ] else if (_modeTab == 0 && _helper.supportsDeviceFlow) ...[
-          if (_checkingEnv)
+        ] else if (_modeTab == 0 &&
+            (_helper.supportsNativeBrowserOAuth || _helper.supportsDeviceFlow)) ...[
+          if (_waitingNativeOAuth)
+            AetherCard(
+              key: const ValueKey('gh_native_oauth_waiting_card'),
+              variant: AetherCardVariant.outlined,
+              magneticHover: false,
+              elevateOnHover: false,
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 10,
+                children: [
+                  Row(
+                    children: [
+                      const AetherBusyIndicator(size: 16),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '等待浏览器完成 GitHub 授权',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: colors.onSurface,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  Text(
+                    _helper.isMobilePlatform
+                        ? '在浏览器确认授权后会自动跳回 ExMind；如果手机浏览器拦截了自动跳转，手动切回本应用也会自动完成登录。'
+                        : '请在浏览器窗口确认授权，授权完成后将自动识别账号并配置私有同步仓库。',
+                    style: TextStyle(
+                      fontSize: 12,
+                      height: 1.45,
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      if (_nativeSession != null)
+                        AetherButton(
+                          label: '重新打开授权页',
+                          leadingIcon: AetherIcons.openInNew,
+                          variant: AetherButtonVariant.outlined,
+                          tone: AetherTone.neutral,
+                          size: AetherControlSize.small,
+                          onPressed: () {
+                            unawaited(
+                              _helper.openUrlInBrowser(_nativeSession!.loginUri),
+                            );
+                          },
+                        ),
+                      if (_nativeSession != null)
+                        AetherButton(
+                          label: '已授权，立即检查',
+                          leadingIcon: AetherIcons.refresh,
+                          variant: AetherButtonVariant.tonal,
+                          size: AetherControlSize.small,
+                          onPressed: () =>
+                              _nativeSession?.triggerImmediatePoll(),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            )
+          else if (_checkingEnv)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 8),
               child: Row(
@@ -615,11 +804,83 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
                 children: [
                   AetherBusyIndicator(size: 16),
                   SizedBox(width: 8),
-                  Text('正在检测本机 GitHub 登录环境...', style: TextStyle(fontSize: 12)),
+                  Text('正在连接 GitHub OAuth 登录环境...', style: TextStyle(fontSize: 12)),
                 ],
               ),
             )
           else ...[
+            if (nativeOAuthReady)
+              AetherCard(
+                key: const ValueKey('gh_native_oauth_card'),
+                variant: AetherCardVariant.filled,
+                compact: true,
+                magneticHover: false,
+                elevateOnHover: false,
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: 10,
+                  children: [
+                    Text(
+                      _helper.isMobilePlatform
+                          ? '点击下方按钮直接打开系统浏览器完成 GitHub 官方授权，授权后自动返回 ExMind 并创建私有同步库（无需填写 Client ID 或手动生成 Token）。'
+                          : '点击下方按钮直接通过浏览器完成 GitHub 官方授权并自动创建私有同步库（无需本机安装 GitHub CLI 或自建 OAuth App）。',
+                      style: TextStyle(
+                        fontSize: 12,
+                        height: 1.45,
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        AetherButton(
+                          key: const ValueKey('gh_native_oauth_login_btn'),
+                          label: '用 GitHub 账号一键登录',
+                          leadingIcon: AetherIcons.login,
+                          variant: AetherButtonVariant.filled,
+                          size: AetherControlSize.small,
+                          onPressed: _busy
+                              ? null
+                              : () => unawaited(_startNativeBrowserOAuth()),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              )
+            else if (_helper.supportsNativeBrowserOAuth &&
+                _helper.isMobilePlatform)
+              AetherInlineAlert(
+                key: const ValueKey('gh_native_oauth_unavailable_alert'),
+                tone: AetherFeedbackTone.warning,
+                title: _nativeOAuthStatus?.reachable == true
+                    ? '线上 OAuth 服务暂未就绪'
+                    : '暂时无法连接 OAuth 授权服务',
+                message: _nativeOAuthStatus?.reachable == true
+                    ? '当前服务端尚未开启移动端一键授权或未填写凭据，你可以稍后重试，或直接改用 Token 一键建库。'
+                    : '请检查网络连接后重试，或切换为「Token 一键建库」直接完成配置。',
+                action: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    AetherButton(
+                      label: '重试连接',
+                      variant: AetherButtonVariant.outlined,
+                      tone: AetherTone.neutral,
+                      size: AetherControlSize.small,
+                      onPressed: () => unawaited(_probeAuthEnvironment()),
+                    ),
+                    AetherButton(
+                      label: '改用 Token',
+                      variant: AetherButtonVariant.tonal,
+                      size: AetherControlSize.small,
+                      onPressed: () => setState(() => _modeTab = 1),
+                    ),
+                  ],
+                ),
+              ),
             if (_ghCliAvailable)
               AetherCard(
                 variant: AetherCardVariant.filled,
@@ -633,8 +894,8 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
                   children: [
                     Text(
                       _ghCliLoggedIn
-                          ? '已检测到本机 GitHub 账号登录态，可直接一键自动建库并同步：'
-                          : '可直接通过浏览器登录你的 GitHub 账号（免手动建 OAuth App）：',
+                          ? '已检测到本机 GitHub CLI 登录态，也可直接一键复用：'
+                          : '也可使用本机 GitHub CLI 进行浏览器登录：',
                       style: TextStyle(
                         fontSize: 12,
                         color: colors.onSurfaceVariant,
@@ -647,9 +908,11 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
                         if (_ghCliLoggedIn)
                           AetherButton(
                             key: const ValueKey('gh_reuse_cli_btn'),
-                            label: '一键授权并自动创建私有库',
+                            label: '一键复用本机 GitHub 登录态',
                             leadingIcon: AetherIcons.cloudUpload,
-                            variant: AetherButtonVariant.filled,
+                            variant: nativeOAuthReady
+                                ? AetherButtonVariant.tonal
+                                : AetherButtonVariant.filled,
                             size: AetherControlSize.small,
                             onPressed: _busy
                                 ? null
@@ -660,15 +923,11 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
                         AetherButton(
                           key: const ValueKey('gh_browser_login_btn'),
                           label: _ghCliLoggedIn
-                              ? '切换账号（弹出浏览器登录）'
-                              : '弹出浏览器登录 GitHub',
+                              ? '切换账号（GitHub CLI）'
+                              : '通过 GitHub CLI 登录',
                           leadingIcon: AetherIcons.login,
-                          variant: _ghCliLoggedIn
-                              ? AetherButtonVariant.outlined
-                              : AetherButtonVariant.filled,
-                          tone: _ghCliLoggedIn
-                              ? AetherTone.neutral
-                              : AetherTone.primary,
+                          variant: AetherButtonVariant.outlined,
+                          tone: AetherTone.neutral,
                           size: AetherControlSize.small,
                           onPressed: _busy
                               ? null
@@ -681,49 +940,51 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
                   ],
                 ),
               ),
-            AetherTextField(
-              key: const ValueKey('gh_oauth_client_id_input'),
-              controller: _clientIdCtrl,
-              label: '或使用自定义 GitHub OAuth App Client ID（Device Flow，无需密钥）',
-              hintText: 'Ov23li...（在 GitHub Developer Settings 开启 Device Flow）',
-              size: AetherControlSize.small,
-              enabled: !_busy,
-              onChanged: (_) => setState(() {}),
-            ),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                AetherButton(
-                  key: const ValueKey('gh_device_flow_btn'),
-                  label: 'OAuth 浏览器登录',
-                  leadingIcon: AetherIcons.login,
-                  variant: hasCustomClientId
-                      ? AetherButtonVariant.filled
-                      : AetherButtonVariant.tonal,
-                  size: AetherControlSize.small,
-                  onPressed: _busy || !hasCustomClientId
-                      ? null
-                      : () => unawaited(_startDirectDeviceFlow()),
-                ),
-                AetherButton(
-                  label: '去 GitHub 新建 OAuth App',
-                  variant: AetherButtonVariant.text,
-                  tone: AetherTone.neutral,
-                  size: AetherControlSize.small,
-                  onPressed: () {
-                    unawaited(
-                      _helper.openUrlInBrowser(
-                        Uri.parse(
-                          'https://github.com/settings/applications/new?oauth_application[name]=ExMind&oauth_application[url]=https://github.com/Zsdhak1/ExMind&oauth_application[callback_url]=http://127.0.0.1:47832/oauth/callback',
+            if (_helper.supportsDeviceFlow) ...[
+              AetherTextField(
+                key: const ValueKey('gh_oauth_client_id_input'),
+                controller: _clientIdCtrl,
+                label: '高级：使用自定义 GitHub OAuth App Client ID（Device Flow）',
+                hintText: 'Ov23li...（留空即可，仅自建 OAuth App 时填写）',
+                size: AetherControlSize.small,
+                enabled: !_busy,
+                onChanged: (_) => setState(() {}),
+              ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  AetherButton(
+                    key: const ValueKey('gh_device_flow_btn'),
+                    label: 'Device Flow 登录',
+                    leadingIcon: AetherIcons.login,
+                    variant: hasCustomClientId
+                        ? AetherButtonVariant.filled
+                        : AetherButtonVariant.tonal,
+                    size: AetherControlSize.small,
+                    onPressed: _busy || !hasCustomClientId
+                        ? null
+                        : () => unawaited(_startDirectDeviceFlow()),
+                  ),
+                  AetherButton(
+                    label: '去 GitHub 新建 OAuth App',
+                    variant: AetherButtonVariant.text,
+                    tone: AetherTone.neutral,
+                    size: AetherControlSize.small,
+                    onPressed: () {
+                      unawaited(
+                        _helper.openUrlInBrowser(
+                          Uri.parse(
+                            'https://github.com/settings/applications/new?oauth_application[name]=ExMind&oauth_application[url]=https://github.com/Zsdhak1/ExMind&oauth_application[callback_url]=http://127.0.0.1:47832/oauth/callback',
+                          ),
                         ),
-                      ),
-                    );
-                  },
-                ),
-              ],
-            ),
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ],
           ],
         ] else ...[
           AetherTextField(
@@ -770,7 +1031,7 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
             ],
           ),
         ],
-        if (_statusText != null && _userCode == null)
+        if (_statusText != null && _userCode == null && !_waitingNativeOAuth)
           Row(
             children: [
               const AetherBusyIndicator(size: 14),
@@ -795,7 +1056,8 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
           mainAxisAlignment: MainAxisAlignment.end,
           spacing: 8,
           children: [
-            if (_busy && (_userCode != null || _waitingWebPopup))
+            if (_busy &&
+                (_userCode != null || _waitingWebPopup || _waitingNativeOAuth))
               AetherButton(
                 label: '取消授权',
                 variant: AetherButtonVariant.outlined,

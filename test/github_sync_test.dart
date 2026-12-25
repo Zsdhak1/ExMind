@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:aether_ui/aether_ui.dart';
 import 'package:exmind/main.dart';
 import 'package:exmind/models/github_sync_config.dart';
 import 'package:exmind/models/mind_map_project.dart';
@@ -9,12 +11,74 @@ import 'package:exmind/services/github_oauth_helper.dart';
 import 'package:exmind/services/github_sync_service.dart';
 import 'package:exmind/state/mind_map_controller.dart';
 import 'package:exmind/storage/storage_repository.dart';
-import 'package:flutter/widgets.dart';
+import 'package:exmind/theme/app_theme.dart';
+import 'package:exmind/ui/github_auth_dialog.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'test_finders.dart';
+
+class _FakeAndroidOAuthHelper extends GitHubOAuthHelper {
+  final StreamController<Uri> callbackController =
+      StreamController<Uri>.broadcast();
+  final List<Uri> openedUrls = <Uri>[];
+
+  @override
+  bool get supportsDeviceFlow => true;
+
+  @override
+  bool get supportsWebOAuthPopup => false;
+
+  @override
+  bool get supportsNativeBrowserOAuth => true;
+
+  @override
+  bool get isMobilePlatform => true;
+
+  @override
+  String get webOrigin => '';
+
+  @override
+  bool get supportsSystemBrowser => true;
+
+  @override
+  Stream<Uri> get nativeOAuthCallbackUris => callbackController.stream;
+
+  @override
+  Future<bool> openUrlInBrowser(Uri uri) async {
+    openedUrls.add(uri);
+    return true;
+  }
+
+  @override
+  Future<String?> startWebOAuthPopup({
+    required Uri loginUri,
+    required String expectedOrigin,
+    required String nonce,
+    Duration timeout = const Duration(minutes: 5),
+  }) async =>
+      null;
+
+  @override
+  void cancelWebOAuthPopup() {}
+
+  @override
+  Future<bool> isGhCliAvailable() async => false;
+
+  @override
+  Future<String?> readGhCliToken() async => null;
+
+  @override
+  Future<GhCliWebLoginSession?> startGhCliWebLogin({
+    required void Function(String userCode, String verificationUri) onCodeReady,
+    void Function(String statusLine)? onStatus,
+  }) async =>
+      null;
+
+  Future<void> dispose() => callbackController.close();
+}
 
 class _MemStorage implements ProjectStorageRepository {
   ProjectIndex _index = ProjectIndex();
@@ -390,6 +454,7 @@ void main() {
         jsonEncode(<String, dynamic>{
           'ok': true,
           'configured': true,
+          'nativeSupported': true,
           'loginUrl': 'https://exmind.hljup.cn/auth/github/login',
           'callbackUrl': 'https://exmind.hljup.cn/auth/github/callback',
         }),
@@ -402,6 +467,232 @@ void main() {
     );
     expect(status.reachable, true);
     expect(status.configured, true);
+    expect(status.nativeSupported, true);
     expect(status.callbackUrl, 'https://exmind.hljup.cn/auth/github/callback');
+  });
+
+  test('Android 原生一键浏览器 OAuth 会话：发起 -> 打开浏览器 -> Deep Link 即时触发领取 Token',
+      () async {
+    final helper = _FakeAndroidOAuthHelper();
+    addTearDown(helper.dispose);
+
+    var pollCount = 0;
+    final mockClient = MockClient((req) async {
+      if (req.method == 'POST' && req.url.path == '/auth/github/native/start') {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        expect(body['platform'], 'android');
+        return http.Response(
+          jsonEncode(<String, dynamic>{
+            'ok': true,
+            'sessionId': 'sess_android_0001_abcdefgh',
+            'pollSecret': 'sec_android_xyz_1234567890',
+            'loginUrl':
+                'https://exmind.hljup.cn/auth/github/login?mode=native&session=sess_android_0001_abcdefgh',
+            'expiresIn': 300,
+            'pollIntervalMs': 5000,
+          }),
+          201,
+        );
+      }
+      if (req.method == 'POST' && req.url.path == '/auth/github/native/poll') {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        expect(body['sessionId'], 'sess_android_0001_abcdefgh');
+        expect(body['pollSecret'], 'sec_android_xyz_1234567890');
+        pollCount++;
+        if (pollCount == 1) {
+          return http.Response(
+            jsonEncode(<String, dynamic>{'ok': true, 'status': 'pending'}),
+            200,
+          );
+        }
+        return http.Response(
+          jsonEncode(<String, dynamic>{
+            'ok': true,
+            'status': 'authorized',
+            'accessToken': 'gho_android_oneclick_token_777',
+          }),
+          200,
+        );
+      }
+      return http.Response('not found', 404);
+    });
+
+    final session = await helper.startNativeBrowserOAuth(
+      baseUri: Uri.parse('https://exmind.hljup.cn'),
+      client: mockClient,
+      pollIntervalOverride: const Duration(seconds: 30),
+    );
+    expect(helper.openedUrls.length, 1);
+    expect(
+      helper.openedUrls.single.toString(),
+      contains('/auth/github/login?mode=native&session=sess_android_0001_abcdefgh'),
+    );
+
+    // 第一次切回前台触发一次 pending，随后 Deep Link 回调立即领取成功（无需等 30s 定时器）
+    session.triggerImmediatePoll();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    helper.callbackController.add(
+      Uri.parse(
+        'exmind://auth/github/callback?session=sess_android_0001_abcdefgh&ok=1',
+      ),
+    );
+
+    final token = await session.tokenFuture.timeout(const Duration(seconds: 2));
+    expect(token, 'gho_android_oneclick_token_777');
+    expect(pollCount, 2);
+  });
+
+  testWidgets('Android 端 GitHub 登录弹窗直接显示一键 OAuth 按钮并完成自动建库', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(430, 860));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final helper = _FakeAndroidOAuthHelper();
+    addTearDown(helper.dispose);
+
+    final oauthHttpClient = MockClient((req) async {
+      if (req.method == 'GET' && req.url.path == '/auth/github/health') {
+        return http.Response(
+          jsonEncode(<String, dynamic>{
+            'ok': true,
+            'configured': true,
+            'nativeSupported': true,
+            'loginUrl': 'https://exmind.hljup.cn/auth/github/login',
+            'callbackUrl': 'https://exmind.hljup.cn/auth/github/callback',
+          }),
+          200,
+        );
+      }
+      if (req.method == 'POST' && req.url.path == '/auth/github/native/start') {
+        return http.Response(
+          jsonEncode(<String, dynamic>{
+            'ok': true,
+            'sessionId': 'sess_widget_android_123456',
+            'pollSecret': 'sec_widget_android_abcdef',
+            'loginUrl':
+                'https://exmind.hljup.cn/auth/github/login?mode=native&session=sess_widget_android_123456',
+            'expiresIn': 300,
+            'pollIntervalMs': 1200,
+          }),
+          201,
+        );
+      }
+      if (req.method == 'POST' && req.url.path == '/auth/github/native/poll') {
+        return http.Response(
+          jsonEncode(<String, dynamic>{
+            'ok': true,
+            'status': 'authorized',
+            'accessToken': 'gho_android_widget_token_888',
+          }),
+          200,
+        );
+      }
+      return http.Response('not found', 404);
+    });
+
+    final githubApiClient = MockClient((req) async {
+      if (req.method == 'GET' && req.url.path == '/user') {
+        return http.Response(
+          jsonEncode(<String, dynamic>{
+            'login': 'AndroidUser',
+            'name': 'Android User',
+          }),
+          200,
+        );
+      }
+      if (req.method == 'GET' &&
+          req.url.path == '/repos/AndroidUser/exmind-vault') {
+        return http.Response(
+          jsonEncode(<String, dynamic>{
+            'name': 'exmind-vault',
+            'full_name': 'AndroidUser/exmind-vault',
+            'private': true,
+            'default_branch': 'main',
+            'owner': <String, dynamic>{'login': 'AndroidUser'},
+          }),
+          200,
+        );
+      }
+      if (req.method == 'GET' &&
+          req.url.path.startsWith('/repos/AndroidUser/exmind-vault/contents/')) {
+        return http.Response('{"message":"Not Found"}', 404);
+      }
+      if (req.method == 'PUT' &&
+          req.url.path.startsWith('/repos/AndroidUser/exmind-vault/contents/')) {
+        return http.Response(
+          jsonEncode(<String, dynamic>{
+            'content': <String, dynamic>{'sha': 'sha_android_1'},
+          }),
+          201,
+        );
+      }
+      return http.Response('not mocked: ${req.method} ${req.url}', 500);
+    });
+
+    final ctrl = MindMapController(
+      storage: _MemStorage(),
+      githubSyncService: GitHubSyncService(client: githubApiClient),
+      persistAppearance: false,
+      enableLocalBridge: false,
+    );
+    await ctrl.initialize();
+    addTearDown(ctrl.dispose);
+
+    final aether = AppTheme.aetherData(brightness: Brightness.light);
+    final material = AppTheme.enhanceMaterialTheme(aether.toThemeData());
+
+    GitHubSetupSummary? dialogResult;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: material,
+        home: AetherTheme(
+          data: aether,
+          child: AetherOverlayHost(
+            child: Scaffold(
+              body: Builder(
+                builder: (ctx) => AetherButton(
+                  key: const ValueKey('open_android_oauth_btn'),
+                  label: '打开登录',
+                  onPressed: () async {
+                    dialogResult = await showGitHubAuthDialog(
+                      ctx,
+                      controller: ctrl,
+                      oauthHelper: helper,
+                      httpClient: oauthHttpClient,
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('open_android_oauth_btn')));
+    await tester.pumpAndSettle();
+
+    // 无需填写任何 Client ID，直接展示可点击的「用 GitHub 账号一键登录」按钮
+    final loginBtn = find.byKey(const ValueKey('gh_native_oauth_login_btn'));
+    expect(loginBtn, findsOneWidget);
+
+    await tester.tap(loginBtn);
+    await tester.pump();
+    expect(helper.openedUrls.length, 1);
+
+    // 模拟浏览器通过 exmind:// Deep Link 返回并触发即时领取
+    helper.callbackController.add(
+      Uri.parse(
+        'exmind://auth/github/callback?session=sess_widget_android_123456&ok=1',
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(dialogResult, isNotNull);
+    expect(dialogResult!.accountLogin, 'AndroidUser');
+    expect(ctrl.githubSyncConfig.enabled, true);
+    expect(ctrl.githubSyncConfig.authMethod, 'oauth');
+    expect(ctrl.githubSyncConfig.token, 'gho_android_widget_token_888');
+    expect(tester.takeException(), isNull);
   });
 }

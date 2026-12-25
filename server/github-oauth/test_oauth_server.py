@@ -367,6 +367,160 @@ class OAuthServerTest(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
 
+    def test_native_oauth_round_trip_one_time_poll_and_no_token_leak(self):
+        def fake_exchange(client_id, client_secret, code, redirect_uri):
+            return {"access_token": "gho_native_android_secret_999"}
+
+        server, base = self._start_server(exchanger=fake_exchange)
+        opener = build_opener(_NoRedirect)
+        try:
+            # 1. Health reports nativeSupported=True
+            with urlopen(f"{base}/auth/github/health") as resp:
+                health = json.loads(resp.read().decode("utf-8"))
+            self.assertTrue(health["nativeSupported"])
+
+            # 2. Start native session
+            start_req = Request(
+                f"{base}/auth/github/native/start",
+                data=json.dumps({"platform": "android"}).encode("utf-8"),
+                method="POST",
+                headers={"Content-Type": "application/json"},
+            )
+            with urlopen(start_req) as resp:
+                self.assertEqual(resp.status, 201)
+                started = json.loads(resp.read().decode("utf-8"))
+            session_id = started["sessionId"]
+            poll_secret = started["pollSecret"]
+            self.assertIn(f"mode=native&session={session_id}", started["loginUrl"])
+
+            # 3. Poll while pending returns pending; wrong secret rejected with 403
+            bad_poll = Request(
+                f"{base}/auth/github/native/poll",
+                data=json.dumps(
+                    {"sessionId": session_id, "pollSecret": "wrong_secret"}
+                ).encode("utf-8"),
+                method="POST",
+                headers={"Content-Type": "application/json"},
+            )
+            with self.assertRaises(HTTPError) as bad_ctx:
+                urlopen(bad_poll)
+            self.assertEqual(bad_ctx.exception.code, 403)
+
+            poll_body = json.dumps(
+                {"sessionId": session_id, "pollSecret": poll_secret}
+            ).encode("utf-8")
+            with urlopen(
+                Request(
+                    f"{base}/auth/github/native/poll",
+                    data=poll_body,
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+            ) as resp:
+                pending_res = json.loads(resp.read().decode("utf-8"))
+            self.assertEqual(pending_res["status"], "pending")
+
+            # 4. Browser hits /auth/github/login?mode=native&session=...
+            with self.assertRaises(HTTPError) as redir_ctx:
+                opener.open(f"{base}/auth/github/login?mode=native&session={session_id}")
+            self.assertEqual(redir_ctx.exception.code, 302)
+            state = parse_qs(urlparse(redir_ctx.exception.headers["Location"]).query)[
+                "state"
+            ][0]
+            jar = SimpleCookie()
+            jar.load(redir_ctx.exception.headers["Set-Cookie"])
+            cookie_header = f"exmind_oauth_state={jar['exmind_oauth_state'].value}"
+
+            # 5. GitHub callback redirects via exmind:// scheme WITHOUT leaking raw access token
+            cb_req = Request(
+                f"{base}/auth/github/callback?code=native_code_1&state={state}",
+                headers={"Cookie": cookie_header},
+            )
+            with urlopen(cb_req) as resp:
+                html_text = resp.read().decode("utf-8")
+            self.assertIn(f"exmind://auth/github/callback?session={session_id}", html_text)
+            self.assertNotIn("gho_native_android_secret_999", html_text)
+
+            # 6. First poll receives token and atomically purges session
+            with urlopen(
+                Request(
+                    f"{base}/auth/github/native/poll",
+                    data=poll_body,
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+            ) as resp:
+                claimed = json.loads(resp.read().decode("utf-8"))
+            self.assertTrue(claimed["ok"])
+            self.assertEqual(claimed["status"], "authorized")
+            self.assertEqual(claimed["accessToken"], "gho_native_android_secret_999")
+
+            # 7. Second poll returns 404 (one-time consume verified)
+            with self.assertRaises(HTTPError) as replay_ctx:
+                urlopen(
+                    Request(
+                        f"{base}/auth/github/native/poll",
+                        data=poll_body,
+                        method="POST",
+                        headers={"Content-Type": "application/json"},
+                    )
+                )
+            self.assertEqual(replay_ctx.exception.code, 404)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_native_oauth_error_propagates_and_consumes_session(self):
+        server, base = self._start_server()
+        opener = build_opener(_NoRedirect)
+        try:
+            with urlopen(
+                Request(
+                    f"{base}/auth/github/native/start",
+                    data=json.dumps({"platform": "desktop"}).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+            ) as resp:
+                started = json.loads(resp.read().decode("utf-8"))
+            session_id = started["sessionId"]
+            poll_secret = started["pollSecret"]
+
+            with self.assertRaises(HTTPError) as redir_ctx:
+                opener.open(f"{base}/auth/github/login?mode=native&session={session_id}")
+            state = parse_qs(urlparse(redir_ctx.exception.headers["Location"]).query)[
+                "state"
+            ][0]
+            jar = SimpleCookie()
+            jar.load(redir_ctx.exception.headers["Set-Cookie"])
+            cookie_header = f"exmind_oauth_state={jar['exmind_oauth_state'].value}"
+
+            cb_req = Request(
+                f"{base}/auth/github/callback?error=access_denied&error_description=User+denied&state={state}",
+                headers={"Cookie": cookie_header},
+            )
+            with urlopen(cb_req) as resp:
+                html_text = resp.read().decode("utf-8")
+            self.assertNotIn("exmind://auth/github/callback", html_text)
+
+            with urlopen(
+                Request(
+                    f"{base}/auth/github/native/poll",
+                    data=json.dumps(
+                        {"sessionId": session_id, "pollSecret": poll_secret}
+                    ).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+            ) as resp:
+                err_res = json.loads(resp.read().decode("utf-8"))
+            self.assertFalse(err_res["ok"])
+            self.assertEqual(err_res["status"], "error")
+            self.assertEqual(err_res["error"], "User denied")
+        finally:
+            server.shutdown()
+            server.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

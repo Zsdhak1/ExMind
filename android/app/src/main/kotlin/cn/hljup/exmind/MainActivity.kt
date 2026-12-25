@@ -23,6 +23,8 @@ class MainActivity : FlutterActivity() {
         private const val REQ_SAVE_FILE = 48102
     }
 
+    private var platformChannel: MethodChannel? = null
+    private var pendingOAuthCallbackUri: String? = null
     private var pendingPickResult: MethodChannel.Result? = null
     private var pendingPickSubdir: String = "attachments"
     private var pendingSaveResult: MethodChannel.Result? = null
@@ -30,14 +32,45 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        // 消费 exmind://auth 回调后清除 intent.data，避免 Flutter 默认深链路由向 MaterialApp 推入未知路由
+        if (handleIncomingOAuthIntent(intent)) {
+            intent?.data = null
+        }
         super.onCreate(savedInstanceState)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        if (handleIncomingOAuthIntent(intent)) {
+            setIntent(Intent(intent).apply { data = null })
+            return
+        }
+        super.onNewIntent(intent)
+        setIntent(intent)
+    }
+
+    private fun handleIncomingOAuthIntent(intent: Intent?): Boolean {
+        if (intent?.action != Intent.ACTION_VIEW) return false
+        val uri = intent.data ?: return false
+        if (uri.scheme != "exmind" || uri.host != "auth") return false
+        val uriStr = uri.toString()
+        pendingOAuthCallbackUri = uriStr
+        platformChannel?.invokeMethod("onOAuthCallbackUri", uriStr)
+        return true
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
+        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
+        platformChannel = channel
+        channel
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "consumePendingOAuthCallbackUri" -> {
+                        val pending = pendingOAuthCallbackUri
+                        pendingOAuthCallbackUri = null
+                        result.success(pending)
+                    }
+
                     "openExternalUrl" -> {
                         val url = call.argument<String>("url")?.trim().orEmpty()
                         if (url.isEmpty()) {

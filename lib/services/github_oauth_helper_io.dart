@@ -36,6 +36,22 @@ class _IoGitHubOAuthHelper extends GitHubOAuthHelper {
   bool get supportsWebOAuthPopup => false;
 
   @override
+  bool get supportsNativeBrowserOAuth => true;
+
+  @override
+  bool get isMobilePlatform => Platform.isAndroid || Platform.isIOS;
+
+  @override
+  Stream<Uri> get nativeOAuthCallbackUris => Platform.isAndroid
+      ? AndroidPlatformBridge.oauthCallbackUris
+      : const Stream<Uri>.empty();
+
+  @override
+  Future<Uri?> consumePendingNativeOAuthCallbackUri() => Platform.isAndroid
+      ? AndroidPlatformBridge.consumePendingOAuthCallbackUri()
+      : Future<Uri?>.value(null);
+
+  @override
   String get webOrigin => '';
 
   @override
