@@ -72,7 +72,8 @@ class MindMapController extends ChangeNotifier {
   })  : _aiService = aiService ?? HttpAiService(),
         _aiConfig = initialAiConfig ?? const AiConfig(),
         _harnessBridge = harnessBridge ?? createHarnessBridgeService(),
-        _githubSyncService = githubSyncService ?? GitHubSyncService();
+        _githubSyncService = githubSyncService ?? GitHubSyncService(),
+        _onboardingCompleted = !persistAppearance;
 
   static const int _maxHistoryLength = 100;
   static const Duration _saveDebounceDuration = Duration(milliseconds: 500);
@@ -92,6 +93,7 @@ class MindMapController extends ChangeNotifier {
   static const String _prefMcpPort = 'exmind.mcp.port';
   static const String _prefCustomTemplates = 'exmind.templates.custom';
   static const String _prefGitHubSyncConfig = 'exmind.github.syncConfig';
+  static const String _prefOnboardingCompleted = 'exmind.onboarding.completed';
   static const Color _defaultAccentSeed = Color(0xFF3B6EF5);
   static const double _freeDragActivationThreshold = 3.0;
 
@@ -155,6 +157,7 @@ class MindMapController extends ChangeNotifier {
       <String, ({DateTime updatedAt, MindMapProject project})>{};
   bool _mcpEnabled = true;
   int _mcpPort = HarnessBridgeService.defaultPort;
+  bool _onboardingCompleted;
   List<NodeTemplate> _customTemplates = const <NodeTemplate>[];
   GitHubSyncConfig _githubSyncConfig = const GitHubSyncConfig();
   bool _isSyncingGitHub = false;
@@ -219,6 +222,7 @@ class MindMapController extends ChangeNotifier {
   bool get supportsHarnessJumpBack =>
       enableLocalBridge && _harnessBridge.supportsJumpBack;
   bool get mcpServerEnabled => _mcpEnabled;
+  bool get hasCompletedOnboarding => _onboardingCompleted;
   int get mcpConfiguredPort => _mcpPort;
   int get mcpActivePort => _harnessBridge.activePort;
   HarnessServerState get mcpServerState => _harnessBridge.state;

@@ -67,6 +67,8 @@ extension MindMapControllerAppearance on MindMapController {
       _githubSyncConfig = GitHubSyncConfig.decodeJson(
         prefs.getString(MindMapController._prefGitHubSyncConfig),
       );
+      _onboardingCompleted =
+          prefs.getBool(MindMapController._prefOnboardingCompleted) ?? false;
       _bumpAppearanceRevision();
     } catch (_) {
       // 忽略偏好读取异常，回退默认外观设置。
@@ -130,9 +132,20 @@ extension MindMapControllerAppearance on MindMapController {
         MindMapController._prefGitHubSyncConfig,
         _githubSyncConfig.encodeJson(),
       );
+      await prefs.setBool(
+        MindMapController._prefOnboardingCompleted,
+        _onboardingCompleted,
+      );
     } catch (_) {
       // 忽略偏好写入异常，不影响导图主流程。
     }
+  }
+
+  void markOnboardingCompleted() {
+    if (_onboardingCompleted) return;
+    _onboardingCompleted = true;
+    _safeNotify();
+    _scheduleAppearanceSave();
   }
 
   void setThemeMode(ThemeMode mode) {

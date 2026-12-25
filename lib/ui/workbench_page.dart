@@ -35,6 +35,7 @@ import 'import_export_dialog.dart';
 import 'left_global_sidebar.dart';
 import 'node_inspector.dart';
 import 'node_template_dialogs.dart';
+import 'onboarding_guide_sheet.dart';
 import 'project_home_page.dart';
 import 'project_todo_floating_sidebar.dart';
 import 'settings_page.dart';
@@ -47,6 +48,7 @@ enum _CenterOverlayKind {
   deliverables,
   mediaLightbox,
   shortcuts,
+  onboarding,
 }
 
 /// 全画布沉浸工作台：单层悬浮标题/工具胶囊 + 右侧图形检视器 + 底部轻量胶囊。
@@ -159,6 +161,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   bool _settingsFocusCloudSync = false;
   int _settingsOverlayEpoch = 0;
   bool _returnToDeliverablesAfterSettings = false;
+  bool _autoOnboardingTriggered = false;
   String? _lightboxNodeId;
 
   @override
@@ -1370,6 +1373,24 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     _scheduleHitRegionsReport();
   }
 
+  void _openOnboarding() {
+    if (_hasModalAbove) return;
+    if (widget.controller.isEditing) {
+      FocusManager.instance.primaryFocus?.unfocus();
+    }
+    setState(() {
+      _returnToDeliverablesAfterSettings = false;
+      _activeCenterOverlay = _CenterOverlayKind.onboarding;
+      _renderedCenterOverlay = _CenterOverlayKind.onboarding;
+    });
+    if (_reduceMotion) {
+      _centerOverlayAnim.value = 1.0;
+    } else {
+      _centerOverlayAnim.forward();
+    }
+    _scheduleHitRegionsReport();
+  }
+
   void _focusAndRevealNode(String nodeId) {
     final expandedAncestors = widget.controller.revealNode(nodeId);
     if (expandedAncestors) {
@@ -2322,6 +2343,14 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         ),
       ),
       AetherCommandItem(
+        '新手引导与本地 Harness 接入',
+        group: '快捷操作',
+        subtitle: '30 秒上手画布操作、AI 预设配置与一键复制本地 Agent 自接入提示词',
+        keywords: 'onboarding guide tutorial harness mcp prompt 新手 引导 教程 接入 提示词',
+        icon: AetherIcons.help,
+        onPressed: _openOnboarding,
+      ),
+      AetherCommandItem(
         '快捷键速查表',
         group: '快捷操作',
         keywords: 'shortcut hotkey keymap help 快捷键 速查 帮助',
@@ -2934,7 +2963,15 @@ class _WorkbenchPageState extends State<WorkbenchPage>
 
         if (!ctrl.isLoading) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) notifyWebFirstFrameReady();
+            if (!mounted) return;
+            notifyWebFirstFrameReady();
+            if (!_autoOnboardingTriggered &&
+                !ctrl.hasCompletedOnboarding &&
+                _activeCenterOverlay == null &&
+                !_hasModalAbove) {
+              _autoOnboardingTriggered = true;
+              _openOnboarding();
+            }
           });
         }
 
@@ -3113,6 +3150,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
           onOpenShortcuts: _openShortcutsCheatsheet,
           onOpenAbout: () => unawaited(_showAboutExMindDialog()),
           onOpenHome: () => _setHomePageVisible(true),
+          onOpenOnboarding: _openOnboarding,
         );
         Widget buildLeftPill({
           bool compact = false,
@@ -3791,17 +3829,19 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                                 ],
                                               ),
                                       ),
-                                    // 4.5 左侧独立项目级 Todo 悬浮侧栏（自动避让两行顶栏与双行底栏）
+                                    // 4.5 左侧独立项目级 Todo 悬浮侧栏（平滑变形展开与收起，自动避让顶栏与底栏）
                                     if (!_immersiveMode)
                                       Positioned(
                                         left: leftOffset + 16,
                                         top: topOverlaysY,
-                                        bottom: _showFloatingTodoSidebar
-                                            ? bottomReserveForTodo
-                                            : null,
                                         child: ProjectTodoFloatingSidebar(
                                           controller: ctrl,
                                           expanded: _showFloatingTodoSidebar,
+                                          maxExpandedHeight:
+                                              (viewportBox.maxHeight -
+                                                      topOverlaysY -
+                                                      bottomReserveForTodo)
+                                                  .clamp(220.0, double.infinity),
                                           onToggleExpanded: () => setState(
                                             () => _showFloatingTodoSidebar =
                                                 !_showFloatingTodoSidebar,
@@ -3972,11 +4012,17 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                 maxWidth: _renderedCenterOverlay ==
                                         _CenterOverlayKind.deliverables
                                     ? 1120.0
-                                    : 880.0,
+                                    : (_renderedCenterOverlay ==
+                                            _CenterOverlayKind.onboarding
+                                        ? 840.0
+                                        : 880.0),
                                 maxHeight: _renderedCenterOverlay ==
                                         _CenterOverlayKind.deliverables
                                     ? 820.0
-                                    : 780.0,
+                                    : (_renderedCenterOverlay ==
+                                            _CenterOverlayKind.onboarding
+                                        ? 660.0
+                                        : 780.0),
                                 topClearance: window != null ? 52.0 : 28.0,
                                 onDismiss: () => _closeCenterOverlay(
                                   forceDismissAll: true,
@@ -4042,6 +4088,27 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                           'center_overlay_shortcuts',
                                         ),
                                         onClose: _closeCenterOverlay,
+                                      ),
+                                    _CenterOverlayKind.onboarding =>
+                                      OnboardingGuideSheet(
+                                        key: const ValueKey(
+                                          'center_overlay_onboarding',
+                                        ),
+                                        controller: ctrl,
+                                        onClose: _closeCenterOverlay,
+                                        onComplete: ctrl.markOnboardingCompleted,
+                                        onOpenGitHubAuth: () {
+                                          _closeCenterOverlay(
+                                            forceDismissAll: true,
+                                          );
+                                          unawaited(_openGitHubAuthWizard());
+                                        },
+                                        onOpenAiSettings: () => _openSettings(
+                                          focusAiSection: true,
+                                        ),
+                                        onOpenMcpSettings: () => _openSettings(
+                                          focusMcpSection: true,
+                                        ),
                                       ),
                                     _CenterOverlayKind.settings => SettingsPage(
                                         key: ValueKey(

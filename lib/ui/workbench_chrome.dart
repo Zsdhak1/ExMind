@@ -67,6 +67,7 @@ class WorkbenchMainMenuCallbacks {
     required this.onOpenShortcuts,
     required this.onOpenAbout,
     this.onOpenHome,
+    this.onOpenOnboarding,
   });
 
   final bool immersiveMode;
@@ -120,6 +121,7 @@ class WorkbenchMainMenuCallbacks {
   final VoidCallback onOpenShortcuts;
   final VoidCallback onOpenAbout;
   final VoidCallback? onOpenHome;
+  final VoidCallback? onOpenOnboarding;
 }
 
 /// 顶部左侧主菜单、全局导航开关、项目切换与本地保存状态胶囊。
@@ -632,6 +634,12 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
             icon: AetherIcons.refresh,
             onPressed: menu.onCheckForUpdate,
           ),
+          if (menu.onOpenOnboarding != null)
+            AetherMenuItem(
+              '新手引导与 AI 接入',
+              icon: AetherIcons.help,
+              onPressed: menu.onOpenOnboarding,
+            ),
           AetherMenuItem(
             '快捷键一览',
             icon: AetherIcons.keyboard,

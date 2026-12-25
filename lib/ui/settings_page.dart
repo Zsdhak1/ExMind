@@ -6,12 +6,12 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../models/ai_config.dart';
 import '../models/mind_node.dart';
 import '../services/app_release_update_service.dart';
 import '../services/github_oauth_helper.dart';
 import '../services/github_sync_service.dart';
 import '../services/harness_bridge_service.dart';
+import '../services/harness_prompt_builder.dart';
 import '../services/web_update_service.dart';
 import '../state/mind_map_controller.dart';
 import '../theme/app_theme.dart';
@@ -124,6 +124,9 @@ class _SettingsPageState extends State<SettingsPage> {
 
   int _previewSegment = 1;
   int _mcpConfigTab = 0;
+  HarnessClientKind _selectedHarnessClient = HarnessClientKind.universal;
+  bool _showHarnessPromptPreview = false;
+  bool _copiedHarnessPrompt = false;
   bool _previewSwitch = true;
   bool _testingAi = false;
   String? _aiTestResult;
@@ -321,6 +324,20 @@ class _SettingsPageState extends State<SettingsPage> {
     if (!toastCtx.mounted) return;
     AetherToastManager.of(toastCtx).show(
       '已复制接入配置到剪贴板',
+      tone: AetherFeedbackTone.success,
+    );
+  }
+
+  Future<void> _copyHarnessSelfSetupPrompt(
+    BuildContext toastCtx,
+    String prompt,
+  ) async {
+    await Clipboard.setData(ClipboardData(text: prompt));
+    if (!mounted) return;
+    setState(() => _copiedHarnessPrompt = true);
+    if (!toastCtx.mounted) return;
+    AetherToastManager.of(toastCtx).show(
+      '已复制 ${_selectedHarnessClient.label} 自接入提示词，粘贴给本地 Agent 即可自动配置',
       tone: AetherFeedbackTone.success,
     );
   }
@@ -1428,6 +1445,8 @@ class _SettingsPageState extends State<SettingsPage> {
     AetherColorPalette colors, {
     required bool isDark,
   }) {
+    final matchedPreset =
+        AiProviderPreset.matchByBaseUrl(ctrl.aiConfig.baseUrl);
     return _buildSectionCard(
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -1438,19 +1457,28 @@ class _SettingsPageState extends State<SettingsPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             spacing: 8,
             children: [
-              _buildFieldLabel('常用服务商预设', colors),
+              _buildFieldLabel('一键填充常用服务商预设', colors),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: [
                   for (final preset in AiProviderPreset.presets)
                     AetherTag(
+                      key: ValueKey('settings_ai_preset_${preset.id}'),
                       label: preset.name,
-                      checked: ctrl.aiConfig.baseUrl.trim() == preset.baseUrl,
+                      checked: matchedPreset?.id == preset.id,
                       onPressed: () => _applyAiPreset(preset),
                     ),
                 ],
               ),
+              if (matchedPreset != null)
+                Text(
+                  matchedPreset.hint,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
             ],
           ),
           Column(
@@ -1577,22 +1605,22 @@ class _SettingsPageState extends State<SettingsPage> {
           children: [
             if (ctrl.supportsLocalMcpServer) ...[
               _buildSectionCard(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.all(14),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
-                  spacing: 16,
+                  spacing: 12,
                   children: [
                     Row(
                       children: [
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
-                            spacing: 4,
+                            spacing: 2,
                             children: [
                               Text(
                                 '启用本地 MCP / Hook 服务',
                                 style: TextStyle(
-                                  fontSize: 14,
+                                  fontSize: 13.5,
                                   fontWeight: FontWeight.w500,
                                   color: colors.onSurface,
                                 ),
@@ -1658,20 +1686,27 @@ class _SettingsPageState extends State<SettingsPage> {
                   ],
                 ),
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 12),
             ] else ...[
               const AetherInlineAlert(
                 tone: AetherFeedbackTone.info,
                 message: '网页端不支持本机监听，仅只读展示桌面端同步的联动快照。',
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 12),
             ],
-            _buildSubSectionLabel('接入配置片段', colors),
+            _buildHarnessSelfSetupCard(
+              ctrl: ctrl,
+              colors: colors,
+              isDark: isDark,
+              toastCtx: toastCtx,
+            ),
+            const SizedBox(height: 10),
+            _buildSubSectionLabel('手动接入配置片段', colors),
             _buildSectionCard(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.all(12),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
-                spacing: 16,
+                spacing: 10,
                 children: [
                   SizedBox(
                     width: double.infinity,
@@ -1689,7 +1724,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                   Container(
                     width: double.infinity,
-                    padding: const EdgeInsets.all(12),
+                    padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
                       color: _insetBg(colors, isDark),
                       borderRadius: BorderRadius.circular(8),
@@ -1697,8 +1732,8 @@ class _SettingsPageState extends State<SettingsPage> {
                     child: SelectableText(
                       snippet,
                       style: TextStyle(
-                        fontSize: 12,
-                        height: 1.5,
+                        fontSize: 11.5,
+                        height: 1.45,
                         fontFamily: _monoFontFallback.first,
                         fontFamilyFallback: _monoFontFallback,
                         color: colors.onSurface,
@@ -1734,6 +1769,134 @@ class _SettingsPageState extends State<SettingsPage> {
           ],
         );
       },
+    );
+  }
+
+  Widget _buildHarnessSelfSetupCard({
+    required MindMapController ctrl,
+    required AetherColorPalette colors,
+    required bool isDark,
+    required BuildContext toastCtx,
+  }) {
+    final mcpPort = ctrl.mcpActivePort > 0
+        ? ctrl.mcpActivePort
+        : ctrl.mcpConfiguredPort;
+    final prompt = HarnessPromptBuilder.buildSelfSetupPrompt(
+      client: _selectedHarnessClient,
+      mcpEndpointUrl: ctrl.mcpEndpointUrl,
+      hookBaseUrl: ctrl.hookBaseUrl,
+      mcpPort: mcpPort,
+      activeProjectName: ctrl.activeProject?.name,
+    );
+
+    return _buildSectionCard(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        key: const ValueKey('settings_harness_self_setup_card'),
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 8,
+        children: [
+          Row(
+            children: [
+              AetherIcon(
+                AetherIcons.bolt,
+                size: 15,
+                color: colors.scheme.primary,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  '零配置接入：复制提示词让本地 Harness 自行接入',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: colors.onSurface,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          Text(
+            '选择本地 AI 工具，复制提示词发给它即可自动写入 MCP 配置并完成自检。',
+            style: TextStyle(
+              fontSize: 11.5,
+              color: colors.onSurfaceVariant,
+            ),
+          ),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final kind in HarnessClientKind.values)
+                AetherTag(
+                  key: ValueKey('settings_harness_client_${kind.name}'),
+                  label: kind.shortLabel,
+                  size: AetherControlSize.small,
+                  checked: _selectedHarnessClient == kind,
+                  onPressed: () => setState(() {
+                    _selectedHarnessClient = kind;
+                    _copiedHarnessPrompt = false;
+                  }),
+                ),
+            ],
+          ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              AetherButton(
+                key: const ValueKey('settings_copy_harness_prompt_btn'),
+                label: _copiedHarnessPrompt ? '已复制自接入提示词' : '一键复制自接入提示词',
+                leadingIcon: _copiedHarnessPrompt
+                    ? AetherIcons.check
+                    : AetherIcons.contentCopy,
+                variant: AetherButtonVariant.filled,
+                size: AetherControlSize.small,
+                onPressed: () =>
+                    unawaited(_copyHarnessSelfSetupPrompt(toastCtx, prompt)),
+              ),
+              AetherButton(
+                key: const ValueKey('settings_toggle_harness_prompt_btn'),
+                label: _showHarnessPromptPreview ? '收起提示词预览' : '预览提示词',
+                leadingIcon: _showHarnessPromptPreview
+                    ? AetherIcons.expandLess
+                    : AetherIcons.expandMore,
+                variant: AetherButtonVariant.outlined,
+                tone: AetherTone.neutral,
+                size: AetherControlSize.small,
+                onPressed: () => setState(
+                  () => _showHarnessPromptPreview = !_showHarnessPromptPreview,
+                ),
+              ),
+            ],
+          ),
+          if (_showHarnessPromptPreview)
+            Container(
+              key: const ValueKey('settings_harness_prompt_preview'),
+              width: double.infinity,
+              constraints: const BoxConstraints(maxHeight: 220),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: _insetBg(colors, isDark),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: SingleChildScrollView(
+                child: SelectableText(
+                  prompt,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    height: 1.5,
+                    fontFamily: _monoFontFallback.first,
+                    fontFamilyFallback: _monoFontFallback,
+                    color: colors.onSurface,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 

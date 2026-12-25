@@ -18,6 +18,7 @@ import 'state/mind_map_controller.dart';
 import 'storage/local_storage_factory.dart';
 import 'storage/storage_repository.dart';
 import 'theme/app_theme.dart';
+import 'ui/theme_transition_shell.dart';
 import 'ui/workbench_page.dart';
 
 Future<void> main() async {
@@ -175,59 +176,55 @@ class _ExMindAppState extends State<ExMindApp> {
 
   @override
   Widget build(BuildContext context) {
-    // 仅监听外观主题变更，彻底隔绝节点选中/画布拖拽/缩放滑块对 MaterialApp 的无效重建
-    return ValueListenableBuilder<int>(
-      valueListenable: _controller.appearanceRevision,
-      builder: (context, _, _) {
-        return MaterialApp(
-          title: 'ExMind',
-          debugShowCheckedModeBanner: false,
-          scrollBehavior: const _ExMindScrollBehavior(),
-          theme: AppTheme.light(),
-          darkTheme: AppTheme.dark(),
-          themeMode: _controller.themeMode,
-          builder: (context, child) {
-            final brightness = switch (_controller.themeMode) {
-              ThemeMode.light => Brightness.light,
-              ThemeMode.dark => Brightness.dark,
-              ThemeMode.system => MediaQuery.platformBrightnessOf(context),
-            };
-            _syncWindowDarkMode(brightness == Brightness.dark);
+    // MaterialApp 保持常量壳层永不因外观/缩放变更重建，
+    // 主题丝滑过渡、光影与整体缩放均在 builder 内就地更新且保持子树稳定。
+    return MaterialApp(
+      title: 'ExMind',
+      debugShowCheckedModeBanner: false,
+      scrollBehavior: const _ExMindScrollBehavior(),
+      theme: AppTheme.light(),
+      darkTheme: AppTheme.dark(),
+      themeAnimationDuration: Duration.zero,
+      builder: (context, child) {
+        // 固定保留同一层缩放外壳（1.0 时 GPU 恒等矩阵零开销），跨过 100% 永不卸载重建整棵应用树
+        return _GlobalUiScaleShell(
+          scaleListenable: _controller.uiScaleListenable,
+          child: ValueListenableBuilder<int>(
+            valueListenable: _controller.appearanceRevision,
+            child: child ?? const SizedBox.shrink(),
+            builder: (context, _, appChild) {
+              final brightness = switch (_controller.themeMode) {
+                ThemeMode.light => Brightness.light,
+                ThemeMode.dark => Brightness.dark,
+                ThemeMode.system => MediaQuery.platformBrightnessOf(context),
+              };
+              _syncWindowDarkMode(brightness == Brightness.dark);
 
-            final resolved = _resolveCachedTheme(
-              brightness: brightness,
-              seedColor: _controller.accentSeed,
-              density: _controller.density,
-            );
+              final resolved = _resolveCachedTheme(
+                brightness: brightness,
+                seedColor: _controller.accentSeed,
+                density: _controller.density,
+              );
 
-            Widget themedContent = AetherTheme(
-              data: resolved.aether,
-              child: Theme(
-                data: resolved.material,
-                child: child ?? const SizedBox.shrink(),
-              ),
-            );
-            if (_controller.surfaceLightingEnabled) {
-              themedContent = AetherSurfaceLab(
+              return AetherSurfaceLab(
+                enabled: _controller.surfaceLightingEnabled,
                 finish: _controller.surfaceFinish,
                 lighting: AppTheme.defaultLighting,
                 depth: _controller.surfaceFinish == AetherFinish.dynamic
                     ? _surfaceDepth
                     : null,
                 tactile: _controller.tactileMotionEnabled,
-                child: themedContent,
+                child: ThemeTransitionShell(
+                  aetherData: resolved.aether,
+                  materialTheme: resolved.material,
+                  child: appChild!,
+                ),
               );
-            }
-
-            // 固定保留同一层缩放外壳（1.0 时 GPU 恒等矩阵零开销），跨过 100% 永不卸载重建整棵应用树
-            return _GlobalUiScaleShell(
-              scaleListenable: _controller.uiScaleListenable,
-              child: themedContent,
-            );
-          },
-          home: _homeWidget,
+            },
+          ),
         );
       },
+      home: _homeWidget,
     );
   }
 }

@@ -1,3 +1,6 @@
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
 import 'package:aether_ui/aether_ui.dart';
 import 'package:aether_ui/surface_lab.dart';
 import 'package:material_ui/material_ui.dart';
@@ -48,7 +51,8 @@ class _ProjectTodoEntry {
 /// 左侧独立悬浮项目级 Todo 侧栏：
 /// - 独立悬浮于画布左缘（不替代左侧大纲导航栏，展开左侧全局栏时自动向右让位不重叠）；
 /// - 实时汇总当前项目内的全部任务节点、微型清单子项与可选 AI Harness 待办；
-/// - 支持勾选同步、快速新增、搜索筛选，以及点击自动展开折叠分支并定位画布节点。
+/// - 支持勾选同步、快速新增、搜索筛选，以及点击自动展开折叠分支并定位画布节点；
+/// - 点击收起态胶囊时，由单一持久化 [AetherSurfaceBox] 连续形变（Shared-Container Morph）展开为待办面板，收起时平滑回弹为胶囊。
 class ProjectTodoFloatingSidebar extends StatefulWidget {
   const ProjectTodoFloatingSidebar({
     super.key,
@@ -56,6 +60,7 @@ class ProjectTodoFloatingSidebar extends StatefulWidget {
     required this.expanded,
     required this.onToggleExpanded,
     required this.onFocusNode,
+    this.maxExpandedHeight,
   });
 
   final MindMapController controller;
@@ -63,24 +68,175 @@ class ProjectTodoFloatingSidebar extends StatefulWidget {
   final VoidCallback onToggleExpanded;
   final ValueChanged<String> onFocusNode;
 
+  /// 展开态面板可用最大高度；未传入时自动适配父级有界高度约束或回退到窗口高度推算值。
+  final double? maxExpandedHeight;
+
   @override
   State<ProjectTodoFloatingSidebar> createState() =>
       _ProjectTodoFloatingSidebarState();
 }
 
-class _ProjectTodoFloatingSidebarState
-    extends State<ProjectTodoFloatingSidebar> {
+class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
+    with SingleTickerProviderStateMixin {
+  static const Duration _expandDuration = Duration(milliseconds: 300);
+  static const Duration _collapseDuration = Duration(milliseconds: 240);
+  static const double _collapsedHeight = 34.0;
+  static const double _collapsedRadius = 17.0;
+  static const double _expandedWidth = 280.0;
+  static const double _expandedRadius = 12.0;
+  static const double _minPanelLayoutHeight = 220.0;
+  static const double _pillFadeEnd = 0.35;
+  static const double _panelFadeStart = 0.22;
+
   final TextEditingController _searchCtrl = TextEditingController();
   final TextEditingController _quickAddCtrl = TextEditingController();
+  late final AnimationController _morphCtrl;
   String _query = '';
   _TodoFilter _filter = _TodoFilter.all;
   bool _includeHarness = false;
+  bool _reduceMotion = false;
+  double? _lastBoundedExpandedHeight;
+
+  @override
+  void initState() {
+    super.initState();
+    _morphCtrl = AnimationController(
+      vsync: this,
+      value: widget.expanded ? 1.0 : 0.0,
+      duration: _expandDuration,
+      reverseDuration: _collapseDuration,
+    )..addStatusListener(_handleMorphStatus);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduceMotion = AetherTheme.motionOf(context).reduceMotion;
+    if (_reduceMotion && _morphCtrl.isAnimating) {
+      _morphCtrl.value = widget.expanded ? 1.0 : 0.0;
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant ProjectTodoFloatingSidebar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.expanded != oldWidget.expanded) {
+      _syncMorphAnimation();
+    }
+  }
+
+  void _handleMorphStatus(AnimationStatus status) {
+    if (!mounted) return;
+    if (status == AnimationStatus.dismissed ||
+        status == AnimationStatus.completed) {
+      setState(() {});
+    }
+  }
+
+  void _syncMorphAnimation() {
+    final target = widget.expanded ? 1.0 : 0.0;
+    if (_reduceMotion) {
+      _morphCtrl.value = target;
+      return;
+    }
+    final distance = (target - _morphCtrl.value).abs().clamp(0.0, 1.0);
+    if (distance <= 0.0) return;
+    final baseMs = widget.expanded
+        ? _expandDuration.inMilliseconds
+        : _collapseDuration.inMilliseconds;
+    final scaledDuration = Duration(
+      milliseconds: math.max(1, (baseMs * distance).round()),
+    );
+    if (widget.expanded) {
+      _morphCtrl.animateTo(
+        1.0,
+        duration: scaledDuration,
+        curve: Curves.easeOutCubic,
+      );
+    } else {
+      _morphCtrl.animateBack(
+        0.0,
+        duration: scaledDuration,
+        curve: Curves.easeInOutCubic,
+      );
+    }
+  }
 
   @override
   void dispose() {
+    _morphCtrl.removeStatusListener(_handleMorphStatus);
+    _morphCtrl.dispose();
     _searchCtrl.dispose();
     _quickAddCtrl.dispose();
     super.dispose();
+  }
+
+  double _measurePillWidth(
+    BuildContext context,
+    int doneCount,
+    int totalCount,
+  ) {
+    final textScaler = MediaQuery.textScalerOf(context);
+    final textDirection = Directionality.of(context);
+    final baseStyle = DefaultTextStyle.of(context).style;
+    final titleStyle = baseStyle.merge(
+      const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+    );
+    final badgeStyle = AetherTheme.typographyOf(context).style(
+      AetherTypeRole.labelSmall,
+      emphasized: true,
+      tabularNumbers: true,
+    );
+
+    final titlePainter = TextPainter(
+      text: TextSpan(text: '待办', style: titleStyle),
+      maxLines: 1,
+      textDirection: textDirection,
+      textScaler: textScaler,
+    )..layout();
+    final badgePainter = TextPainter(
+      text: TextSpan(text: '$doneCount/$totalCount', style: badgeStyle),
+      maxLines: 1,
+      textDirection: textDirection,
+      textScaler: textScaler,
+    )..layout();
+
+    final badgeWidth = math.max(16.0, badgePainter.width + 8.0);
+    // 水平内边距 (12*2) + 图标 (14) + 间距 (6*2) + 标题 + 计数徽章 + 亚像素余量 (4)
+    final measured = 24.0 + 14.0 + 12.0 + titlePainter.width + badgeWidth + 4.0;
+    titlePainter.dispose();
+    badgePainter.dispose();
+    return measured.ceilToDouble().clamp(108.0, 220.0);
+  }
+
+  double _resolveExpandedHeight(
+    BuildContext context,
+    BoxConstraints constraints,
+  ) {
+    final explicitMax = widget.maxExpandedHeight;
+    if (explicitMax != null && explicitMax.isFinite) {
+      final requested = explicitMax.clamp(_collapsedHeight, double.infinity);
+      if (constraints.hasBoundedHeight && constraints.maxHeight.isFinite) {
+        return math
+            .min(requested, constraints.maxHeight)
+            .clamp(_collapsedHeight, double.infinity);
+      }
+      return requested;
+    }
+    if (constraints.hasBoundedHeight && constraints.maxHeight.isFinite) {
+      final bounded = constraints.maxHeight
+          .clamp(_collapsedHeight, double.infinity);
+      _lastBoundedExpandedHeight = bounded;
+      return bounded;
+    }
+    if (_lastBoundedExpandedHeight != null) {
+      return _lastBoundedExpandedHeight!;
+    }
+    final viewportHeight = MediaQuery.sizeOf(context).height;
+    return math.max(
+      _collapsedHeight,
+      math.min(math.max(_collapsedHeight, viewportHeight - 140.0), 520.0),
+    );
   }
 
   List<_ProjectTodoEntry> _collectTodos(MindMapProject project) {
@@ -169,6 +325,211 @@ class _ProjectTodoFloatingSidebarState
     }
   }
 
+  Widget _buildExpandedPanelContent(
+    BuildContext context, {
+    required AetherColorPalette colors,
+    required ColorScheme scheme,
+    required List<_ProjectTodoEntry> filtered,
+    required int doneCount,
+    required int totalCount,
+    required double ratio,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // 顶部标题 + 进度统计 + 收起
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 8, 8),
+          child: Row(
+            children: [
+              AetherIcon(
+                AetherIcons.taskAlt,
+                size: 15,
+                color: scheme.primary,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                '项目待办',
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  color: colors.onSurface,
+                ),
+              ),
+              const SizedBox(width: 6),
+              AetherBadge(
+                label: '$doneCount/$totalCount',
+                tone: AetherTone.neutral,
+                bordered: false,
+              ),
+              const Spacer(),
+              ExMindTooltip(
+                message: '收起待办侧栏 (Ctrl+Shift+T)',
+                child: AetherIconButton(
+                  key: const ValueKey('close_todo_floating_btn'),
+                  icon: AetherIcons.close,
+                  semanticLabel: '收起待办侧栏',
+                  size: AetherControlSize.small,
+                  onPressed: widget.onToggleExpanded,
+                ),
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: AetherProgressBar(
+            value: ratio,
+            color: scheme.primary,
+            trackColor: scheme.onSurface.withValues(alpha: 0.08),
+            height: 3,
+            showStopIndicator: false,
+          ),
+        ),
+        const SizedBox(height: 8),
+        // 搜索 + 筛选条
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: AetherTextField(
+            key: const ValueKey('todo_floating_search_field'),
+            controller: _searchCtrl,
+            size: AetherControlSize.small,
+            hintText: '搜索待办或所属分支...',
+            leadingIcon: AetherIcons.search,
+            onChanged: (v) => setState(() => _query = v),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+          child: Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              AetherTag(
+                label: '全部',
+                checked: _filter == _TodoFilter.all,
+                onChanged: (_) => setState(() => _filter = _TodoFilter.all),
+                showCheckmark: false,
+                size: AetherControlSize.small,
+              ),
+              AetherTag(
+                label: '未完成',
+                checked: _filter == _TodoFilter.undone,
+                onChanged: (_) => setState(() => _filter = _TodoFilter.undone),
+                showCheckmark: false,
+                size: AetherControlSize.small,
+              ),
+              AetherTag(
+                label: '已完成',
+                checked: _filter == _TodoFilter.done,
+                onChanged: (_) => setState(() => _filter = _TodoFilter.done),
+                showCheckmark: false,
+                size: AetherControlSize.small,
+              ),
+              AetherTag(
+                label: '截止日',
+                checked: _filter == _TodoFilter.withDue,
+                onChanged: (_) => setState(() => _filter = _TodoFilter.withDue),
+                showCheckmark: false,
+                size: AetherControlSize.small,
+              ),
+              AetherTag(
+                label: '含 AI',
+                checked: _includeHarness,
+                onChanged: (_) =>
+                    setState(() => _includeHarness = !_includeHarness),
+                showCheckmark: false,
+                size: AetherControlSize.small,
+              ),
+            ],
+          ),
+        ),
+        const AetherDivider(),
+        // 待办列表
+        Expanded(
+          child: filtered.isEmpty
+              ? Center(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(20),
+                    child: AetherEmptyState(
+                      illustration: AetherIcon(
+                        AetherIcons.taskAlt,
+                        size: 30,
+                        color: scheme.onSurfaceVariant.withValues(alpha: 0.55),
+                      ),
+                      title: totalCount == 0 ? '当前项目暂无待办' : '没有符合条件的待办',
+                      description: totalCount == 0
+                          ? '在下方输入框回车，即可快速创建可勾选的任务节点。'
+                          : '尝试切换筛选状态或清空搜索关键词。',
+                    ),
+                  ),
+                )
+              : ListView.separated(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 8,
+                  ),
+                  itemCount: filtered.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 2),
+                  itemBuilder: (ctx, idx) {
+                    final item = filtered[idx];
+                    final isSelected =
+                        widget.controller.selectedNodeId == item.nodeId;
+                    final canToggle = item.kind == _TodoEntryKind.taskNode ||
+                        (item.kind == _TodoEntryKind.checklistItem &&
+                            item.itemId != null);
+                    return _TodoItemRow(
+                      key: ValueKey('todo_row_${item.key}'),
+                      item: item,
+                      isSelected: isSelected,
+                      onTap: () => widget.onFocusNode(item.nodeId),
+                      onToggleChecked: canToggle
+                          ? () {
+                              if (item.kind == _TodoEntryKind.taskNode) {
+                                widget.controller.toggleDone(item.nodeId);
+                              } else if (item.kind ==
+                                      _TodoEntryKind.checklistItem &&
+                                  item.itemId != null) {
+                                widget.controller.toggleChecklistItem(
+                                  item.nodeId,
+                                  item.itemId!,
+                                );
+                              }
+                            }
+                          : null,
+                    );
+                  },
+                ),
+        ),
+        const AetherDivider(),
+        // 底部快速新增待办
+        Padding(
+          padding: const EdgeInsets.all(8),
+          child: Row(
+            children: [
+              Expanded(
+                child: AetherTextField(
+                  key: const ValueKey('todo_floating_quick_add'),
+                  controller: _quickAddCtrl,
+                  size: AetherControlSize.small,
+                  hintText: '快速添加待办，回车提交...',
+                  onSubmitted: (_) => _handleQuickAdd(),
+                ),
+              ),
+              const SizedBox(width: 6),
+              AetherIconButton(
+                icon: AetherIcons.add,
+                semanticLabel: '添加待办',
+                size: AetherControlSize.small,
+                onPressed: _handleQuickAdd,
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final project = widget.controller.activeProject;
@@ -177,280 +538,194 @@ class _ProjectTodoFloatingSidebarState
     final colors = AetherTheme.colorsOf(context);
     final scheme = colors.scheme;
     final isDark = scheme.brightness == Brightness.dark;
+    final line = AetherTheme.layoutOf(context).hairline;
+    final lab = AetherSurfaceLab.maybeOf(context);
+
     final allEntries = _collectTodos(project);
     final doneCount = allEntries.where((e) => e.isDone).length;
     final totalCount = allEntries.length;
     final ratio = totalCount == 0 ? 0.0 : doneCount / totalCount;
 
-    if (!widget.expanded) {
-      return _TodoFloatingPill(
-        key: const ValueKey('project_todo_floating_pill'),
-        doneCount: doneCount,
-        totalCount: totalCount,
-        onPressed: widget.onToggleExpanded,
-      );
-    }
-
-    final q = _query.trim().toLowerCase();
-    final filtered = allEntries.where((e) {
-      final matchesFilter = switch (_filter) {
-        _TodoFilter.all => true,
-        _TodoFilter.undone => !e.isDone,
-        _TodoFilter.done => e.isDone,
-        _TodoFilter.withDue => (e.dueDate?.trim().isNotEmpty ?? false),
-      };
-      if (!matchesFilter) return false;
-      if (q.isEmpty) return true;
-      return e.title.toLowerCase().contains(q) ||
-          e.contextLabel.toLowerCase().contains(q);
-    }).toList();
-
-    final panelRadius = BorderRadius.circular(12);
+    final pillWidth = _measurePillWidth(context, doneCount, totalCount);
+    final pillFill = isDark
+        ? colors.surfaceContainerHigh
+        : colors.surfaceContainerLowest;
     final panelFill = isDark
         ? colors.surfaceContainerLow
         : colors.surfaceContainerLowest;
-    final line = AetherTheme.layoutOf(context).hairline;
 
-    return SizedBox(
-      key: const ValueKey('project_todo_floating_panel'),
-      width: 280,
-      child: AetherSurfaceBox(
-        lab: AetherSurfaceLab.maybeOf(context),
-        borderRadius: panelRadius,
-        fill: panelFill,
-        borderColor: colors.outlineVariant,
-        borderWidth: line,
-        elevation: 2,
-        height: 1.5,
-        child: ClipRRect(
-          borderRadius: panelRadius,
-          child: Material(
-            type: MaterialType.transparency,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // 顶部标题 + 进度统计 + 收起
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 10, 8, 8),
-                  child: Row(
-                    children: [
-                      AetherIcon(
-                        AetherIcons.taskAlt,
-                        size: 15,
-                        color: scheme.primary,
+    final needPill = !widget.expanded || _morphCtrl.value < _pillFadeEnd;
+    final Widget? pillContent = needPill
+        ? _TodoPillContent(
+            key: const ValueKey('project_todo_floating_pill'),
+            doneCount: doneCount,
+            totalCount: totalCount,
+            borderRadius: BorderRadius.circular(_collapsedRadius),
+            onPressed: widget.onToggleExpanded,
+          )
+        : null;
+
+    final needPanel = widget.expanded || _morphCtrl.value > 0.0;
+    Widget? panelContent;
+    if (needPanel) {
+      final q = _query.trim().toLowerCase();
+      final filtered = allEntries.where((e) {
+        final matchesFilter = switch (_filter) {
+          _TodoFilter.all => true,
+          _TodoFilter.undone => !e.isDone,
+          _TodoFilter.done => e.isDone,
+          _TodoFilter.withDue => (e.dueDate?.trim().isNotEmpty ?? false),
+        };
+        if (!matchesFilter) return false;
+        if (q.isEmpty) return true;
+        return e.title.toLowerCase().contains(q) ||
+            e.contextLabel.toLowerCase().contains(q);
+      }).toList();
+
+      panelContent = _buildExpandedPanelContent(
+        context,
+        colors: colors,
+        scheme: scheme,
+        filtered: filtered,
+        doneCount: doneCount,
+        totalCount: totalCount,
+        ratio: ratio,
+      );
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final expandedHeight = _resolveExpandedHeight(context, constraints);
+        final panelLayoutHeight = math.max(
+          expandedHeight,
+          _minPanelLayoutHeight,
+        );
+
+        return Align(
+          alignment: Alignment.topLeft,
+          widthFactor: 1.0,
+          heightFactor: 1.0,
+          child: AnimatedBuilder(
+            animation: _morphCtrl,
+            builder: (context, _) {
+              final t = _morphCtrl.value.clamp(0.0, 1.0);
+              final currentWidth = ui.lerpDouble(pillWidth, _expandedWidth, t)!;
+              final currentHeight = ui.lerpDouble(
+                _collapsedHeight,
+                expandedHeight,
+                t,
+              )!;
+              final currentRadius = BorderRadius.circular(
+                ui.lerpDouble(_collapsedRadius, _expandedRadius, t)!,
+              );
+              final currentElevation = ui.lerpDouble(1.0, 2.0, t)!.round();
+              final currentSurfaceHeight = ui.lerpDouble(1.0, 1.5, t)!;
+              final currentFill = Color.lerp(pillFill, panelFill, t)!;
+
+              final pillOpacity = (1.0 - (t / _pillFadeEnd)).clamp(0.0, 1.0);
+              final panelOpacity =
+                  ((t - _panelFadeStart) / (1.0 - _panelFadeStart))
+                      .clamp(0.0, 1.0);
+              final showPill = pillContent != null && t < _pillFadeEnd;
+              final showPanel =
+                  panelContent != null && (t > 0.0 || widget.expanded);
+
+              return SizedBox(
+                key: const ValueKey('project_todo_floating_surface'),
+                width: currentWidth,
+                height: currentHeight,
+                child: AetherSurfaceBox(
+                  lab: lab,
+                  borderRadius: currentRadius,
+                  fill: currentFill,
+                  borderColor: colors.outlineVariant,
+                  borderWidth: line,
+                  elevation: currentElevation,
+                  height: currentSurfaceHeight,
+                  child: ClipRRect(
+                    borderRadius: currentRadius,
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: Stack(
+                        children: [
+                          if (showPill)
+                            Positioned(
+                              left: 0,
+                              top: 0,
+                              width: pillWidth,
+                              height: _collapsedHeight,
+                              child: IgnorePointer(
+                                ignoring: widget.expanded || t > _pillFadeEnd,
+                                child: Opacity(
+                                  opacity: pillOpacity,
+                                  child: pillContent,
+                                ),
+                              ),
+                            ),
+                          if (showPanel)
+                            Positioned.fill(
+                              key: const ValueKey(
+                                'project_todo_floating_panel',
+                              ),
+                              child: IgnorePointer(
+                                ignoring:
+                                    !widget.expanded || panelOpacity < 0.05,
+                                child: Opacity(
+                                  opacity: panelOpacity,
+                                  child: Transform.translate(
+                                    offset: Offset(
+                                      0,
+                                      (1.0 - panelOpacity) * 6.0,
+                                    ),
+                                    child: OverflowBox(
+                                      alignment: Alignment.topLeft,
+                                      minWidth: _expandedWidth,
+                                      maxWidth: _expandedWidth,
+                                      minHeight: panelLayoutHeight,
+                                      maxHeight: panelLayoutHeight,
+                                      child: SizedBox(
+                                        width: _expandedWidth,
+                                        height: panelLayoutHeight,
+                                        child: panelContent,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
-                      const SizedBox(width: 6),
-                      Text(
-                        '项目待办',
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w600,
-                          color: colors.onSurface,
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      AetherBadge(
-                        label: '$doneCount/$totalCount',
-                        tone: AetherTone.neutral,
-                        bordered: false,
-                      ),
-                      const Spacer(),
-                      ExMindTooltip(
-                        message: '收起待办侧栏 (Ctrl+Shift+T)',
-                        child: AetherIconButton(
-                          key: const ValueKey('close_todo_floating_btn'),
-                          icon: AetherIcons.close,
-                          semanticLabel: '收起待办侧栏',
-                          size: AetherControlSize.small,
-                          onPressed: widget.onToggleExpanded,
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: AetherProgressBar(
-                  value: ratio,
-                  color: scheme.primary,
-                  trackColor: scheme.onSurface.withValues(alpha: 0.08),
-                  height: 3,
-                  showStopIndicator: false,
-                ),
-              ),
-              const SizedBox(height: 8),
-              // 搜索 + 筛选条
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: AetherTextField(
-                  key: const ValueKey('todo_floating_search_field'),
-                  controller: _searchCtrl,
-                  size: AetherControlSize.small,
-                  hintText: '搜索待办或所属分支...',
-                  leadingIcon: AetherIcons.search,
-                  onChanged: (v) => setState(() => _query = v),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-                child: Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    AetherTag(
-                      label: '全部',
-                      checked: _filter == _TodoFilter.all,
-                      onChanged: (_) =>
-                          setState(() => _filter = _TodoFilter.all),
-                      showCheckmark: false,
-                      size: AetherControlSize.small,
-                    ),
-                    AetherTag(
-                      label: '未完成',
-                      checked: _filter == _TodoFilter.undone,
-                      onChanged: (_) =>
-                          setState(() => _filter = _TodoFilter.undone),
-                      showCheckmark: false,
-                      size: AetherControlSize.small,
-                    ),
-                    AetherTag(
-                      label: '已完成',
-                      checked: _filter == _TodoFilter.done,
-                      onChanged: (_) =>
-                          setState(() => _filter = _TodoFilter.done),
-                      showCheckmark: false,
-                      size: AetherControlSize.small,
-                    ),
-                    AetherTag(
-                      label: '截止日',
-                      checked: _filter == _TodoFilter.withDue,
-                      onChanged: (_) =>
-                          setState(() => _filter = _TodoFilter.withDue),
-                      showCheckmark: false,
-                      size: AetherControlSize.small,
-                    ),
-                    AetherTag(
-                      label: '含 AI',
-                      checked: _includeHarness,
-                      onChanged: (_) =>
-                          setState(() => _includeHarness = !_includeHarness),
-                      showCheckmark: false,
-                      size: AetherControlSize.small,
-                    ),
-                  ],
-                ),
-              ),
-              const AetherDivider(),
-              // 待办列表
-              Expanded(
-                child: filtered.isEmpty
-                    ? Center(
-                        child: SingleChildScrollView(
-                          padding: const EdgeInsets.all(20),
-                          child: AetherEmptyState(
-                            illustration: AetherIcon(
-                              AetherIcons.taskAlt,
-                              size: 30,
-                              color: scheme.onSurfaceVariant
-                                  .withValues(alpha: 0.55),
-                            ),
-                            title:
-                                totalCount == 0 ? '当前项目暂无待办' : '没有符合条件的待办',
-                            description: totalCount == 0
-                                ? '在下方输入框回车，即可快速创建可勾选的任务节点。'
-                                : '尝试切换筛选状态或清空搜索关键词。',
-                          ),
-                        ),
-                      )
-                    : ListView.separated(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 8,
-                        ),
-                        itemCount: filtered.length,
-                        separatorBuilder: (_, _) => const SizedBox(height: 2),
-                        itemBuilder: (ctx, idx) {
-                          final item = filtered[idx];
-                          final isSelected =
-                              widget.controller.selectedNodeId == item.nodeId;
-                          final canToggle =
-                              item.kind == _TodoEntryKind.taskNode ||
-                                  (item.kind == _TodoEntryKind.checklistItem &&
-                                      item.itemId != null);
-                          return _TodoItemRow(
-                            key: ValueKey('todo_row_${item.key}'),
-                            item: item,
-                            isSelected: isSelected,
-                            onTap: () => widget.onFocusNode(item.nodeId),
-                            onToggleChecked: canToggle
-                                ? () {
-                                    if (item.kind == _TodoEntryKind.taskNode) {
-                                      widget.controller.toggleDone(item.nodeId);
-                                    } else if (item.kind ==
-                                            _TodoEntryKind.checklistItem &&
-                                        item.itemId != null) {
-                                      widget.controller.toggleChecklistItem(
-                                        item.nodeId,
-                                        item.itemId!,
-                                      );
-                                    }
-                                  }
-                                : null,
-                          );
-                        },
-                      ),
-              ),
-              const AetherDivider(),
-              // 底部快速新增待办
-              Padding(
-                padding: const EdgeInsets.all(8),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: AetherTextField(
-                        key: const ValueKey('todo_floating_quick_add'),
-                        controller: _quickAddCtrl,
-                        size: AetherControlSize.small,
-                        hintText: '快速添加待办，回车提交...',
-                        onSubmitted: (_) => _handleQuickAdd(),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    AetherIconButton(
-                      icon: AetherIcons.add,
-                      semanticLabel: '添加待办',
-                      size: AetherControlSize.small,
-                      onPressed: _handleQuickAdd,
-                    ),
-                  ],
-                ),
-              ),
-            ],
+              );
+            },
           ),
-        ),
-      ),
-    ),
+        );
+      },
     );
   }
 }
 
-class _TodoFloatingPill extends StatefulWidget {
-  const _TodoFloatingPill({
+class _TodoPillContent extends StatefulWidget {
+  const _TodoPillContent({
     super.key,
     required this.doneCount,
     required this.totalCount,
+    required this.borderRadius,
     required this.onPressed,
   });
 
   final int doneCount;
   final int totalCount;
+  final BorderRadius borderRadius;
   final VoidCallback onPressed;
 
   @override
-  State<_TodoFloatingPill> createState() => _TodoFloatingPillState();
+  State<_TodoPillContent> createState() => _TodoPillContentState();
 }
 
-class _TodoFloatingPillState extends State<_TodoFloatingPill> {
+class _TodoPillContentState extends State<_TodoPillContent> {
   bool _hovered = false;
   bool _pressed = false;
 
@@ -458,8 +733,6 @@ class _TodoFloatingPillState extends State<_TodoFloatingPill> {
   Widget build(BuildContext context) {
     final colors = AetherTheme.colorsOf(context);
     final scheme = colors.scheme;
-    const height = 34.0;
-    final radius = BorderRadius.circular(height / 2);
 
     return ExMindTooltip(
       message: '展开项目待办悬浮侧栏 (Ctrl+Shift+T)',
@@ -479,33 +752,41 @@ class _TodoFloatingPillState extends State<_TodoFloatingPill> {
           child: AetherStateLayer(
             hovered: _hovered,
             pressed: _pressed,
-            borderRadius: radius,
-            child: AetherFloatingBar(
-              pill: true,
-              height: height,
-              elevation: 2,
-              spacing: 6,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              children: [
-                AetherIcon(
-                  AetherIcons.taskAlt,
-                  size: 14,
-                  color: scheme.primary,
-                ),
-                Text(
-                  '待办',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: colors.onSurface,
+            borderRadius: widget.borderRadius,
+            child: SizedBox.expand(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.center,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      AetherIcon(
+                        AetherIcons.taskAlt,
+                        size: 14,
+                        color: scheme.primary,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        '待办',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: colors.onSurface,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      AetherBadge(
+                        label: '${widget.doneCount}/${widget.totalCount}',
+                        tone: AetherTone.neutral,
+                        bordered: false,
+                      ),
+                    ],
                   ),
                 ),
-                AetherBadge(
-                  label: '${widget.doneCount}/${widget.totalCount}',
-                  tone: AetherTone.neutral,
-                  bordered: false,
-                ),
-              ],
+              ),
             ),
           ),
         ),
