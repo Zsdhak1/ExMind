@@ -93,11 +93,13 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
   final AetherTextFieldController _searchController =
       AetherTextFieldController();
   final FocusNode _searchFocusNode = FocusNode(debugLabel: 'home_search');
+  final ScrollController _mobileScrollController = ScrollController();
 
   @override
   void dispose() {
     _searchController.dispose();
     _searchFocusNode.dispose();
+    _mobileScrollController.dispose();
     super.dispose();
   }
 
@@ -107,6 +109,54 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
         ProjectHomeSection.starred => '星标项目',
         ProjectHomeSection.trash => '回收站',
       };
+
+  String _mobileSectionTitle(ProjectHomeSection section) => switch (section) {
+        ProjectHomeSection.recent => '最近',
+        ProjectHomeSection.all => '全部导图',
+        ProjectHomeSection.starred => '收藏',
+        ProjectHomeSection.trash => '回收站',
+      };
+
+  void _scrollMobileToTop() {
+    if (!_mobileScrollController.hasClients) return;
+    if (_mobileScrollController.offset <= 0) return;
+    unawaited(
+      _mobileScrollController.animateTo(
+        0,
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOutCubic,
+      ),
+    );
+  }
+
+  Future<void> _handleMobilePullRefresh(MindMapController ctrl) async {
+    final gh = ctrl.githubSyncConfig;
+    final cloudConnected = gh.enabled && gh.isConfigured;
+    if (cloudConnected) {
+      try {
+        final count = await ctrl.pullProjectsFromGitHub();
+        if (!mounted) return;
+        AetherToastManager.of(context).show(
+          count > 0 ? '已从 GitHub 同步 $count 个项目' : '云端导图已是最新状态',
+          tone: AetherFeedbackTone.success,
+        );
+      } catch (e) {
+        if (!mounted) return;
+        AetherToastManager.of(context).show(
+          '云端同步失败：$e',
+          tone: AetherFeedbackTone.danger,
+        );
+      }
+      return;
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 220));
+    if (!mounted) return;
+    setState(() {});
+    AetherToastManager.of(context).show(
+      '已刷新本地项目索引',
+      tone: AetherFeedbackTone.info,
+    );
+  }
 
   List<ProjectSummary> _resolveProjects(MindMapController ctrl) {
     final base = switch (_section) {
@@ -150,6 +200,10 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
       _section = next;
       _mobileDrawerOpen = false;
     });
+    if (_mobileScrollController.hasClients &&
+        _mobileScrollController.offset > 0) {
+      _mobileScrollController.jumpTo(0);
+    }
   }
 
   void _openSearch() {
@@ -353,6 +407,7 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
                   else
                     AetherMenu(
                       width: 210,
+                      adaptToMobileSheet: true,
                       items: <AetherMenuEntry>[
                         if (ctrl.activeProject != null)
                           AetherMenuItem(
@@ -648,6 +703,7 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
                         hintText: '搜索项目名称...',
                         leadingIcon: AetherIcons.search,
                         clearable: true,
+                        textInputAction: TextInputAction.search,
                         onChanged: (v) => setState(() => _searchQuery = v),
                       ),
                     ),
@@ -722,6 +778,7 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
                             hintText: '搜索项目名称...',
                             leadingIcon: AetherIcons.search,
                             clearable: true,
+                            textInputAction: TextInputAction.search,
                             onChanged: (v) => setState(() => _searchQuery = v),
                           ),
                         ),
@@ -752,6 +809,7 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
                     const SizedBox(width: 8),
                     AetherMenu(
                       width: 176,
+                      adaptToMobileSheet: true,
                       items: <AetherMenuEntry>[
                         const AetherMenuSectionHeader('排序方式'),
                         AetherMenuItem(
@@ -978,6 +1036,399 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
     );
   }
 
+  List<AetherMenuEntry> _buildMobileOverflowMenuEntries(
+    BuildContext context,
+    MindMapController ctrl,
+  ) {
+    final scheme = AetherTheme.colorsOf(context).scheme;
+    final isDark = scheme.brightness == Brightness.dark;
+    final gh = ctrl.githubSyncConfig;
+    final cloudConnected = gh.enabled && gh.isConfigured;
+    final ai = ctrl.aiConfig;
+    final isDarkMode = ctrl.themeMode == ThemeMode.dark ||
+        (ctrl.themeMode == ThemeMode.system && isDark);
+
+    return <AetherMenuEntry>[
+      AetherMenuSectionHeader(
+        cloudConnected ? '云同步 · @${gh.displayAccountLogin}' : '工作空间',
+      ),
+      AetherMenuItem(
+        cloudConnected ? '账号与云同步 (${gh.repoFullName})' : '账号与云同步',
+        icon: cloudConnected
+            ? AetherIcons.cloudDone
+            : AetherIcons.accountCircle,
+        onPressed: cloudConnected
+            ? widget.onOpenCloudSyncSettings
+            : widget.onOpenGitHubAuth,
+      ),
+      AetherMenuItem(
+        ai.isConfigured
+            ? 'AI 助手 (${ai.model.trim().isEmpty ? '已就绪' : ai.model.trim()})'
+            : '配置 AI 助手',
+        icon: AetherIcons.autoAwesome,
+        onPressed: widget.onOpenAiSettings,
+      ),
+      if (_section != ProjectHomeSection.trash)
+        AetherMenuItem(
+          '排序方式',
+          icon: AetherIcons.sort,
+          submenu: <AetherMenuEntry>[
+            AetherMenuItem(
+              '最近更新',
+              checked: _sortOrder == ProjectSortOrder.updatedDesc,
+              onPressed: () => setState(
+                () => _sortOrder = ProjectSortOrder.updatedDesc,
+              ),
+            ),
+            AetherMenuItem(
+              '按名称排序',
+              checked: _sortOrder == ProjectSortOrder.nameAsc,
+              onPressed: () => setState(
+                () => _sortOrder = ProjectSortOrder.nameAsc,
+              ),
+            ),
+            AetherMenuItem(
+              '按节点数量',
+              checked: _sortOrder == ProjectSortOrder.nodeCountDesc,
+              onPressed: () => setState(
+                () => _sortOrder = ProjectSortOrder.nodeCountDesc,
+              ),
+            ),
+          ],
+        ),
+      const AetherMenuSeparator(),
+      AetherMenuItem(
+        '核心交付物汇总',
+        icon: AetherIcons.workspacePremium,
+        onPressed: widget.onOpenDeliverablesHub,
+      ),
+      if (widget.onStartTutorialProject != null)
+        AetherMenuItem(
+          '新手上手指南',
+          icon: AetherIcons.lightbulb,
+          onPressed: widget.onStartTutorialProject,
+        ),
+      AetherMenuItem(
+        isDarkMode ? '切换为浅色外观' : '切换为深色外观',
+        icon: isDarkMode ? AetherIcons.lightMode : AetherIcons.darkMode,
+        onPressed: () => ctrl.setThemeMode(
+          isDarkMode ? ThemeMode.light : ThemeMode.dark,
+        ),
+      ),
+      AetherMenuItem(
+        '偏好设置',
+        icon: AetherIcons.settings,
+        onPressed: widget.onOpenSettings,
+      ),
+      const AetherMenuSeparator(),
+      AetherMenuItem(
+        '检查更新',
+        icon: AetherIcons.refresh,
+        onPressed: widget.onCheckForUpdate,
+      ),
+      AetherMenuItem(
+        '关于 ExMind',
+        icon: AetherIcons.info,
+        onPressed: widget.onOpenAbout,
+      ),
+    ];
+  }
+
+  Widget _buildMobilePhoneList(
+    BuildContext context,
+    MindMapController ctrl,
+    List<ProjectSummary> items,
+  ) {
+    final colors = AetherTheme.colorsOf(context);
+    final showCreateBanner = _searchQuery.trim().isEmpty &&
+        (_section == ProjectHomeSection.recent ||
+            _section == ProjectHomeSection.all);
+
+    if (items.isEmpty) {
+      final (title, desc, action) = switch (_section) {
+        ProjectHomeSection.starred => (
+            '还没有收藏导图',
+            '向右滑动任意导图卡片，即可快捷加入星标收藏。',
+            AetherButton(
+              label: '浏览全部导图',
+              variant: AetherButtonVariant.tonal,
+              onPressed: () => _selectSection(ProjectHomeSection.all),
+            ),
+          ),
+        ProjectHomeSection.trash => (
+            '回收站为空',
+            '向左滑动移入回收站的导图会暂存于此，右滑即可一键恢复。',
+            null,
+          ),
+        _ when _searchQuery.trim().isNotEmpty => (
+            '未找到匹配的导图',
+            '没有名称包含“${_searchQuery.trim()}”的导图，可以换个关键词试试。',
+            AetherButton(
+              label: '清除搜索',
+              variant: AetherButtonVariant.tonal,
+              onPressed: _closeSearch,
+            ),
+          ),
+        _ => (
+            '还没有导图项目',
+            '点击下方按钮新建空白导图，或用 AI 一键生成思维结构。',
+            AetherButton(
+              key: const ValueKey('home_create_project_card'),
+              label: '新建导图',
+              leadingIcon: AetherIcons.add,
+              variant: AetherButtonVariant.filled,
+              onPressed: () => unawaited(widget.onCreateProject()),
+            ),
+          ),
+      };
+      return ListView(
+        controller: _mobileScrollController,
+        padding: const EdgeInsets.fromLTRB(24, 56, 24, 108),
+        children: [
+          AetherEmptyState(
+            title: title,
+            description: desc,
+            primaryAction: action,
+          ),
+        ],
+      );
+    }
+
+    final totalCount = items.length + (showCreateBanner ? 1 : 0);
+    return ListView.separated(
+      controller: _mobileScrollController,
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 104),
+      itemCount: totalCount,
+      separatorBuilder: (_, _) => const SizedBox(height: 10),
+      itemBuilder: (context, index) {
+        if (showCreateBanner && index == 0) {
+          return _MobileQuickCreateCard(
+            key: const ValueKey('home_create_project_card'),
+            onCreate: () => unawaited(widget.onCreateProject()),
+          );
+        }
+        final summary = items[showCreateBanner ? index - 1 : index];
+        final isActive =
+            !summary.isTrashed && ctrl.activeProject?.id == summary.id;
+        final isCloudSynced =
+            ctrl.githubSyncConfig.remoteShas.containsKey(summary.id);
+        final subtitle = summary.isTrashed
+            ? '回收站 · ${_formatRelativeTime(summary.trashedAt ?? summary.updatedAt)}'
+            : '${summary.nodeCount} 节点 · ${_formatRelativeTime(summary.updatedAt)}';
+
+        return _MobileProjectListCard(
+          key: ValueKey('home_project_card_${summary.id}'),
+          controller: ctrl,
+          summary: summary,
+          accentColor: colors.primary,
+          isActive: isActive,
+          isCloudSynced: isCloudSynced,
+          subtitle: subtitle,
+          onOpen: () => unawaited(_handleTapProjectCard(summary)),
+          onToggleStar: () =>
+              unawaited(ctrl.toggleProjectStarred(summary.id)),
+          onRename: () => unawaited(_handleRenameProject(summary)),
+          onDuplicate: () => unawaited(_handleDuplicateProject(summary)),
+          onExport: () => unawaited(widget.onExportProject(summary.id)),
+          onShare: widget.onShareProject == null
+              ? null
+              : () => unawaited(widget.onShareProject!(summary.id)),
+          onMoveToTrash: () => unawaited(_handleMoveToTrash(summary)),
+          onRestore: () => unawaited(_handleRestoreFromTrash(summary)),
+          onPermanentDelete: () => unawaited(_handlePermanentDelete(summary)),
+        );
+      },
+    );
+  }
+
+  Widget _buildMobilePhoneLayout(
+    BuildContext context,
+    MindMapController ctrl,
+    List<ProjectSummary> visibleItems,
+  ) {
+    final gh = ctrl.githubSyncConfig;
+    final cloudConnected = gh.enabled && gh.isConfigured;
+    final trashCount = ctrl.trashedProjects.length;
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 100.0;
+
+    final subtitle = ctrl.isSyncingGitHub
+        ? '正在同步云端...'
+        : ctrl.pendingSyncConflict != null
+            ? '云端同步冲突 · ${visibleItems.length} 项'
+            : cloudConnected
+                ? '${visibleItems.length} 项 · @${gh.displayAccountLogin}'
+                : _section == ProjectHomeSection.trash
+                    ? '${visibleItems.length} 个待清理导图'
+                    : '${visibleItems.length} 个本地导图';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        AetherTopAppBar(
+          title: _mobileSectionTitle(_section),
+          subtitle: subtitle,
+          includeTopSafeArea: true,
+          scrollController: _mobileScrollController,
+          leading: ctrl.activeProject == null
+              ? null
+              : KeyedSubtree(
+                  key: widget.returnToCanvasButtonKey,
+                  child: AetherIconButton(
+                    key: const ValueKey('home_return_canvas_btn'),
+                    icon: AetherIcons.arrowBack,
+                    semanticLabel: '返回画布',
+                    size: AetherControlSize.standard,
+                    variant: AetherIconButtonVariant.standard,
+                    onPressed: widget.onReturnToCanvas,
+                  ),
+                ),
+          actions: [
+            AetherIconButton(
+              key: const ValueKey('home_search_btn'),
+              icon: _searchExpanded ? AetherIcons.close : AetherIcons.search,
+              semanticLabel: _searchExpanded ? '关闭搜索' : '搜索项目',
+              selected: _searchExpanded,
+              size: AetherControlSize.standard,
+              variant: _searchExpanded
+                  ? AetherIconButtonVariant.tonal
+                  : AetherIconButtonVariant.standard,
+              onPressed: _searchExpanded ? _closeSearch : _openSearch,
+            ),
+            if (_section == ProjectHomeSection.trash && trashCount > 0)
+              AetherIconButton(
+                key: const ValueKey('home_empty_trash_btn'),
+                icon: AetherIcons.deleteForever,
+                semanticLabel: '清空回收站',
+                tone: AetherTone.danger,
+                size: AetherControlSize.standard,
+                variant: AetherIconButtonVariant.standard,
+                onPressed: () => unawaited(_handleEmptyTrash()),
+              ),
+            AetherMenu(
+              width: 236,
+              adaptToMobileSheet: true,
+              items: _buildMobileOverflowMenuEntries(context, ctrl),
+              trigger: (_, open) => AetherIconButton(
+                key: const ValueKey('home_mobile_more_btn'),
+                icon: AetherIcons.moreVert,
+                semanticLabel: '更多与设置',
+                size: AetherControlSize.standard,
+                variant: AetherIconButtonVariant.standard,
+                onPressed: open,
+              ),
+            ),
+          ],
+        ),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: _searchExpanded
+              ? Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: AetherTextField(
+                          key: const ValueKey('home_search_field'),
+                          controller: _searchController,
+                          focusNode: _searchFocusNode,
+                          hintText: '搜索导图名称...',
+                          leadingIcon: AetherIcons.search,
+                          pill: true,
+                          clearable: true,
+                          textInputAction: TextInputAction.search,
+                          onChanged: (v) => setState(() => _searchQuery = v),
+                          onSubmitted: (_) => _searchFocusNode.unfocus(),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      AetherButton(
+                        key: const ValueKey('home_search_close_btn'),
+                        label: '取消',
+                        variant: AetherButtonVariant.text,
+                        tone: AetherTone.neutral,
+                        size: AetherControlSize.small,
+                        onPressed: _closeSearch,
+                      ),
+                    ],
+                  ),
+                )
+              : const SizedBox.shrink(),
+        ),
+        Expanded(
+          child: Stack(
+            children: [
+              KeyedSubtree(
+                key: widget.projectGridKey,
+                child: AetherPullToRefresh(
+                  onRefresh: () => _handleMobilePullRefresh(ctrl),
+                  child: _buildMobilePhoneList(context, ctrl, visibleItems),
+                ),
+              ),
+              if (!keyboardOpen)
+                Positioned(
+                  right: 16,
+                  bottom: 16,
+                  child: AetherFabMenu(
+                    key: const ValueKey('home_mobile_fab_menu'),
+                    variant: AetherButtonVariant.filled,
+                    tone: AetherTone.primary,
+                    items: <AetherFabMenuItem>[
+                      AetherFabMenuItem(
+                        '新建导图',
+                        icon: AetherIcons.add,
+                        onPressed: () => unawaited(widget.onCreateProject()),
+                      ),
+                      AetherFabMenuItem(
+                        'AI 一键生成',
+                        icon: AetherIcons.autoAwesome,
+                        onPressed: () =>
+                            unawaited(widget.onAiGenerateProject()),
+                      ),
+                      AetherFabMenuItem(
+                        '导入本地文件',
+                        icon: AetherIcons.fileOpen,
+                        onPressed: () => unawaited(widget.onImportLocalFile()),
+                      ),
+                      if (widget.onOpenSharedLink != null)
+                        AetherFabMenuItem(
+                          '打开分享链接',
+                          icon: AetherIcons.link,
+                          onPressed: () =>
+                              unawaited(widget.onOpenSharedLink!()),
+                        ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+        if (!keyboardOpen)
+          AetherNavigationBar(
+            key: const ValueKey('home_mobile_nav_bar'),
+            variant: AetherNavigationBarVariant.docked,
+            selectedIndex: _section.index,
+            onChanged: (index) =>
+                _selectSection(ProjectHomeSection.values[index]),
+            onReselected: (_) => _scrollMobileToTop(),
+            items: [
+              const AetherNavigationItem('最近', AetherIcons.history),
+              const AetherNavigationItem('全部', AetherIcons.folder),
+              const AetherNavigationItem('收藏', AetherIcons.star),
+              AetherNavigationItem(
+                '回收站',
+                AetherIcons.delete,
+                badge: trashCount > 0
+                    ? AetherBadge(count: trashCount, tone: AetherTone.danger)
+                    : null,
+              ),
+            ],
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = AetherTheme.colorsOf(context);
@@ -987,11 +1438,16 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
     return Material(
       key: const ValueKey('project_home_page'),
       color: colors.surface,
-      child: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final isNarrow = constraints.maxWidth < 760.0;
-            return Stack(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final isMobilePhone = constraints.maxWidth < 600.0;
+          if (isMobilePhone) {
+            return _buildMobilePhoneLayout(context, ctrl, visibleItems);
+          }
+
+          final isNarrow = constraints.maxWidth < 760.0;
+          return SafeArea(
+            child: Stack(
               children: [
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1041,9 +1497,9 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
                   ),
                 ],
               ],
-            );
-          },
-        ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -1238,6 +1694,528 @@ class _NewProjectCard extends StatelessWidget {
   }
 }
 
+List<AetherMenuEntry> _buildProjectCardMenuEntries({
+  required ProjectSummary summary,
+  required VoidCallback onOpen,
+  required VoidCallback onToggleStar,
+  required VoidCallback onRename,
+  required VoidCallback onDuplicate,
+  required VoidCallback onExport,
+  required VoidCallback? onShare,
+  required VoidCallback onMoveToTrash,
+  required VoidCallback onRestore,
+  required VoidCallback onPermanentDelete,
+}) {
+  if (summary.isTrashed) {
+    return <AetherMenuEntry>[
+      AetherMenuItem(
+        '恢复项目',
+        icon: AetherIcons.restoreFromTrash,
+        onPressed: onRestore,
+      ),
+      const AetherMenuSeparator(),
+      AetherMenuItem(
+        '彻底删除',
+        icon: AetherIcons.deleteForever,
+        destructive: true,
+        onPressed: onPermanentDelete,
+      ),
+    ];
+  }
+  return <AetherMenuEntry>[
+    AetherMenuItem(
+      '打开项目',
+      icon: AetherIcons.folderOpen,
+      onPressed: onOpen,
+    ),
+    AetherMenuItem(
+      summary.isStarred ? '取消星标' : '标星收藏',
+      icon: AetherIcons.star,
+      onPressed: onToggleStar,
+    ),
+    const AetherMenuSeparator(),
+    AetherMenuItem(
+      '重命名',
+      icon: AetherIcons.edit,
+      onPressed: onRename,
+    ),
+    AetherMenuItem(
+      '复制副本',
+      icon: AetherIcons.contentCopy,
+      onPressed: onDuplicate,
+    ),
+    AetherMenuItem(
+      '导出文件...',
+      icon: AetherIcons.download,
+      onPressed: onExport,
+    ),
+    if (onShare != null)
+      AetherMenuItem(
+        '在线分享链接...',
+        icon: AetherIcons.link,
+        onPressed: onShare,
+      ),
+    const AetherMenuSeparator(),
+    AetherMenuItem(
+      '移入回收站',
+      icon: AetherIcons.delete,
+      destructive: true,
+      onPressed: onMoveToTrash,
+    ),
+  ];
+}
+
+class _MobileQuickCreateCard extends StatelessWidget {
+  const _MobileQuickCreateCard({
+    super.key,
+    required this.onCreate,
+  });
+
+  final VoidCallback onCreate;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AetherTheme.colorsOf(context);
+    return AetherCard(
+      variant: AetherCardVariant.outlined,
+      compact: true,
+      magneticHover: false,
+      elevateOnHover: false,
+      borderRadius: BorderRadius.circular(14),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      onPressed: onCreate,
+      child: Row(
+        children: [
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: colors.primaryContainer,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            alignment: Alignment.center,
+            child: AetherIcon(
+              AetherIcons.add,
+              size: 22,
+              color: colors.onPrimaryContainer,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '新建导图',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w600,
+                    color: colors.onSurface,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '空白画布快速开始，或点击右下角展开更多创建方式',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          AetherIcon(
+            AetherIcons.chevronRight,
+            size: 18,
+            color: colors.onSurfaceVariant,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SwipeActionPane extends StatelessWidget {
+  const _SwipeActionPane({
+    required this.background,
+    required this.foreground,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.iconFilled = false,
+  });
+
+  final Color background;
+  final Color foreground;
+  final AetherIconName icon;
+  final String label;
+  final VoidCallback onTap;
+  final bool iconFilled;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: label,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: ColoredBox(
+          color: background,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              spacing: 4,
+              children: [
+                AetherIcon(
+                  icon,
+                  filled: iconFilled,
+                  size: 20,
+                  color: foreground,
+                ),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: foreground,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MobileProjectListCard extends StatefulWidget {
+  const _MobileProjectListCard({
+    super.key,
+    required this.controller,
+    required this.summary,
+    required this.accentColor,
+    required this.isActive,
+    required this.isCloudSynced,
+    required this.subtitle,
+    required this.onOpen,
+    required this.onToggleStar,
+    required this.onRename,
+    required this.onDuplicate,
+    required this.onExport,
+    this.onShare,
+    required this.onMoveToTrash,
+    required this.onRestore,
+    required this.onPermanentDelete,
+  });
+
+  final MindMapController controller;
+  final ProjectSummary summary;
+  final Color accentColor;
+  final bool isActive;
+  final bool isCloudSynced;
+  final String subtitle;
+  final VoidCallback onOpen;
+  final VoidCallback onToggleStar;
+  final VoidCallback onRename;
+  final VoidCallback onDuplicate;
+  final VoidCallback onExport;
+  final VoidCallback? onShare;
+  final VoidCallback onMoveToTrash;
+  final VoidCallback onRestore;
+  final VoidCallback onPermanentDelete;
+
+  @override
+  State<_MobileProjectListCard> createState() => _MobileProjectListCardState();
+}
+
+class _MobileProjectListCardState extends State<_MobileProjectListCard> {
+  Future<MindMapProject?>? _snapshotFuture;
+  DateTime? _loadedUpdatedAt;
+
+  @override
+  void initState() {
+    super.initState();
+    _ensureSnapshotFuture();
+  }
+
+  @override
+  void didUpdateWidget(covariant _MobileProjectListCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.summary.id != widget.summary.id ||
+        _loadedUpdatedAt != widget.summary.updatedAt) {
+      _ensureSnapshotFuture();
+    }
+  }
+
+  void _ensureSnapshotFuture() {
+    _loadedUpdatedAt = widget.summary.updatedAt;
+    _snapshotFuture = widget.controller.loadProjectSnapshot(widget.summary.id);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AetherTheme.colorsOf(context);
+    final scheme = colors.scheme;
+    final isDark = scheme.brightness == Brightness.dark;
+    final summary = widget.summary;
+    final activeSnap = widget.controller.activeProject?.id == summary.id
+        ? widget.controller.activeProject
+        : null;
+    final radius = BorderRadius.circular(14);
+    final cardSurface =
+        isDark ? colors.surfaceContainerLow : colors.surfaceContainerLowest;
+    final borderColor = widget.isActive
+        ? colors.primary
+        : scheme.outlineVariant.withValues(alpha: isDark ? 0.36 : 0.56);
+
+    final leadingActions = summary.isTrashed
+        ? <Widget>[
+            _SwipeActionPane(
+              background: colors.success,
+              foreground: colors.onSuccess,
+              icon: AetherIcons.restoreFromTrash,
+              label: '恢复',
+              onTap: widget.onRestore,
+            ),
+          ]
+        : <Widget>[
+            _SwipeActionPane(
+              background: colors.warning,
+              foreground: colors.onWarning,
+              icon: AetherIcons.star,
+              iconFilled: !summary.isStarred,
+              label: summary.isStarred ? '取消收藏' : '收藏',
+              onTap: widget.onToggleStar,
+            ),
+          ];
+
+    final trailingActions = summary.isTrashed
+        ? <Widget>[
+            _SwipeActionPane(
+              background: colors.danger,
+              foreground: colors.onDanger,
+              icon: AetherIcons.deleteForever,
+              label: '永久删除',
+              onTap: widget.onPermanentDelete,
+            ),
+          ]
+        : <Widget>[
+            _SwipeActionPane(
+              background: colors.danger,
+              foreground: colors.onDanger,
+              icon: AetherIcons.delete,
+              label: '回收站',
+              onTap: widget.onMoveToTrash,
+            ),
+          ];
+
+    final menuEntries = _buildProjectCardMenuEntries(
+      summary: summary,
+      onOpen: widget.onOpen,
+      onToggleStar: widget.onToggleStar,
+      onRename: widget.onRename,
+      onDuplicate: widget.onDuplicate,
+      onExport: widget.onExport,
+      onShare: widget.onShare,
+      onMoveToTrash: widget.onMoveToTrash,
+      onRestore: widget.onRestore,
+      onPermanentDelete: widget.onPermanentDelete,
+    );
+
+    return ClipRRect(
+      borderRadius: radius,
+      child: AetherSwipeListItem(
+        actionWidth: 80,
+        leadingActions: leadingActions,
+        trailingActions: trailingActions,
+        onFullLeading: summary.isTrashed ? widget.onRestore : widget.onToggleStar,
+        onFullTrailing:
+            summary.isTrashed ? widget.onPermanentDelete : widget.onMoveToTrash,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onOpen,
+          child: Container(
+            decoration: BoxDecoration(
+              color: cardSurface,
+              borderRadius: radius,
+              border: Border.all(
+                color: borderColor,
+                width: widget.isActive ? 1.5 : 1.0,
+              ),
+            ),
+            padding: const EdgeInsets.fromLTRB(10, 10, 6, 10),
+            child: Row(
+              children: [
+                // 左侧实时微缩导图预览
+                SizedBox(
+                  width: 92,
+                  height: 66,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(9),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        border: Border.all(
+                          color: scheme.outlineVariant.withValues(
+                            alpha: isDark ? 0.30 : 0.42,
+                          ),
+                        ),
+                        borderRadius: BorderRadius.circular(9),
+                      ),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          if (activeSnap != null)
+                            ProjectThumbnailPreview(
+                              project: activeSnap,
+                              accentColor: widget.accentColor,
+                            )
+                          else
+                            FutureBuilder<MindMapProject?>(
+                              future: _snapshotFuture,
+                              builder: (context, snap) {
+                                final proj = snap.data;
+                                if (proj == null) {
+                                  return ColoredBox(
+                                    color: isDark
+                                        ? const Color(0xFF1F2430)
+                                        : colors.surfaceContainerLow,
+                                    child: const Center(
+                                      child: AetherBusyIndicator(size: 16),
+                                    ),
+                                  );
+                                }
+                                return ProjectThumbnailPreview(
+                                  project: proj,
+                                  accentColor: widget.accentColor,
+                                );
+                              },
+                            ),
+                          if (widget.isActive)
+                            Positioned(
+                              top: 4,
+                              left: 4,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: colors.primary.withValues(alpha: 0.92),
+                                  borderRadius: BorderRadius.circular(5),
+                                ),
+                                child: Text(
+                                  '当前',
+                                  style: TextStyle(
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: colors.onPrimary,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                // 中部标题、星标与元信息
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              summary.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                                color: colors.onSurface,
+                              ),
+                            ),
+                          ),
+                          if (summary.isStarred && !summary.isTrashed) ...[
+                            const SizedBox(width: 6),
+                            AetherIcon(
+                              AetherIcons.star,
+                              filled: true,
+                              size: 15,
+                              color: colors.warning,
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          AetherIcon(
+                            widget.isCloudSynced
+                                ? AetherIcons.cloudDone
+                                : AetherIcons.computer,
+                            size: 13.5,
+                            color: widget.isCloudSynced
+                                ? colors.primary
+                                : colors.onSurfaceVariant,
+                          ),
+                          const SizedBox(width: 5),
+                          Expanded(
+                            child: Text(
+                              widget.subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: colors.onSurfaceVariant,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 2),
+                // 右侧原生底部表单菜单按钮
+                AetherMenu(
+                  width: 210,
+                  adaptToMobileSheet: true,
+                  items: menuEntries,
+                  trigger: (_, openMenu) => AetherIconButton(
+                    key: ValueKey('home_card_menu_${summary.id}'),
+                    icon: AetherIcons.moreVert,
+                    semanticLabel: '更多项目操作',
+                    size: AetherControlSize.small,
+                    variant: AetherIconButtonVariant.standard,
+                    onPressed: openMenu,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _ProjectGridCard extends StatefulWidget {
   const _ProjectGridCard({
     super.key,
@@ -1303,65 +2281,18 @@ class _ProjectGridCardState extends State<_ProjectGridCard> {
     _snapshotFuture = widget.controller.loadProjectSnapshot(widget.summary.id);
   }
 
-  List<AetherMenuEntry> _buildCardMenuItems() {
-    if (widget.summary.isTrashed) {
-      return <AetherMenuEntry>[
-        AetherMenuItem(
-          '恢复项目',
-          icon: AetherIcons.restoreFromTrash,
-          onPressed: widget.onRestore,
-        ),
-        const AetherMenuSeparator(),
-        AetherMenuItem(
-          '彻底删除',
-          icon: AetherIcons.deleteForever,
-          destructive: true,
-          onPressed: widget.onPermanentDelete,
-        ),
-      ];
-    }
-    return <AetherMenuEntry>[
-      AetherMenuItem(
-        '打开项目',
-        icon: AetherIcons.folderOpen,
-        onPressed: widget.onOpen,
-      ),
-      AetherMenuItem(
-        widget.summary.isStarred ? '取消星标' : '标星收藏',
-        icon: AetherIcons.star,
-        onPressed: widget.onToggleStar,
-      ),
-      const AetherMenuSeparator(),
-      AetherMenuItem(
-        '重命名',
-        icon: AetherIcons.edit,
-        onPressed: widget.onRename,
-      ),
-      AetherMenuItem(
-        '复制副本',
-        icon: AetherIcons.contentCopy,
-        onPressed: widget.onDuplicate,
-      ),
-      AetherMenuItem(
-        '导出文件...',
-        icon: AetherIcons.download,
-        onPressed: widget.onExport,
-      ),
-      if (widget.onShare != null)
-        AetherMenuItem(
-          '在线分享链接...',
-          icon: AetherIcons.link,
-          onPressed: widget.onShare,
-        ),
-      const AetherMenuSeparator(),
-      AetherMenuItem(
-        '移入回收站',
-        icon: AetherIcons.delete,
-        destructive: true,
-        onPressed: widget.onMoveToTrash,
-      ),
-    ];
-  }
+  List<AetherMenuEntry> _buildCardMenuItems() => _buildProjectCardMenuEntries(
+        summary: widget.summary,
+        onOpen: widget.onOpen,
+        onToggleStar: widget.onToggleStar,
+        onRename: widget.onRename,
+        onDuplicate: widget.onDuplicate,
+        onExport: widget.onExport,
+        onShare: widget.onShare,
+        onMoveToTrash: widget.onMoveToTrash,
+        onRestore: widget.onRestore,
+        onPermanentDelete: widget.onPermanentDelete,
+      );
 
   @override
   Widget build(BuildContext context) {

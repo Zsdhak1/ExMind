@@ -119,7 +119,14 @@ Widget _menu(
     rect,
     size,
     c,
-    _Rows(items, c, closeAll, side: side, morphEnabled: morphEnabled),
+    _Rows(
+      items,
+      c,
+      closeAll,
+      side: side,
+      morphEnabled: morphEnabled,
+      mobileSheet: mobileSheet,
+    ),
     width: width,
     preferAbove: preferAbove,
     height: math.min(
@@ -148,6 +155,7 @@ class _Rows extends StatefulWidget {
     this.combo = false,
     this.side = false,
     this.morphEnabled = true,
+    this.mobileSheet = false,
     this.header,
     this.initial = -1,
     this.filter = '',
@@ -155,7 +163,7 @@ class _Rows extends StatefulWidget {
   final List<AetherMenuEntry> items;
   final AetherOverlayController controller;
   final VoidCallback closeAll;
-  final bool combo, side, morphEnabled;
+  final bool combo, side, morphEnabled, mobileSheet;
   final int initial;
   final String filter;
   final Widget? header;
@@ -170,6 +178,9 @@ class _RowsState extends State<_Rows> {
   );
   final scroll = ScrollController();
   final sub = <int, AetherOverlayController>{};
+  final _stack = <({String title, List<AetherMenuEntry> items})>[];
+  List<AetherMenuEntry> get _currentItems =>
+      _stack.isEmpty ? widget.items : _stack.last.items;
   Timer? _submenuTimer;
   int _pendingSubmenu = -1;
   int _hoveredRowIndex = -1;
@@ -182,6 +193,7 @@ class _RowsState extends State<_Rows> {
     super.didUpdateWidget(old);
     if (old.filter != widget.filter) {
       _cancelSubmenuTimer();
+      _stack.clear();
       cursor = widget.initial;
       _hoveredRowIndex = -1;
       indicator
@@ -189,6 +201,18 @@ class _RowsState extends State<_Rows> {
         ..pointerExit();
       if (scroll.hasClients) scroll.jumpTo(0);
     }
+  }
+
+  void _popSubmenu() {
+    if (_stack.isEmpty) return;
+    _stack.removeLast();
+    cursor = -1;
+    _hoveredRowIndex = -1;
+    indicator
+      ..clearKeyboardHighlight()
+      ..pointerExit();
+    if (scroll.hasClients) scroll.jumpTo(0);
+    setState(() {});
   }
 
   void _cancelSubmenuTimer() {
@@ -207,10 +231,10 @@ class _RowsState extends State<_Rows> {
 
   AetherMenuItem? item(int i) =>
       i >= 0 &&
-          i < widget.items.length &&
-          widget.items[i] is AetherMenuItem &&
-          (widget.items[i] as AetherMenuItem).enabled
-      ? widget.items[i] as AetherMenuItem
+          i < _currentItems.length &&
+          _currentItems[i] is AetherMenuItem &&
+          (_currentItems[i] as AetherMenuItem).enabled
+      ? _currentItems[i] as AetherMenuItem
       : null;
 
   AetherHoverTone tone(int i) => item(i)!.destructive
@@ -223,7 +247,7 @@ class _RowsState extends State<_Rows> {
     indicator
       ..pointerEnter()
       ..hover(i, rects[i], tone: tone(i));
-    if (!widget.combo) {
+    if (!widget.combo && !widget.mobileSheet) {
       for (final entry in sub.entries) {
         if (entry.key != i && entry.value.isOpen) {
           entry.value.close();
@@ -255,7 +279,18 @@ class _RowsState extends State<_Rows> {
     final row = item(i);
     if (row == null) return;
     if (row.submenu.isNotEmpty) {
-      sub[i]?.open();
+      if (widget.mobileSheet) {
+        _stack.add((title: row.label, items: row.submenu));
+        cursor = -1;
+        _hoveredRowIndex = -1;
+        indicator
+          ..clearKeyboardHighlight()
+          ..pointerExit();
+        if (scroll.hasClients) scroll.jumpTo(0);
+        setState(() {});
+      } else {
+        sub[i]?.open();
+      }
       return;
     }
     if (!row.keepOpen) widget.closeAll();
@@ -265,13 +300,20 @@ class _RowsState extends State<_Rows> {
   KeyEventResult keyEvent(FocusNode node, KeyEvent event) {
     if (event is KeyUpEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
-    if (key == LogicalKeyboardKey.arrowLeft && widget.side) {
-      widget.controller.close();
-      return KeyEventResult.handled;
+    if (key == LogicalKeyboardKey.arrowLeft) {
+      if (widget.mobileSheet && _stack.isNotEmpty) {
+        _popSubmenu();
+        return KeyEventResult.handled;
+      }
+      if (widget.side) {
+        widget.controller.close();
+        return KeyEventResult.handled;
+      }
     }
     final down = key == LogicalKeyboardKey.arrowDown;
     if (down || key == LogicalKeyboardKey.arrowUp) {
-      final n = widget.items.length;
+      final n = _currentItems.length;
+      if (n == 0) return KeyEventResult.handled;
       var next = cursor < 0 && !down ? 0 : cursor;
       for (var j = 0; j < n; j++) {
         next = (next + (down ? 1 : -1)) % n;
@@ -307,8 +349,10 @@ class _RowsState extends State<_Rows> {
   @override
   Widget build(BuildContext context) {
     final m = AetherTheme.metricsOf(context);
+    final colors = AetherTheme.colorsOf(context);
     final shapes = AetherTheme.shapesOf(context);
-    return Focus(
+    final items = _currentItems;
+    final body = Focus(
       autofocus: true,
       onKeyEvent: keyEvent,
       child: Padding(
@@ -316,6 +360,57 @@ class _RowsState extends State<_Rows> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (widget.mobileSheet)
+              SizedBox(
+                height: 16,
+                width: double.infinity,
+                child: Center(
+                  child: Container(
+                    width: 34,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: colors.outlineVariant,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+              ),
+            if (widget.mobileSheet && _stack.isNotEmpty) ...[
+              Semantics(
+                button: true,
+                label: 'Back',
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _popSubmenu,
+                  child: SizedBox(
+                    height: math.max(36, m.menuItemHeight + 4),
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(horizontal: m.menuPaddingH),
+                      child: Row(
+                        spacing: 8,
+                        children: [
+                          AetherIcon(
+                            AetherIcons.arrowBack,
+                            size: 18,
+                            color: colors.onSurface,
+                          ),
+                          Expanded(
+                            child: Text(
+                              _stack.last.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.titleSmall
+                                  ?.copyWith(color: colors.onSurface),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const AetherDivider(),
+            ],
             ?widget.header,
             Flexible(
               child: SingleChildScrollView(
@@ -324,7 +419,7 @@ class _RowsState extends State<_Rows> {
                   builder: (_, constraints) {
                     rects.clear();
                     double y = 0;
-                    for (final entry in widget.items) {
+                    for (final entry in items) {
                       final h = _stride(entry, m);
                       rects.add(
                         Rect.fromLTWH(0, y, constraints.maxWidth, h - 2),
@@ -344,12 +439,12 @@ class _RowsState extends State<_Rows> {
                         Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            if (widget.items.isEmpty)
+                            if (items.isEmpty)
                               const Padding(
                                 padding: EdgeInsets.all(12),
                                 child: Text('No matches'),
                               ),
-                            for (var i = 0; i < widget.items.length; i++)
+                            for (var i = 0; i < items.length; i++)
                               SizedBox(
                                 height: rects[i].height + 2,
                                 child: Padding(
@@ -369,10 +464,11 @@ class _RowsState extends State<_Rows> {
         ),
       ),
     );
+    return widget.mobileSheet ? SafeArea(top: false, child: body) : body;
   }
 
   Widget row(int i) {
-    final e = widget.items[i],
+    final e = _currentItems[i],
         colors = AetherTheme.colorsOf(context),
         t = Theme.of(context).textTheme;
     if (e is AetherMenuSeparator) {
@@ -412,7 +508,7 @@ class _RowsState extends State<_Rows> {
       },
       onTap: () => invokeRow(i),
     );
-    if (r.submenu.isEmpty) return tile;
+    if (r.submenu.isEmpty || widget.mobileSheet) return tile;
     final handle = sub.putIfAbsent(i, AetherOverlayController.new);
     return AetherOverlayAnchor(
       layer: AetherOverlayLayer.menu,
@@ -543,7 +639,8 @@ class _MenuRowState extends State<_MenuRow> {
               ),
             ),
           ),
-          if (r.shortcut != null)
+          if (r.shortcut != null &&
+              !AetherTheme.modalityOf(context).hoverSuppressed)
             Text(
               r.shortcut!,
               style: t.labelSmall?.copyWith(color: colors.onSurfaceVariant),

@@ -502,286 +502,303 @@ class _NodeAiChatTabState extends State<NodeAiChatTab> {
         final lastAssistantIdx =
             messages.lastIndexWhere((m) => m.role == 'assistant');
 
-        return Column(
-          children: [
-            // 顶部紧凑控制区（适配 252px–400px 侧栏零溢出）
-            Container(
-              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-              decoration: BoxDecoration(
-                border: Border(
-                  bottom: BorderSide(
-                    color: colors.outlineVariant.withValues(alpha: 0.55),
-                  ),
-                ),
+        final topControlPanel = Container(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(
+                color: colors.outlineVariant.withValues(alpha: 0.55),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: 7,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 7,
+            children: [
+              // Row 1: 节点标题 + 清空对话
+              Row(
                 children: [
-                  // Row 1: 节点标题 + 清空对话
-                  Row(
-                    children: [
-                      AetherIcon(
-                        AetherIcons.smartToy,
-                        size: 14,
-                        color: colors.primary,
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          plainTitle.isEmpty ? '当前节点' : plainTitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                            color: colors.onSurface,
-                          ),
-                        ),
-                      ),
-                      if (messages.isNotEmpty)
-                        ExMindTooltip(
-                          message: '清空当前节点对话',
-                          child: AetherIconButton(
-                            icon: AetherIcons.clearAll,
-                            semanticLabel: '清空当前节点对话',
-                            size: AetherControlSize.small,
-                            onPressed: isSending
-                                ? null
-                                : () {
-                                    if (_editingMessageId != null) {
-                                      setState(() => _editingMessageId = null);
-                                    }
-                                    ctrl.clearNodeChat(activeNode.id);
-                                  },
-                          ),
-                        ),
-                    ],
+                  AetherIcon(
+                    AetherIcons.smartToy,
+                    size: 14,
+                    color: colors.primary,
                   ),
-                  // Row 2: 跨服务商统一下拉选模型 + 思考强度档位
-                  Row(
-                    children: [
-                      Expanded(
-                        child: AetherMenu(
-                          width: 264,
-                          items: _buildModelMenuItems(config),
-                          trigger: (context, open) => ExMindTooltip(
-                            message:
-                                '${config.activeProvider.name} · ${config.activeModelDisplayName}',
-                            child: _CompactPickerPill(
-                              key: const ValueKey('ai_panel_model_picker'),
-                              label: config.activeModelDisplayName,
-                              leadingIcon: config.activeSupportsVision
-                                  ? AetherIcons.visibility
-                                  : null,
-                              leadingIconColor: colors.primary,
-                              expandLabel: true,
-                              onTap: open,
-                            ),
-                          ),
-                        ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      plainTitle.isEmpty ? '当前节点' : plainTitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: colors.onSurface,
                       ),
-                      const SizedBox(width: 6),
-                      AetherMenu(
-                        width: 156,
-                        items: _buildReasoningMenuItems(config),
-                        trigger: (context, open) => ExMindTooltip(
-                          message: '调整模型思考 / 推理强度',
-                          child: _CompactPickerPill(
-                            key: const ValueKey('ai_panel_reasoning_picker'),
-                            label: '思考: ${config.reasoningEffort.label}',
-                            highlighted:
-                                config.reasoningEffort != AiReasoningEffort.off,
-                            onTap: open,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  // Row 3: 上下文范围切换 + 主快捷动作
-                  AetherSegmentedControl<AiContextScope>(
-                    key: const ValueKey('ai_panel_context_scope'),
-                    size: AetherControlSize.small,
-                    dynamicLift: true,
-                    value: ctrl.aiContextScope,
-                    onChanged: ctrl.setAiContextScope,
-                    segments: const [
-                      AetherSegment<AiContextScope>(
-                        value: AiContextScope.nodeOnly,
-                        label: '当前节点',
-                      ),
-                      AetherSegment<AiContextScope>(
-                        value: AiContextScope.branchSubtree,
-                        label: '当前分支',
-                      ),
-                      AetherSegment<AiContextScope>(
-                        value: AiContextScope.wholeMap,
-                        label: '整张导图',
-                      ),
-                    ],
-                  ),
-                  if (!hasDocumentOrImage)
-                    AetherButton(
-                      label: isDecomposing ? '正在拆解任务...' : '一键拆解为子任务',
-                      leadingIcon: AetherIcons.accountTree,
-                      variant: AetherButtonVariant.tonal,
-                      size: AetherControlSize.small,
-                      onPressed: isDecomposing ? null : _handleDecompose,
-                    )
-                  else
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        AetherButton(
-                          label: isDecomposing && !_extractingDocumentBranch
-                              ? '正在拆解任务...'
-                              : '一键拆解为子任务',
-                          leadingIcon: AetherIcons.accountTree,
-                          variant: AetherButtonVariant.tonal,
-                          size: AetherControlSize.small,
-                          onPressed: isDecomposing ? null : _handleDecompose,
-                        ),
-                        AetherButton(
-                          key: const ValueKey('ai_extract_document_branch_btn'),
-                          label: _extractingDocumentBranch
-                              ? '正在提炼分支...'
-                              : '读取并提炼分支',
-                          leadingIcon: AetherIcons.autoAwesome,
-                          variant: AetherButtonVariant.outlined,
-                          size: AetherControlSize.small,
-                          onPressed: isDecomposing
-                              ? null
-                              : _handleExtractDocumentBranch,
-                        ),
-                      ],
                     ),
-                  // Row 4: 透明可勾选上下文来源条
-                  if (bundle != null) ...[
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 4,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Text(
-                          '上下文: ${bundle.includedNodeCount} 节点 · 约 ${(bundle.estimatedChars / 1000).toStringAsFixed(1)}k 字',
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: colors.onSurfaceVariant,
-                          ),
-                        ),
-                        if (hasLinkSource)
-                          AetherTag(
-                            key: const ValueKey('ai_fetch_web_links_toggle'),
-                            label: '抓取网页',
-                            leadingIcon: AetherIcons.link,
-                            size: AetherControlSize.small,
-                            checked: ctrl.aiFetchWebLinks,
-                            onChanged: ctrl.setAiFetchWebLinks,
-                          ),
-                      ],
-                    ),
-                    if (bundle.sources.isNotEmpty)
-                      Wrap(
-                        spacing: 5,
-                        runSpacing: 5,
-                        children: [
-                          for (final source in bundle.sources) ...[
-                            Builder(
-                              builder: (context) {
-                                final isExcluded = ctrl.aiExcludedSourceIds
-                                    .contains(source.id);
-                                final hasIssue = !isExcluded &&
-                                    (source.status ==
-                                            AiReadSourceStatus.error ||
-                                        source.status ==
-                                            AiReadSourceStatus.missing ||
-                                        source.status ==
-                                            AiReadSourceStatus
-                                                .unavailableOnWeb ||
-                                        source.status ==
-                                            AiReadSourceStatus.unsupported);
-                                return ExMindTooltip(
-                                  message: _tooltipForSource(
-                                    source,
-                                    excluded: isExcluded,
-                                  ),
-                                  child: ConstrainedBox(
-                                    constraints:
-                                        const BoxConstraints(maxWidth: 224),
-                                    child: AetherTag(
-                                      key: ValueKey(
-                                        'ai_context_source_${source.id}',
-                                      ),
-                                      label: source.label,
-                                      leadingIcon: _iconForSource(source),
-                                      size: AetherControlSize.small,
-                                      checked: !isExcluded,
-                                      tone: hasIssue
-                                          ? AetherTone.warning
-                                          : AetherTone.neutral,
-                                      onChanged: (_) => ctrl
-                                          .toggleAiSourceExcluded(source.id),
-                                    ),
-                                  ),
-                                );
-                              },
-                            ),
-                          ],
-                        ],
-                      ),
-                    if (bundle.images.isNotEmpty &&
-                        !config.activeSupportsVision)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: colors.surfaceContainerHigh
-                              .withValues(alpha: 0.72),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Padding(
-                              padding: const EdgeInsets.only(top: 1.5),
-                              child: AetherIcon(
-                                AetherIcons.visibilityOff,
-                                size: 12,
-                                color: colors.onSurfaceVariant,
-                              ),
-                            ),
-                            const SizedBox(width: 5),
-                            Expanded(
-                              child: Text(
-                                '当前模型未启用视觉识图，可在上方切换视觉模型直接读图',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  height: 1.35,
-                                  color: colors.onSurfaceVariant,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                  ],
-                  if (!ctrl.isAiConfigured)
-                    AetherInlineAlert(
-                      tone: AetherFeedbackTone.warning,
-                      message: '尚未配置 AI 密钥，填好后即可对话与拆解',
-                      action: AetherButton(
-                        label: '去配置',
-                        variant: AetherButtonVariant.text,
+                  ),
+                  if (messages.isNotEmpty)
+                    ExMindTooltip(
+                      message: '清空当前节点对话',
+                      child: AetherIconButton(
+                        icon: AetherIcons.clearAll,
+                        semanticLabel: '清空当前节点对话',
                         size: AetherControlSize.small,
-                        onPressed: widget.onOpenAiSettings,
+                        onPressed: isSending
+                            ? null
+                            : () {
+                                if (_editingMessageId != null) {
+                                  setState(() => _editingMessageId = null);
+                                }
+                                ctrl.clearNodeChat(activeNode.id);
+                              },
                       ),
                     ),
                 ],
               ),
-            ),
+              // Row 2: 跨服务商统一下拉选模型 + 思考强度档位
+              Row(
+                children: [
+                  Expanded(
+                    child: AetherMenu(
+                      width: 264,
+                      adaptToMobileSheet: true,
+                      items: _buildModelMenuItems(config),
+                      trigger: (context, open) => ExMindTooltip(
+                        message:
+                            '${config.activeProvider.name} · ${config.activeModelDisplayName}',
+                        child: _CompactPickerPill(
+                          key: const ValueKey('ai_panel_model_picker'),
+                          label: config.activeModelDisplayName,
+                          leadingIcon: config.activeSupportsVision
+                              ? AetherIcons.visibility
+                              : null,
+                          leadingIconColor: colors.primary,
+                          expandLabel: true,
+                          onTap: open,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 136),
+                    child: AetherMenu(
+                      width: 156,
+                      adaptToMobileSheet: true,
+                      items: _buildReasoningMenuItems(config),
+                      trigger: (context, open) => ExMindTooltip(
+                        message: '调整模型思考 / 推理强度',
+                        child: _CompactPickerPill(
+                          key: const ValueKey('ai_panel_reasoning_picker'),
+                          label: '思考: ${config.reasoningEffort.label}',
+                          highlighted:
+                              config.reasoningEffort != AiReasoningEffort.off,
+                          onTap: open,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              // Row 3: 上下文范围切换 + 主快捷动作
+              AetherSegmentedControl<AiContextScope>(
+                key: const ValueKey('ai_panel_context_scope'),
+                size: AetherControlSize.small,
+                dynamicLift: true,
+                value: ctrl.aiContextScope,
+                onChanged: ctrl.setAiContextScope,
+                segments: const [
+                  AetherSegment<AiContextScope>(
+                    value: AiContextScope.nodeOnly,
+                    label: '当前节点',
+                  ),
+                  AetherSegment<AiContextScope>(
+                    value: AiContextScope.branchSubtree,
+                    label: '当前分支',
+                  ),
+                  AetherSegment<AiContextScope>(
+                    value: AiContextScope.wholeMap,
+                    label: '整张导图',
+                  ),
+                ],
+              ),
+              if (!hasDocumentOrImage)
+                AetherButton(
+                  label: isDecomposing ? '正在拆解任务...' : '一键拆解为子任务',
+                  leadingIcon: AetherIcons.accountTree,
+                  variant: AetherButtonVariant.tonal,
+                  size: AetherControlSize.small,
+                  onPressed: isDecomposing ? null : _handleDecompose,
+                )
+              else
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    AetherButton(
+                      label: isDecomposing && !_extractingDocumentBranch
+                          ? '正在拆解任务...'
+                          : '一键拆解为子任务',
+                      leadingIcon: AetherIcons.accountTree,
+                      variant: AetherButtonVariant.tonal,
+                      size: AetherControlSize.small,
+                      onPressed: isDecomposing ? null : _handleDecompose,
+                    ),
+                    AetherButton(
+                      key: const ValueKey('ai_extract_document_branch_btn'),
+                      label: _extractingDocumentBranch
+                          ? '正在提炼分支...'
+                          : '读取并提炼分支',
+                      leadingIcon: AetherIcons.autoAwesome,
+                      variant: AetherButtonVariant.outlined,
+                      size: AetherControlSize.small,
+                      onPressed:
+                          isDecomposing ? null : _handleExtractDocumentBranch,
+                    ),
+                  ],
+                ),
+              // Row 4: 透明可勾选上下文来源条
+              if (bundle != null) ...[
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      '上下文: ${bundle.includedNodeCount} 节点 · 约 ${(bundle.estimatedChars / 1000).toStringAsFixed(1)}k 字',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                    if (hasLinkSource)
+                      AetherTag(
+                        key: const ValueKey('ai_fetch_web_links_toggle'),
+                        label: '抓取网页',
+                        leadingIcon: AetherIcons.link,
+                        size: AetherControlSize.small,
+                        checked: ctrl.aiFetchWebLinks,
+                        onChanged: ctrl.setAiFetchWebLinks,
+                      ),
+                  ],
+                ),
+                if (bundle.sources.isNotEmpty)
+                  Wrap(
+                    spacing: 5,
+                    runSpacing: 5,
+                    children: [
+                      for (final source in bundle.sources) ...[
+                        Builder(
+                          builder: (context) {
+                            final isExcluded = ctrl.aiExcludedSourceIds
+                                .contains(source.id);
+                            final hasIssue = !isExcluded &&
+                                (source.status == AiReadSourceStatus.error ||
+                                    source.status ==
+                                        AiReadSourceStatus.missing ||
+                                    source.status ==
+                                        AiReadSourceStatus.unavailableOnWeb ||
+                                    source.status ==
+                                        AiReadSourceStatus.unsupported);
+                            return ExMindTooltip(
+                              message: _tooltipForSource(
+                                source,
+                                excluded: isExcluded,
+                              ),
+                              child: ConstrainedBox(
+                                constraints:
+                                    const BoxConstraints(maxWidth: 224),
+                                child: AetherTag(
+                                  key: ValueKey(
+                                    'ai_context_source_${source.id}',
+                                  ),
+                                  label: source.label,
+                                  leadingIcon: _iconForSource(source),
+                                  size: AetherControlSize.small,
+                                  checked: !isExcluded,
+                                  tone: hasIssue
+                                      ? AetherTone.warning
+                                      : AetherTone.neutral,
+                                  onChanged: (_) =>
+                                      ctrl.toggleAiSourceExcluded(source.id),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ],
+                    ],
+                  ),
+                if (bundle.images.isNotEmpty && !config.activeSupportsVision)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color:
+                          colors.surfaceContainerHigh.withValues(alpha: 0.72),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(top: 1.5),
+                          child: AetherIcon(
+                            AetherIcons.visibilityOff,
+                            size: 12,
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(width: 5),
+                        Expanded(
+                          child: Text(
+                            '当前模型未启用视觉识图，可在上方切换视觉模型直接读图',
+                            style: TextStyle(
+                              fontSize: 11,
+                              height: 1.35,
+                              color: colors.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+              if (!ctrl.isAiConfigured)
+                AetherInlineAlert(
+                  tone: AetherFeedbackTone.warning,
+                  message: '尚未配置 AI 密钥，填好后即可对话与拆解',
+                  action: AetherButton(
+                    label: '去配置',
+                    variant: AetherButtonVariant.text,
+                    size: AetherControlSize.small,
+                    onPressed: widget.onOpenAiSettings,
+                  ),
+                ),
+            ],
+          ),
+        );
+
+        return LayoutBuilder(
+          builder: (context, panelConstraints) {
+            final tightVertical = panelConstraints.maxHeight.isFinite &&
+                panelConstraints.maxHeight < 420;
+            final headerWidget = tightVertical
+                ? ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight:
+                          math.max(96.0, panelConstraints.maxHeight * 0.42),
+                    ),
+                    child: SingleChildScrollView(child: topControlPanel),
+                  )
+                : topControlPanel;
+
+            return Column(
+              children: [
+                // 顶部紧凑控制区（适配 252px–400px 侧栏与软键盘弹起零溢出）
+                headerWidget,
             // 对话消息区
             Expanded(
               child: messages.isEmpty && !isSending
@@ -990,6 +1007,8 @@ class _NodeAiChatTabState extends State<NodeAiChatTab> {
                           size: AetherControlSize.small,
                           minLines: 1,
                           maxLines: 4,
+                          textInputAction: TextInputAction.send,
+                          scrollPadding: const EdgeInsets.only(bottom: 96),
                           onSubmitted: (_) => _handleSend(),
                         ),
                       ),
@@ -1026,6 +1045,8 @@ class _NodeAiChatTabState extends State<NodeAiChatTab> {
             ),
           ],
         );
+          },
+        );
       },
     );
   }
@@ -1061,6 +1082,8 @@ class _CompactPickerPillState extends State<_CompactPickerPill> {
   @override
   Widget build(BuildContext context) {
     final colors = AetherTheme.colorsOf(context);
+    final isTouch =
+        AetherTheme.metricsOf(context).density == AetherDensity.touch;
     final isDark = colors.scheme.brightness == Brightness.dark;
     final bg = widget.highlighted
         ? colors.primaryContainer.withValues(alpha: isDark ? 0.42 : 0.68)
@@ -1091,8 +1114,11 @@ class _CompactPickerPillState extends State<_CompactPickerPill> {
           color: fg,
           borderRadius: radius,
           child: Container(
-            height: 26,
-            padding: const EdgeInsets.only(left: 8, right: 5),
+            height: isTouch ? 36 : 26,
+            padding: EdgeInsets.only(
+              left: isTouch ? 10 : 8,
+              right: isTouch ? 7 : 5,
+            ),
             decoration: BoxDecoration(
               color: bg,
               borderRadius: radius,
@@ -1105,7 +1131,7 @@ class _CompactPickerPillState extends State<_CompactPickerPill> {
                 if (widget.leadingIcon != null) ...[
                   AetherIcon(
                     widget.leadingIcon!,
-                    size: 12,
+                    size: isTouch ? 14 : 12,
                     color: widget.leadingIconColor ?? fg,
                   ),
                   const SizedBox(width: 4),
@@ -1117,7 +1143,7 @@ class _CompactPickerPillState extends State<_CompactPickerPill> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 11.5,
+                        fontSize: isTouch ? 12.5 : 11.5,
                         fontWeight: FontWeight.w500,
                         color: fg,
                       ),
@@ -1130,7 +1156,7 @@ class _CompactPickerPillState extends State<_CompactPickerPill> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 11.5,
+                        fontSize: isTouch ? 12.5 : 11.5,
                         fontWeight: widget.highlighted
                             ? FontWeight.w600
                             : FontWeight.w500,
@@ -1141,7 +1167,7 @@ class _CompactPickerPillState extends State<_CompactPickerPill> {
                 const SizedBox(width: 2),
                 AetherIcon(
                   AetherIcons.expandMore,
-                  size: 14,
+                  size: isTouch ? 16 : 14,
                   color: widget.highlighted
                       ? colors.onPrimaryContainer
                       : colors.onSurfaceVariant,
@@ -1833,6 +1859,7 @@ Future<String?> showAiGenerateProjectDialog(
   return showAetherDialog<String>(
     context: context,
     width: 480,
+    adaptToBottomSheet: true,
     header: Builder(
       builder: (dialogContext) {
         final colors = AetherTheme.colorsOf(dialogContext);
@@ -1844,13 +1871,17 @@ Future<String?> showAiGenerateProjectDialog(
               color: colors.primary,
             ),
             const SizedBox(width: 8),
-            Text(
-              'AI 一句话生成项目导图',
-              style: Theme.of(dialogContext).textTheme.titleMedium?.copyWith(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    color: colors.onSurface,
-                  ),
+            Expanded(
+              child: Text(
+                'AI 一句话生成项目导图',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(dialogContext).textTheme.titleMedium?.copyWith(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                      color: colors.onSurface,
+                    ),
+              ),
             ),
           ],
         );
@@ -1960,6 +1991,8 @@ class _AiGenerateProjectDialogState extends State<AiGenerateProjectDialog> {
               minLines: 3,
               maxLines: 6,
               showCounter: false,
+              textInputAction: TextInputAction.newline,
+              scrollPadding: const EdgeInsets.only(bottom: 96),
               onChanged: (_) {
                 if (_errorText != null) {
                   setState(() => _errorText = null);
@@ -2008,9 +2041,10 @@ class _AiGenerateProjectDialogState extends State<AiGenerateProjectDialog> {
             message: _errorText!,
           ),
         const SizedBox(height: 4),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.end,
+        Wrap(
+          alignment: WrapAlignment.end,
           spacing: 8,
+          runSpacing: 8,
           children: [
             AetherButton(
               label: '取消',

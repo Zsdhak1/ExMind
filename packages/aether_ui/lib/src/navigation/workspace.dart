@@ -134,12 +134,8 @@ class _DrawerState extends State<AetherDrawer> {
       AetherDrawerEdge.right => BorderRadius.horizontal(
         left: Radius.circular(r),
       ),
-      AetherDrawerEdge.top => BorderRadius.vertical(
-        bottom: Radius.circular(r),
-      ),
-      AetherDrawerEdge.bottom => BorderRadius.vertical(
-        top: Radius.circular(r),
-      ),
+      AetherDrawerEdge.top => BorderRadius.vertical(bottom: Radius.circular(r)),
+      AetherDrawerEdge.bottom => BorderRadius.vertical(top: Radius.circular(r)),
     };
   }
 
@@ -201,16 +197,14 @@ class _DrawerState extends State<AetherDrawer> {
                         widget.title!,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                          color: c.onSurface,
-                        ),
+                        style: Theme.of(context).textTheme.titleLarge
+                            ?.copyWith(color: c.onSurface),
                       ),
                     if (hasSubtitle)
                       Text(
                         widget.subtitle!,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: c.onSurfaceVariant,
-                        ),
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(color: c.onSurfaceVariant),
                       ),
                   ],
                 ),
@@ -252,10 +246,7 @@ class _DrawerState extends State<AetherDrawer> {
         enter: const Duration(milliseconds: 280),
         exit: const Duration(milliseconds: 185),
       ),
-      transitionCurves: (
-        enter: Curves.easeOutQuint,
-        exit: Curves.easeInCubic,
-      ),
+      transitionCurves: (enter: Curves.easeOutQuint, exit: Curves.easeInCubic),
       onChanged: (open) {
         if (open) {
           if (reduced) {
@@ -517,10 +508,11 @@ class _DrawerState extends State<AetherDrawer> {
                             width: _isHorizontalEdge ? _pillExtent.value : 4,
                             height: _isHorizontalEdge ? 4 : _pillExtent.value,
                             decoration: BoxDecoration(
-                              color: (_resizing || _resizeHover
-                                      ? accent
-                                      : c.outlineVariant)
-                                  .withValues(alpha: _pillOpacity.value),
+                              color:
+                                  (_resizing || _resizeHover
+                                          ? accent
+                                          : c.outlineVariant)
+                                      .withValues(alpha: _pillOpacity.value),
                               borderRadius: BorderRadius.circular(2),
                             ),
                           ),
@@ -1281,8 +1273,7 @@ class _SplitState extends State<AetherSplitView> {
   Widget build(BuildContext context) {
     final horizontal = widget.axis == Axis.horizontal;
     final panes = widget.panes;
-    final touch =
-        AetherTheme.metricsOf(context).density == AetherDensity.touch;
+    final touch = AetherTheme.metricsOf(context).density == AetherDensity.touch;
     return LayoutBuilder(
       builder: (_, box) {
         final extent = horizontal ? box.maxWidth : box.maxHeight;
@@ -2066,7 +2057,10 @@ class _AppShellState extends State<AetherAppShell> {
                         width: math
                             .max(200.0, box.maxWidth * 0.85)
                             .clamp(
-                              math.min(200.0, math.max(120.0, box.maxWidth - 48)),
+                              math.min(
+                                200.0,
+                                math.max(120.0, box.maxWidth - 48),
+                              ),
                               widget.maxInspectorWidth,
                             )
                             .toDouble(),
@@ -2077,26 +2071,26 @@ class _AppShellState extends State<AetherAppShell> {
                 ],
               )
             : (inspectorPane == null ||
-                    layout.sizeClass.index <
-                        AetherWindowSizeClass.expanded.index
-                ? widget.body
-                : AetherSplitView(
-                    tone: widget.tone,
-                    panes: [
-                      AetherSplitPane(
-                        ratio: math.max(1.0, availBodyW - initialInspW),
-                        minExtent: 240,
-                        child: widget.body,
-                      ),
-                      AetherSplitPane(
-                        ratio: initialInspW,
-                        minExtent: widget.minInspectorWidth,
-                        maxExtent: widget.maxInspectorWidth,
-                        visible: showInspector,
-                        child: inspectorPane,
-                      ),
-                    ],
-                  ));
+                      layout.sizeClass.index <
+                          AetherWindowSizeClass.expanded.index
+                  ? widget.body
+                  : AetherSplitView(
+                      tone: widget.tone,
+                      panes: [
+                        AetherSplitPane(
+                          ratio: math.max(1.0, availBodyW - initialInspW),
+                          minExtent: 240,
+                          child: widget.body,
+                        ),
+                        AetherSplitPane(
+                          ratio: initialInspW,
+                          minExtent: widget.minInspectorWidth,
+                          maxExtent: widget.maxInspectorWidth,
+                          visible: showInspector,
+                          child: inspectorPane,
+                        ),
+                      ],
+                    ));
 
         final content = Column(
           children: [

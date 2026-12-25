@@ -295,11 +295,7 @@ class _EmptyStateState extends State<AetherEmptyState>
       spacing: 8,
       children: [
         widget.illustration ??
-            AetherIcon(
-              AetherIcons.folderOpen,
-              size: 44,
-              color: c.primary,
-            ),
+            AetherIcon(AetherIcons.folderOpen, size: 44, color: c.primary),
         AetherText(
           widget.title,
           role: AetherTypeRole.titleMedium,
@@ -448,9 +444,8 @@ class _ToastBannerState extends State<AetherToastBanner>
 
   bool get _effectiveOpen => widget.open && !_internallyDismissed;
   bool get _timerPaused => (widget.pauseOnHover && _hovered) || _dragging;
-  double get _dragMappedX => _dragRawX >= 0.0
-      ? _dragRawX
-      : -26.0 * (1.0 - math.exp(_dragRawX / 55.0));
+  double get _dragMappedX =>
+      _dragRawX >= 0.0 ? _dragRawX : -26.0 * (1.0 - math.exp(_dragRawX / 55.0));
 
   double get _swipeX => _dragging
       ? _dragMappedX
@@ -459,17 +454,12 @@ class _ToastBannerState extends State<AetherToastBanner>
   double get _swipeFade {
     final sx = _swipeX;
     if (sx <= 0.0) return 1.0;
-    return math.max(
-      0.15,
-      1.0 - (sx / math.max(180.0, _width * 0.55)) * 0.85,
-    );
+    return math.max(0.15, 1.0 - (sx / math.max(180.0, _width * 0.55)) * 0.85);
   }
 
   double get _swipeRotationDeg {
     final sx = _swipeX;
-    return sx > 0.0
-        ? math.min(2.6, sx * 0.011)
-        : math.max(-0.8, sx * 0.015);
+    return sx > 0.0 ? math.min(2.6, sx * 0.011) : math.max(-0.8, sx * 0.015);
   }
 
   @override
@@ -676,10 +666,7 @@ class _ToastBannerState extends State<AetherToastBanner>
   void _onDragUpdate(DragUpdateDetails d) {
     if (!_dragging) return;
     final now = DateTime.now();
-    final dt = math.max(
-      1,
-      now.difference(_lastDragTime ?? now).inMilliseconds,
-    );
+    final dt = math.max(1, now.difference(_lastDragTime ?? now).inMilliseconds);
     final vx = (d.localPosition.dx - _lastDragX) * 1000.0 / dt;
     _swipeVelX = _swipeVelX * 0.4 + vx * 0.6;
     _lastDragX = d.localPosition.dx;
@@ -736,10 +723,10 @@ class _ToastBannerState extends State<AetherToastBanner>
     final line = AetherTheme.layoutOf(context).hairline;
     final radius = BorderRadius.circular(12);
     final lab = AetherSurfaceLab.maybeOf(context);
+    final decorative = AetherTheme.performanceOf(context)
+        .decorativeMotionEnabled;
     _syncHoverVisuals(dark);
-    final elevation = widget.elevated
-        ? (_hovered ? 3 : 2)
-        : (_hovered ? 1 : 0);
+    final elevation = widget.elevated ? (_hovered ? 3 : 2) : (_hovered ? 1 : 0);
     final wellSize = widget.compact ? 26.0 : 32.0;
 
     final card = LayoutBuilder(
@@ -775,6 +762,7 @@ class _ToastBannerState extends State<AetherToastBanner>
                     widget.duration > Duration.zero && widget.showProgressBar,
                 countdownFraction: _progress,
                 countdownOpacity: _countdownOpacity,
+                decorative: decorative,
               ),
               child: Padding(
                 padding: EdgeInsets.fromLTRB(
@@ -796,9 +784,7 @@ class _ToastBannerState extends State<AetherToastBanner>
                         width: wellSize,
                         height: wellSize,
                         decoration: BoxDecoration(
-                          color: ink.base.withValues(
-                            alpha: dark ? 0.18 : 0.14,
-                          ),
+                          color: ink.base.withValues(alpha: dark ? 0.18 : 0.14),
                           borderRadius: BorderRadius.circular(
                             widget.compact ? 8 : 10,
                           ),
@@ -876,14 +862,18 @@ class _ToastBannerState extends State<AetherToastBanner>
       },
       child: GestureDetector(
         behavior: HitTestBehavior.translucent,
-        onHorizontalDragStart:
-            widget.swipeToDismiss && _effectiveOpen ? _onDragStart : null,
-        onHorizontalDragUpdate:
-            widget.swipeToDismiss && _effectiveOpen ? _onDragUpdate : null,
-        onHorizontalDragEnd:
-            widget.swipeToDismiss && _effectiveOpen ? _onDragEnd : null,
-        onHorizontalDragCancel:
-            widget.swipeToDismiss && _effectiveOpen ? _onDragCancel : null,
+        onHorizontalDragStart: widget.swipeToDismiss && _effectiveOpen
+            ? _onDragStart
+            : null,
+        onHorizontalDragUpdate: widget.swipeToDismiss && _effectiveOpen
+            ? _onDragUpdate
+            : null,
+        onHorizontalDragEnd: widget.swipeToDismiss && _effectiveOpen
+            ? _onDragEnd
+            : null,
+        onHorizontalDragCancel: widget.swipeToDismiss && _effectiveOpen
+            ? _onDragCancel
+            : null,
         child: card,
       ),
     );
@@ -900,7 +890,9 @@ class _ToastBannerState extends State<AetherToastBanner>
             ? 1.0
             : (reduced ? (_effectiveOpen ? 1.0 : 0.0) : _openSpring.value);
         final openClamped = openVal.clamp(0.0, 1.0);
-        if (!widget._managedByQueue && !_effectiveOpen && openClamped <= 0.005) {
+        if (!widget._managedByQueue &&
+            !_effectiveOpen &&
+            openClamped <= 0.005) {
           return const SizedBox.shrink();
         }
         final baseOpacity = widget._managedByQueue
@@ -944,6 +936,7 @@ class _ToastOverlayPainter extends CustomPainter {
     required this.showCountdown,
     required this.countdownFraction,
     required this.countdownOpacity,
+    required this.decorative,
   }) : super(repaint: listenable);
 
   final BorderRadius borderRadius;
@@ -951,7 +944,7 @@ class _ToastOverlayPainter extends CustomPainter {
   final double lineWidth;
   final Offset Function() pointerPos;
   final AetherTimedScalar sheenOpacity, borderOpacity, countdownOpacity;
-  final bool showCountdown;
+  final bool showCountdown, decorative;
   final ValueNotifier<double> countdownFraction;
 
   @override
@@ -959,7 +952,7 @@ class _ToastOverlayPainter extends CustomPainter {
     final rect = Offset.zero & size;
     // Cursor-following specular sheen (exact Qt specular_glow.png profile).
     final sheen = sheenOpacity.value;
-    if (sheen > 0.002) {
+    if (decorative && sheen > 0.002) {
       drawAetherSpecularGlow(
         canvas,
         rect,
@@ -1111,13 +1104,17 @@ class AetherToastManager extends StatefulWidget {
     this.queue,
     this.alignTop = false,
     this.alignRight = true,
+    this.alignCenter = false,
+    this.adaptToMobile = false,
+    this.extraMargin,
     this.stackSpacing = 10.0,
     this.maxWidth = 380.0,
     this.margin = 16.0,
   });
   final Widget child;
   final AetherToastQueue? queue;
-  final bool alignTop, alignRight;
+  final bool alignTop, alignRight, alignCenter, adaptToMobile;
+  final EdgeInsetsGeometry? extraMargin;
   final double stackSpacing, maxWidth, margin;
   static AetherToastQueue of(BuildContext context) =>
       context.findAncestorStateOfType<_ManagerState>()!.queue;
@@ -1153,6 +1150,9 @@ class _ManagerState extends State<AetherToastManager> {
     }
     if (old.alignTop != widget.alignTop ||
         old.alignRight != widget.alignRight ||
+        old.alignCenter != widget.alignCenter ||
+        old.adaptToMobile != widget.adaptToMobile ||
+        old.extraMargin != widget.extraMargin ||
         old.stackSpacing != widget.stackSpacing) {
       _layoutRev++;
     }
@@ -1178,9 +1178,14 @@ class _ManagerState extends State<AetherToastManager> {
     }
   }
 
-  double _targetYFor(int index, List<_Notice> visible, double areaHeight) {
+  double _targetYFor(
+    int index,
+    List<_Notice> visible,
+    double areaHeight,
+    bool alignTop,
+  ) {
     var offset = 0.0;
-    if (widget.alignTop) {
+    if (alignTop) {
       for (var i = 0; i < index; i++) {
         if (!visible[i].closing) {
           offset += (_heights[visible[i]] ?? 56.0) + widget.stackSpacing;
@@ -1207,58 +1212,83 @@ class _ManagerState extends State<AetherToastManager> {
 
   @override
   Widget build(BuildContext context) {
-    final align = widget.alignTop
-        ? (widget.alignRight ? Alignment.topRight : Alignment.topLeft)
-        : (widget.alignRight ? Alignment.bottomRight : Alignment.bottomLeft);
+    final compact =
+        AetherTheme.layoutOf(context).sizeClass ==
+        AetherWindowSizeClass.compact;
+    final effectiveTop = widget.alignTop || (widget.adaptToMobile && compact);
+    final effectiveCenter =
+        widget.alignCenter || (widget.adaptToMobile && compact);
+    final align = effectiveTop
+        ? (effectiveCenter
+              ? Alignment.topCenter
+              : (widget.alignRight ? Alignment.topRight : Alignment.topLeft))
+        : (effectiveCenter
+              ? Alignment.bottomCenter
+              : (widget.alignRight
+                    ? Alignment.bottomRight
+                    : Alignment.bottomLeft));
     return AetherOverlayAnchor(
       layer: AetherOverlayLayer.toast,
       passive: true,
       controller: handle,
-      builder: (_, _, _, _) => SafeArea(
-        child: Padding(
-          padding: EdgeInsets.all(widget.margin),
-          child: Align(
-            alignment: align,
-            child: Material(
-              type: MaterialType.transparency,
-              child: ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: widget.maxWidth),
-                child: LayoutBuilder(
-                  builder: (_, constraints) {
-                    final areaH = constraints.hasBoundedHeight
-                        ? constraints.maxHeight
-                        : 600.0;
-                    return ListenableBuilder(
-                      listenable: queue,
-                      builder: (_, _) {
-                        final visible = queue._items
-                            .take(queue.maxVisible)
-                            .toList();
-                        if (visible.isEmpty) return const SizedBox.shrink();
-                        return Stack(
-                          clipBehavior: Clip.none,
-                          children: [
-                            for (final (i, item) in visible.indexed)
-                              _ToastSlot(
-                                key: ObjectKey(item),
-                                item: item,
-                                queue: queue,
-                                targetY: _targetYFor(i, visible, areaH),
-                                enterDirection: widget.alignTop ? -1 : 1,
-                                layoutRev: _layoutRev,
-                                onHeight: (h) => _reportHeight(item, h),
-                              ),
-                          ],
+      builder: (ctx, _, _, _) {
+        final extra =
+            widget.extraMargin?.resolve(Directionality.of(ctx)) ??
+            EdgeInsets.zero;
+        return Padding(
+          padding: MediaQuery.viewInsetsOf(ctx),
+          child: SafeArea(
+            child: Padding(
+              padding: EdgeInsets.all(widget.margin) + extra,
+              child: Align(
+                alignment: align,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: widget.maxWidth),
+                    child: LayoutBuilder(
+                      builder: (_, constraints) {
+                        final areaH = constraints.hasBoundedHeight
+                            ? constraints.maxHeight
+                            : 600.0;
+                        return ListenableBuilder(
+                          listenable: queue,
+                          builder: (_, _) {
+                            final visible = queue._items
+                                .take(queue.maxVisible)
+                                .toList();
+                            if (visible.isEmpty) return const SizedBox.shrink();
+                            return Stack(
+                              clipBehavior: Clip.none,
+                              children: [
+                                for (final (i, item) in visible.indexed)
+                                  _ToastSlot(
+                                    key: ObjectKey(item),
+                                    item: item,
+                                    queue: queue,
+                                    targetY: _targetYFor(
+                                      i,
+                                      visible,
+                                      areaH,
+                                      effectiveTop,
+                                    ),
+                                    enterDirection: effectiveTop ? -1 : 1,
+                                    layoutRev: _layoutRev,
+                                    onHeight: (h) => _reportHeight(item, h),
+                                  ),
+                              ],
+                            );
+                          },
                         );
                       },
-                    );
-                  },
+                    ),
+                  ),
                 ),
               ),
             ),
           ),
-        ),
-      ),
+        );
+      },
       child: widget.child,
     );
   }
@@ -1392,10 +1422,11 @@ class _ToastState extends State<_ToastSlot> with _Springs<_ToastSlot> {
         final openClamped = openVal.clamp(0.0, 1.0);
         final visualY = (1.0 - openVal) * (widget.enterDirection * 14.0);
         final visualScale = 0.94 + 0.06 * openVal;
-        final opacity = (n.closing
-                ? math.pow(openClamped, 1.6).toDouble()
-                : math.min(1.0, openClamped * 1.25))
-            .clamp(0.0, 1.0);
+        final opacity =
+            (n.closing
+                    ? math.pow(openClamped, 1.6).toDouble()
+                    : math.min(1.0, openClamped * 1.25))
+                .clamp(0.0, 1.0);
         final y = reduced ? widget.targetY : _ySpring.value;
         return Positioned(
           left: 0,

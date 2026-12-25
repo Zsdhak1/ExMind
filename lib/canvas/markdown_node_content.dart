@@ -43,6 +43,7 @@ enum MdBlockType {
   task,
   quote,
   codeBlock,
+  divider,
 }
 
 /// 块级 Markdown 元素。
@@ -71,7 +72,19 @@ const double _kCodePadH = 8.0;
 const double _kCodePadV = 6.0;
 const double _kQuoteIndent = 10.0;
 const double _kListIndent = 16.0;
+const double _kNestedListStep = 12.0;
+const double _kDividerHeight = 9.0;
 const double _kHeightSafetyBuffer = 2.5;
+
+/// 节点内展开 Markdown 备注区域的布局常量（`TreeLayoutEngine` 与 `NodeCard` 严格同源）。
+const double kNodeInlineNoteFontSize = 11.5;
+const double kNodeInlineNoteMaxHeight = 240.0;
+const double kNodeInlineNoteTopGap = 6.0;
+const double kNodeInlineNotePadH = 8.0;
+const double kNodeInlineNotePadV = 6.0;
+const double kNodeInlineNoteBorderChrome = 2.0;
+const double kNodeInlineNoteMinExpandedWidth = 224.0;
+
 const List<String> _kMonoFallback = <String>[
   'Consolas',
   'JetBrains Mono',
@@ -79,12 +92,13 @@ const List<String> _kMonoFallback = <String>[
   'monospace',
 ];
 
-final RegExp _kHeadingPattern = RegExp(r'^(#{1,3})\s+(.*)$');
+final RegExp _kHeadingPattern = RegExp(r'^(#{1,6})\s+(.*)$');
+final RegExp _kDividerPattern = RegExp(r'^(?:---+|\*\*\*+|___+)$');
 final RegExp _kTaskPattern = RegExp(r'^[-*+]\s+\[([ xX])\]\s*(.*)$');
 final RegExp _kBulletPattern = RegExp(r'^[-*+]\s+(.*)$');
 final RegExp _kOrderedPattern = RegExp(r'^(\d+\.)\s+(.*)$');
 final RegExp _kBlockPrefixPattern = RegExp(
-  r'^(#{1,3}\s+|>\s?|[-*+]\s+\[[ xX]\]\s*|[-*+]\s+|\d+\.\s+)',
+  r'^(#{1,6}\s+|>\s?|[-*+]\s+\[[ xX]\]\s*|[-*+]\s+|\d+\.\s+)',
 );
 
 /// 判断当前节点正文的非空文本行是否已统一应用指定 Markdown 格式（支持任意嵌套顺序）。
@@ -466,7 +480,13 @@ List<MdBlock> parseNodeMarkdown(String source) {
       continue;
     }
 
-    final headingMatch = _kHeadingPattern.firstMatch(line);
+    if (_kDividerPattern.hasMatch(line.trim())) {
+      blocks.add(const MdBlock(type: MdBlockType.divider));
+      i += 1;
+      continue;
+    }
+
+    final headingMatch = _kHeadingPattern.firstMatch(trimmed);
     if (headingMatch != null) {
       blocks.add(
         MdBlock(
@@ -479,10 +499,10 @@ List<MdBlock> parseNodeMarkdown(String source) {
       continue;
     }
 
-    if (line.startsWith('>')) {
-      final content = line.length > 1 && line[1] == ' '
-          ? line.substring(2)
-          : line.substring(1);
+    if (trimmed.startsWith('>')) {
+      final content = trimmed.length > 1 && trimmed[1] == ' '
+          ? trimmed.substring(2)
+          : trimmed.substring(1);
       blocks.add(
         MdBlock(
           type: MdBlockType.quote,
@@ -493,11 +513,15 @@ List<MdBlock> parseNodeMarkdown(String source) {
       continue;
     }
 
-    final taskMatch = _kTaskPattern.firstMatch(line);
+    final leadingSpaces = line.length - trimmed.length;
+    final listLevel = (leadingSpaces ~/ 2).clamp(0, 3);
+
+    final taskMatch = _kTaskPattern.firstMatch(trimmed);
     if (taskMatch != null) {
       blocks.add(
         MdBlock(
           type: MdBlockType.task,
+          level: listLevel,
           checked: taskMatch.group(1)!.toLowerCase() == 'x',
           segments: parseInlineMarkdown(taskMatch.group(2)!),
         ),
@@ -506,11 +530,12 @@ List<MdBlock> parseNodeMarkdown(String source) {
       continue;
     }
 
-    final bulletMatch = _kBulletPattern.firstMatch(line);
+    final bulletMatch = _kBulletPattern.firstMatch(trimmed);
     if (bulletMatch != null) {
       blocks.add(
         MdBlock(
           type: MdBlockType.bullet,
+          level: listLevel,
           segments: parseInlineMarkdown(bulletMatch.group(1)!),
         ),
       );
@@ -518,11 +543,12 @@ List<MdBlock> parseNodeMarkdown(String source) {
       continue;
     }
 
-    final orderedMatch = _kOrderedPattern.firstMatch(line);
+    final orderedMatch = _kOrderedPattern.firstMatch(trimmed);
     if (orderedMatch != null) {
       blocks.add(
         MdBlock(
           type: MdBlockType.ordered,
+          level: listLevel,
           marker: orderedMatch.group(1),
           segments: parseInlineMarkdown(orderedMatch.group(2)!),
         ),
@@ -868,6 +894,12 @@ Size measureNodeMarkdown(
     final block = blocks[i];
     if (i > 0) totalHeight += _kBlockGap;
 
+    if (block.type == MdBlockType.divider) {
+      maxWidth = math.max(maxWidth, 64.0);
+      totalHeight += _kDividerHeight;
+      continue;
+    }
+
     if (block.type == MdBlockType.codeBlock) {
       final availW = math.max(20.0, safeMaxW - _kCodePadH * 2);
       final tp = TextPainter(
@@ -884,7 +916,7 @@ Size measureNodeMarkdown(
     final indent = switch (block.type) {
       MdBlockType.quote => _kQuoteIndent,
       MdBlockType.bullet || MdBlockType.ordered || MdBlockType.task =>
-        _kListIndent,
+        _kListIndent + block.level * _kNestedListStep,
       _ => 0.0,
     };
     final style = block.type == MdBlockType.heading
@@ -919,6 +951,41 @@ Size measureNodeMarkdown(
     math.min(safeMaxW, math.max(32.0, maxWidth.ceilToDouble())),
     totalHeight.ceilToDouble() + _kHeightSafetyBuffer,
   );
+}
+
+/// 计算节点内嵌展开 Markdown 备注容器所需的额外总高度（含顶部间距、内边距与边框，并封顶避免超长备注撑爆画布）。
+Size measureNodeInlineNoteBox(
+  String noteSource, {
+  required double maxContainerWidth,
+  String? fontFamily,
+  List<String>? fontFamilyFallback,
+}) {
+  final trimmed = noteSource.trim();
+  if (trimmed.isEmpty) return Size.zero;
+  final safeContainerW = math.max(80.0, maxContainerWidth);
+  final maxTextW = math.max(
+    48.0,
+    safeContainerW - kNodeInlineNotePadH * 2 - kNodeInlineNoteBorderChrome,
+  );
+  final measured = measureNodeMarkdown(
+    trimmed,
+    maxTextWidth: maxTextW,
+    baseFontSize: kNodeInlineNoteFontSize,
+    baseWeight: FontWeight.w400,
+    fontFamily: fontFamily,
+    fontFamilyFallback: fontFamilyFallback,
+    textAlign: TextAlign.left,
+  );
+  final contentHeight = math.min(measured.height, kNodeInlineNoteMaxHeight);
+  final boxWidth = math.min(
+    safeContainerW,
+    measured.width + kNodeInlineNotePadH * 2 + kNodeInlineNoteBorderChrome,
+  );
+  final totalHeight = kNodeInlineNoteTopGap +
+      contentHeight +
+      kNodeInlineNotePadV * 2 +
+      kNodeInlineNoteBorderChrome;
+  return Size(boxWidth, totalHeight);
 }
 
 /// 节点内嵌 Markdown 富文本渲染组件。
@@ -1062,98 +1129,120 @@ class MarkdownNodeContent extends StatelessWidget {
           ),
         );
 
+      case MdBlockType.divider:
+        return SizedBox(
+          height: _kDividerHeight,
+          width: double.infinity,
+          child: Center(
+            child: Container(
+              height: 1,
+              color: muted.withValues(alpha: isInverted ? 0.36 : 0.28),
+            ),
+          ),
+        );
+
       case MdBlockType.bullet:
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(
-              width: _kListIndent,
-              child: Text(
-                '•',
-                style: effectiveBase.copyWith(
-                  color: isInverted ? Colors.white : accentColor,
-                  fontWeight: FontWeight.w800,
+        return Padding(
+          padding: EdgeInsets.only(left: block.level * _kNestedListStep),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: _kListIndent,
+                child: Text(
+                  block.level > 0 ? '◦' : '•',
+                  style: effectiveBase.copyWith(
+                    color: isInverted ? Colors.white : accentColor,
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
               ),
-            ),
-            Expanded(
-              child: Text.rich(
-                _buildInlineSpan(
-                  block.segments,
-                  baseStyle: effectiveBase,
-                  accentColor: accentColor,
-                  isInverted: isInverted,
+              Expanded(
+                child: Text.rich(
+                  _buildInlineSpan(
+                    block.segments,
+                    baseStyle: effectiveBase,
+                    accentColor: accentColor,
+                    isInverted: isInverted,
+                  ),
+                  textAlign: textAlign,
                 ),
-                textAlign: textAlign,
               ),
-            ),
-          ],
+            ],
+          ),
         );
 
       case MdBlockType.ordered:
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(
-              width: _kListIndent,
-              child: Text(
-                block.marker ?? '1.',
-                style: effectiveBase.copyWith(
-                  color: muted,
-                  fontWeight: FontWeight.w600,
-                  fontSize: math.max(10.5, (effectiveBase.fontSize ?? 13.5) - 1),
+        return Padding(
+          padding: EdgeInsets.only(left: block.level * _kNestedListStep),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: _kListIndent,
+                child: Text(
+                  block.marker ?? '1.',
+                  style: effectiveBase.copyWith(
+                    color: muted,
+                    fontWeight: FontWeight.w600,
+                    fontSize:
+                        math.max(10.5, (effectiveBase.fontSize ?? 13.5) - 1),
+                  ),
                 ),
               ),
-            ),
-            Expanded(
-              child: Text.rich(
-                _buildInlineSpan(
-                  block.segments,
-                  baseStyle: effectiveBase,
-                  accentColor: accentColor,
-                  isInverted: isInverted,
+              Expanded(
+                child: Text.rich(
+                  _buildInlineSpan(
+                    block.segments,
+                    baseStyle: effectiveBase,
+                    accentColor: accentColor,
+                    isInverted: isInverted,
+                  ),
+                  textAlign: textAlign,
                 ),
-                textAlign: textAlign,
               ),
-            ),
-          ],
+            ],
+          ),
         );
 
       case MdBlockType.task:
         final isChecked = block.checked == true;
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(
-              width: _kListIndent,
-              height: 16,
-              child: Center(
-                child: AetherIcon(
-                  isChecked
-                      ? AetherIcons.checkBox
-                      : AetherIcons.checkBoxOutlineBlank,
-                  size: 13.5,
-                  color: isInverted
-                      ? Colors.white
-                      : (isChecked ? accentColor : muted),
-                ),
-              ),
-            ),
-            Expanded(
-              child: Text.rich(
-                _buildInlineSpan(
-                  block.segments,
-                  baseStyle: effectiveBase.copyWith(
-                    color: isChecked ? muted : effectiveBase.color,
+        return Padding(
+          padding: EdgeInsets.only(left: block.level * _kNestedListStep),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: _kListIndent,
+                height: 16,
+                child: Center(
+                  child: AetherIcon(
+                    isChecked
+                        ? AetherIcons.checkBox
+                        : AetherIcons.checkBoxOutlineBlank,
+                    size: 13.5,
+                    color: isInverted
+                        ? Colors.white
+                        : (isChecked ? accentColor : muted),
                   ),
-                  accentColor: accentColor,
-                  isInverted: isInverted,
-                  forceStrikethrough: isChecked,
                 ),
-                textAlign: textAlign,
               ),
-            ),
-          ],
+              Expanded(
+                child: Text.rich(
+                  _buildInlineSpan(
+                    block.segments,
+                    baseStyle: effectiveBase.copyWith(
+                      color: isChecked ? muted : effectiveBase.color,
+                    ),
+                    accentColor: accentColor,
+                    isInverted: isInverted,
+                    forceStrikethrough: isChecked,
+                  ),
+                  textAlign: textAlign,
+                ),
+              ),
+            ],
+          ),
         );
 
       case MdBlockType.codeBlock:

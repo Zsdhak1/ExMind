@@ -21,6 +21,7 @@ Future<GitHubSetupSummary?> showGitHubAuthDialog(
   return showAetherDialog<GitHubSetupSummary>(
     context: context,
     width: 470,
+    adaptToBottomSheet: true,
     header: const Row(
       children: [
         AetherIcon(AetherIcons.cloudUpload, size: 18),
@@ -571,6 +572,7 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody>
           label: '私有同步仓库名（不存在则自动创建）',
           hintText: GitHubSyncConfig.defaultRepoName,
           size: AetherControlSize.small,
+          textInputAction: TextInputAction.next,
           enabled: !_busy,
         ),
         if (showOAuthTab)
@@ -947,8 +949,12 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody>
                 label: '高级：使用自定义 GitHub OAuth App Client ID（Device Flow）',
                 hintText: 'Ov23li...（留空即可，仅自建 OAuth App 时填写）',
                 size: AetherControlSize.small,
+                textInputAction: TextInputAction.done,
                 enabled: !_busy,
                 onChanged: (_) => setState(() {}),
+                onSubmitted: _busy || !hasCustomClientId
+                    ? null
+                    : (_) => unawaited(_startDirectDeviceFlow()),
               ),
               Wrap(
                 spacing: 8,
@@ -995,6 +1001,7 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody>
             leadingIcon: AetherIcons.key,
             password: true,
             size: AetherControlSize.small,
+            textInputAction: TextInputAction.done,
             enabled: !_busy,
             onSubmitted: (_) => unawaited(_submitTokenAutoSetup()),
           ),

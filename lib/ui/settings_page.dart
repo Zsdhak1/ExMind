@@ -894,6 +894,8 @@ class _SettingsPageState extends State<SettingsPage> {
       builder: (context, _) {
         final ctrl = widget.controller;
         final colors = AetherTheme.colorsOf(context);
+        final isTouch =
+            AetherTheme.metricsOf(context).density == AetherDensity.touch;
         final scheme = colors.scheme;
         final isDark = scheme.brightness == Brightness.dark;
         final hairline = _hairlineColor(scheme, isDark);
@@ -908,7 +910,8 @@ class _SettingsPageState extends State<SettingsPage> {
               // 顶部浮层标题栏（56px，统一 8px 栅格与极弱中性底线）
               LayoutBuilder(
                 builder: (context, headerConstraints) {
-                  final narrowHeader = headerConstraints.maxWidth < 420;
+                  final narrowHeader =
+                      headerConstraints.maxWidth < (isTouch ? 480 : 420);
                   return Container(
                     height: 56,
                     padding: EdgeInsets.symmetric(
@@ -986,19 +989,22 @@ class _SettingsPageState extends State<SettingsPage> {
                   );
                 },
               ),
-              // 主体响应式布局：>= 560px 保持左侧分类导航 + 右侧内容两栏；< 560px 切为顶部横向分类胶囊栏 + 全宽内容区
+              // 主体响应式布局：桌面端 >= 560px（触控态 >= 600px）保持左导航+右内容两栏；窄屏切为顶部横向分类胶囊栏 + 全宽内容区
               Expanded(
                 child: LayoutBuilder(
                   builder: (context, constraints) {
-                    final isMobileSingleCol = constraints.maxWidth < 560.0;
+                    final isMobileSingleCol =
+                        constraints.maxWidth < (isTouch ? 600.0 : 560.0);
                     final navWidth = constraints.maxWidth >= 720
                         ? 200.0
                         : (constraints.maxWidth >= 560 ? 168.0 : 144.0);
                     final contentWidth = isMobileSingleCol
                         ? constraints.maxWidth
                         : constraints.maxWidth - navWidth;
-                    final compactContent = contentWidth < 472;
-                    final mobileStacked = contentWidth < 430.0;
+                    final compactContent =
+                        contentWidth < (isTouch ? 520.0 : 472.0);
+                    final mobileStacked =
+                        contentWidth < (isTouch ? 480.0 : 430.0);
 
                     final contentScroll = SingleChildScrollView(
                       key: const ValueKey('settings_content_scroll'),
@@ -1059,6 +1065,8 @@ class _SettingsPageState extends State<SettingsPage> {
                                         ctrl,
                                         colors,
                                         isDark: isDark,
+                                        compact: compactContent,
+                                        isTouch: isTouch,
                                       ),
                                     SettingsCategory.cloudSync =>
                                       _buildCloudSyncSection(
@@ -1085,6 +1093,7 @@ class _SettingsPageState extends State<SettingsPage> {
                             colors: colors,
                             scheme: scheme,
                             isDark: isDark,
+                            isTouch: isTouch,
                             hairline: hairline,
                           ),
                           Expanded(child: contentScroll),
@@ -1133,11 +1142,12 @@ class _SettingsPageState extends State<SettingsPage> {
     required AetherColorPalette colors,
     required ColorScheme scheme,
     required bool isDark,
+    required bool isTouch,
     required Color hairline,
   }) {
     return Container(
       key: const ValueKey('settings_mobile_category_bar'),
-      height: 48,
+      height: isTouch ? 54 : 48,
       decoration: BoxDecoration(
         color: _chromeBg(colors, isDark),
         border: Border(bottom: BorderSide(color: hairline)),
@@ -1155,6 +1165,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 colors: colors,
                 scheme: scheme,
                 isDark: isDark,
+                isTouch: isTouch,
               ),
             ],
           ],
@@ -1169,6 +1180,7 @@ class _SettingsPageState extends State<SettingsPage> {
     required AetherColorPalette colors,
     required ColorScheme scheme,
     required bool isDark,
+    required bool isTouch,
   }) {
     final selected = _selectedCategory == item.category;
     final statusTone = _navStatusDotTone(item.category, ctrl);
@@ -1179,6 +1191,7 @@ class _SettingsPageState extends State<SettingsPage> {
         ? scheme.primary.withValues(alpha: isDark ? 0.45 : 0.35)
         : scheme.onSurface.withValues(alpha: isDark ? 0.10 : 0.08);
     final fg = selected ? colors.onPrimaryContainer : colors.onSurfaceVariant;
+    final pillHeight = isTouch ? 38.0 : 32.0;
 
     return Semantics(
       button: true,
@@ -1188,15 +1201,15 @@ class _SettingsPageState extends State<SettingsPage> {
         key: ValueKey(item.keyName),
         color: Colors.transparent,
         child: InkWell(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(pillHeight / 2),
           onTap: () => _selectCategory(item.category),
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 140),
-            height: 32,
-            padding: const EdgeInsets.symmetric(horizontal: 11),
+            height: pillHeight,
+            padding: EdgeInsets.symmetric(horizontal: isTouch ? 13 : 11),
             decoration: BoxDecoration(
               color: bg,
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: BorderRadius.circular(pillHeight / 2),
               border: Border.all(color: borderColor),
             ),
             child: Row(
@@ -1204,14 +1217,14 @@ class _SettingsPageState extends State<SettingsPage> {
               children: [
                 AetherIcon(
                   item.icon,
-                  size: 14,
+                  size: isTouch ? 15 : 14,
                   color: selected ? scheme.primary : fg,
                 ),
                 const SizedBox(width: 6),
                 Text(
                   item.label,
                   style: TextStyle(
-                    fontSize: 12.5,
+                    fontSize: isTouch ? 13 : 12.5,
                     fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
                     color: selected
                         ? colors.onPrimaryContainer
@@ -1677,9 +1690,12 @@ class _SettingsPageState extends State<SettingsPage> {
         AetherSegment(value: AetherDensity.touch, label: '舒展'),
       ],
     );
+    final isTouch =
+        AetherTheme.metricsOf(context).density == AetherDensity.touch;
+    final swatchDim = isTouch ? 32.0 : 24.0;
     final accentSwatches = Wrap(
-      spacing: mobileStacked ? 10 : 8,
-      runSpacing: 8,
+      spacing: (mobileStacked || isTouch) ? 10 : 8,
+      runSpacing: isTouch ? 10 : 8,
       children: [
         for (final preset in AppTheme.accentPresets)
           ExMindTooltip(
@@ -1688,9 +1704,9 @@ class _SettingsPageState extends State<SettingsPage> {
               onTap: () => ctrl.setAccentSeed(preset.color),
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 140),
-                width: 24,
-                height: 24,
-                padding: const EdgeInsets.all(2),
+                width: swatchDim,
+                height: swatchDim,
+                padding: EdgeInsets.all(isTouch ? 3 : 2),
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   border: Border.all(
@@ -1706,10 +1722,10 @@ class _SettingsPageState extends State<SettingsPage> {
                     shape: BoxShape.circle,
                   ),
                   child: accent == preset.color.toARGB32()
-                      ? const Center(
+                      ? Center(
                           child: AetherIcon(
                             AetherIcons.check,
-                            size: 11,
+                            size: isTouch ? 14 : 11,
                             color: Colors.white,
                           ),
                         )
@@ -2111,6 +2127,9 @@ class _SettingsPageState extends State<SettingsPage> {
                 children: [
                   Expanded(
                     child: AetherSegmentedControl<int>(
+                      size: mobileStacked
+                          ? AetherControlSize.small
+                          : AetherControlSize.standard,
                       dynamicLift: true,
                       value: _previewSegment,
                       onChanged: (v) => setState(() => _previewSegment = v),
@@ -2156,6 +2175,8 @@ class _SettingsPageState extends State<SettingsPage> {
                 controller: _previewField,
                 leadingIcon: AetherIcons.edit,
                 hintText: '输入文本查看聚焦状态',
+                textInputAction: TextInputAction.done,
+                scrollPadding: const EdgeInsets.only(bottom: 96),
                 clearable: true,
               ),
             ],
@@ -2455,6 +2476,8 @@ class _SettingsPageState extends State<SettingsPage> {
           size: AetherControlSize.small,
           hintText: '例如 DeepSeek / OpenAI',
           leadingIcon: AetherIcons.widgets,
+          textInputAction: TextInputAction.next,
+          scrollPadding: const EdgeInsets.only(bottom: 96),
           onChanged: (_) => _syncEditingProviderFromFields(),
         ),
       ],
@@ -2470,6 +2493,9 @@ class _SettingsPageState extends State<SettingsPage> {
           size: AetherControlSize.small,
           hintText: 'https://api.deepseek.com/v1',
           leadingIcon: AetherIcons.link,
+          keyboardType: TextInputType.url,
+          textInputAction: TextInputAction.next,
+          scrollPadding: const EdgeInsets.only(bottom: 96),
           onChanged: (_) => _syncEditingProviderFromFields(),
         ),
       ],
@@ -2488,6 +2514,8 @@ class _SettingsPageState extends State<SettingsPage> {
               : 'sk-...（仅存本机，不写入导图）',
           leadingIcon: AetherIcons.key,
           password: true,
+          textInputAction: TextInputAction.next,
+          scrollPadding: const EdgeInsets.only(bottom: 96),
           onChanged: (_) => _syncEditingProviderFromFields(),
         ),
       ],
@@ -2503,6 +2531,8 @@ class _SettingsPageState extends State<SettingsPage> {
           size: AetherControlSize.small,
           hintText: 'deepseek-chat / gpt-4o-mini',
           leadingIcon: AetherIcons.smartToy,
+          textInputAction: TextInputAction.done,
+          scrollPadding: const EdgeInsets.only(bottom: 96),
           onChanged: (_) =>
               _syncEditingProviderFromFields(modelFieldChanged: true),
         ),
@@ -2820,6 +2850,8 @@ class _SettingsPageState extends State<SettingsPage> {
                             controller: _aiNewModelField,
                             size: AetherControlSize.small,
                             hintText: '添加模型 ID（如 gpt-4o / qwen-vl-max）',
+                            textInputAction: TextInputAction.done,
+                            scrollPadding: const EdgeInsets.only(bottom: 96),
                             onSubmitted: (_) =>
                                 _addModelToEditingProvider(toastCtx),
                           ),
@@ -2871,6 +2903,8 @@ class _SettingsPageState extends State<SettingsPage> {
                               controller: _aiNewModelField,
                               size: AetherControlSize.small,
                               hintText: '添加模型 ID（如 gpt-4o / qwen-vl-max）',
+                              textInputAction: TextInputAction.done,
+                              scrollPadding: const EdgeInsets.only(bottom: 96),
                               onSubmitted: (_) =>
                                   _addModelToEditingProvider(toastCtx),
                             ),
@@ -3142,6 +3176,8 @@ class _SettingsPageState extends State<SettingsPage> {
                       minLines: 2,
                       maxLines: 4,
                       showCounter: false,
+                      textInputAction: TextInputAction.newline,
+                      scrollPadding: const EdgeInsets.only(bottom: 96),
                       onChanged: (v) => ctrl.updateAiConfig(
                         ctrl.aiConfig.copyWith(customSystemPrompt: v),
                       ),
@@ -3160,6 +3196,8 @@ class _SettingsPageState extends State<SettingsPage> {
     MindMapController ctrl,
     AetherColorPalette colors, {
     required bool isDark,
+    required bool compact,
+    required bool isTouch,
   }) {
     return Builder(
       builder: (toastCtx) {
@@ -3230,7 +3268,12 @@ class _SettingsPageState extends State<SettingsPage> {
                             hintText: '47831',
                             prefix: '端口 ',
                             size: AetherControlSize.small,
+                            keyboardType: TextInputType.number,
+                            textInputAction: TextInputAction.done,
+                            scrollPadding: const EdgeInsets.only(bottom: 96),
                             tabularFigures: true,
+                            onSubmitted: (_) =>
+                                unawaited(_applyMcpPort(toastCtx)),
                           ),
                         ),
                         AetherButton(
@@ -3288,11 +3331,14 @@ class _SettingsPageState extends State<SettingsPage> {
                       size: AetherControlSize.small,
                       value: _mcpConfigTab,
                       onChanged: (v) => setState(() => _mcpConfigTab = v),
-                      segments: const [
-                        AetherSegment(value: 0, label: 'MCP'),
-                        AetherSegment(value: 1, label: 'Codex'),
-                        AetherSegment(value: 2, label: 'Hook'),
-                        AetherSegment(value: 3, label: 'Agent 规则'),
+                      segments: [
+                        const AetherSegment(value: 0, label: 'MCP'),
+                        const AetherSegment(value: 1, label: 'Codex'),
+                        const AetherSegment(value: 2, label: 'Hook'),
+                        AetherSegment(
+                          value: 3,
+                          label: (compact && isTouch) ? '规则' : 'Agent 规则',
+                        ),
                       ],
                     ),
                   ),
@@ -3493,6 +3539,8 @@ class _SettingsPageState extends State<SettingsPage> {
           key: const ValueKey('gh_owner_input'),
           controller: _ghOwnerField,
           hintText: '例如 Zsdhak1',
+          textInputAction: TextInputAction.next,
+          scrollPadding: const EdgeInsets.only(bottom: 96),
           onChanged: (_) => _syncGitHubConfig(),
         ),
       ],
@@ -3506,6 +3554,8 @@ class _SettingsPageState extends State<SettingsPage> {
           key: const ValueKey('gh_repo_input'),
           controller: _ghRepoField,
           hintText: '例如 exmind-vault',
+          textInputAction: TextInputAction.next,
+          scrollPadding: const EdgeInsets.only(bottom: 96),
           onChanged: (_) => _syncGitHubConfig(),
         ),
       ],
@@ -3518,6 +3568,8 @@ class _SettingsPageState extends State<SettingsPage> {
         AetherTextField(
           controller: _ghBranchField,
           hintText: 'main',
+          textInputAction: TextInputAction.next,
+          scrollPadding: const EdgeInsets.only(bottom: 96),
           onChanged: (_) => _syncGitHubConfig(),
         ),
       ],
@@ -3530,6 +3582,8 @@ class _SettingsPageState extends State<SettingsPage> {
         AetherTextField(
           controller: _ghBasePathField,
           hintText: 'exmind-data',
+          textInputAction: TextInputAction.next,
+          scrollPadding: const EdgeInsets.only(bottom: 96),
           onChanged: (_) => _syncGitHubConfig(),
         ),
       ],
@@ -3731,6 +3785,8 @@ class _SettingsPageState extends State<SettingsPage> {
                   controller: _ghTokenField,
                   leadingIcon: AetherIcons.key,
                   hintText: 'github_pat_... 或 ghp_...',
+                  textInputAction: TextInputAction.done,
+                  scrollPadding: const EdgeInsets.only(bottom: 96),
                   onChanged: (_) => _syncGitHubConfig(),
                 ),
                 if (_githubTestResult != null) ...[

@@ -28,9 +28,7 @@ class AetherSplitButton extends StatefulWidget {
 class _SplitState extends State<AetherSplitButton>
     with _Springs<AetherSplitButton> {
   final handle = AetherOverlayController();
-  late final scale = spring(1),
-      press = spring(0),
-      angle = spring();
+  late final scale = spring(1), press = spring(0), angle = spring();
   final pressed = <int>{}, hot = <int>{};
   bool _menuOpen = false;
   int _focusedSeg = -1;
@@ -135,18 +133,13 @@ class _SplitState extends State<AetherSplitButton>
         if (wasP != pressed.contains(i) || wasH != hot.contains(i)) {
           _syncSprings();
         }
-        final activeHover =
-            interactive && (hover || (i == 1 && _menuOpen));
+        final activeHover = interactive && (hover || (i == 1 && _menuOpen));
         final segRadius = BorderRadius.only(
-          topLeft: Radius.circular(
-            i == 0 ? outerR() : (down ? innerR() : 0),
-          ),
+          topLeft: Radius.circular(i == 0 ? outerR() : (down ? innerR() : 0)),
           bottomLeft: Radius.circular(
             i == 0 ? outerR() : (down ? innerR() : 0),
           ),
-          topRight: Radius.circular(
-            i == 1 ? outerR() : (down ? innerR() : 0),
-          ),
+          topRight: Radius.circular(i == 1 ? outerR() : (down ? innerR() : 0)),
           bottomRight: Radius.circular(
             i == 1 ? outerR() : (down ? innerR() : 0),
           ),
@@ -166,7 +159,8 @@ class _SplitState extends State<AetherSplitButton>
             if (hoverAlpha > 0) {
               canvas.drawRRect(
                 rr,
-                Paint()..color = ink.fg.withValues(alpha: ink.fg.a * hoverAlpha),
+                Paint()
+                  ..color = ink.fg.withValues(alpha: ink.fg.a * hoverAlpha),
               );
             }
             if (scrimAlpha > 0) {
@@ -236,9 +230,7 @@ class _SplitState extends State<AetherSplitButton>
                 child: ListenableBuilder(
                   listenable: angle,
                   builder: (_, _) => Opacity(
-                    opacity: w.loading
-                        ? .45
-                        : (pressed.contains(1) ? .80 : 1),
+                    opacity: w.loading ? .45 : (pressed.contains(1) ? .80 : 1),
                     child: Transform.rotate(
                       angle: math.pi * angle.value,
                       child: AetherIcon(
@@ -468,7 +460,11 @@ class _FabState extends State<_FabBody> with _Springs<_FabBody> {
                 child: Center(
                   child: Transform.rotate(
                     angle: w.rotation,
-                    child: AetherIcon(w.icon, size: i == 2 ? 36 : 24, color: fg),
+                    child: AetherIcon(
+                      w.icon,
+                      size: i == 2 ? 36 : 24,
+                      color: fg,
+                    ),
                   ),
                 ),
               ),
@@ -669,10 +665,8 @@ class _DialState extends State<AetherFabMenu> with _Springs<AetherFabMenu> {
         link: _link,
         child: ListenableBuilder(
           listenable: _rotation,
-          builder: (_, child) => Transform.rotate(
-            angle: _rotation.value,
-            child: child,
-          ),
+          builder: (_, child) =>
+              Transform.rotate(angle: _rotation.value, child: child),
           child: AetherFab(
             icon: activeIcon,
             variant: w.variant,
@@ -750,11 +744,7 @@ class _FabMenuPillState extends State<_FabMenuPill> {
                             mainAxisSize: MainAxisSize.min,
                             spacing: 8,
                             children: [
-                              AetherIcon(
-                                widget.item.icon,
-                                size: 18,
-                                color: fg,
-                              ),
+                              AetherIcon(widget.item.icon, size: 18, color: fg),
                               AetherText(
                                 widget.item.label,
                                 role: AetherTypeRole.labelLarge,

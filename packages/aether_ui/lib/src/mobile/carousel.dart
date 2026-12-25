@@ -246,7 +246,10 @@ class _Carousel extends State<AetherCarousel> {
                       final d = (_page(pages) - i).abs().clamp(0.0, 1.0);
                       return Opacity(
                         opacity: 1 - .26 * d,
-                        child: Transform.scale(scale: 1 - .06 * d, child: child),
+                        child: Transform.scale(
+                          scale: 1 - .06 * d,
+                          child: child,
+                        ),
                       );
                     },
                   ),
@@ -255,7 +258,9 @@ class _Carousel extends State<AetherCarousel> {
                   for (final next in [false, true])
                     Align(
                       alignment: horizontal
-                          ? (next ? Alignment.centerRight : Alignment.centerLeft)
+                          ? (next
+                                ? Alignment.centerRight
+                                : Alignment.centerLeft)
                           : (next
                                 ? Alignment.bottomCenter
                                 : Alignment.topCenter),
@@ -271,7 +276,8 @@ class _Carousel extends State<AetherCarousel> {
                                     ? AetherIcons.arrowDownward
                                     : AetherIcons.arrowUpward),
                           semanticLabel: next ? 'Next' : 'Previous',
-                          onPressed: (next
+                          onPressed:
+                              (next
                                   ? _currentIndex + 1 < count
                                   : _currentIndex > 0)
                               ? () => _goTo(
@@ -469,8 +475,7 @@ class _DotState extends State<_Dot> with SingleTickerProviderStateMixin {
                   builder: (_, _) {
                     final dim =
                         widget.dotSize +
-                        (widget.activeDotWidth - widget.dotSize) *
-                            _size.value;
+                        (widget.activeDotWidth - widget.dotSize) * _size.value;
                     return TweenAnimationBuilder<Color?>(
                       tween: ColorTween(end: targetColor),
                       duration: reduce

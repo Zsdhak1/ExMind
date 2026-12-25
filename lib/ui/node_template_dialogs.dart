@@ -15,6 +15,7 @@ Future<NodeTemplate?> showNodeTemplatePickerDialog(
   return showAetherDialog<NodeTemplate>(
     context: context,
     width: 560,
+    adaptToBottomSheet: true,
     header: const Text('从模板插入节点'),
     builder: (_) => NodeTemplatePickerDialog(
       customTemplates: customTemplates,
@@ -87,6 +88,7 @@ class _NodeTemplatePickerDialogState extends State<NodeTemplatePickerDialog> {
           size: AetherControlSize.small,
           hintText: '搜索模板名称或类型...',
           leadingIcon: AetherIcons.search,
+          textInputAction: TextInputAction.search,
           onChanged: (v) => setState(() => _query = v),
         ),
         Flexible(
@@ -292,6 +294,7 @@ Future<NodeKind?> showConvertNodeKindDialog(
   return showAetherDialog<NodeKind>(
     context: context,
     width: 480,
+    adaptToBottomSheet: true,
     header: const Text('转换节点类型'),
     builder: (_) => ConvertNodeKindDialog(currentKind: currentKind),
   );
@@ -396,6 +399,7 @@ Future<RichNodeEditResult?> showRichNodeEditorDialog(
   return showAetherDialog<RichNodeEditResult>(
     context: context,
     width: 480,
+    adaptToBottomSheet: true,
     header: Text('编辑${node.kind.label}'),
     builder: (_) => RichNodeEditorDialog(node: node),
   );
@@ -563,6 +567,7 @@ class _RichNodeEditorDialogState extends State<RichNodeEditorDialog> {
         AetherTextField(
           controller: _titleCtrl,
           hintText: '节点标题',
+          textInputAction: TextInputAction.next,
         ),
         if (n.kind == NodeKind.checklist) ...[
           Row(
@@ -571,6 +576,7 @@ class _RichNodeEditorDialogState extends State<RichNodeEditorDialog> {
                 child: AetherTextField(
                   controller: _newItemCtrl,
                   hintText: '输入新清单项并按回车添加...',
+                  textInputAction: TextInputAction.done,
                   onSubmitted: (_) => _addChecklistItem(),
                 ),
               ),
@@ -608,6 +614,7 @@ class _RichNodeEditorDialogState extends State<RichNodeEditorDialog> {
             controller: _field1Ctrl,
             label: '语言标识',
             hintText: 'dart / bash / sql / json',
+            textInputAction: TextInputAction.next,
           ),
           AetherTextArea(
             controller: _field2Ctrl,
@@ -625,6 +632,8 @@ class _RichNodeEditorDialogState extends State<RichNodeEditorDialog> {
             controller: _field1Ctrl,
             hintText: 'https://...',
             leadingIcon: AetherIcons.link,
+            keyboardType: TextInputType.url,
+            textInputAction: TextInputAction.next,
           ),
           AetherTextArea(
             controller: _field2Ctrl,
@@ -642,6 +651,7 @@ class _RichNodeEditorDialogState extends State<RichNodeEditorDialog> {
                 child: AetherTextField(
                   controller: _field1Ctrl,
                   hintText: '当前值（如 98.5）',
+                  textInputAction: TextInputAction.next,
                 ),
               ),
               const SizedBox(width: 8),
@@ -650,6 +660,7 @@ class _RichNodeEditorDialogState extends State<RichNodeEditorDialog> {
                 child: AetherTextField(
                   controller: _field3Ctrl,
                   hintText: '单位（%）',
+                  textInputAction: TextInputAction.next,
                 ),
               ),
             ],
@@ -657,6 +668,7 @@ class _RichNodeEditorDialogState extends State<RichNodeEditorDialog> {
           AetherTextField(
             controller: _field2Ctrl,
             hintText: '目标值（如 99.9，可选）',
+            textInputAction: TextInputAction.done,
           ),
           Row(
             children: [

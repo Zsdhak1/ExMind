@@ -34,18 +34,24 @@ class InspectorCanvasTab extends StatelessWidget {
     void update(CanvasStyle Function(CanvasStyle c) fn) =>
         controller.updateCanvasStyle(fn);
 
+    final isTouch =
+        AetherTheme.metricsOf(context).density == AetherDensity.touch;
+    final gridGap = isTouch ? 8.0 : 6.0;
+
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
       children: [
         const InspectorSectionLabel('导图结构'),
         const SizedBox(height: 8),
-        GridView.count(
-          crossAxisCount: 2,
+        GridView(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
-          mainAxisSpacing: 6,
-          crossAxisSpacing: 6,
-          childAspectRatio: 1.92,
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 2,
+            mainAxisSpacing: gridGap,
+            crossAxisSpacing: gridGap,
+            mainAxisExtent: isTouch ? 68 : 60,
+          ),
           children: [
             for (final item in const [
               (st: MapStructure.mindMap, label: '思维导图'),
@@ -66,13 +72,14 @@ class InspectorCanvasTab extends StatelessWidget {
                     borderRadius: BorderRadius.circular(8),
                     padding: const EdgeInsets.symmetric(
                       horizontal: 8,
-                      vertical: 6,
+                      vertical: 5,
                     ),
                     onPressed: () =>
                         update((c) => c.copyWith(structure: item.st)),
-                    child: SizedBox.expand(
+                    child: Center(
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
+                        mainAxisSize: MainAxisSize.min,
                         children: [
                           StructureMiniPreview(
                             structure: item.st,
@@ -87,7 +94,7 @@ class InspectorCanvasTab extends StatelessWidget {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              fontSize: 11,
+                              fontSize: isTouch ? 12 : 11,
                               fontWeight:
                                   selected ? FontWeight.w700 : FontWeight.w500,
                               color:
@@ -106,13 +113,15 @@ class InspectorCanvasTab extends StatelessWidget {
 
         const InspectorSectionLabel('配色方案'),
         const SizedBox(height: 8),
-        GridView.count(
-          crossAxisCount: 2,
+        GridView(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
-          mainAxisSpacing: 6,
-          crossAxisSpacing: 6,
-          childAspectRatio: 1.62,
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 2,
+            mainAxisSpacing: gridGap,
+            crossAxisSpacing: gridGap,
+            mainAxisExtent: isTouch ? 92 : 78,
+          ),
           children: [
             for (final palette in NodePalette.colorSchemes)
               ColorSchemeThumbnailCard(
@@ -128,11 +137,16 @@ class InspectorCanvasTab extends StatelessWidget {
         const InspectorSectionLabel('背景'),
         const SizedBox(height: 8),
         Padding(
-          padding: const EdgeInsets.symmetric(vertical: 4),
+          padding: EdgeInsets.symmetric(vertical: isTouch ? 6 : 4),
           child: Row(
             children: [
               const Expanded(
-                child: Text('颜色', style: TextStyle(fontSize: 12.5)),
+                child: Text(
+                  '颜色',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12.5),
+                ),
               ),
               if (cs.backgroundColorHex != null) ...[
                 AetherButton(
@@ -143,7 +157,7 @@ class InspectorCanvasTab extends StatelessWidget {
                   onPressed: () =>
                       update((c) => c.copyWith(backgroundColorHex: null)),
                 ),
-                const SizedBox(width: 6),
+                SizedBox(width: gridGap),
               ],
               InspectorColorTile(
                 value: bgPreview,
@@ -178,6 +192,8 @@ class InspectorCanvasTab extends StatelessWidget {
           label: '字体',
           child: AetherComboBox<String>(
             size: AetherControlSize.small,
+            adaptToMobileSheet: true,
+            searchHintText: '筛选...',
             items: const ['default', 'serif', 'mono'],
             value: cs.globalFontFamily,
             labelFor: (v) => switch (v) {
@@ -195,6 +211,8 @@ class InspectorCanvasTab extends StatelessWidget {
           label: '线宽',
           child: AetherComboBox<NodeLineWeight>(
             size: AetherControlSize.small,
+            adaptToMobileSheet: true,
+            searchHintText: '筛选...',
             items: NodeLineWeight.values,
             value: cs.globalBranchWeight,
             labelFor: (w) => w.label,
@@ -215,13 +233,15 @@ class InspectorCanvasTab extends StatelessWidget {
         ),
         if (cs.rainbowBranch) ...[
           const SizedBox(height: 4),
-          GridView.count(
-            crossAxisCount: 2,
+          GridView(
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
-            mainAxisSpacing: 6,
-            crossAxisSpacing: 6,
-            childAspectRatio: 3.3,
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              mainAxisSpacing: gridGap,
+              crossAxisSpacing: gridGap,
+              mainAxisExtent: isTouch ? 44 : 36,
+            ),
             children: [
               for (final rp in NodePalette.rainbowPalettes)
                 Builder(
@@ -258,7 +278,7 @@ class InspectorCanvasTab extends StatelessWidget {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
-                                  fontSize: 11.5,
+                                  fontSize: isTouch ? 12.5 : 11.5,
                                   fontWeight: selected
                                       ? FontWeight.w600
                                       : FontWeight.w500,

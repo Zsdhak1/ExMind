@@ -1317,7 +1317,27 @@ extension MindMapControllerNodes on MindMapController {
     final nodes = Map<String, MindNode>.from(project.nodes);
     nodes[nodeId] = node.copyWith(
       note: note,
+      isNoteExpanded: note.trim().isEmpty ? false : node.isNoteExpanded,
       dueDate: normalizedDate,
+      updatedAt: now,
+    );
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+  }
+
+  /// 切换指定节点在画布卡片内的 Markdown 备注展开/收起状态。
+  void toggleNodeNoteExpanded(String nodeId, {bool? expanded}) {
+    final project = _activeProject;
+    if (project == null) return;
+    final node = project.nodes[nodeId];
+    if (node == null || !node.hasNote) return;
+
+    final nextExpanded = expanded ?? !node.isNoteExpanded;
+    if (node.isNoteExpanded == nextExpanded) return;
+
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    nodes[nodeId] = node.copyWith(
+      isNoteExpanded: nextExpanded,
       updatedAt: now,
     );
     _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));

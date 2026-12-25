@@ -190,10 +190,7 @@ class AetherMagneticRegion extends StatefulWidget {
 
   /// When supplied, the controller owns range, retention and spring settings.
   final AetherMagneticController? controller;
-  final bool enabled,
-      deferToChild,
-      limitWidePress,
-      suppressHoverOnReduceMotion;
+  final bool enabled, deferToChild, limitWidePress, suppressHoverOnReduceMotion;
   final bool? pressed;
   final double maxOffsetX, maxOffsetY, pressedRetention;
   final AetherSpringSpec? enterSpec, exitSpec;
@@ -248,8 +245,7 @@ class _MagneticState extends State<AetherMagneticRegion> {
         ? raw.clamp(1 - 8 / size.width, 1.0)
         : raw;
     final grounded = _c._depth != null;
-    final suppressHover =
-        _c._reduce && widget.suppressHoverOnReduceMotion;
+    final suppressHover = _c._reduce && widget.suppressHoverOnReduceMotion;
     final s = t < 0
         ? 1 + t * (1 - press)
         : suppressHover
@@ -275,7 +271,9 @@ class _MagneticState extends State<AetherMagneticRegion> {
     final c = _c
       ..configure(
         depth: AetherSurfaceLab.maybeOf(context)?.feel,
-        reduceMotion: AetherTheme.motionOf(context).reduceMotion,
+        reduceMotion:
+            AetherTheme.motionOf(context).reduceMotion ||
+            !AetherTheme.performanceOf(context).decorativeMotionEnabled,
         hoverSuppressed:
             AetherTheme.modalityOf(context).hoverSuppressed || !widget.enabled,
       )

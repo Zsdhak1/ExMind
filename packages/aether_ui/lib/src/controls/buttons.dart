@@ -352,6 +352,8 @@ class _ButtonState extends State<_ButtonSurface> with _Springs<_ButtonSurface> {
       exitSpec: magSpec.exit,
     );
     final line = AetherTheme.layoutOf(context).hairline;
+    final decorative = AetherTheme.performanceOf(context)
+        .decorativeMotionEnabled;
     final enabled = w.onPressed != null && !w.loading;
     final lab = !flatToolbar && enabled && !text && !outlined
         ? AetherSurfaceLab.maybeOf(context)
@@ -679,7 +681,7 @@ class _ButtonState extends State<_ButtonSurface> with _Springs<_ButtonSurface> {
                       ),
                   );
                 }
-                if (!flatToolbar && _specular.value > .005) {
+                if (decorative && !flatToolbar && _specular.value > .005) {
                   final ptr = mag.localPosition;
                   final Offset glowCenter;
                   final double glowSize;

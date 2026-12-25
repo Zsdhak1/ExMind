@@ -22,6 +22,7 @@ Future<bool> confirmHarnessTerminalCommand(
   final result = await showAetherDialog<bool>(
     context: context,
     width: 460,
+    adaptToBottomSheet: true,
     header: const Text('确认执行终端恢复命令'),
     builder: (dialogContext) {
       final theme = Theme.of(dialogContext);
@@ -116,6 +117,7 @@ class NodeHarnessSection extends StatelessWidget {
     final saved = await showAetherDialog<bool>(
       context: context,
       width: 460,
+      adaptToBottomSheet: true,
       header: const Text('关联外部 AI Harness 会话'),
       builder: (_) => HarnessBindDialog(controller: controller, node: node),
     );
@@ -617,17 +619,20 @@ class _HarnessBindDialogState extends State<HarnessBindDialog> {
           controller: _nameCtrl,
           hintText: 'Harness 名称（如 Antigravity / Codex CLI）',
           size: AetherControlSize.small,
+          textInputAction: TextInputAction.next,
           onChanged: (_) => setState(() {}),
         ),
         AetherTextField(
           controller: _titleCtrl,
           hintText: '本地对话标题（如：ExMind 项目开发）',
           size: AetherControlSize.small,
+          textInputAction: TextInputAction.next,
         ),
         AetherTextField(
           controller: _sessionCtrl,
           hintText: '会话 ID（留空将自动生成）',
           size: AetherControlSize.small,
+          textInputAction: TextInputAction.next,
         ),
         AetherSegmentedControl<String>(
           size: AetherControlSize.small,
@@ -644,16 +649,19 @@ class _HarnessBindDialogState extends State<HarnessBindDialog> {
           controller: _workspaceCtrl,
           hintText: '工作区目录（可选，如 G:\\Projects\\MyRepo）',
           size: AetherControlSize.small,
+          textInputAction: TextInputAction.next,
         ),
         AetherTextField(
           controller: _resumeCtrl,
           hintText: '反向跳转命令或链接（可选，如 codex resume <id>）',
           size: AetherControlSize.small,
+          textInputAction: TextInputAction.next,
         ),
         AetherTextField(
           controller: _summaryCtrl,
           hintText: '一句话当前进展摘要（可选）',
           size: AetherControlSize.small,
+          textInputAction: TextInputAction.done,
           minLines: 1,
           maxLines: 2,
         ),

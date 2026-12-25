@@ -181,12 +181,13 @@ class _Zoom extends State<AetherPinchZoomView> {
                         borderRadius: BorderRadius.circular(18),
                         child: DecoratedBox(
                           decoration: BoxDecoration(
-                            color: (dark
-                                    ? colors.surfaceContainerHighest
-                                    : colors.surfaceContainerLow)
-                                .withValues(
-                                  alpha: reduceTransparency ? 1.0 : 0.94,
-                                ),
+                            color:
+                                (dark
+                                        ? colors.surfaceContainerHighest
+                                        : colors.surfaceContainerLow)
+                                    .withValues(
+                                      alpha: reduceTransparency ? 1.0 : 0.94,
+                                    ),
                             borderRadius: BorderRadius.circular(18),
                             border: theme.contrastLevel >= 0.8
                                 ? Border.all(

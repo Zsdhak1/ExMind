@@ -303,9 +303,7 @@ class AetherDropZoneState extends State<AetherDropZone>
                     ]),
                     builder: (_, child) {
                       final bloomPx = _reduced
-                          ? (dragOver
-                                ? 2.5
-                                : (_focused ? 2.0 : 0.0))
+                          ? (dragOver ? 2.5 : (_focused ? 2.0 : 0.0))
                           : math.max(
                               _dragBloom.value * 2.5,
                               _focusExpand.value * 2.0,

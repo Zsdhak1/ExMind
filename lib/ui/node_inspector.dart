@@ -23,6 +23,9 @@ class NodeInspector extends StatelessWidget {
     required this.onOpenMcpSettings,
     this.focusNoteRequestToken = 0,
     this.onFocusNode,
+    this.isMobileSheet = false,
+    this.isSheetFull = false,
+    this.onToggleSheetDetent,
   });
 
   final MindMapController controller;
@@ -33,6 +36,9 @@ class NodeInspector extends StatelessWidget {
   final VoidCallback onOpenMcpSettings;
   final int focusNoteRequestToken;
   final ValueChanged<String>? onFocusNode;
+  final bool isMobileSheet;
+  final bool isSheetFull;
+  final VoidCallback? onToggleSheetDetent;
 
   @override
   Widget build(BuildContext context) {
@@ -40,12 +46,15 @@ class NodeInspector extends StatelessWidget {
     final node = controller.selectedNode;
 
     return Material(
-      color: colors.surfaceContainerLow,
+      type: isMobileSheet ? MaterialType.transparency : MaterialType.canvas,
+      color: isMobileSheet ? null : colors.surfaceContainerLow,
       child: Column(
         children: [
-          // 顶部三标签栏 + 收起按钮
+          // 顶部标签栏 + 可选全屏/半屏切换 + 收起按钮
           Padding(
-            padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
+            padding: isMobileSheet
+                ? const EdgeInsets.fromLTRB(12, 2, 8, 8)
+                : const EdgeInsets.fromLTRB(10, 8, 6, 8),
             child: Row(
               children: [
                 Expanded(
@@ -63,6 +72,21 @@ class NodeInspector extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 4),
+                if (isMobileSheet && onToggleSheetDetent != null) ...[
+                  ExMindTooltip(
+                    message: isSheetFull ? '半屏预览' : '展开全屏',
+                    child: AetherIconButton(
+                      key: const ValueKey('inspector_toggle_sheet_detent_btn'),
+                      icon: isSheetFull
+                          ? AetherIcons.fullscreenExit
+                          : AetherIcons.fullscreen,
+                      semanticLabel: isSheetFull ? '半屏预览' : '展开全屏',
+                      size: AetherControlSize.small,
+                      onPressed: onToggleSheetDetent,
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                ],
                 ExMindTooltip(
                   message: '收起右侧面板',
                   child: AetherIconButton(

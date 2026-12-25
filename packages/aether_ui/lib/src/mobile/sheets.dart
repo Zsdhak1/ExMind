@@ -110,16 +110,71 @@ class _MobileTimedLayerPainter extends CustomPainter {
   bool? hitTest(Offset position) => false;
 }
 
+typedef AetherSheetDetentRatios = ({double peek, double half, double full});
+
+/// Programmatic controller for [AetherBottomSheet], [AetherPersistentBottomSheet],
+/// and [showAetherBottomSheet].
+class AetherSheetController extends ChangeNotifier {
+  AetherSheetController({
+    AetherSheetDetent initialDetent = AetherSheetDetent.half,
+  }) : _currentDetent = initialDetent;
+
+  AetherSheetDetent _currentDetent;
+  void Function(AetherSheetDetent detent, bool animate)? _onMove;
+  VoidCallback? _onClose;
+
+  AetherSheetDetent get currentDetent => _currentDetent;
+  bool get isAttached => _onMove != null;
+
+  void _attach({
+    required void Function(AetherSheetDetent detent, bool animate) onMove,
+    required VoidCallback onClose,
+  }) {
+    _onMove = onMove;
+    _onClose = onClose;
+  }
+
+  void _detach() {
+    _onMove = null;
+    _onClose = null;
+  }
+
+  void _syncDetent(AetherSheetDetent next) {
+    if (_currentDetent == next) return;
+    _currentDetent = next;
+    notifyListeners();
+  }
+
+  void animateTo(AetherSheetDetent detent) {
+    final changed = _currentDetent != detent;
+    _currentDetent = detent;
+    _onMove?.call(detent, true);
+    if (changed) notifyListeners();
+  }
+
+  void jumpTo(AetherSheetDetent detent) {
+    final changed = _currentDetent != detent;
+    _currentDetent = detent;
+    _onMove?.call(detent, false);
+    if (changed) notifyListeners();
+  }
+
+  void close() => _onClose?.call();
+}
+
 class AetherBottomSheet extends StatefulWidget {
   const AetherBottomSheet({
     super.key,
     required this.trigger,
     required this.child,
     this.controller,
+    this.sheetController,
     this.header,
     this.footer,
     this.initialDetent = AetherSheetDetent.half,
+    this.detentRatios,
     this.onDetentChanged,
+    this.modal = true,
     this.dismissible = true,
     this.nestedScroll = true,
   });
@@ -127,9 +182,11 @@ class AetherBottomSheet extends StatefulWidget {
   final Widget child;
   final Widget? header, footer;
   final AetherOverlayController? controller;
+  final AetherSheetController? sheetController;
   final AetherSheetDetent initialDetent;
+  final AetherSheetDetentRatios? detentRatios;
   final ValueChanged<AetherSheetDetent>? onDetentChanged;
-  final bool dismissible, nestedScroll;
+  final bool modal, dismissible, nestedScroll;
   @override
   State<AetherBottomSheet> createState() => _AetherBottomSheetState();
 }
@@ -145,10 +202,11 @@ class _AetherBottomSheetState extends State<AetherBottomSheet> {
   @override
   Widget build(BuildContext context) => AetherOverlayAnchor(
     controller: widget.controller,
-    modal: true,
+    modal: widget.modal,
     layer: AetherOverlayLayer.dialog,
-    dismissOnOutsideClick: widget.dismissible,
-    scrimFactor: _scrim,
+    dismissible: widget.dismissible,
+    dismissOnOutsideClick: widget.modal && widget.dismissible,
+    scrimFactor: widget.modal ? _scrim : null,
     transitionDurations: const (
       enter: Duration(milliseconds: 280),
       exit: Duration(milliseconds: 200),
@@ -157,15 +215,120 @@ class _AetherBottomSheetState extends State<AetherBottomSheet> {
       enter: Curves.easeOutQuint,
       exit: Curves.easeInCubic,
     ),
-    builder: (context, _, size, c) =>
-        _Sheet(handle: c, bottom: widget, scrimFactor: _scrim),
+    builder: (context, _, size, c) => _Sheet(
+      progressListenable: c.progress,
+      progressValue: () => c.progress.value,
+      onClose: ([_]) => c.close(),
+      bottomConfig: _BottomSheetConfig(
+        child: widget.child,
+        header: widget.header,
+        footer: widget.footer,
+        sheetController: widget.sheetController,
+        initialDetent: widget.initialDetent,
+        detentRatios: widget.detentRatios,
+        onDetentChanged: widget.onDetentChanged,
+        dismissible: widget.dismissible,
+        nestedScroll: widget.nestedScroll,
+      ),
+      scrimFactor: widget.modal ? _scrim : null,
+    ),
     childBuilder: (context, handle) => widget.trigger(context, handle.open),
+  );
+}
+
+/// Inline non-modal persistent bottom sheet suitable for placing inside a
+/// [Stack] over a canvas without blocking background pointer interaction.
+class AetherPersistentBottomSheet extends StatefulWidget {
+  const AetherPersistentBottomSheet({
+    super.key,
+    required this.visible,
+    required this.child,
+    this.header,
+    this.footer,
+    this.controller,
+    this.initialDetent = AetherSheetDetent.half,
+    this.detentRatios,
+    this.onDetentChanged,
+    this.onDismissed,
+    this.dismissible = true,
+    this.nestedScroll = true,
+  });
+
+  final bool visible, dismissible, nestedScroll;
+  final Widget child;
+  final Widget? header, footer;
+  final AetherSheetController? controller;
+  final AetherSheetDetent initialDetent;
+  final AetherSheetDetentRatios? detentRatios;
+  final ValueChanged<AetherSheetDetent>? onDetentChanged;
+  final VoidCallback? onDismissed;
+
+  @override
+  State<AetherPersistentBottomSheet> createState() =>
+      _AetherPersistentBottomSheetState();
+}
+
+class _AetherPersistentBottomSheetState
+    extends State<AetherPersistentBottomSheet> {
+  late final AetherSpringController _open = _spring(widget.visible ? 1.0 : 0.0);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _open.reduceMotion = AetherTheme.motionOf(context).reduceMotion;
+  }
+
+  @override
+  void didUpdateWidget(AetherPersistentBottomSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.visible != widget.visible) {
+      _open.animateTo(widget.visible ? 1.0 : 0.0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _open.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: _open,
+    builder: (context, _) {
+      if (!widget.visible && _open.value <= 0.002 && !_open.isAnimating) {
+        return const SizedBox.shrink();
+      }
+      return IgnorePointer(
+        ignoring: !widget.visible,
+        child: _Sheet(
+          progressListenable: _open,
+          progressValue: () => _open.value,
+          onClose: ([_]) {
+            _open.animateTo(0.0);
+            widget.onDismissed?.call();
+          },
+          bottomConfig: _BottomSheetConfig(
+            child: widget.child,
+            header: widget.header,
+            footer: widget.footer,
+            sheetController: widget.controller,
+            initialDetent: widget.initialDetent,
+            detentRatios: widget.detentRatios,
+            onDetentChanged: widget.onDetentChanged,
+            dismissible: widget.dismissible,
+            nestedScroll: widget.nestedScroll,
+          ),
+        ),
+      );
+    },
   );
 }
 
 class AetherActionSheetItem {
   const AetherActionSheetItem(
     this.label, {
+    this.value,
     this.icon,
     this.subtitle,
     this.destructive = false,
@@ -173,6 +336,7 @@ class AetherActionSheetItem {
     this.onPressed,
   });
   final String label;
+  final Object? value;
   final String? subtitle;
   final AetherIconName? icon;
   final bool destructive, disabled;
@@ -184,6 +348,8 @@ class AetherActionSheet extends StatefulWidget {
     super.key,
     required this.trigger,
     required this.items,
+    this.title,
+    this.message,
     this.controller,
     this.cancelLabel = 'Cancel',
     this.onCancel,
@@ -191,6 +357,7 @@ class AetherActionSheet extends StatefulWidget {
   });
   final AetherTriggerBuilder trigger;
   final List<AetherActionSheetItem> items;
+  final String? title, message;
   final AetherOverlayController? controller;
   final String cancelLabel;
   final VoidCallback? onCancel;
@@ -221,22 +388,343 @@ class _AetherActionSheetState extends State<AetherActionSheet> {
       enter: Curves.easeOutQuint,
       exit: Curves.easeInCubic,
     ),
-    builder: (context, _, size, c) =>
-        _Sheet(handle: c, actions: widget, scrimFactor: _scrim),
+    builder: (context, _, size, c) => _Sheet(
+      progressListenable: c.progress,
+      progressValue: () => c.progress.value,
+      onClose: ([_]) => c.close(),
+      actionConfig: _ActionSheetConfig(
+        title: widget.title,
+        message: widget.message,
+        items: widget.items,
+        cancelLabel: widget.cancelLabel,
+        onCancel: widget.onCancel,
+        showCancel: widget.showCancel,
+      ),
+      scrimFactor: _scrim,
+    ),
     childBuilder: (context, handle) => widget.trigger(context, handle.open),
+  );
+}
+
+class _BottomSheetConfig {
+  const _BottomSheetConfig({
+    required this.child,
+    this.header,
+    this.footer,
+    this.sheetController,
+    required this.initialDetent,
+    this.detentRatios,
+    this.onDetentChanged,
+    required this.dismissible,
+    required this.nestedScroll,
+  });
+  final Widget child;
+  final Widget? header, footer;
+  final AetherSheetController? sheetController;
+  final AetherSheetDetent initialDetent;
+  final AetherSheetDetentRatios? detentRatios;
+  final ValueChanged<AetherSheetDetent>? onDetentChanged;
+  final bool dismissible, nestedScroll;
+}
+
+class _ActionSheetConfig {
+  const _ActionSheetConfig({
+    this.title,
+    this.message,
+    required this.items,
+    required this.cancelLabel,
+    this.onCancel,
+    required this.showCancel,
+  });
+  final String? title, message;
+  final List<AetherActionSheetItem> items;
+  final String cancelLabel;
+  final VoidCallback? onCancel;
+  final bool showCancel;
+}
+
+class _AetherSheetRoute<T> extends PopupRoute<T> {
+  _AetherSheetRoute({
+    required this.sheetBuilder,
+    required this.scrimColor,
+    required this.isDark,
+    required this.reduceMotion,
+    required this.dismissible,
+    required this.label,
+    required this.enterDuration,
+    required this.exitDuration,
+    required this.capturedTheme,
+    required this.capturedInput,
+    required this.capturedLab,
+    super.settings,
+  });
+
+  final Widget Function(
+    BuildContext context,
+    Animation<double> animation,
+    ValueNotifier<double> scrimFactor,
+    void Function([Object? result]) close,
+  )
+  sheetBuilder;
+  final Color scrimColor;
+  final bool isDark, reduceMotion, dismissible;
+  final String label;
+  final Duration enterDuration, exitDuration;
+  final AetherThemeData? capturedTheme;
+  final AetherInputModalityController? capturedInput;
+  final AetherSurfaceLab? capturedLab;
+
+  final _scrim = ValueNotifier<double>(1.0);
+  bool _popped = false;
+
+  void _close([Object? result]) {
+    if (_popped) return;
+    _popped = true;
+    final typed = result is T ? result : null;
+    if (isCurrent) {
+      navigator?.pop<T>(typed);
+    } else if (isActive) {
+      navigator?.removeRoute(this);
+    }
+  }
+
+  @override
+  bool didPop(T? result) {
+    _popped = true;
+    return super.didPop(result);
+  }
+
+  @override
+  void dispose() {
+    _scrim.dispose();
+    super.dispose();
+  }
+
+  @override
+  Color? get barrierColor => null;
+
+  @override
+  bool get barrierDismissible => false;
+
+  @override
+  String? get barrierLabel => label;
+
+  @override
+  Duration get transitionDuration =>
+      reduceMotion ? Duration.zero : enterDuration;
+
+  @override
+  Duration get reverseTransitionDuration =>
+      reduceMotion ? Duration.zero : exitDuration;
+
+  @override
+  Widget buildPage(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+  ) {
+    final baseAlpha = isDark ? 0.46 : 0.32;
+    Widget page = Stack(
+      fit: StackFit.expand,
+      children: [
+        ListenableBuilder(
+          listenable: Listenable.merge([animation, _scrim]),
+          builder: (_, _) {
+            final t = animation.value.clamp(0.0, 1.0);
+            final curveT = reduceMotion
+                ? t
+                : animation.status == AnimationStatus.reverse
+                ? 1.0 - Curves.easeInCubic.transform(1.0 - t)
+                : Curves.easeOutQuint.transform(t);
+            return ModalBarrier(
+              color: scrimColor.withValues(
+                alpha: baseAlpha * curveT * _scrim.value.clamp(0.0, 1.0),
+              ),
+              dismissible: dismissible,
+              onDismiss: _close,
+            );
+          },
+        ),
+        sheetBuilder(context, animation, _scrim, _close),
+      ],
+    );
+    if (!AetherOverlayHost.hasHost(context)) {
+      page = AetherOverlayHost(child: page);
+    }
+    final lab = capturedLab;
+    if (lab != null && AetherSurfaceLab.maybeOf(context) == null) {
+      page = AetherSurfaceLab(
+        finish: lab.finish,
+        lighting: lab.lighting,
+        restDistance: lab.restDistance,
+        depth: lab.depth,
+        tactile: lab.tactile,
+        enabled: lab.enabled,
+        pageLight: lab.pageLight,
+        preview: lab.preview,
+        child: page,
+      );
+    }
+    final theme = capturedTheme;
+    if (theme != null && AetherTheme.maybeOf(context) == null) {
+      page = AetherTheme(
+        data: theme,
+        inputController: capturedInput,
+        child: page,
+      );
+    }
+    return page;
+  }
+}
+
+/// Imperatively presents a modal [AetherBottomSheet] integrated with [Navigator]
+/// so Android system back dismisses it naturally.
+Future<T?> showAetherBottomSheet<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+  Widget? header,
+  Widget? footer,
+  AetherSheetController? sheetController,
+  AetherSheetDetent initialDetent = AetherSheetDetent.half,
+  AetherSheetDetentRatios? detentRatios,
+  ValueChanged<AetherSheetDetent>? onDetentChanged,
+  bool isDismissible = true,
+  bool nestedScroll = true,
+  bool useRootNavigator = true,
+  RouteSettings? routeSettings,
+  String? barrierLabel,
+}) {
+  final theme = AetherTheme.maybeOf(context);
+  final input = AetherTheme.maybeInputOf(context);
+  final lab = AetherSurfaceLab.maybeOf(context);
+  final scrim = theme?.colors.scrim ?? Theme.of(context).colorScheme.scrim;
+  final isDark =
+      (theme?.brightness ?? Theme.of(context).brightness) == Brightness.dark;
+  final reduceMotion =
+      (theme?.motion.reduceMotion ?? false) ||
+      MediaQuery.disableAnimationsOf(context);
+  final resolvedLabel =
+      barrierLabel ??
+      MaterialLocalizations.of(context).modalBarrierDismissLabel;
+  return Navigator.of(context, rootNavigator: useRootNavigator).push<T>(
+    _AetherSheetRoute<T>(
+      scrimColor: scrim,
+      isDark: isDark,
+      reduceMotion: reduceMotion,
+      dismissible: isDismissible,
+      label: resolvedLabel,
+      enterDuration: const Duration(milliseconds: 280),
+      exitDuration: const Duration(milliseconds: 200),
+      capturedTheme: theme,
+      capturedInput: input,
+      capturedLab: lab,
+      settings: routeSettings,
+      sheetBuilder: (ctx, animation, scrimFactor, close) => _Sheet(
+        progressListenable: animation,
+        progressValue: () {
+          final t = animation.value.clamp(0.0, 1.0);
+          if (reduceMotion) return t;
+          return animation.status == AnimationStatus.reverse
+              ? 1.0 - Curves.easeInCubic.transform(1.0 - t)
+              : Curves.easeOutQuint.transform(t);
+        },
+        onClose: close,
+        scrimFactor: scrimFactor,
+        bottomConfig: _BottomSheetConfig(
+          child: Builder(builder: builder),
+          header: header,
+          footer: footer,
+          sheetController: sheetController,
+          initialDetent: initialDetent,
+          detentRatios: detentRatios,
+          onDetentChanged: onDetentChanged,
+          dismissible: isDismissible,
+          nestedScroll: nestedScroll,
+        ),
+      ),
+    ),
+  );
+}
+
+/// Imperatively presents an [AetherActionSheet] returning the selected item's
+/// [AetherActionSheetItem.value] (if assignable to [T]), or `null` when
+/// cancelled or dismissed.
+Future<T?> showAetherActionSheet<T>({
+  required BuildContext context,
+  String? title,
+  String? message,
+  required List<AetherActionSheetItem> items,
+  String cancelLabel = 'Cancel',
+  bool showCancel = true,
+  VoidCallback? onCancel,
+  bool isDismissible = true,
+  bool useRootNavigator = true,
+  RouteSettings? routeSettings,
+  String? barrierLabel,
+}) {
+  final theme = AetherTheme.maybeOf(context);
+  final input = AetherTheme.maybeInputOf(context);
+  final lab = AetherSurfaceLab.maybeOf(context);
+  final scrim = theme?.colors.scrim ?? Theme.of(context).colorScheme.scrim;
+  final isDark =
+      (theme?.brightness ?? Theme.of(context).brightness) == Brightness.dark;
+  final reduceMotion =
+      (theme?.motion.reduceMotion ?? false) ||
+      MediaQuery.disableAnimationsOf(context);
+  final resolvedLabel =
+      barrierLabel ??
+      MaterialLocalizations.of(context).modalBarrierDismissLabel;
+  return Navigator.of(context, rootNavigator: useRootNavigator).push<T>(
+    _AetherSheetRoute<T>(
+      scrimColor: scrim,
+      isDark: isDark,
+      reduceMotion: reduceMotion,
+      dismissible: isDismissible,
+      label: resolvedLabel,
+      enterDuration: const Duration(milliseconds: 240),
+      exitDuration: const Duration(milliseconds: 165),
+      capturedTheme: theme,
+      capturedInput: input,
+      capturedLab: lab,
+      settings: routeSettings,
+      sheetBuilder: (ctx, animation, scrimFactor, close) => _Sheet(
+        progressListenable: animation,
+        progressValue: () {
+          final t = animation.value.clamp(0.0, 1.0);
+          if (reduceMotion) return t;
+          return animation.status == AnimationStatus.reverse
+              ? 1.0 - Curves.easeInCubic.transform(1.0 - t)
+              : Curves.easeOutQuint.transform(t);
+        },
+        onClose: close,
+        scrimFactor: scrimFactor,
+        actionConfig: _ActionSheetConfig(
+          title: title,
+          message: message,
+          items: items,
+          cancelLabel: cancelLabel,
+          onCancel: onCancel,
+          showCancel: showCancel,
+        ),
+      ),
+    ),
   );
 }
 
 class _Sheet extends StatefulWidget {
   const _Sheet({
-    required this.handle,
-    this.bottom,
-    this.actions,
+    required this.progressListenable,
+    required this.progressValue,
+    required this.onClose,
+    this.bottomConfig,
+    this.actionConfig,
     this.scrimFactor,
   });
-  final AetherBottomSheet? bottom;
-  final AetherActionSheet? actions;
-  final AetherOverlayController handle;
+  final Listenable progressListenable;
+  final double Function() progressValue;
+  final void Function([Object? result]) onClose;
+  final _BottomSheetConfig? bottomConfig;
+  final _ActionSheetConfig? actionConfig;
   final ValueNotifier<double>? scrimFactor;
   @override
   State<_Sheet> createState() => _SheetState();
@@ -250,7 +738,10 @@ class _SheetState extends State<_Sheet> {
   );
   final _cardKey = GlobalKey();
   final _rowsFocus = FocusNode();
-  late var detent = widget.bottom?.initialDetent ?? AetherSheetDetent.peek;
+  late var detent =
+      widget.bottomConfig?.sheetController?.currentDetent ??
+      widget.bottomConfig?.initialDetent ??
+      AetherSheetDetent.peek;
   List<double> stops = [];
   double start = 0, dy = 0, _maxH = 600, _rowsWidth = 0;
   bool _handlePressed = false,
@@ -259,13 +750,43 @@ class _SheetState extends State<_Sheet> {
       _cancelPressed = false;
   int _activeIndex = -1;
   Stopwatch? clock;
-  bool get action => widget.actions != null;
+  bool get action => widget.actionConfig != null;
+
+  void _attachController(AetherSheetController? controller) {
+    controller?._attach(
+      onMove: (next, animate) {
+        final changed = next != detent;
+        detent = next;
+        if (stops.isNotEmpty) {
+          if (animate) {
+            position.animateTo(stops[next.index]);
+          } else {
+            position.snapTo(stops[next.index]);
+          }
+        }
+        if (changed) widget.bottomConfig?.onDetentChanged?.call(next);
+      },
+      onClose: () => widget.onClose(),
+    );
+  }
 
   @override
   void initState() {
     super.initState();
     position.addListener(_syncScrim);
     widget.scrimFactor?.value = 1.0;
+    _attachController(widget.bottomConfig?.sheetController);
+  }
+
+  @override
+  void didUpdateWidget(_Sheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldCtrl = oldWidget.bottomConfig?.sheetController;
+    final newCtrl = widget.bottomConfig?.sheetController;
+    if (oldCtrl != newCtrl) {
+      oldCtrl?._detach();
+      _attachController(newCtrl);
+    }
   }
 
   void _syncScrim() {
@@ -283,6 +804,7 @@ class _SheetState extends State<_Sheet> {
 
   @override
   void dispose() {
+    widget.bottomConfig?.sheetController?._detach();
     position.removeListener(_syncScrim);
     position.dispose();
     _hover.dispose();
@@ -293,9 +815,32 @@ class _SheetState extends State<_Sheet> {
 
   void resize(double h) {
     _maxH = h;
-    final peek = math.max(160.0, h * .32), half = math.max(peek + 40, h * .56);
-    final next = [peek, half, math.max(half + 40, h * .9)];
-    if (stops.isEmpty || next.last != stops.last) {
+    final ratios = widget.bottomConfig?.detentRatios;
+    final List<double> next;
+    if (ratios == null) {
+      final peek = math.max(160.0, h * .32),
+          half = math.max(peek + 40, h * .56);
+      next = [peek, half, math.max(half + 40, h * .9)];
+    } else {
+      final peek = (h * ratios.peek)
+          .clamp(72.0, math.max(72.0, h - 80.0))
+          .toDouble();
+      final half = math.max(
+        peek + 24.0,
+        (h * ratios.half).clamp(72.0, h).toDouble(),
+      );
+      final full = math.max(
+        half + 24.0,
+        (h * ratios.full).clamp(72.0, h).toDouble(),
+      );
+      next = [peek, half, full];
+    }
+    final changed =
+        stops.length != 3 ||
+        (stops[0] - next[0]).abs() > 1e-6 ||
+        (stops[1] - next[1]).abs() > 1e-6 ||
+        (stops[2] - next[2]).abs() > 1e-6;
+    if (changed) {
       stops = next;
       position.snapTo(stops[detent.index]);
     }
@@ -323,7 +868,7 @@ class _SheetState extends State<_Sheet> {
               _maxH - 12,
               stops.last + 28 * (1 - math.exp(-excess / 140)),
             )
-          : h < stops.first && !widget.bottom!.dismissible
+          : h < stops.first && !widget.bottomConfig!.dismissible
           ? stops.first - math.min(40, (stops.first - h) * .25)
           : h,
     );
@@ -344,13 +889,13 @@ class _SheetState extends State<_Sheet> {
     final down = action ? value : stops.first - value;
     final dismiss = action
         ? down >= 64 || down >= 24 && ms <= 220
-        : widget.bottom!.dismissible &&
+        : widget.bottomConfig!.dismissible &&
               (down >= 72 ||
                   down >= 28 && ms <= 260 ||
                   dy >= 24 && down >= -12 && ms <= 240);
     if (!cancel && dismiss) {
       _tick(AetherHapticStyle.light);
-      widget.handle.close();
+      widget.onClose();
       return;
     }
     if (action) {
@@ -367,16 +912,17 @@ class _SheetState extends State<_Sheet> {
       if (nearest != detent) {
         detent = nearest;
         _tick();
-        widget.bottom!.onDetentChanged?.call(detent);
+        widget.bottomConfig!.sheetController?._syncDetent(detent);
+        widget.bottomConfig!.onDetentChanged?.call(detent);
       }
     }
     position.animateTo(stops[detent.index]);
   }
 
-  double _rowHeightAt(AetherActionSheet a, int i) =>
+  double _rowHeightAt(_ActionSheetConfig a, int i) =>
       a.items[i].subtitle != null ? 58.0 : 50.0;
 
-  double _rowYAt(AetherActionSheet a, int i) {
+  double _rowYAt(_ActionSheetConfig a, int i) {
     var sum = 0.0;
     for (var j = 0; j < i && j < a.items.length; j++) {
       sum += _rowHeightAt(a, j);
@@ -384,7 +930,7 @@ class _SheetState extends State<_Sheet> {
     return sum;
   }
 
-  int _indexAtY(AetherActionSheet a, double py) {
+  int _indexAtY(_ActionSheetConfig a, double py) {
     if (py < 0) return -1;
     var sum = 0.0;
     for (var i = 0; i < a.items.length; i++) {
@@ -397,14 +943,14 @@ class _SheetState extends State<_Sheet> {
     return -1;
   }
 
-  Rect _pillRect(AetherActionSheet a, int i) => Rect.fromLTWH(
+  Rect _pillRect(_ActionSheetConfig a, int i) => Rect.fromLTWH(
     6,
     _rowYAt(a, i) + 3,
     math.max(0.0, _rowsWidth - 12),
     math.max(36.0, _rowHeightAt(a, i) - 6),
   );
 
-  void _triggerActionItem(AetherActionSheet a, int i) {
+  void _triggerActionItem(_ActionSheetConfig a, int i) {
     if (i < 0 || i >= a.items.length || a.items[i].disabled) return;
     final item = a.items[i];
     _tick(
@@ -412,12 +958,12 @@ class _SheetState extends State<_Sheet> {
           ? AetherHapticStyle.warning
           : AetherHapticStyle.selection,
     );
-    widget.handle.close();
+    widget.onClose(item.value);
     item.onPressed?.call();
   }
 
   void _syncActiveIndex(
-    AetherActionSheet a,
+    _ActionSheetConfig a,
     int hit, {
     bool keyboard = false,
     bool scrubHaptic = false,
@@ -446,17 +992,12 @@ class _SheetState extends State<_Sheet> {
       );
     } else {
       _hover.pointerEnter();
-      _hover.hover(
-        hit,
-        rect,
-        radius: BorderRadius.circular(12),
-        tone: tone,
-      );
+      _hover.hover(hit, rect, radius: BorderRadius.circular(12), tone: tone);
     }
     if (scrubHaptic) _tick(AetherHapticStyle.light);
   }
 
-  int _stepEnabled(AetherActionSheet a, int delta) {
+  int _stepEnabled(_ActionSheetConfig a, int delta) {
     final cnt = a.items.length;
     if (cnt <= 0) return -1;
     var idx = _activeIndex;
@@ -468,7 +1009,7 @@ class _SheetState extends State<_Sheet> {
     return -1;
   }
 
-  Widget _buildActionRows(AetherActionSheet a, AetherColorPalette colors) {
+  Widget _buildActionRows(_ActionSheetConfig a, AetherColorPalette colors) {
     final anyIcon = a.items.any((e) => e.icon != null);
     final hairline = AetherTheme.layoutOf(context).hairline;
     return LayoutBuilder(
@@ -681,7 +1222,7 @@ class _SheetState extends State<_Sheet> {
 
   Widget _buildActionSheet(
     BuildContext context,
-    AetherActionSheet a,
+    _ActionSheetConfig a,
     AetherColorPalette colors,
   ) {
     final theme = AetherTheme.of(context);
@@ -696,7 +1237,7 @@ class _SheetState extends State<_Sheet> {
     final cardBorder = theme.contrastLevel >= 0.8
         ? Border.all(color: colors.outlineVariant, width: hairline)
         : null;
-    final progress = widget.handle.progress;
+    final progress = widget.progressListenable;
     return Focus(
       focusNode: _rowsFocus,
       autofocus: true,
@@ -742,7 +1283,7 @@ class _SheetState extends State<_Sheet> {
             child: ListenableBuilder(
               listenable: Listenable.merge([progress, position]),
               builder: (_, child) {
-                final p = progress.value.clamp(0.0, 1.0);
+                final p = widget.progressValue().clamp(0.0, 1.0);
                 final revealOpacity = math.min(1.0, p * 2.2);
                 return Opacity(
                   opacity: revealOpacity,
@@ -798,6 +1339,46 @@ class _SheetState extends State<_Sheet> {
                                   ),
                                 ),
                               ),
+                              if (a.title != null || a.message != null) ...[
+                                Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    16,
+                                    4,
+                                    16,
+                                    10,
+                                  ),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    spacing: 4,
+                                    children: [
+                                      if (a.title != null)
+                                        Text(
+                                          a.title!,
+                                          textAlign: TextAlign.center,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .titleSmall
+                                              ?.copyWith(
+                                                color: colors.onSurface,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                        ),
+                                      if (a.message != null)
+                                        Text(
+                                          a.message!,
+                                          textAlign: TextAlign.center,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodySmall
+                                              ?.copyWith(
+                                                color: colors.onSurfaceVariant,
+                                              ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                                const AetherDivider(),
+                              ],
                               Flexible(
                                 child: SingleChildScrollView(
                                   padding: const EdgeInsets.symmetric(
@@ -847,7 +1428,7 @@ class _SheetState extends State<_Sheet> {
                                   setState(() => _cancelPressed = false),
                               onTap: () {
                                 _tick(AetherHapticStyle.light);
-                                widget.handle.close();
+                                widget.onClose();
                                 a.onCancel?.call();
                               },
                               child: _MobileTimedStateLayer(
@@ -888,12 +1469,12 @@ class _SheetState extends State<_Sheet> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = AetherTheme.colorsOf(context), b = widget.bottom;
+    final colors = AetherTheme.colorsOf(context), b = widget.bottomConfig;
     final radius = Radius.circular(AetherTheme.shapesOf(context).lgIncreased);
     final reduce = AetherTheme.motionOf(context).reduceMotion;
     position.reduceMotion = reduce;
     _hover.reduceMotion = reduce;
-    final progress = widget.handle.progress;
+    final progress = widget.progressListenable;
     return Padding(
       padding: MediaQuery.viewInsetsOf(context),
       child: LayoutBuilder(
@@ -903,7 +1484,7 @@ class _SheetState extends State<_Sheet> {
               alignment: Alignment.bottomCenter,
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 440),
-                child: _buildActionSheet(context, widget.actions!, colors),
+                child: _buildActionSheet(context, widget.actionConfig!, colors),
               ),
             );
           }
@@ -1002,7 +1583,7 @@ class _SheetState extends State<_Sheet> {
                 listenable: Listenable.merge([progress, position]),
                 child: body,
                 builder: (_, child) {
-                  final p = progress.value.clamp(0.0, 1.0);
+                  final p = widget.progressValue().clamp(0.0, 1.0);
                   final shift = math.max(0.0, stops.first - position.value);
                   return FractionalTranslation(
                     translation: Offset(0, 1 - p),

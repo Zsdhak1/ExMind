@@ -158,8 +158,7 @@ class _ListItemState extends State<AetherListItem>
         widget.trailingIcon == AetherIcons.chevronRight ||
         (widget.trailing is AetherIcon &&
             (widget.trailing! as AetherIcon).name == AetherIcons.chevronRight);
-    final hasSubOrOver =
-        widget.subtitle != null || widget.overline != null;
+    final hasSubOrOver = widget.subtitle != null || widget.overline != null;
     final badgeDim = hasSubOrOver ? 34.0 : 28.0;
 
     return Semantics(
@@ -172,9 +171,7 @@ class _ListItemState extends State<AetherListItem>
           final showState = !widget.sharedHover && effectiveEnabled;
           final stateTarget = !showState
               ? 0.0
-              : (pressed
-                    ? 0.12
-                    : (hover || widget.selected ? 0.08 : 0.0));
+              : (pressed ? 0.12 : (hover || widget.selected ? 0.08 : 0.0));
           final chevTarget = (effectiveEnabled && hover && isChevron)
               ? 2.5
               : 0.0;
@@ -972,7 +969,9 @@ class _ViewState extends State<AetherScrollView> {
 
     final scrolled = NotificationListener<ScrollMetricsNotification>(
       onNotification: (_) {
-        WidgetsBinding.instance.addPostFrameCallback((_) => _updateScrollable());
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => _updateScrollable(),
+        );
         return false;
       },
       child: AetherScrollBar(
@@ -1269,17 +1268,14 @@ class _ScrollState extends State<AetherScrollBar> {
         fit: StackFit.passthrough,
         children: [
           ScrollConfiguration(
-            behavior: ScrollConfiguration.of(
-              context,
-            ).copyWith(scrollbars: false),
+            behavior: ScrollConfiguration.of(context)
+                .copyWith(scrollbars: false),
             child: widget.child,
           ),
           if (!hideBar)
             Positioned(
               left: _isVertical ? (isRtl ? 0 : null) : 0,
-              right: _isVertical
-                  ? (isRtl ? null : 0)
-                  : widget.cornerInset,
+              right: _isVertical ? (isRtl ? null : 0) : widget.cornerInset,
               top: _isVertical ? 0 : null,
               bottom: _isVertical ? widget.cornerInset : 0,
               width: _isVertical ? 12 : null,
@@ -1429,7 +1425,8 @@ class _ScrollState extends State<AetherScrollBar> {
                             );
                             thumbLen = trackSpan * frac;
                             final avail = math.max(0.0, trackSpan - thumbLen);
-                            thumbPos = avail * (pos.pixels / max).clamp(0.0, 1.0);
+                            thumbPos =
+                                avail * (pos.pixels / max).clamp(0.0, 1.0);
                           }
                           final thick = _thumbThickness.value;
                           return CustomPaint(
@@ -1481,10 +1478,7 @@ class _ScrollBarPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (trackOpacity > 0.002) {
       canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Offset.zero & size,
-          const Radius.circular(4),
-        ),
+        RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(4)),
         Paint()
           ..color = trackColor.withValues(alpha: trackColor.a * trackOpacity),
       );
@@ -1499,10 +1493,7 @@ class _ScrollBarPainter extends CustomPainter {
       thumbRect = Rect.fromLTWH(thumbPos, y, thumbLen, thumbThickness);
     }
     canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        thumbRect,
-        Radius.circular(thumbThickness * 0.5),
-      ),
+      RRect.fromRectAndRadius(thumbRect, Radius.circular(thumbThickness * 0.5)),
       Paint()
         ..color = thumbColor.withValues(alpha: thumbColor.a * thumbOpacity),
     );

@@ -168,7 +168,7 @@ class _AetherTreeViewDelegateState extends State<AetherTreeViewDelegate> {
     final stateTarget = widget.enabled && _pressed
         ? 0.12
         : (widget.enabled &&
-                  ((widget._showHoverState && _hovered) || widget.selected))
+              ((widget._showHoverState && _hovered) || widget.selected))
         ? 0.08
         : 0.0;
     if (!_primed) {
@@ -587,12 +587,12 @@ class _Tree<T> extends State<AetherTreeView<T>> {
           painter: _TreeFocusBgPainter(
             expand: _focusExpand,
             borderColor: _borderColor!,
-            bgColor: dark
-                ? c.surfaceContainerLow
-                : c.surfaceContainerLowest,
+            bgColor: dark ? c.surfaceContainerLow : c.surfaceContainerLowest,
             haloColor: c.primary.withValues(alpha: dark ? 0.26 : 0.18),
             baseRadius: shapes.md,
-            borderWidth: (_focused || theme.contrastLevel >= 0.8) ? hairline : 0,
+            borderWidth: (_focused || theme.contrastLevel >= 0.8)
+                ? hairline
+                : 0,
           ),
           child: Padding(
             padding: EdgeInsets.all(hairline),

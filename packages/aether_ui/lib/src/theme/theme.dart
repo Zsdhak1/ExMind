@@ -21,9 +21,20 @@ enum AetherThemeAspect {
   accessibility,
   modality,
   layout,
+  performance,
 }
 
 enum AetherColorMode { system, light, dark }
+
+enum AetherPerformanceProfile {
+  standard,
+  lowOverhead;
+
+  bool get isLowOverhead => this == lowOverhead;
+  bool get forceShaderFallback => this == lowOverhead;
+  bool get dynamicLiftEnabled => this != lowOverhead;
+  bool get decorativeMotionEnabled => this != lowOverhead;
+}
 
 typedef AetherAccessibility = ({bool reduceMotion, bool reduceTransparency});
 
@@ -38,6 +49,7 @@ final class AetherThemeData {
     bool reduceMotion = false,
     bool reduceTransparency = false,
     bool pauseAnimationsWhenHidden = true,
+    AetherPerformanceProfile performance = AetherPerformanceProfile.standard,
     AetherInputModality modality = AetherInputModality.mouse,
     AetherLayoutMetrics layout = const AetherLayoutMetrics(width: 0),
     AetherTypography? typography,
@@ -58,10 +70,42 @@ final class AetherThemeData {
       _elevation(brightness),
       _motion(reduceMotion, pauseAnimationsWhenHidden),
       (reduceMotion: reduceMotion, reduceTransparency: reduceTransparency),
+      performance,
       modality,
       layout,
     );
   }
+
+  /// Low-overhead preset tailored for thermally constrained HUD / real-time
+  /// video clients: compact density, reduced motion and transparency, Canvas
+  /// shader fallback, and no dynamic lift or decorative hover motion.
+  factory AetherThemeData.hud({
+    Color seedColor = const Color(0xff2563eb),
+    Brightness brightness = Brightness.dark,
+    DynamicSchemeVariant variant = DynamicSchemeVariant.tonalSpot,
+    double contrastLevel = 0,
+    AetherDensity density = AetherDensity.compact,
+    bool reduceMotion = true,
+    bool reduceTransparency = true,
+    bool pauseAnimationsWhenHidden = true,
+    AetherPerformanceProfile performance = AetherPerformanceProfile.lowOverhead,
+    AetherInputModality modality = AetherInputModality.mouse,
+    AetherLayoutMetrics layout = const AetherLayoutMetrics(width: 0),
+    AetherTypography? typography,
+  }) => AetherThemeData(
+    seedColor: seedColor,
+    brightness: brightness,
+    variant: variant,
+    contrastLevel: contrastLevel,
+    density: density,
+    reduceMotion: reduceMotion,
+    reduceTransparency: reduceTransparency,
+    pauseAnimationsWhenHidden: pauseAnimationsWhenHidden,
+    performance: performance,
+    modality: modality,
+    layout: layout,
+    typography: typography,
+  );
   AetherThemeData._(
     this.seedColor,
     this.variant,
@@ -72,6 +116,7 @@ final class AetherThemeData {
     this.elevation,
     this.motion,
     this.accessibility,
+    this.performance,
     this.modality,
     this.layout, {
     ThemeData? material,
@@ -106,6 +151,7 @@ final class AetherThemeData {
   final AetherElevationTokens elevation;
   final AetherMotionTokens motion;
   final AetherAccessibility accessibility;
+  final AetherPerformanceProfile performance;
   final AetherInputModality modality;
   final AetherLayoutMetrics layout;
 
@@ -117,6 +163,7 @@ final class AetherThemeData {
     double? contrastLevel,
     AetherLayoutMetrics? layout,
     AetherInputModality? modality,
+    AetherPerformanceProfile? performance,
     bool? reduceMotion,
     bool? reduceTransparency,
     bool? pauseAnimationsWhenHidden,
@@ -127,6 +174,7 @@ final class AetherThemeData {
     final scheme = variant ?? this.variant;
     final contrast = contrastLevel?.clamp(0.0, 1.0) ?? this.contrastLevel;
     final size = density ?? this.density;
+    final nextPerformance = performance ?? this.performance;
     final nextMotion = _motion(
       reduceMotion ?? motion.reduceMotion,
       pauseAnimationsWhenHidden ?? motion.pauseAnimationsWhenHidden,
@@ -145,6 +193,7 @@ final class AetherThemeData {
         size == this.density &&
         nextMotion == motion &&
         nextAccess == accessibility &&
+        nextPerformance == this.performance &&
         (layout ?? this.layout) == this.layout &&
         (modality ?? this.modality) == this.modality &&
         (typography ?? this.typography) == this.typography) {
@@ -167,6 +216,7 @@ final class AetherThemeData {
       _elevation(mode),
       nextMotion,
       nextAccess,
+      nextPerformance,
       modality ?? this.modality,
       layout ?? this.layout,
       material:
@@ -214,6 +264,7 @@ final class AetherThemeData {
     AetherThemeAspect.accessibility => accessibility,
     AetherThemeAspect.modality => modality,
     AetherThemeAspect.layout => layout,
+    AetherThemeAspect.performance => performance,
   };
 }
 
@@ -264,6 +315,8 @@ class AetherTheme extends StatefulWidget {
       _read(context, AetherThemeAspect.modality).modality;
   static AetherLayoutMetrics layoutOf(BuildContext context) =>
       _read(context, AetherThemeAspect.layout).layout;
+  static AetherPerformanceProfile performanceOf(BuildContext context) =>
+      _read(context, AetherThemeAspect.performance).performance;
 
   @override
   State<AetherTheme> createState() => _AetherThemeState();
@@ -363,6 +416,9 @@ class AetherThemeScope extends StatelessWidget {
     this.accentSeed,
     this.density,
     this.contrastLevel,
+    this.performance,
+    this.reduceMotion,
+    this.reduceTransparency,
     required this.child,
   });
 
@@ -371,6 +427,9 @@ class AetherThemeScope extends StatelessWidget {
   final Color? accentSeed;
   final AetherDensity? density;
   final double? contrastLevel;
+  final AetherPerformanceProfile? performance;
+  final bool? reduceMotion;
+  final bool? reduceTransparency;
   final Widget child;
   @override
   Widget build(BuildContext context) {
@@ -388,6 +447,9 @@ class AetherThemeScope extends StatelessWidget {
       seedColor: accentSeed,
       density: density,
       contrastLevel: contrastLevel,
+      performance: performance,
+      reduceMotion: reduceMotion,
+      reduceTransparency: reduceTransparency,
     );
     return _Model(data: effective, child: child);
   }

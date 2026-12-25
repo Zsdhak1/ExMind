@@ -16,6 +16,7 @@ Future<void> showShareProjectDialog(
   return showAetherDialog<void>(
     context: context,
     width: 460,
+    adaptToBottomSheet: true,
     header: const Row(
       children: [
         AetherIcon(AetherIcons.link, size: 18),
@@ -44,6 +45,7 @@ Future<FetchedShareResult?> showOpenSharedLinkDialog(
   return showAetherDialog<FetchedShareResult>(
     context: context,
     width: 440,
+    adaptToBottomSheet: true,
     header: const Row(
       children: [
         AetherIcon(AetherIcons.openInNew, size: 18),
@@ -303,6 +305,7 @@ class _ShareProjectDialogBodyState extends State<_ShareProjectDialogBody> {
               readOnly: true,
               monospace: true,
               size: AetherControlSize.small,
+              textInputAction: TextInputAction.done,
               clearOnEscape: false,
             ),
             if (_error != null)
@@ -437,6 +440,7 @@ class _OpenSharedLinkDialogBodyState extends State<_OpenSharedLinkDialogBody> {
             label: '分享链接或 ID',
             hintText: 'https://exmind.hljup.cn/?share=...',
             size: AetherControlSize.small,
+            textInputAction: TextInputAction.done,
             enabled: !_loading,
             clearOnEscape: false,
             onSubmitted: (_) => unawaited(_submit()),

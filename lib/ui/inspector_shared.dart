@@ -56,19 +56,23 @@ class InspectorLabeledRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isTouch =
+        AetherTheme.metricsOf(context).density == AetherDensity.touch;
     return Row(
       children: [
         SizedBox(
-          width: 34,
+          width: isTouch ? 40 : 34,
           child: Text(
             label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              fontSize: 11.5,
+              fontSize: isTouch ? 12 : 11.5,
               color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
           ),
         ),
-        const SizedBox(width: 6),
+        SizedBox(width: isTouch ? 8 : 6),
         Expanded(child: child),
       ],
     );
@@ -128,6 +132,8 @@ class InspectorSectionLabel extends StatelessWidget {
   Widget build(BuildContext context) {
     return Text(
       text,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
       style: TextStyle(
         fontSize: 12,
         fontWeight: FontWeight.w700,
@@ -154,12 +160,19 @@ class InspectorAetherSwitchRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isTouch =
+        AetherTheme.metricsOf(context).density == AetherDensity.touch;
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
+      padding: EdgeInsets.symmetric(vertical: isTouch ? 6 : 4),
       child: Row(
         children: [
           Expanded(
-            child: Text(label, style: TextStyle(fontSize: fontSize)),
+            child: Text(
+              label,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: fontSize),
+            ),
           ),
           const SizedBox(width: 8),
           AetherSwitch(
@@ -201,6 +214,7 @@ class InspectorCustomPropsSection extends StatelessWidget {
     final result = await showAetherDialog<({String key, String value})>(
       context: context,
       width: 400,
+      adaptToBottomSheet: true,
       header: Text(isEdit ? '编辑属性「$initialKey」' : '添加自定义属性'),
       builder: (_) => _CustomPropEditorDialog(
         key: const ValueKey('custom_prop_editor_dialog'),
@@ -224,10 +238,12 @@ class InspectorCustomPropsSection extends StatelessWidget {
       children: [
         Row(
           children: [
-            InspectorSectionLabel(
-              props.isEmpty ? title : '$title (${props.length})',
+            Expanded(
+              child: InspectorSectionLabel(
+                props.isEmpty ? title : '$title (${props.length})',
+              ),
             ),
-            const Spacer(),
+            const SizedBox(width: 8),
             AetherButton(
               label: '添加属性',
               leadingIcon: AetherIcons.add,
@@ -294,16 +310,22 @@ class InspectorCustomPropsSection extends StatelessWidget {
                         color: scheme.primary,
                       ),
                       const SizedBox(width: 6),
-                      Text(
-                        entry.key,
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
-                          color: scheme.onSurface,
+                      Flexible(
+                        flex: 2,
+                        child: Text(
+                          entry.key,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: scheme.onSurface,
+                          ),
                         ),
                       ),
                       const SizedBox(width: 6),
                       Expanded(
+                        flex: 3,
                         child: Text(
                           entry.value.isEmpty ? '（待填写）' : entry.value,
                           maxLines: 1,
@@ -386,6 +408,8 @@ class _CustomPropEditorDialogState extends State<_CustomPropEditorDialog> {
           size: AetherControlSize.small,
           label: '属性名（Key）',
           hintText: '例如：指标、负责人、技术栈、优先级',
+          textInputAction: TextInputAction.next,
+          scrollPadding: const EdgeInsets.only(bottom: 96),
           clearOnEscape: false,
         ),
         AetherTextField(
@@ -394,13 +418,16 @@ class _CustomPropEditorDialogState extends State<_CustomPropEditorDialog> {
           size: AetherControlSize.small,
           label: '属性值（Value）',
           hintText: '例如：首屏提速 3x / Flutter + Rust',
+          textInputAction: TextInputAction.done,
+          scrollPadding: const EdgeInsets.only(bottom: 96),
           clearOnEscape: false,
           onSubmitted: (_) => _submit(),
         ),
         const SizedBox(height: 4),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.end,
+        Wrap(
+          alignment: WrapAlignment.end,
           spacing: 8,
+          runSpacing: 8,
           children: [
             AetherButton(
               label: '取消',

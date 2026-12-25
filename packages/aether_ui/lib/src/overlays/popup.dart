@@ -507,16 +507,20 @@ Widget _place(
     final x = ((viewport.width - sheetW) * 0.5)
         .clamp(left, math.max(left, right - sheetW))
         .toDouble();
-    final double bottomEdge = math.max(top, bottom - 4);
+    final keyboardBottom = MediaQuery.viewInsetsOf(context).bottom;
+    final bottomEdge = viewport.height - keyboardBottom - 4;
     return Stack(
       children: [
         Positioned(
           left: x,
           width: sheetW,
-          bottom: viewport.height - bottomEdge,
+          bottom: keyboardBottom + 4,
           child: ConstrainedBox(
             constraints: BoxConstraints(
-              maxHeight: math.max(0.0, math.min(height, bottomEdge - top)),
+              maxHeight: math.max(
+                0.0,
+                math.min(height + safe.bottom + 24, bottomEdge - top),
+              ),
             ),
             child: AetherMorphingPopup(
               controller: controller,
@@ -681,7 +685,9 @@ Widget _placePopover(
   final horizontal =
       resolved == AetherPopoverEdge.left || resolved == AetherPopoverEdge.right;
   final maxX = math.max(left, right - popW);
-  final rawX = (anchor.center.dx - popW * 0.5).clamp(left, maxX).roundToDouble();
+  final rawX = (anchor.center.dx - popW * 0.5)
+      .clamp(left, maxX)
+      .roundToDouble();
   final maxArrowX = math.max(0.0, popW * 0.5 - edgePad);
   final initialArrowOffset = horizontal
       ? 0.0
@@ -763,13 +769,15 @@ class _PopoverPositionDelegate extends SingleChildLayoutDelegate {
   @override
   BoxConstraints getConstraintsForChild(BoxConstraints constraints) {
     final availH = switch (edge) {
-      AetherPopoverEdge.bottom => math.max(0.0, bottom - anchor.bottom - offset),
+      AetherPopoverEdge.bottom => math.max(
+        0.0,
+        bottom - anchor.bottom - offset,
+      ),
       AetherPopoverEdge.top => math.max(0.0, anchor.top - offset - top),
       _ => math.max(0.0, bottom - top),
     };
-    return BoxConstraints.tightFor(
-      width: popW,
-    ).copyWith(maxHeight: math.min(maxHeight, availH));
+    return BoxConstraints.tightFor(width: popW)
+        .copyWith(maxHeight: math.min(maxHeight, availH));
   }
 
   @override

@@ -62,6 +62,7 @@ class ProjectTodoFloatingSidebar extends StatefulWidget {
     required this.onFocusNode,
     this.maxExpandedHeight,
     this.maxExpandedWidth,
+    this.isMobileSheet = false,
   });
 
   final MindMapController controller;
@@ -74,6 +75,9 @@ class ProjectTodoFloatingSidebar extends StatefulWidget {
 
   /// 展开态面板可用最大宽度；未传入时自动约束在当前视口安全范围内。
   final double? maxExpandedWidth;
+
+  /// 手机端嵌入 [AetherPersistentBottomSheet] 时开启：铺满抽屉宽度，省去悬浮卡片双层边框。
+  final bool isMobileSheet;
 
   @override
   State<ProjectTodoFloatingSidebar> createState() =>
@@ -400,6 +404,7 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
             size: AetherControlSize.small,
             hintText: '搜索待办或所属分支...',
             leadingIcon: AetherIcons.search,
+            textInputAction: TextInputAction.search,
             onChanged: (v) => setState(() => _query = v),
           ),
         ),
@@ -517,6 +522,8 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
                   controller: _quickAddCtrl,
                   size: AetherControlSize.small,
                   hintText: '快速添加待办，回车提交...',
+                  textInputAction: TextInputAction.done,
+                  scrollPadding: const EdgeInsets.only(bottom: 96),
                   onSubmitted: (_) => _handleQuickAdd(),
                 ),
               ),
@@ -594,6 +601,13 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
         doneCount: doneCount,
         totalCount: totalCount,
         ratio: ratio,
+      );
+    }
+
+    if (widget.isMobileSheet) {
+      return SizedBox.expand(
+        key: const ValueKey('project_todo_floating_panel'),
+        child: panelContent ?? const SizedBox.shrink(),
       );
     }
 

@@ -383,8 +383,7 @@ class _AetherHoverIndicatorLayerState extends State<AetherHoverIndicatorLayer> {
       targetPress,
       duration: pressed
           ? (widget.opacityPressDuration ?? widget.scalePressDuration)
-          : (widget.opacityEnterDuration ??
-                const Duration(milliseconds: 140)),
+          : (widget.opacityEnterDuration ?? const Duration(milliseconds: 140)),
     );
   }
 

@@ -173,7 +173,8 @@ class _Table<T> extends State<AetherDataTable<T>> {
     final rev = widget.model._sourceRevision;
     if (rev == _lastSourceRevision) return;
     _lastSourceRevision = rev;
-    if (_currentRowId != null && !widget.model._containsSourceId(_currentRowId!)) {
+    if (_currentRowId != null &&
+        !widget.model._containsSourceId(_currentRowId!)) {
       _currentRowId = null;
     }
     if (selected.isEmpty) return;
@@ -226,7 +227,9 @@ class _Table<T> extends State<AetherDataTable<T>> {
     _focus.requestFocus();
     final count = widget.model.length;
     if (count <= 0) return;
-    final visibleIds = <Object>[for (var i = 0; i < count; i++) widget.model.idAt(i)];
+    final visibleIds = <Object>[
+      for (var i = 0; i < count; i++) widget.model.idAt(i),
+    ];
     final allSelected = visibleIds.every(selected.contains);
     setState(() {
       if (allSelected) {
@@ -246,7 +249,9 @@ class _Table<T> extends State<AetherDataTable<T>> {
     if (top < vertical.offset) {
       vertical.jumpTo(top);
     } else if (bottom - viewH > vertical.offset) {
-      vertical.jumpTo(math.min(vertical.position.maxScrollExtent, bottom - viewH));
+      vertical.jumpTo(
+        math.min(vertical.position.maxScrollExtent, bottom - viewH),
+      );
     }
   }
 
@@ -260,7 +265,10 @@ class _Table<T> extends State<AetherDataTable<T>> {
         : [for (var i = 0; i < count; i++) widget.model.idAt(i)]
               .indexOf(_currentRowId!);
     final pageStep = vertical.hasClients
-        ? math.max(1, (vertical.position.viewportDimension / widget.rowHeight).floor())
+        ? math.max(
+            1,
+            (vertical.position.viewportDimension / widget.rowHeight).floor(),
+          )
         : 6;
     int? nextIdx;
     if (k == LogicalKeyboardKey.arrowDown) {
@@ -272,9 +280,15 @@ class _Table<T> extends State<AetherDataTable<T>> {
     } else if (k == LogicalKeyboardKey.end) {
       nextIdx = count - 1;
     } else if (k == LogicalKeyboardKey.pageDown) {
-      nextIdx = ((currentIdx < 0 ? 0 : currentIdx) + pageStep).clamp(0, count - 1);
+      nextIdx = ((currentIdx < 0 ? 0 : currentIdx) + pageStep).clamp(
+        0,
+        count - 1,
+      );
     } else if (k == LogicalKeyboardKey.pageUp) {
-      nextIdx = ((currentIdx < 0 ? 0 : currentIdx) - pageStep).clamp(0, count - 1);
+      nextIdx = ((currentIdx < 0 ? 0 : currentIdx) - pageStep).clamp(
+        0,
+        count - 1,
+      );
     } else if ((k == LogicalKeyboardKey.space ||
             k == LogicalKeyboardKey.enter ||
             k == LogicalKeyboardKey.numpadEnter) &&
@@ -386,7 +400,11 @@ class _Table<T> extends State<AetherDataTable<T>> {
                                           someSelected: someSelected,
                                           onTap: _toggleSelectAll,
                                         ),
-                                      for (var ci = 0; ci < columns.length; ci++)
+                                      for (
+                                        var ci = 0;
+                                        ci < columns.length;
+                                        ci++
+                                      )
                                         _HeaderCell<T>(
                                           column: columns[ci],
                                           width: width(columns[ci]),
@@ -449,9 +467,7 @@ class _Table<T> extends State<AetherDataTable<T>> {
                                           },
                                           onResizeReset: () {
                                             final c = columns[ci];
-                                            setState(
-                                              () => widths.remove(c.id),
-                                            );
+                                            setState(() => widths.remove(c.id));
                                             widget.onResize?.call(
                                               c.id,
                                               c.width,
@@ -634,17 +650,13 @@ class _TimedRowStateLayerState extends State<_TimedRowStateLayer> {
 
   @override
   Widget build(BuildContext context) => CustomPaint(
-    foregroundPainter: _TimedRowLayerPainter(
-      _opacity,
-      widget.color,
-    ),
+    foregroundPainter: _TimedRowLayerPainter(_opacity, widget.color),
     child: widget.child,
   );
 }
 
 class _TimedRowLayerPainter extends CustomPainter {
-  _TimedRowLayerPainter(this.opacity, this.color)
-    : super(repaint: opacity);
+  _TimedRowLayerPainter(this.opacity, this.color) : super(repaint: opacity);
   final AetherTimedScalar opacity;
   final Color color;
   @override
@@ -1061,7 +1073,10 @@ class _TableRowItemState<T> extends State<_TableRowItem<T>> {
                   left: 0,
                   top: (widget.rowHeight * 0.18).roundToDouble(),
                   width: 3,
-                  height: math.max(10, (widget.rowHeight * 0.64).roundToDouble()),
+                  height: math.max(
+                    10,
+                    (widget.rowHeight * 0.64).roundToDouble(),
+                  ),
                   child: IgnorePointer(
                     child: DecoratedBox(
                       decoration: BoxDecoration(

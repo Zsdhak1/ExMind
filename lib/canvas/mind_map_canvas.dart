@@ -48,12 +48,23 @@ class CanvasViewportController extends ChangeNotifier {
   Rect? Function()? _onGetQuickBarGlobalRect;
 
   final ValueNotifier<int> _cameraMoveRevision = ValueNotifier<int>(0);
+  final ValueNotifier<String?> _selectedEdgeChildId = ValueNotifier<String?>(null);
 
   /// 供外部引导浮层监听画布平移/缩放变化，使锚点高亮与箭头提示实时紧贴目标节点。
   Listenable get cameraListenable => _cameraMoveRevision;
 
+  /// 供移动端底部上下文栏监听当前选中的分支连线子节点 ID。
+  ValueNotifier<String?> get selectedEdgeChildIdListenable =>
+      _selectedEdgeChildId;
+
   void _notifyCameraMoved() {
     _cameraMoveRevision.value++;
+  }
+
+  void _updateSelectedEdgeChildId(String? childId) {
+    if (_selectedEdgeChildId.value != childId) {
+      _selectedEdgeChildId.value = childId;
+    }
   }
 
   void _attach({
@@ -167,6 +178,7 @@ class CanvasViewportController extends ChangeNotifier {
   @override
   void dispose() {
     _cameraMoveRevision.dispose();
+    _selectedEdgeChildId.dispose();
     super.dispose();
   }
 }
@@ -231,6 +243,7 @@ class MindMapCanvas extends StatefulWidget {
     this.minimapRightInset = 16.0,
     this.topSafeClearance = 56.0,
     this.bottomSafeClearance = 68.0,
+    this.hideFloatingQuickBars = false,
   });
 
   final MindMapController controller;
@@ -275,6 +288,9 @@ class MindMapCanvas extends StatefulWidget {
   final double minimapRightInset;
   final double topSafeClearance;
   final double bottomSafeClearance;
+
+  /// 手机窄屏启用底部上下文拇指操作栏时隐藏节点/连线头顶的桌面小浮条，避免遮挡画布。
+  final bool hideFloatingQuickBars;
 
   @override
   State<MindMapCanvas> createState() => _MindMapCanvasState();
@@ -516,16 +532,22 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
   // 连线直接选中状态（以子节点 ID 唯一标识父子分支连线）
   String? _selectedEdgeChildId;
 
+  void _setSelectedEdgeChildId(String? nextId) {
+    if (_selectedEdgeChildId == nextId) return;
+    setState(() => _selectedEdgeChildId = nextId);
+    widget.viewportController._updateSelectedEdgeChildId(nextId);
+  }
+
   bool _clearEdgeSelection() {
     if (_selectedEdgeChildId == null) return false;
-    setState(() => _selectedEdgeChildId = null);
+    _setSelectedEdgeChildId(null);
     return true;
   }
 
   bool _detachSelectedEdge() {
     final cid = _selectedEdgeChildId;
     if (cid == null) return false;
-    setState(() => _selectedEdgeChildId = null);
+    _setSelectedEdgeChildId(null);
     return _detachFromParent(cid);
   }
 
@@ -908,6 +930,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     await showAetherDialog<void>(
       context: context,
       width: 360,
+      adaptToBottomSheet: true,
       header: Text(dialogTitle),
       builder: (dialogCtx) => StatefulBuilder(
         builder: (ctx, setDialogState) => Column(
@@ -2434,7 +2457,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                   onTap: () {
                     if (_isMultiTouchActive || _suppressTouchAfterPinch) return;
                     if (_selectedEdgeChildId != null) {
-                      setState(() => _selectedEdgeChildId = null);
+                      _setSelectedEdgeChildId(null);
                     }
                     if (_isAddingRelationship) {
                       if (_isValidRelationshipTarget(entry.key)) {
@@ -2475,6 +2498,13 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                   onToggleDone: () => widget.controller.toggleDone(entry.key),
                   onToggleCollapse: () =>
                       widget.controller.toggleCollapse(entry.key),
+                  onToggleNoteExpanded: () {
+                    if (cs.showAllNotes) {
+                      widget.onEditNote(entry.key);
+                    } else {
+                      widget.controller.toggleNodeNoteExpanded(entry.key);
+                    }
+                  },
                   onCommitEdit: (value) =>
                       widget.controller.renameNode(entry.key, value),
                   onCancelEdit: widget.controller.stopEditing,
@@ -2572,6 +2602,13 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                   onToggleDone: () => widget.controller.toggleDone(editId),
                   onToggleCollapse: () =>
                       widget.controller.toggleCollapse(editId),
+                  onToggleNoteExpanded: () {
+                    if (cs.showAllNotes) {
+                      widget.onEditNote(editId);
+                    } else {
+                      widget.controller.toggleNodeNoteExpanded(editId);
+                    }
+                  },
                   onCommitEdit: (value) =>
                       widget.controller.renameNode(editId, value),
                   onCancelEdit: widget.controller.stopEditing,
@@ -2613,9 +2650,16 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                     ? widget.controller.countDescendants(entry.key)
                     : 0;
                 final label = node.isCollapsed ? '+$hiddenCount' : '−';
-                final hitW =
-                    node.isCollapsed ? math.max(30.0, 20.0 + label.length * 6.5) : 30.0;
-                const hitH = 28.0;
+                final isTouchViewport =
+                    MediaQuery.sizeOf(context).width < 600.0 ||
+                        AetherTheme.modalityOf(context).hoverSuppressed;
+                final hitW = node.isCollapsed
+                    ? math.max(
+                        isTouchViewport ? 44.0 : 30.0,
+                        20.0 + label.length * 6.5,
+                      )
+                    : (isTouchViewport ? 44.0 : 30.0);
+                final hitH = isTouchViewport ? 44.0 : 28.0;
                 final accent = NodePalette.resolveBranchColor(
                   project,
                   entry.key,
@@ -2633,48 +2677,46 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                     opacity: dimmed ? 0.28 : 1.0,
                     child: ExMindTooltip(
                       message: node.isCollapsed ? '展开分支' : '折叠分支',
-                      child: MouseRegion(
-                        cursor: SystemMouseCursors.click,
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => widget.controller.toggleCollapse(entry.key),
-                          child: Center(
-                            child: Container(
-                              height: 22,
-                              constraints: const BoxConstraints(minWidth: 22),
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 5),
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
+                      child: AetherTouchHitArea(
+                        minHitSize: isTouchViewport ? 44.0 : 28.0,
+                        hapticStyle: AetherHapticStyle.selection,
+                        onTap: () =>
+                            widget.controller.toggleCollapse(entry.key),
+                        child: Center(
+                          child: Container(
+                            height: 22,
+                            constraints: const BoxConstraints(minWidth: 22),
+                            padding: const EdgeInsets.symmetric(horizontal: 5),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: node.isCollapsed
+                                  ? accent
+                                  : (isDark
+                                      ? scheme.surfaceContainerHighest
+                                      : Colors.white),
+                              borderRadius: BorderRadius.circular(99),
+                              border: Border.all(
                                 color: node.isCollapsed
                                     ? accent
-                                    : (isDark
-                                        ? scheme.surfaceContainerHighest
-                                        : Colors.white),
-                                borderRadius: BorderRadius.circular(99),
-                                border: Border.all(
-                                  color: node.isCollapsed
-                                      ? accent
-                                      : scheme.outlineVariant,
-                                  width: 1.2,
-                                ),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: Colors.black.withValues(alpha: 0.10),
-                                    blurRadius: 4,
-                                  ),
-                                ],
+                                    : scheme.outlineVariant,
+                                width: 1.2,
                               ),
-                              child: Text(
-                                label,
-                                style: TextStyle(
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: node.isCollapsed
-                                      ? Colors.white
-                                      : scheme.onSurfaceVariant,
-                                  height: 1.0,
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.10),
+                                  blurRadius: 4,
                                 ),
+                              ],
+                            ),
+                            child: Text(
+                              label,
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                color: node.isCollapsed
+                                    ? Colors.white
+                                    : scheme.onSurfaceVariant,
+                                height: 1.0,
                               ),
                             ),
                           ),
@@ -3253,6 +3295,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
               Positioned.fill(
                 child: AetherMenu(
                   controller: _blankMenuController,
+                  adaptToMobileSheet: true,
                   items: _buildBlankContextMenuItems(),
                   trigger: (_, _) => GestureDetector(
                     behavior: HitTestBehavior.opaque,
@@ -3296,11 +3339,11 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                         _lastBlankTapAt = null;
                         _lastBlankTapLocal = null;
                         widget.controller.clearSelection();
-                        setState(() => _selectedEdgeChildId = hitEdge.childId);
+                        _setSelectedEdgeChildId(hitEdge.childId);
                         return;
                       }
                       if (_selectedEdgeChildId != null) {
-                        setState(() => _selectedEdgeChildId = null);
+                        _setSelectedEdgeChildId(null);
                       }
                       final now = DateTime.now();
                       final prevAt = _lastBlankTapAt;
@@ -3767,8 +3810,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                   ),
                 ),
               ),
-              // 7. 节点上方快捷编辑栏（选中节点且非编辑/拖拽/连线状态时自动弹出，智能防裁切）
-              if (selectedNode != null &&
+              // 7. 节点上方快捷编辑栏（选中节点且非编辑/拖拽/连线状态时自动弹出，智能防裁切；手机端改由底部上下文拇指栏承载）
+              if (!widget.hideFloatingQuickBars &&
+                  selectedNode != null &&
                   selectedRect != null &&
                   !widget.controller.isEditing &&
                   _draggingNodeId == null &&
@@ -3908,8 +3952,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                     },
                   ),
                 ),
-              // 7.5 选中分支连线时的悬浮样式调节条（线型 / 粗细 / 终点箭头 / 颜色 / 断连 / 重置）
-              if (_selectedEdgeChildId != null &&
+              // 7.5 选中分支连线时的悬浮样式调节条（线型 / 粗细 / 终点箭头 / 颜色 / 断连 / 重置；手机端由底部上下文栏承载）
+              if (!widget.hideFloatingQuickBars &&
+                  _selectedEdgeChildId != null &&
                   project.nodes.containsKey(_selectedEdgeChildId!) &&
                   !_viewportSize.isEmpty)
                 () {
@@ -4013,9 +4058,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                                     ),
                                     onDetach: () {
                                       final cid = edgeChild.id;
-                                      setState(
-                                        () => _selectedEdgeChildId = null,
-                                      );
+                                      _setSelectedEdgeChildId(null);
                                       _detachFromParent(cid);
                                     },
                                     onResetEdgeStyle: () => widget.controller

@@ -249,7 +249,9 @@ class _Picker extends State<AetherColorPicker> {
       _hexInvalid = false;
     });
     _animateThumbs();
-    if (updateHexField && !_hexFocus.hasFocus) _hexController.text = _hex(color);
+    if (updateHexField && !_hexFocus.hasFocus) {
+      _hexController.text = _hex(color);
+    }
     widget.onChanged(color);
   }
 
@@ -855,7 +857,8 @@ class _Picker extends State<AetherColorPicker> {
                                                           : const Duration(
                                                               milliseconds: 100,
                                                             ),
-                                                      curve: Curves.easeOutCubic,
+                                                      curve:
+                                                          Curves.easeOutCubic,
                                                       child: child,
                                                     ),
                                               child: Container(
@@ -1168,9 +1171,7 @@ class _Well extends State<AetherColorWell> {
   void _setPressed(bool down) {
     if (pressed == down) return;
     setState(() => pressed = down);
-    _press.updateSpec(
-      down ? _pickerSpec(1600, 0.85) : _pickerSpec(900, 0.62),
-    );
+    _press.updateSpec(down ? _pickerSpec(1600, 0.85) : _pickerSpec(900, 0.62));
     _press.animateTo(down ? 1.0 : 0.0);
   }
 

@@ -17,8 +17,23 @@ part 'surfaces.dart';
 
 /// Place once under the route's Overlay, above all anchors.
 class AetherOverlayHost extends StatefulWidget {
-  const AetherOverlayHost({super.key, required this.child});
+  const AetherOverlayHost({
+    super.key,
+    required this.child,
+    this.toastAlignTop = false,
+    this.toastAlignRight = true,
+    this.toastAlignCenter = false,
+    this.toastAdaptToMobile = false,
+    this.toastExtraMargin,
+  });
   final Widget child;
+  final bool toastAlignTop,
+      toastAlignRight,
+      toastAlignCenter,
+      toastAdaptToMobile;
+  final EdgeInsetsGeometry? toastExtraMargin;
+  static bool hasHost(BuildContext context) =>
+      context.findAncestorStateOfType<_Host>() != null;
   @override
   State<AetherOverlayHost> createState() => _Host();
 }
@@ -77,7 +92,14 @@ class _Host extends State<AetherOverlayHost> {
   _Anchor? get active =>
       entries.reversed.where((e) => !e.widget.passive).firstOrNull;
   @override
-  Widget build(BuildContext context) => AetherToastManager(child: widget.child);
+  Widget build(BuildContext context) => AetherToastManager(
+    alignTop: widget.toastAlignTop,
+    alignRight: widget.toastAlignRight,
+    alignCenter: widget.toastAlignCenter,
+    adaptToMobile: widget.toastAdaptToMobile,
+    extraMargin: widget.toastExtraMargin,
+    child: widget.child,
+  );
 }
 
 class AetherOverlayController {
@@ -180,6 +202,7 @@ class _Anchor extends State<AetherOverlayAnchor>
       shake.kick(360);
     }
   }
+
   FocusNode? previous;
   Offset? point;
   _Host? host;
@@ -277,11 +300,7 @@ class _Anchor extends State<AetherOverlayAnchor>
           ? (widget.transitionCurves?.enter ?? Curves.easeOutCubic)
           : (widget.transitionCurves?.exit ?? Curves.easeInCubic);
       unawaited(
-        clock.animateTo(
-          enter ? 1 : 0,
-          duration: duration,
-          curve: curve,
-        ),
+        clock.animateTo(enter ? 1 : 0, duration: duration, curve: curve),
       );
       return;
     }
@@ -469,7 +488,7 @@ class _Anchor extends State<AetherOverlayAnchor>
                       onPointerDown: (_) => _dismissByUser(),
                     ),
                   ),
-              ] else ...[
+              ] else if (widget.modal || canDismissOutside) ...[
                 ListenableBuilder(
                   listenable: scrimListenable,
                   builder: (_, _) => ModalBarrier(

@@ -600,7 +600,9 @@ class _StripState extends State<_Strip> {
           listenable: Listenable.merge([lift, magnet]),
           child: animatedUnselected,
           builder: (_, child) {
-            final shift = current ? magnet.offset * parallaxFactor : Offset.zero;
+            final shift = current
+                ? magnet.offset * parallaxFactor
+                : Offset.zero;
             final s = visual ? 1.0 + lift.value * grabScaleFactor : 1.0;
             return Transform.translate(
               offset: shift,
@@ -799,7 +801,12 @@ class _StripState extends State<_Strip> {
                     hover: hover,
                   ),
                 ),
-              active(pillFill, accent, radius, AetherSurfaceLab.maybeOf(context)),
+              active(
+                pillFill,
+                accent,
+                radius,
+                AetherSurfaceLab.maybeOf(context),
+              ),
             ],
           ),
         ),

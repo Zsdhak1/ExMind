@@ -117,7 +117,9 @@ class _PageStack extends State<AetherPageStack> {
       child: Focus(
         canRequestFocus: false,
         onKeyEvent: (_, event) {
-          if (!widget.keyboardBackEnabled || top <= 0 || event is! KeyDownEvent) {
+          if (!widget.keyboardBackEnabled ||
+              top <= 0 ||
+              event is! KeyDownEvent) {
             return KeyEventResult.ignored;
           }
           final k = event.logicalKey;
@@ -144,7 +146,8 @@ class _PageStack extends State<AetherPageStack> {
                       builder: (_, _) {
                         final dv = depth.value;
                         final transitioning =
-                            _swipeActive || (dv - dv.roundToDouble()).abs() > 0.001;
+                            _swipeActive ||
+                            (dv - dv.roundToDouble()).abs() > 0.001;
                         return Stack(
                           fit: StackFit.expand,
                           clipBehavior: Clip.none,
@@ -245,9 +248,9 @@ class _PageStack extends State<AetherPageStack> {
                         behavior: HitTestBehavior.translucent,
                         onHorizontalDragStart: (d) {
                           _dragStartX = d.localPosition.dx;
-                          _dragClock = GestureBinding.instance.samplingClock
-                              .stopwatch()
-                            ..start();
+                          _dragClock =
+                              GestureBinding.instance.samplingClock.stopwatch()
+                                ..start();
                           _swipeActive = false;
                         },
                         onHorizontalDragUpdate: (d) {
@@ -261,7 +264,8 @@ class _PageStack extends State<AetherPageStack> {
                           depth.snapTo(top - prog);
                         },
                         onHorizontalDragEnd: (d) {
-                          final elapsed = _dragClock?.elapsedMilliseconds ?? 9999;
+                          final elapsed =
+                              _dragClock?.elapsedMilliseconds ?? 9999;
                           _dragClock = null;
                           if (!_swipeActive) return;
                           final prog = (top - depth.value).clamp(0.0, 1.0);

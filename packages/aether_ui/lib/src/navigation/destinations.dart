@@ -122,9 +122,9 @@ class _Rail extends State<AetherNavigationRail> {
     final p = progress.value.clamp(0.0, 1.0);
     final toggleSize = 28.0;
     final toggleX =
-        ((innerW - toggleSize) * 0.5) * (1.0 - p) +
-        (headerW - toggleSize) * p;
-    final showBrand = widget.brandIcon != null && (!widget.collapsible || p > 0.08);
+        ((innerW - toggleSize) * 0.5) * (1.0 - p) + (headerW - toggleSize) * p;
+    final showBrand =
+        widget.brandIcon != null && (!widget.collapsible || p > 0.08);
     final showTitle =
         ((widget.title?.isNotEmpty ?? false) ||
             (widget.subtitle?.isNotEmpty ?? false)) &&
@@ -287,7 +287,9 @@ class _Rail extends State<AetherNavigationRail> {
                                     Positioned(
                                       left: 0,
                                       right: 0,
-                                      top: itemRectsBase[i].top - sectionHeights[i],
+                                      top:
+                                          itemRectsBase[i].top -
+                                          sectionHeights[i],
                                       height: sectionHeights[i],
                                       child: Stack(
                                         children: [
@@ -295,7 +297,14 @@ class _Rail extends State<AetherNavigationRail> {
                                             Positioned(
                                               left: math.max(
                                                 8.0,
-                                                ((math.max(24.0, m.railCollapsedWidth - 20.0) - 20.0) * 0.5).roundToDouble(),
+                                                ((math.max(
+                                                              24.0,
+                                                              m.railCollapsedWidth -
+                                                                  20.0,
+                                                            ) -
+                                                            20.0) *
+                                                        0.5)
+                                                    .roundToDouble(),
                                               ),
                                               right: 8,
                                               bottom: 4,
@@ -304,13 +313,15 @@ class _Rail extends State<AetherNavigationRail> {
                                                 child: Text(
                                                   widget.items[i].section!,
                                                   maxLines: 1,
-                                                  overflow: TextOverflow.ellipsis,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
                                                   style: Theme.of(context)
                                                       .textTheme
                                                       .labelSmall
                                                       ?.copyWith(
                                                         letterSpacing: 0.6,
-                                                        color: c.onSurfaceVariant,
+                                                        color:
+                                                            c.onSurfaceVariant,
                                                       ),
                                                 ),
                                               ),
@@ -320,7 +331,10 @@ class _Rail extends State<AetherNavigationRail> {
                                               child: Opacity(
                                                 opacity: 1.0 - labelOpacity,
                                                 child: SizedBox(
-                                                  width: math.min(20, width - 12),
+                                                  width: math.min(
+                                                    20,
+                                                    width - 12,
+                                                  ),
                                                   child: const AetherDivider(),
                                                 ),
                                               ),
@@ -332,7 +346,11 @@ class _Rail extends State<AetherNavigationRail> {
                                   child: _Strip(
                                     _Kind.rail,
                                     [
-                                      for (var i = 0; i < widget.items.length; i++)
+                                      for (
+                                        var i = 0;
+                                        i < widget.items.length;
+                                        i++
+                                      )
                                         Rect.fromLTWH(
                                           0,
                                           itemRectsBase[i].top,
@@ -370,7 +388,8 @@ class _Rail extends State<AetherNavigationRail> {
                                                 child: Text(
                                                   item.label,
                                                   maxLines: 1,
-                                                  overflow: TextOverflow.ellipsis,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
                                                   style: Theme.of(context)
                                                       .textTheme
                                                       .labelLarge
@@ -466,8 +485,8 @@ class AetherNavigationBar extends StatelessWidget {
     final floating = variant == AetherNavigationBarVariant.floating;
     final c = AetherTheme.colorsOf(context);
     final color = floating ? c.surfaceContainerHigh : c.surfaceContainer;
-    final reduceTransparency =
-        AetherTheme.accessibilityOf(context).reduceTransparency;
+    final reduceTransparency = AetherTheme.accessibilityOf(context)
+        .reduceTransparency;
     final dark = c.scheme.brightness == Brightness.dark;
     final fill = floating && !reduceTransparency
         ? color.withValues(alpha: dark ? 0.94 : 0.96)
@@ -869,7 +888,8 @@ class _TabButtonState extends State<AetherTabButton> {
 
     if (inBar) {
       return GestureDetector(
-        onTertiaryTapUp: !effectiveEnabled || !isClosable || widget.onClose == null
+        onTertiaryTapUp:
+            !effectiveEnabled || !isClosable || widget.onClose == null
             ? null
             : (_) => widget.onClose!(),
         behavior: HitTestBehavior.opaque,
@@ -881,9 +901,7 @@ class _TabButtonState extends State<AetherTabButton> {
       canRequestFocus: effectiveEnabled,
       onFocusChange: (v) => setState(() => _localFocused = v),
       child: MouseRegion(
-        cursor: effectiveEnabled
-            ? SystemMouseCursors.click
-            : MouseCursor.defer,
+        cursor: effectiveEnabled ? SystemMouseCursors.click : MouseCursor.defer,
         onEnter: (_) => setState(() => _localHover = true),
         onExit: (_) => setState(() {
           _localHover = false;
@@ -1090,10 +1108,7 @@ class _TabBarState extends State<AetherTabBar> {
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
-                    colors: [
-                      fadeEdgeColor,
-                      fadeEdgeColor.withValues(alpha: 0),
-                    ],
+                    colors: [fadeEdgeColor, fadeEdgeColor.withValues(alpha: 0)],
                   ),
                 ),
               ),
@@ -1109,10 +1124,7 @@ class _TabBarState extends State<AetherTabBar> {
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
-                    colors: [
-                      fadeEdgeColor.withValues(alpha: 0),
-                      fadeEdgeColor,
-                    ],
+                    colors: [fadeEdgeColor.withValues(alpha: 0), fadeEdgeColor],
                   ),
                 ),
               ),

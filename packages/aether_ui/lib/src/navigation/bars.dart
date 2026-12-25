@@ -13,13 +13,14 @@ class AetherTopAppBar extends StatelessWidget {
     this.scrolledUnder = false,
     this.collapseProgress = 0,
     this.scrollController,
+    this.includeTopSafeArea = false,
   });
   final String title;
   final String? subtitle;
   final Widget? leading;
   final List<Widget> actions;
   final AetherTopAppBarVariant variant;
-  final bool scrolledUnder;
+  final bool scrolledUnder, includeTopSafeArea;
   final double collapseProgress;
   final ScrollController? scrollController;
 
@@ -27,6 +28,9 @@ class AetherTopAppBar extends StatelessWidget {
     final c = AetherTheme.colorsOf(context);
     final t = Theme.of(context).textTheme;
     final reduced = AetherTheme.motionOf(context).reduceMotion;
+    final topInset = includeTopSafeArea
+        ? MediaQuery.paddingOf(context).top
+        : 0.0;
     final base = math.max(
       52.0,
       AetherTheme.metricsOf(context).controlHeight + 18,
@@ -43,7 +47,7 @@ class AetherTopAppBar extends StatelessWidget {
     final inlineOpacity = extra > 0 ? ((p - 0.55) / 0.45).clamp(0.0, 1.0) : 1.0;
     final bandHeight = extra * expand;
     final bandOpacity = (1.0 - p * 1.45).clamp(0.0, 1.0);
-    final totalHeight = base + bandHeight;
+    final totalHeight = topInset + base + bandHeight;
 
     final inlineHeadline = FittedBox(
       fit: BoxFit.scaleDown,
@@ -109,7 +113,7 @@ class AetherTopAppBar extends StatelessWidget {
           Positioned(
             left: 12,
             right: 12,
-            top: 0,
+            top: topInset,
             height: base,
             child: CustomMultiChildLayout(
               delegate: _TitleLayout(base, centered),

@@ -55,8 +55,8 @@ class AetherWindow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = AetherTheme.colorsOf(context);
-    final reduceTransparency =
-        AetherTheme.accessibilityOf(context).reduceTransparency;
+    final reduceTransparency = AetherTheme.accessibilityOf(context)
+        .reduceTransparency;
     final surfaceColor = (!backdrop || reduceTransparency)
         ? c.surface
         : c.surface.withValues(alpha: 0.82);

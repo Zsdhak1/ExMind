@@ -193,7 +193,8 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('窄屏移动端下项目主页自适应折叠导航抽屉且零溢出', (tester) async {
+  testWidgets('手机端(<600dp)采用原生顶栏+底栏导航+FAB+滑卡，平板窄窗(640dp)保留抽屉导航且零溢出',
+      (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(() {
@@ -209,9 +210,49 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('project_home_page')), findsOneWidget);
-    expect(find.byKey(const ValueKey('home_mobile_drawer_btn')), findsOneWidget);
+    expect(find.byType(AetherTopAppBar), findsOneWidget);
+    expect(find.byKey(const ValueKey('home_mobile_nav_bar')), findsOneWidget);
+    expect(find.byKey(const ValueKey('home_mobile_fab_menu')), findsOneWidget);
+    expect(find.byKey(const ValueKey('home_mobile_more_btn')), findsOneWidget);
+    expect(find.byType(AetherPullToRefresh), findsOneWidget);
+    expect(find.byType(AetherSwipeListItem), findsWidgets);
 
-    // 展开移动端左侧导航抽屉
+    // 切换底部 4 个导航页签（收藏 / 回收站 / 全部 / 最近）零溢出
+    await tester.tap(find.descendant(
+      of: find.byKey(const ValueKey('home_mobile_nav_bar')),
+      matching: find.text('收藏'),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('还没有收藏导图'), findsOneWidget);
+
+    await tester.tap(find.descendant(
+      of: find.byKey(const ValueKey('home_mobile_nav_bar')),
+      matching: find.text('回收站'),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('回收站为空'), findsOneWidget);
+
+    await tester.tap(find.descendant(
+      of: find.byKey(const ValueKey('home_mobile_nav_bar')),
+      matching: find.text('最近'),
+    ));
+    await tester.pumpAndSettle();
+
+    // 展开底部 AetherFabMenu 验证「AI 一键生成」「导入本地文件」等快捷入口
+    await tester.tap(find.byKey(const ValueKey('home_mobile_fab_menu')));
+    await tester.pumpAndSettle();
+    expect(find.text('AI 一键生成'), findsOneWidget);
+    expect(find.text('导入本地文件'), findsOneWidget);
+    expect(find.text('新建导图'), findsWidgets);
+    // 关闭 FAB 菜单
+    await tester.tap(find.byKey(const ValueKey('home_mobile_fab_menu')));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    // 切至 640x844 平板窄窗验证折叠抽屉导航仍保持可用
+    tester.view.physicalSize = const Size(640, 844);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('home_mobile_drawer_btn')), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('home_mobile_drawer_btn')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('home_ai_generate_btn')), findsOneWidget);

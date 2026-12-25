@@ -105,6 +105,7 @@ class _ExMindAppState extends State<ExMindApp> {
     }
 
     _homeWidget = AetherOverlayHost(
+      toastAdaptToMobile: true,
       child: WorkbenchPage(
         controller: _controller,
         windowController: widget.windowController,
@@ -211,10 +212,18 @@ class _ExMindAppState extends State<ExMindApp> {
               };
               _syncWindowDarkMode(brightness == Brightness.dark);
 
+              final isCompactPhoneViewport =
+                  MediaQuery.sizeOf(context).width < 600.0;
+              // 手机窄屏在默认标准密度下自动提升为触控密度（44dp 舒适热区），用户显式选择紧凑密度时尊重偏好
+              final effectiveDensity = (isCompactPhoneViewport &&
+                      _controller.density == AetherDensity.standard)
+                  ? AetherDensity.touch
+                  : _controller.density;
+
               final resolved = _resolveCachedTheme(
                 brightness: brightness,
                 seedColor: _controller.accentSeed,
-                density: _controller.density,
+                density: effectiveDensity,
               );
 
               return AetherSurfaceLab(
@@ -267,7 +276,7 @@ class _GlobalUiScaleShell extends StatelessWidget {
                     ? constraints.biggest
                     : media.size;
             final scaledSize = isUnit ? baseSize : baseSize / safeScale;
-            final scaledMedia = isUnit
+            final scaledMedia = (isUnit && media.size == baseSize)
                 ? media
                 : media.copyWith(
                     size: scaledSize,

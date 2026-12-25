@@ -50,21 +50,30 @@ final class AetherTypography {
     bool tabularNumbers = false,
   }) {
     final mono = role == AetherTypeRole.monoBody;
-    final windows = platform == TargetPlatform.windows;
-    final fonts = windows
-        ? [
-            if (mono) ...['Cascadia Mono', 'Consolas'],
-            'Segoe UI Variable Text',
-            'Segoe UI',
-            'Microsoft YaHei UI',
-          ]
-        : [
-            if (mono) 'monospace',
-            'Roboto',
-            'Noto Sans CJK SC',
-            'Noto Sans SC',
-            'sans-serif',
-          ];
+    final fonts = switch (platform) {
+      TargetPlatform.windows => [
+        if (mono) ...['Cascadia Mono', 'Consolas'],
+        'Segoe UI Variable Text',
+        'Segoe UI',
+        'Microsoft YaHei UI',
+      ],
+      TargetPlatform.linux =>
+        mono
+            ? const [
+                'DejaVu Sans Mono',
+                'Noto Sans Mono',
+                'monospace',
+                'Noto Sans CJK SC',
+              ]
+            : const ['Noto Sans CJK SC', 'Ubuntu', 'DejaVu Sans', 'sans-serif'],
+      _ => [
+        if (mono) 'monospace',
+        'Roboto',
+        'Noto Sans CJK SC',
+        'Noto Sans SC',
+        'sans-serif',
+      ],
+    };
     final style = TextStyle(
       fontFamily: fonts.first,
       fontFamilyFallback: fonts.sublist(1),

@@ -16,6 +16,7 @@ Future<String?> showExMindPromptDialog({
   return showAetherDialog<String>(
     context: context,
     width: width,
+    adaptToBottomSheet: true,
     header: Text(title),
     builder: (_) => _ExMindPromptDialogBody(
       initialValue: initialValue,
@@ -89,6 +90,7 @@ class _ExMindPromptDialogBodyState extends State<_ExMindPromptDialogBody> {
           hintText: widget.hintText,
           helperText: widget.helperText,
           clearOnEscape: false,
+          textInputAction: TextInputAction.done,
           onSubmitted: (_) => _submit(),
         ),
         Row(
@@ -132,6 +134,7 @@ Future<bool> showExMindConfirmDialog({
     cancelText: cancelLabel,
     confirmText: confirmLabel,
     destructive: destructive,
+    adaptToBottomSheet: true,
     width: width,
   );
   return res ?? false;

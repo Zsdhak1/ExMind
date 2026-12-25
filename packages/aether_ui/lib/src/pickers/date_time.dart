@@ -97,14 +97,24 @@ Future<DateTime?> showAetherDatePicker({
   int firstDayOfWeek = 1,
   int minYear = 1970,
   int maxYear = 2099,
+  bool adaptToBottomSheet = true,
+  String dateTabLabel = 'Date',
+  String timeTabLabel = 'Time',
   bool useRootNavigator = true,
 }) {
   final seed = initialValue ?? DateTime.now();
   var draft = seed;
-  final width = mode == AetherDateTimeMode.dateTime ? 548.0 : 320.0;
+  final isCompact = MediaQuery.sizeOf(context).width < 600;
+  final compactTabs = mode == AetherDateTimeMode.dateTime && isCompact;
+  final width = mode == AetherDateTimeMode.dateTime && !compactTabs
+      ? 548.0
+      : compactTabs
+      ? 340.0
+      : 320.0;
   return showAetherDialog<DateTime>(
     context: context,
     width: width,
+    adaptToBottomSheet: adaptToBottomSheet,
     header: title == null ? null : Text(title),
     useRootNavigator: useRootNavigator,
     builder: (ctx) {
@@ -125,7 +135,14 @@ Future<DateTime?> showAetherDatePicker({
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 16,
         children: [
-          Center(child: _Body(options)),
+          Center(
+            child: _Body(
+              options,
+              compactTabs: compactTabs,
+              dateTabLabel: dateTabLabel,
+              timeTabLabel: timeTabLabel,
+            ),
+          ),
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -174,9 +191,7 @@ class AetherDateTimePickerState extends State<AetherDateTimePicker> {
 
   void _syncActive() {
     final active = widget.enabled && (_focused || _opened);
-    _focusExpand.updateSpec(
-      active ? _dtSpec(520, 0.42) : _dtSpec(560, 0.52),
-    );
+    _focusExpand.updateSpec(active ? _dtSpec(520, 0.42) : _dtSpec(560, 0.52));
     if (active && !_wasActive && !_focusExpand.reduceMotion) {
       _focusExpand.kick(math.max(0.0, 12.0 - _focusExpand.velocity));
     }
@@ -367,10 +382,10 @@ class AetherDateTimePickerState extends State<AetherDateTimePicker> {
         final width = math.min(popW, math.max(0.0, right - left));
         final spaceBelow = bottom - (anchor.bottom + 6);
         final spaceAbove = anchor.top - 6 - top;
-        final openAbove = spaceBelow < math.min(popMaxH, 300) &&
-            spaceAbove > spaceBelow;
-        final alignRight = (right - anchor.left) < width &&
-            (anchor.right - left) >= width;
+        final openAbove =
+            spaceBelow < math.min(popMaxH, 300) && spaceAbove > spaceBelow;
+        final alignRight =
+            (right - anchor.left) < width && (anchor.right - left) >= width;
         final x = (alignRight ? anchor.right - width : anchor.left)
             .clamp(left, math.max(left, right - width))
             .toDouble();
@@ -420,10 +435,8 @@ class AetherDateTimePickerState extends State<AetherDateTimePicker> {
       },
       childBuilder: (context, open) => ListenableBuilder(
         listenable: _shake,
-        builder: (_, child) => Transform.translate(
-          offset: Offset(_shake.value, 0),
-          child: child,
-        ),
+        builder: (_, child) =>
+            Transform.translate(offset: Offset(_shake.value, 0), child: child),
         child: Semantics(
           button: true,
           enabled: widget.enabled,
@@ -762,12 +775,16 @@ class _Body extends StatefulWidget {
     this.controller,
     this.formattedText,
     this.showClearInFooter = false,
+    this.compactTabs = false,
+    this.dateTabLabel = 'Date',
+    this.timeTabLabel = 'Time',
     this.onClose,
   });
   final AetherDateTimePicker options;
   final AetherOverlayController? controller;
   final String? formattedText;
-  final bool showClearInFooter;
+  final bool showClearInFooter, compactTabs;
+  final String dateTabLabel, timeTabLabel;
   final VoidCallback? onClose;
   @override
   State<_Body> createState() => _BodyState();
@@ -777,6 +794,7 @@ class _BodyState extends State<_Body> {
   AetherDateTimePicker get w => widget.options;
   late DateTime d = w._seed;
   bool months = false;
+  int _compactTab = 0;
   late final _monthSlide = AetherSpringController(spec: _dtSpec(520, 0.72));
   late final _monthOpacity = AetherSpringController(
     value: 1,
@@ -913,10 +931,7 @@ class _BodyState extends State<_Body> {
               builder: (context, child) => Transform.translate(
                 key: const ValueKey('calendarKick'),
                 offset: Offset(slide.value, 0),
-                child: Opacity(
-                  opacity: op.value.clamp(0.0, 1.0),
-                  child: child,
-                ),
+                child: Opacity(opacity: op.value.clamp(0.0, 1.0), child: child),
               ),
               child: _CalendarGrid(
                 key: ValueKey(months),
@@ -961,58 +976,78 @@ class _BodyState extends State<_Body> {
     final colors = AetherTheme.colorsOf(context);
     final period = d.hour ~/ 12;
     final showFooter = widget.onClose != null;
+    final useTabs = w.mode == AetherDateTimeMode.dateTime && widget.compactTabs;
+    final timeColumns = SizedBox(
+      width: 212,
+      height: 224,
+      child: Row(
+        children: [
+          _TimeColumn(
+            'Hour',
+            w.use24Hour ? 24 : 12,
+            w.use24Hour ? d.hour : d.hour % 12,
+            (i) =>
+                change(w._change(d, hour: w.use24Hour ? i : i + 12 * period)),
+            (i) => _two(!w.use24Hour && i == 0 ? 12 : i),
+          ),
+          _TimeColumn(
+            'Minute',
+            (60 / w.minuteStep).ceil(),
+            d.minute ~/ w.minuteStep,
+            (i) => change(w._change(d, minute: i * w.minuteStep)),
+            (i) => _two(i * w.minuteStep),
+          ),
+          if (w.showSeconds)
+            _TimeColumn(
+              'Second',
+              60,
+              d.second,
+              (i) => change(w._change(d, second: i)),
+              _two,
+            ),
+          if (!w.use24Hour)
+            _AmPmTrack(
+              selectedIndex: period,
+              onPick: (i) => change(w._change(d, hour: d.hour % 12 + i * 12)),
+            ),
+        ],
+      ),
+    );
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 8,
       children: [
-        Wrap(
-          spacing: 14,
-          runSpacing: 12,
-          alignment: WrapAlignment.center,
-          children: [
-            if (w.mode != AetherDateTimeMode.time) calendar(context),
-            if (w.mode != AetherDateTimeMode.date)
-              SizedBox(
-                width: 212,
-                height: 224,
-                child: Row(
-                  children: [
-                    _TimeColumn(
-                      'Hour',
-                      w.use24Hour ? 24 : 12,
-                      w.use24Hour ? d.hour : d.hour % 12,
-                      (i) => change(
-                        w._change(d, hour: w.use24Hour ? i : i + 12 * period),
-                      ),
-                      (i) => _two(!w.use24Hour && i == 0 ? 12 : i),
-                    ),
-                    _TimeColumn(
-                      'Minute',
-                      (60 / w.minuteStep).ceil(),
-                      d.minute ~/ w.minuteStep,
-                      (i) => change(w._change(d, minute: i * w.minuteStep)),
-                      (i) => _two(i * w.minuteStep),
-                    ),
-                    if (w.showSeconds)
-                      _TimeColumn(
-                        'Second',
-                        60,
-                        d.second,
-                        (i) => change(w._change(d, second: i)),
-                        _two,
-                      ),
-                    if (!w.use24Hour)
-                      _AmPmTrack(
-                        selectedIndex: period,
-                        onPick: (i) =>
-                            change(w._change(d, hour: d.hour % 12 + i * 12)),
-                      ),
-                  ],
-                ),
+        if (useTabs)
+          AetherSegmentedControl<int>(
+            size: AetherControlSize.small,
+            segments: [
+              AetherSegment(
+                value: 0,
+                label: widget.dateTabLabel,
+                icon: AetherIcons.calendarToday,
               ),
-          ],
-        ),
+              AetherSegment(
+                value: 1,
+                label: widget.timeTabLabel,
+                icon: AetherIcons.timer,
+              ),
+            ],
+            value: _compactTab,
+            onChanged: (v) => setState(() => _compactTab = v),
+          ),
+        if (useTabs)
+          Center(child: _compactTab == 0 ? calendar(context) : timeColumns)
+        else
+          Wrap(
+            spacing: 14,
+            runSpacing: 12,
+            alignment: WrapAlignment.center,
+            children: [
+              if (w.mode != AetherDateTimeMode.time) calendar(context),
+              if (w.mode != AetherDateTimeMode.date) timeColumns,
+            ],
+          ),
         if (showFooter) ...[
           const AetherDivider(),
           Row(
@@ -1222,7 +1257,8 @@ class _Grid extends State<_CalendarGrid> {
   int? _pointer;
   int _lastPicked = -1;
 
-  bool _isValidCell(int i) => i >= widget.start && i < widget.start + widget.count;
+  bool _isValidCell(int i) =>
+      i >= widget.start && i < widget.start + widget.count;
 
   int _cellAt(Offset p) {
     final col = (p.dx / width).floor().clamp(0, columns - 1);
@@ -1460,13 +1496,7 @@ class _Grid extends State<_CalendarGrid> {
 }
 
 class _TimeColumn extends StatefulWidget {
-  const _TimeColumn(
-    this.title,
-    this.count,
-    this.index,
-    this.pick,
-    this.label,
-  );
+  const _TimeColumn(this.title, this.count, this.index, this.pick, this.label);
   final String title;
   final int count, index;
   final ValueChanged<int> pick;
@@ -1529,9 +1559,7 @@ class _Time extends State<_TimeColumn> {
     y = position;
     final p = scroll.position;
     final maxDragY = math.max(0.0, (widget.count - 1) * widget.stride);
-    _pillY.animateTo(
-      (y + p.pixels - widget.stride * 0.5).clamp(0.0, maxDragY),
-    );
+    _pillY.animateTo((y + p.pixels - widget.stride * 0.5).clamp(0.0, maxDragY));
     final i =
         ((y.clamp(0, p.viewportDimension - .01) + p.pixels) / widget.stride)
             .floor()
@@ -1637,11 +1665,7 @@ class _Time extends State<_TimeColumn> {
                       clipBehavior: Clip.hardEdge,
                       children: [
                         ListenableBuilder(
-                          listenable: Listenable.merge([
-                            scroll,
-                            _pillY,
-                            _grab,
-                          ]),
+                          listenable: Listenable.merge([scroll, _pillY, _grab]),
                           builder: (_, _) {
                             final offset = scroll.hasClients
                                 ? scroll.offset
@@ -1808,12 +1832,16 @@ class _AmPmTrackState extends State<_AmPmTrack> {
                 behavior: HitTestBehavior.opaque,
                 onPointerDown: (e) {
                   _setDragging(true);
-                  _pillY.animateTo((e.localPosition.dy - 18.5).clamp(0.0, _slotH));
+                  _pillY.animateTo(
+                    (e.localPosition.dy - 18.5).clamp(0.0, _slotH),
+                  );
                   widget.onPick(e.localPosition.dy < 34 ? 0 : 1);
                 },
                 onPointerMove: (e) {
                   if (!_dragging) return;
-                  _pillY.animateTo((e.localPosition.dy - 18.5).clamp(0.0, _slotH));
+                  _pillY.animateTo(
+                    (e.localPosition.dy - 18.5).clamp(0.0, _slotH),
+                  );
                   final idx = e.localPosition.dy < 34 ? 0 : 1;
                   if (idx != widget.selectedIndex) widget.onPick(idx);
                 },

@@ -22,7 +22,7 @@ class AetherSegmentedControl<T> extends StatefulWidget {
     required this.onChanged,
     this.size = AetherControlSize.standard,
     this.focusNode,
-    this.dynamicLift = true,
+    this.dynamicLift,
     this.expand = true,
   });
   final List<AetherSegment<T>> segments;
@@ -32,8 +32,8 @@ class AetherSegmentedControl<T> extends StatefulWidget {
   final FocusNode? focusNode;
 
   /// Vary shadow depth and surface illumination as the selection is lifted
-  /// and dragged. The hit area, selection rules and spring timing stay fixed.
-  final bool dynamicLift;
+  /// and dragged. When null, follows [AetherPerformanceProfile.dynamicLiftEnabled].
+  final bool? dynamicLift;
 
   /// Expand to fill available width when true; size tightly to segment
   /// contents when false.
@@ -72,6 +72,7 @@ class _SegmentState<T> extends State<AetherSegmentedControl<T>>
   Offset? pointer;
   Offset _lastGlowLocal = Offset.zero;
   bool _colorsPrimed = false;
+  bool _dynamicLift = true;
   bool get dragging => hover.dragging;
   AetherDepth? feel;
   AetherSpringPair get follow =>
@@ -145,6 +146,13 @@ class _SegmentState<T> extends State<AetherSegmentedControl<T>>
   void didChangeDependencies() {
     super.didChangeDependencies();
     final suppressed = AetherTheme.modalityOf(context).hoverSuppressed;
+    final nextLift =
+        widget.dynamicLift ??
+        AetherTheme.performanceOf(context).dynamicLiftEnabled;
+    if (_dynamicLift && (!enabled || !nextLift)) {
+      dragDepth.snapTo(0);
+    }
+    _dynamicLift = nextLift;
     final depth = AetherSurfaceLab.maybeOf(context)?.feel;
     if (feel != null && (reduced || depth == null)) {
       detent.reset();
@@ -184,9 +192,13 @@ class _SegmentState<T> extends State<AetherSegmentedControl<T>>
     } else if (!enabled) {
       _release();
     }
-    if (oldWidget.dynamicLift && (!enabled || !widget.dynamicLift)) {
+    final nextLift =
+        widget.dynamicLift ??
+        AetherTheme.performanceOf(context).dynamicLiftEnabled;
+    if (_dynamicLift && (!enabled || !nextLift)) {
       dragDepth.snapTo(0);
     }
+    _dynamicLift = nextLift;
     if (!dragging) {
       position.drive(follow, false, selected.toDouble());
     }
@@ -223,14 +235,12 @@ class _SegmentState<T> extends State<AetherSegmentedControl<T>>
         !hover.hoverSuppressed &&
         pointer != null &&
         _hoveredSeg == selected;
-    final dark = AetherTheme.colorsOf(context).scheme.brightness ==
-        Brightness.dark;
+    final dark =
+        AetherTheme.colorsOf(context).scheme.brightness == Brightness.dark;
     final tintTarget = !enabled
         ? 0.0
         : dark
-        ? (grabbed
-              ? .12
-              : (dragging || hoveredSelected ? .08 : .04))
+        ? (grabbed ? .12 : (dragging || hoveredSelected ? .08 : .04))
         : 0.0;
     final glowTarget = hoveredSelected && !grabbed ? (dark ? .16 : .18) : 0.0;
     final specularTarget = grabbed ? 1.0 : .85;
@@ -328,7 +338,7 @@ class _SegmentState<T> extends State<AetherSegmentedControl<T>>
     mag.pressed = false;
     lift.drive(grip, false);
     if (feel != null) flexY.drive(follow, false);
-    if (widget.dynamicLift) dragDepth.drive(AetherMotionTokens.grabLift, false);
+    if (_dynamicLift) dragDepth.drive(AetherMotionTokens.grabLift, false);
     position.drive(follow, false, selected.toDouble());
     _syncVisualStates();
   }
@@ -373,7 +383,7 @@ class _SegmentState<T> extends State<AetherSegmentedControl<T>>
     if (!dragging) {
       hover.setDragging(true);
       hover.setPressed(false);
-      if (widget.dynamicLift) {
+      if (_dynamicLift) {
         dragDepth.drive(AetherMotionTokens.grabLift, true);
       }
       mag.exit();
@@ -499,7 +509,9 @@ class _SegmentState<T> extends State<AetherSegmentedControl<T>>
       );
     }
 
-    final depth = widget.dynamicLift && enabled && lab == null;
+    final decorative = AetherTheme.performanceOf(context)
+        .decorativeMotionEnabled;
+    final depth = _dynamicLift && enabled && lab == null;
     final raised = depth ? elevation.shadows(2, color: c.shadow) : shadow;
     final moving = depth ? elevation.shadows(3, color: c.shadow) : shadow;
     final tint =
@@ -731,7 +743,7 @@ class _SegmentState<T> extends State<AetherSegmentedControl<T>>
                               }
                             }
                             final glowAlpha = _glowOpacity.value;
-                            if (glowAlpha > .005) {
+                            if (decorative && glowAlpha > .005) {
                               final glowSize = math.min(
                                 math.max(rect.width * .72, rect.height * 1.4),
                                 rect.height * 2.2,
@@ -775,8 +787,7 @@ class _SegmentState<T> extends State<AetherSegmentedControl<T>>
                                 Paint()
                                   ..color = specColor.withValues(
                                     alpha:
-                                        specColor.a *
-                                        _topSpecularOpacity.value,
+                                        specColor.a * _topSpecularOpacity.value,
                                   ),
                               );
                             }

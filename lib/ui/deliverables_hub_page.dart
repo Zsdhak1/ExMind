@@ -214,6 +214,8 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
   @override
   Widget build(BuildContext context) {
     final colors = AetherTheme.colorsOf(context);
+    final isTouch =
+        AetherTheme.metricsOf(context).density == AetherDensity.touch;
     final scheme = colors.scheme;
     final filtered = _filteredItems;
     final distinctProjects = <String, String>{};
@@ -417,9 +419,15 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
                                 isCompact ? 16 : 24,
                               ),
                               children: [
-                                SizedBox(height: 360, child: listPane),
+                                SizedBox(
+                                  height: isTouch ? 420 : 360,
+                                  child: listPane,
+                                ),
                                 const SizedBox(height: 16),
-                                SizedBox(height: 440, child: starPane),
+                                SizedBox(
+                                  height: isTouch ? 480 : 440,
+                                  child: starPane,
+                                ),
                               ],
                             );
                           },
@@ -461,6 +469,9 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
                   size: AetherControlSize.small,
                   hintText: '搜索交付物、项目、属性或备注...',
                   leadingIcon: AetherIcons.search,
+                  clearable: true,
+                  textInputAction: TextInputAction.search,
+                  scrollPadding: const EdgeInsets.only(bottom: 96),
                   onChanged: (v) => setState(() => _query = v),
                 ),
                 const SizedBox(height: 12),
@@ -619,6 +630,8 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
     required BuildContext toastCtx,
   }) {
     final colors = AetherTheme.colorsOf(context);
+    final isTouch =
+        AetherTheme.metricsOf(context).density == AetherDensity.touch;
     final scheme = colors.scheme;
 
     return Container(
@@ -674,6 +687,9 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
                   controller: _focusController,
                   size: AetherControlSize.small,
                   hintText: '可选侧重点（如：性能优化、跨端架构与量化结果）',
+                  clearable: true,
+                  textInputAction: TextInputAction.done,
+                  scrollPadding: const EdgeInsets.only(bottom: 96),
                 ),
                 const SizedBox(height: 12),
                 Row(
@@ -710,7 +726,7 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   SizedBox(
-                    width: 180,
+                    width: isTouch ? 196 : 184,
                     child: AetherSegmentedControl<bool>(
                       size: AetherControlSize.small,
                       value: _previewMarkdown,
@@ -851,6 +867,8 @@ class _DeliverableCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final isTouch =
+        AetherTheme.metricsOf(context).density == AetherDensity.touch;
 
     return AetherCard(
       variant: AetherCardVariant.outlined,
@@ -858,24 +876,22 @@ class _DeliverableCard extends StatelessWidget {
       magneticHover: false,
       elevateOnHover: false,
       padding: const EdgeInsets.all(12),
+      onPressed: onToggleChecked,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              SizedBox(
-                width: 22,
-                height: 22,
-                child: Center(
-                  child: AetherCheckBox(
-                    value: checked,
-                    size: AetherControlSize.small,
-                    onChanged: (_) => onToggleChecked(),
-                  ),
+              Padding(
+                padding: EdgeInsets.only(top: isTouch ? 2 : 1),
+                child: AetherCheckBox(
+                  value: checked,
+                  size: AetherControlSize.small,
+                  onChanged: (_) => onToggleChecked(),
                 ),
               ),
-              const SizedBox(width: 8),
+              SizedBox(width: isTouch ? 10 : 8),
               Padding(
                 padding: const EdgeInsets.only(top: 2),
                 child: AetherIcon(
@@ -909,6 +925,7 @@ class _DeliverableCard extends StatelessWidget {
                   ],
                 ),
               ),
+              const SizedBox(width: 4),
               AetherButton(
                 label: '定位',
                 leadingIcon: AetherIcons.myLocation,

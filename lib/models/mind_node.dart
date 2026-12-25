@@ -708,6 +708,7 @@ class MindNode {
     this.isDone = false,
     this.dueDate,
     this.note = '',
+    this.isNoteExpanded = false,
     this.isCollapsed = false,
     this.freePosition,
     this.branchSide,
@@ -747,6 +748,9 @@ class MindNode {
 
   /// Markdown / 纯文本备注，也会作为后续 AI 的上下文来源。
   final String note;
+
+  /// 是否在画布节点卡片内就地展开显示 Markdown 备注。
+  final bool isNoteExpanded;
   final bool isCollapsed;
 
   /// 自由拖动后相对于父节点左上角的坐标偏移（根节点相对画布原点）；为空表示由自动排版接管。
@@ -785,6 +789,7 @@ class MindNode {
     bool? isDone,
     Object? dueDate = _unset,
     String? note,
+    bool? isNoteExpanded,
     bool? isCollapsed,
     Object? freePosition = _unset,
     Object? branchSide = _unset,
@@ -811,6 +816,7 @@ class MindNode {
       isDone: isDone ?? this.isDone,
       dueDate: identical(dueDate, _unset) ? this.dueDate : dueDate as String?,
       note: note ?? this.note,
+      isNoteExpanded: isNoteExpanded ?? this.isNoteExpanded,
       isCollapsed: isCollapsed ?? this.isCollapsed,
       freePosition: identical(freePosition, _unset)
           ? this.freePosition
@@ -843,6 +849,7 @@ class MindNode {
       'isDone': isDone,
       'dueDate': dueDate,
       'note': note,
+      if (isNoteExpanded) 'isNoteExpanded': true,
       'isCollapsed': isCollapsed,
       'freePosition': freePosition == null
           ? null
@@ -882,6 +889,7 @@ class MindNode {
       isDone: json['isDone'] as bool? ?? false,
       dueDate: json['dueDate'] as String?,
       note: json['note'] as String? ?? '',
+      isNoteExpanded: json['isNoteExpanded'] as bool? ?? false,
       isCollapsed: json['isCollapsed'] as bool? ?? false,
       freePosition: rawPos == null
           ? null

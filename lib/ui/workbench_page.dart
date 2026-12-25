@@ -40,6 +40,7 @@ import 'github_auth_dialog.dart';
 import 'harness_widgets.dart';
 import 'import_export_dialog.dart';
 import 'left_global_sidebar.dart';
+import 'mobile_workbench_hud.dart';
 import 'node_inspector.dart';
 import 'node_template_dialogs.dart';
 import 'onboarding_guide_sheet.dart';
@@ -165,12 +166,20 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         (show: false, rightInset: 16.0),
       );
 
-  /// 将动态顶部/底部悬浮栏安全留白（单行/双行顶底栏、软键盘弹起、沉浸模式）同步给画布，
+  /// 将动态顶部/底部悬浮栏安全留白（单行/双行顶底栏、软键盘弹起、沉浸模式、手机上下文底栏）同步给画布，
   /// 避免移动端快捷编辑栏与顶/底悬浮栏重叠，同时保持画布零多余重建。
-  final ValueNotifier<({double top, double bottom})> _canvasClearanceNotifier =
-      ValueNotifier<({double top, double bottom})>(
-        (top: 56.0, bottom: 68.0),
-      );
+  final ValueNotifier<({double top, double bottom, bool hideFloatingQuickBars})>
+      _canvasClearanceNotifier = ValueNotifier<
+          ({double top, double bottom, bool hideFloatingQuickBars})>(
+    (top: 56.0, bottom: 68.0, hideFloatingQuickBars: false),
+  );
+
+  final AetherSheetController _inspectorSheetController =
+      AetherSheetController(initialDetent: AetherSheetDetent.half);
+  final AetherSheetController _leftSheetController =
+      AetherSheetController(initialDetent: AetherSheetDetent.half);
+  final AetherSheetController _todoSheetController =
+      AetherSheetController(initialDetent: AetherSheetDetent.half);
 
   late final Listenable _canvasRebuildListenable = Listenable.merge(<Listenable>[
     widget.controller,
@@ -212,6 +221,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   bool _showHomePage = false;
   bool _renderedHomePage = false;
   double _lastWorkbenchWidth = 1280.0;
+  bool _wasKeyboardOpen = false;
 
   _CenterOverlayKind? _activeCenterOverlay;
   _CenterOverlayKind? _renderedCenterOverlay;
@@ -241,6 +251,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
             minimapRightInset: mini.rightInset,
             topSafeClearance: clearance.top,
             bottomSafeClearance: clearance.bottom,
+            hideFloatingQuickBars: clearance.hideFloatingQuickBars,
             onEditNote: (id) => _openInspectorFor(id, tabIndex: 2),
             onEditStyle: (id) => _openInspectorFor(id, tabIndex: 0),
             onAiDecompose: (id) => unawaited(_runAiDecomposeFor(id)),
@@ -390,6 +401,9 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     _sheetTransitionAnim.dispose();
     _minimapNotifier.dispose();
     _canvasClearanceNotifier.dispose();
+    _inspectorSheetController.dispose();
+    _leftSheetController.dispose();
+    _todoSheetController.dispose();
     _viewportController.dispose();
     _shortcutFocusNode.dispose();
     super.dispose();
@@ -559,12 +573,32 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   }
 
   bool get _isMobileDrawerViewport => _lastWorkbenchWidth < 680.0;
+  bool get _isMobilePhoneViewport => _lastWorkbenchWidth < 600.0;
 
-  void _setInspectorVisible(bool visible) {
-    if (_showInspector == visible) return;
+  void _syncMobileInspectorDetentForTab(int tabIndex) {
+    if (!_isMobilePhoneViewport) return;
+    final target = (tabIndex == 2 || tabIndex == 3)
+        ? AetherSheetDetent.full
+        : AetherSheetDetent.half;
+    if (!_inspectorSheetController.isAttached) {
+      _inspectorSheetController.jumpTo(target);
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _showInspector && _inspectorSheetController.isAttached) {
+        _inspectorSheetController.animateTo(target);
+      }
+    });
+  }
+
+  void _setInspectorVisible(bool visible, {int? tabIndex}) {
+    final tabChanged = tabIndex != null && tabIndex != _inspectorTabIndex;
+    if (_showInspector == visible && !tabChanged) return;
     final mobile = _isMobileDrawerViewport;
+    final nextTab = tabIndex ?? _inspectorTabIndex;
     setState(() {
       _showInspector = visible;
+      if (tabIndex != null) _inspectorTabIndex = tabIndex;
       if (visible && mobile) {
         _showLeftSidebar = false;
         _showFloatingTodoSidebar = false;
@@ -573,6 +607,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     });
     if (visible && mobile) {
       widget.controller.clearSearchHighlights();
+      _syncMobileInspectorDetentForTab(nextTab);
     }
     _syncMinimapState();
     _scheduleHitRegionsReport();
@@ -2112,6 +2147,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     return showAetherDialog<FileNodeDisplayMode>(
       context: context,
       width: 440,
+      adaptToBottomSheet: true,
       header: const Text('选择文件节点呈现方式'),
       builder: (dialogCtx) => Column(
         mainAxisSize: MainAxisSize.min,
@@ -3271,10 +3307,20 @@ class _WorkbenchPageState extends State<WorkbenchPage>
 
   void _openInspectorFor(String nodeId, {required int tabIndex}) {
     widget.controller.selectNode(nodeId);
+    final mobile = _isMobileDrawerViewport;
     setState(() {
       _showInspector = true;
       _inspectorTabIndex = tabIndex;
+      if (mobile) {
+        _showLeftSidebar = false;
+        _showFloatingTodoSidebar = false;
+        _showFindBar = false;
+      }
     });
+    if (mobile) {
+      widget.controller.clearSearchHighlights();
+      _syncMobileInspectorDetentForTab(tabIndex);
+    }
     _syncMinimapState();
     _scheduleHitRegionsReport();
   }
@@ -3296,6 +3342,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     });
     if (mobile) {
       widget.controller.clearSearchHighlights();
+      _syncMobileInspectorDetentForTab(2);
     }
     _syncMinimapState();
     _scheduleHitRegionsReport();
@@ -3379,6 +3426,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     await showAetherDialog<void>(
       context: context,
       width: 460,
+      adaptToBottomSheet: true,
       header: const Row(
         children: [
           ExMindBrandMark(size: 22),
@@ -3591,6 +3639,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     await showAetherDialog<void>(
       context: context,
       width: 420,
+      adaptToBottomSheet: true,
       header: const Row(
         children: [
           ExMindBrandMark(size: 22),
@@ -4158,78 +4207,149 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         final safePad = MediaQuery.paddingOf(context);
         final viewInsets = MediaQuery.viewInsetsOf(context);
         final keyboardOpen = viewInsets.bottom > 80.0;
-        final leftSidebarContent = SafeArea(
-          top: window == null,
-          bottom: window == null,
-          left: window == null,
-          right: false,
-          child: Column(
-            children: [
-              if (window != null)
-                SizedBox(
-                  height: 40,
-                  child: WorkbenchWindowDragStrip(window: window),
-                ),
-              Expanded(
-                child: LeftGlobalSidebar(
-                  controller: ctrl,
-                  tabIndex: _leftTabIndex,
-                  onTabChanged: (index) {
-                    setState(() => _leftTabIndex = index);
-                    if (index == 1) {
-                      _maybePromptDeferredFeature(
-                        DeferredFeatureKind.localMcpHarness,
-                      );
-                    }
-                  },
-                  onClose: () => _setLeftSidebarVisible(false),
-                  onFocusNode: _focusAndRevealNode,
-                  onStartEditNode: (nodeId) {
-                    _focusAndRevealNode(nodeId);
-                    ctrl.startEditing(nodeId);
-                  },
-                  onOpenNodeDetails: (nodeId) {
-                    _focusAndRevealNode(nodeId);
-                    _openInspectorFor(nodeId, tabIndex: 2);
-                  },
-                  onJumpBackHarness: (nodeId) =>
-                      unawaited(_handleTapHarnessChip(nodeId)),
-                  onOpenMcpSettings: () => _openSettings(focusMcpSection: true),
-                  onOpenDeliverablesHub: _openDeliverablesHub,
-                ),
-              ),
-            ],
-          ),
-        );
+        if (keyboardOpen && !_wasKeyboardOpen && _isMobilePhoneViewport) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            if (_showInspector &&
+                _inspectorSheetController.isAttached &&
+                _inspectorSheetController.currentDetent !=
+                    AetherSheetDetent.full) {
+              _inspectorSheetController.animateTo(AetherSheetDetent.full);
+            } else if (_showLeftSidebar &&
+                _leftSheetController.isAttached &&
+                _leftSheetController.currentDetent != AetherSheetDetent.full) {
+              _leftSheetController.animateTo(AetherSheetDetent.full);
+            } else if (_showFloatingTodoSidebar &&
+                _todoSheetController.isAttached &&
+                _todoSheetController.currentDetent != AetherSheetDetent.full) {
+              _todoSheetController.animateTo(AetherSheetDetent.full);
+            }
+          });
+        }
+        _wasKeyboardOpen = keyboardOpen;
 
-        final rightPanelContent = SafeArea(
-          top: window == null,
-          bottom: window == null,
-          left: false,
-          right: window == null,
-          child: Column(
-            children: [
-              if (window != null)
-                SizedBox(
-                  height: 40,
-                  child: WorkbenchWindowDragStrip(window: window),
-                ),
-              Expanded(
-                child: NodeInspector(
-                  controller: ctrl,
-                  tabIndex: _inspectorTabIndex,
-                  focusNoteRequestToken: _focusNoteRequestToken,
-                  onTabChanged: (index) =>
-                      setState(() => _inspectorTabIndex = index),
-                  onClose: () => _setInspectorVisible(false),
-                  onOpenAiSettings: () => _openSettings(focusAiSection: true),
-                  onOpenMcpSettings: () => _openSettings(focusMcpSection: true),
-                  onFocusNode: _focusAndRevealNode,
-                ),
+        Widget buildLeftSidebarContent({required bool isMobileSheet}) =>
+            SafeArea(
+              top: !isMobileSheet && window == null,
+              bottom: !isMobileSheet && window == null,
+              left: window == null,
+              right: isMobileSheet && window == null,
+              child: Column(
+                children: [
+                  if (!isMobileSheet && window != null)
+                    SizedBox(
+                      height: 40,
+                      child: WorkbenchWindowDragStrip(window: window),
+                    ),
+                  Expanded(
+                    child: LeftGlobalSidebar(
+                      controller: ctrl,
+                      tabIndex: _leftTabIndex,
+                      isMobileSheet: isMobileSheet,
+                      onSelectSheet: isMobileSheet ? _handleSelectSheet : null,
+                      onAddSheet: isMobileSheet ? _handleAddSheet : null,
+                      onRenameSheet: isMobileSheet
+                          ? (sheet) => unawaited(_promptRenameSheet(sheet))
+                          : null,
+                      onDeleteSheet: isMobileSheet ? _handleDeleteSheet : null,
+                      onTabChanged: (index) {
+                        setState(() => _leftTabIndex = index);
+                        if (index == 1) {
+                          _maybePromptDeferredFeature(
+                            DeferredFeatureKind.localMcpHarness,
+                          );
+                        }
+                      },
+                      onClose: () => _setLeftSidebarVisible(false),
+                      onFocusNode: _focusAndRevealNode,
+                      onStartEditNode: (nodeId) {
+                        if (isMobileSheet) _setLeftSidebarVisible(false);
+                        _focusAndRevealNode(nodeId);
+                        ctrl.startEditing(nodeId);
+                      },
+                      onOpenNodeDetails: (nodeId) {
+                        _focusAndRevealNode(nodeId);
+                        _openInspectorFor(nodeId, tabIndex: 2);
+                      },
+                      onJumpBackHarness: (nodeId) =>
+                          unawaited(_handleTapHarnessChip(nodeId)),
+                      onOpenMcpSettings: () =>
+                          _openSettings(focusMcpSection: true),
+                      onOpenDeliverablesHub: _openDeliverablesHub,
+                    ),
+                  ),
+                ],
               ),
-            ],
-          ),
-        );
+            );
+
+        Widget buildRightPanelContent({required bool isMobileSheet}) =>
+            SafeArea(
+              top: !isMobileSheet && window == null,
+              bottom: !isMobileSheet && window == null,
+              left: isMobileSheet && window == null,
+              right: window == null,
+              child: Column(
+                children: [
+                  if (!isMobileSheet && window != null)
+                    SizedBox(
+                      height: 40,
+                      child: WorkbenchWindowDragStrip(window: window),
+                    ),
+                  Expanded(
+                    child: isMobileSheet
+                        ? ListenableBuilder(
+                            listenable: _inspectorSheetController,
+                            builder: (_, _) {
+                              final isFull =
+                                  _inspectorSheetController.currentDetent ==
+                                      AetherSheetDetent.full;
+                              return NodeInspector(
+                                controller: ctrl,
+                                tabIndex: _inspectorTabIndex,
+                                focusNoteRequestToken: _focusNoteRequestToken,
+                                isMobileSheet: true,
+                                isSheetFull: isFull,
+                                onToggleSheetDetent: () {
+                                  if (_inspectorSheetController.isAttached) {
+                                    _inspectorSheetController.animateTo(
+                                      isFull
+                                          ? AetherSheetDetent.half
+                                          : AetherSheetDetent.full,
+                                    );
+                                  }
+                                },
+                                onTabChanged: (index) {
+                                  setState(() => _inspectorTabIndex = index);
+                                  _syncMobileInspectorDetentForTab(index);
+                                },
+                                onClose: () => _setInspectorVisible(false),
+                                onOpenAiSettings: () =>
+                                    _openSettings(focusAiSection: true),
+                                onOpenMcpSettings: () =>
+                                    _openSettings(focusMcpSection: true),
+                                onFocusNode: _focusAndRevealNode,
+                              );
+                            },
+                          )
+                        : NodeInspector(
+                            controller: ctrl,
+                            tabIndex: _inspectorTabIndex,
+                            focusNoteRequestToken: _focusNoteRequestToken,
+                            onTabChanged: (index) {
+                              setState(() => _inspectorTabIndex = index);
+                              _syncMobileInspectorDetentForTab(index);
+                            },
+                            onClose: () => _setInspectorVisible(false),
+                            onOpenAiSettings: () =>
+                                _openSettings(focusAiSection: true),
+                            onOpenMcpSettings: () =>
+                                _openSettings(focusMcpSection: true),
+                            onFocusNode: _focusAndRevealNode,
+                          ),
+                  ),
+                ],
+              ),
+            );
 
         final canPopNow = _activeCenterOverlay == null &&
             !ctrl.isViewingSharedProject &&
@@ -4301,7 +4421,10 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                           builder: (context, rootBox) {
                             final rootW = rootBox.maxWidth;
                             _lastWorkbenchWidth = rootW;
-                            final isMobileDrawerScreen = rootW < 680.0;
+                            final isMobilePhoneScreen =
+                                rootW < 600.0 && rootBox.maxHeight >= 160.0;
+                            final isMobileDrawerScreen =
+                                rootW < 680.0 && !isMobilePhoneScreen;
                             final mobileDrawerMaxW =
                                 (rootW * 0.86).clamp(240.0, 340.0).toDouble();
                             final leftPanelWidth = isMobileDrawerScreen
@@ -4316,15 +4439,28 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                     mobileDrawerMaxW,
                                   )
                                 : _defaultInspectorWidth;
+                            final undoneTodoCount = project == null
+                                ? 0
+                                : project.nodes.values
+                                    .where((n) => n.isTask && !n.isDone)
+                                    .length;
+                            final hasMobileBottomSheetOpen =
+                                isMobilePhoneScreen &&
+                                    (_showInspector ||
+                                        _showLeftSidebar ||
+                                        _showFloatingTodoSidebar);
                             return Stack(
                           children: [
-                            // 1–5. 随左右侧栏平移让位的无限画布与全部浮岛（窄屏移动端侧栏改为覆盖式抽屉，不挤压画布）
+                            // 1–5. 随左右侧栏平移让位的无限画布与全部浮岛（手机端 < 600dp 采用极简单行顶栏 + 底部上下文拇指栏 + 非模态持久化底部面板）
                             Positioned.fill(
                               child: LayoutBuilder(
                                 builder: (context, viewportBox) =>
                                     ListenableBuilder(
                                   listenable: _sidebarsListenable,
                                   builder: (context, _) {
+                                    final isPhoneMode =
+                                        viewportBox.maxWidth < 600.0 &&
+                                            viewportBox.maxHeight >= 160.0;
                                     final isOverlayDrawerMode =
                                         viewportBox.maxWidth < 680.0;
                                     final rt = isOverlayDrawerMode
@@ -4361,16 +4497,21 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                         .clamp(0.0, double.infinity);
                                     final isTopSingleRow = availTopW >= 780.0;
                                     final isTopUltraNarrow = availTopW < 460.0;
-                                    final topOverlaysY = topSafe +
-                                        ((!_immersiveMode && !isTopSingleRow)
-                                            ? 96.0
-                                            : 56.0);
+                                    final topOverlaysY = isPhoneMode
+                                        ? (topSafe + 60.0)
+                                        : topSafe +
+                                            ((!_immersiveMode &&
+                                                    !isTopSingleRow)
+                                                ? 96.0
+                                                : 56.0);
                                     final isBottomStacked =
                                         availBottomW < 450.0;
                                     final isBottomCompactRight =
                                         availBottomW < 640.0;
-                                    final bottomReserveForTodo = bottomSafe +
-                                        (isBottomStacked ? 108.0 : 64.0);
+                                    final bottomReserveForTodo = isPhoneMode
+                                        ? (bottomSafe + 74.0)
+                                        : bottomSafe +
+                                            (isBottomStacked ? 108.0 : 64.0);
                                     final hideBottomBarsForKeyboard =
                                         keyboardOpen && isOverlayDrawerMode;
                                     final hideCollapsedTodoForKeyboard =
@@ -4388,6 +4529,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                               hideBottomBarsForKeyboard)
                                           ? (bottomSafe + 16.0)
                                           : bottomReserveForTodo,
+                                      hideFloatingQuickBars: isPhoneMode,
                                     );
                                     if (_canvasClearanceNotifier.value !=
                                         nextClearance) {
@@ -4528,8 +4670,48 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                           window: window,
                                         ),
                                       ),
-                                    // 3. 画布顶部三组浮岛（自动避让 Android 状态栏/挖孔安全区 + 三档响应式防裁剪）
-                                    if (!_immersiveMode && isTopSingleRow)
+                                    // 3. 画布顶部浮栏：手机端（< 600dp）采用极简单行 48dp 顶栏释放画布面积；平板/桌面保留三组浮岛
+                                    if (!_immersiveMode && isPhoneMode)
+                                      Positioned(
+                                        top: topSafe + 6,
+                                        left: leftSafe + 10,
+                                        right: rightSafe + 10,
+                                        child: MobileWorkbenchTopBar(
+                                          controller: ctrl,
+                                          mainMenu: mainMenuCallbacks,
+                                          onOpenHome: () =>
+                                              _setHomePageVisible(true),
+                                          onOpenSearch: () =>
+                                              _setFindBarVisible(!_showFindBar),
+                                          onOpenSettings: _openSettings,
+                                          onCreateProject: _promptCreateProject,
+                                          onImportExport: () =>
+                                              unawaited(_openImportExportHub()),
+                                          onOpenGitHubAuth: () =>
+                                              unawaited(_openGitHubAuthWizard()),
+                                          onOpenCloudSyncSettings: () =>
+                                              _openSettings(
+                                            focusCloudSyncSection: true,
+                                          ),
+                                          onOpenOutlineSheet: () =>
+                                              _setLeftSidebarVisible(
+                                            !_showLeftSidebar,
+                                            tabIndex: 0,
+                                          ),
+                                          onOpenTodoSheet: () =>
+                                              _setFloatingTodoVisible(
+                                            !_showFloatingTodoSidebar,
+                                          ),
+                                          onShareProject: () => unawaited(
+                                            _openShareCurrentProject(),
+                                          ),
+                                          onOpenSharedLink: () => unawaited(
+                                            _openSharedLinkFromDialog(),
+                                          ),
+                                          homeButtonKey: _anchorTopLeftHomeKey,
+                                        ),
+                                      )
+                                    else if (!_immersiveMode && isTopSingleRow)
                                       Positioned(
                                         top: topSafe + 6,
                                         left: leftOffset + leftSafe + 16,
@@ -4674,8 +4856,130 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                           ),
                                         ),
                                       ),
-                                    // 4. 画布底栏统一响应式布局（自动避让 Android 底部导航手势条 + 窄窗双行零重叠；移动端弹起软键盘时自动隐藏）
+                                    // 4. 画布底栏：手机端改为单行上下文拇指栏（含软键盘输入辅助条）；平板/桌面保留原有双侧浮岛
                                     if (!_immersiveMode &&
+                                        isPhoneMode &&
+                                        !hasMobileBottomSheetOpen)
+                                      Positioned(
+                                        left: leftSafe,
+                                        right: rightSafe,
+                                        bottom: keyboardOpen
+                                            ? viewInsets.bottom
+                                            : (bottomSafe + 10),
+                                        child: ValueListenableBuilder<String?>(
+                                          valueListenable: _viewportController
+                                              .selectedEdgeChildIdListenable,
+                                          builder: (_, edgeChildId, _) =>
+                                              MobileWorkbenchBottomBar(
+                                            controller: ctrl,
+                                            viewportController:
+                                                _viewportController,
+                                            selectedEdgeChildId: edgeChildId,
+                                            keyboardOpen: keyboardOpen,
+                                            undoneTodoCount: undoneTodoCount,
+                                            onOpenOutlineSheet: () =>
+                                                _setLeftSidebarVisible(
+                                              !_showLeftSidebar,
+                                              tabIndex: 0,
+                                            ),
+                                            onOpenTodoSheet: () =>
+                                                _setFloatingTodoVisible(
+                                              !_showFloatingTodoSidebar,
+                                            ),
+                                            onOpenStyleSheet: (id) =>
+                                                _openInspectorFor(
+                                              id,
+                                              tabIndex: 0,
+                                            ),
+                                            onOpenCanvasStyleSheet: () =>
+                                                _setInspectorVisible(
+                                              true,
+                                              tabIndex: 1,
+                                            ),
+                                            onOpenDetailsSheet: (id) =>
+                                                _openInspectorFor(
+                                              id,
+                                              tabIndex: 2,
+                                            ),
+                                            onOpenAiSheet: (id) {
+                                              if (id != null) {
+                                                _openInspectorFor(
+                                                  id,
+                                                  tabIndex: 3,
+                                                );
+                                              } else {
+                                                _setInspectorVisible(
+                                                  true,
+                                                  tabIndex: 3,
+                                                );
+                                              }
+                                            },
+                                            onAddChild: ctrl.addChildNode,
+                                            onAddSibling: ctrl.addSiblingNode,
+                                            onAddFloating: () =>
+                                                ctrl.addFloatingNodeAt(
+                                              _viewportController
+                                                  .viewportCenterRelativeToRoot(),
+                                            ),
+                                            onInsertImage: () => unawaited(
+                                              _handleInsertImageNode(
+                                                targetParentId:
+                                                    ctrl.selectedNodeId,
+                                                floatingRelativeToRoot: ctrl
+                                                            .selectedNodeId ==
+                                                        null
+                                                    ? _viewportController
+                                                        .viewportCenterRelativeToRoot()
+                                                    : null,
+                                              ),
+                                            ),
+                                            onInsertFile: () => unawaited(
+                                              _handleInsertFileNode(
+                                                targetParentId:
+                                                    ctrl.selectedNodeId,
+                                                floatingRelativeToRoot: ctrl
+                                                            .selectedNodeId ==
+                                                        null
+                                                    ? _viewportController
+                                                        .viewportCenterRelativeToRoot()
+                                                    : null,
+                                              ),
+                                            ),
+                                            onInsertFromTemplate: () =>
+                                                unawaited(
+                                              _handleInsertFromTemplate(
+                                                targetParentId:
+                                                    ctrl.selectedNodeId,
+                                                floatingRelativeToRoot: ctrl
+                                                            .selectedNodeId ==
+                                                        null
+                                                    ? _viewportController
+                                                        .viewportCenterRelativeToRoot()
+                                                    : null,
+                                              ),
+                                            ),
+                                            onAddRelationship: (id) =>
+                                                _viewportController
+                                                    .startAddRelationship(id),
+                                            onAddBoundary: () {
+                                              if (ctrl.selectedCount > 0) {
+                                                ctrl.addBoundaryForNodes(
+                                                  ctrl.selectedNodeIds,
+                                                );
+                                              }
+                                            },
+                                            onAiDecompose: (id) => unawaited(
+                                              _runAiDecomposeFor(id),
+                                            ),
+                                            onCopyNodes: () =>
+                                                unawaited(_handleCopyNodes()),
+                                            onPasteNodes: () =>
+                                                unawaited(_handlePasteNodes()),
+                                          ),
+                                        ),
+                                      )
+                                    else if (!_immersiveMode &&
+                                        !isPhoneMode &&
                                         !hideBottomBarsForKeyboard)
                                       Positioned(
                                         left: leftOffset + leftSafe + 16,
@@ -4803,8 +5107,9 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                                 ],
                                               ),
                                       ),
-                                    // 4.5 左侧独立项目级 Todo 悬浮侧栏（平滑变形展开与收起，自动避让顶栏、底栏与窄屏安全区）
+                                    // 4.5 左侧独立项目级 Todo 悬浮侧栏（仅平板/桌面保留左上角悬浮胶囊；手机端改由底栏「待办」弹底部抽屉）
                                     if (!_immersiveMode &&
+                                        !isPhoneMode &&
                                         !hideCollapsedTodoForKeyboard)
                                       Positioned(
                                         left: leftOffset + leftSafe + 16,
@@ -5008,51 +5313,136 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                 ),
                               ),
                             ),
-                          // 6. 左侧滑入全局导航栏（基于 AUI 原生 AetherSidePanel，GPU 平移 + 桌面端可拖拽调宽 + 移动端固定安全宽防手势冲突）
-                          Positioned(
-                            top: 0,
-                            bottom: 0,
-                            left: 0,
-                            child: AetherSidePanel(
-                              open: _showLeftSidebar && !_immersiveMode,
-                              edge: AetherSidePanelEdge.left,
-                              width: leftPanelWidth,
-                              resizable: !isMobileDrawerScreen,
-                              minWidth: _minLeftSidebarWidth,
-                              maxWidth: _maxLeftSidebarWidth,
-                              minContentHeight: 96,
-                              slideOnly: true,
-                              controller: _leftPanelController,
-                              onWidthChanged: (_) =>
-                                  _scheduleDebouncedHitRegionsReport(),
-                              child: leftSidebarContent,
-                            ),
-                          ),
-                          // 7. 右侧滑入检视面板（基于 AUI 原生 AetherSidePanel，GPU 平移 + 桌面端可拖拽调宽 + 移动端固定安全宽防手势冲突）
-                          Positioned(
-                            top: 0,
-                            bottom: 0,
-                            right: 0,
-                            child: AetherSidePanel(
-                              open: _showInspector && !_immersiveMode,
-                              edge: AetherSidePanelEdge.right,
-                              width: rightPanelWidth,
-                              resizable: !isMobileDrawerScreen,
-                              minWidth: _minInspectorWidth,
-                              maxWidth: _maxInspectorWidth,
-                              minContentHeight: 96,
-                              slideOnly: true,
-                              controller: _rightPanelController,
-                              onWidthChanged: (_) {
-                                _syncMinimapState();
-                                _scheduleDebouncedHitRegionsReport();
-                              },
-                              child: KeyedSubtree(
-                                key: _anchorRightInspectorKey,
-                                child: rightPanelContent,
+                          // 6. 左侧滑入全局导航栏（平板/桌面走 AetherSidePanel；手机端 < 600dp 走 AetherPersistentBottomSheet 非模态底部抽屉）
+                          if (!isMobilePhoneScreen)
+                            Positioned(
+                              top: 0,
+                              bottom: 0,
+                              left: 0,
+                              child: AetherSidePanel(
+                                open: _showLeftSidebar && !_immersiveMode,
+                                edge: AetherSidePanelEdge.left,
+                                width: leftPanelWidth,
+                                resizable: !isMobileDrawerScreen,
+                                minWidth: _minLeftSidebarWidth,
+                                maxWidth: _maxLeftSidebarWidth,
+                                minContentHeight: 96,
+                                slideOnly: true,
+                                controller: _leftPanelController,
+                                onWidthChanged: (_) =>
+                                    _scheduleDebouncedHitRegionsReport(),
+                                child: buildLeftSidebarContent(
+                                  isMobileSheet: false,
+                                ),
+                              ),
+                            )
+                          else
+                            Positioned.fill(
+                              child: AetherPersistentBottomSheet(
+                                key: const ValueKey('mobile_left_bottom_sheet'),
+                                visible: _showLeftSidebar && !_immersiveMode,
+                                controller: _leftSheetController,
+                                initialDetent: AetherSheetDetent.half,
+                                detentRatios: (
+                                  peek: 0.36,
+                                  half: 0.58,
+                                  full: 0.90,
+                                ),
+                                onDismissed: () =>
+                                    _setLeftSidebarVisible(false),
+                                child: buildLeftSidebarContent(
+                                  isMobileSheet: true,
+                                ),
                               ),
                             ),
-                          ),
+                          // 7. 右侧滑入检视面板（平板/桌面走 AetherSidePanel；手机端 < 600dp 走 AetherPersistentBottomSheet 非模态三段底栏，样式/画布半屏可穿透点画布，详情/AI 自动全屏）
+                          if (!isMobilePhoneScreen)
+                            Positioned(
+                              top: 0,
+                              bottom: 0,
+                              right: 0,
+                              child: AetherSidePanel(
+                                open: _showInspector && !_immersiveMode,
+                                edge: AetherSidePanelEdge.right,
+                                width: rightPanelWidth,
+                                resizable: !isMobileDrawerScreen,
+                                minWidth: _minInspectorWidth,
+                                maxWidth: _maxInspectorWidth,
+                                minContentHeight: 96,
+                                slideOnly: true,
+                                controller: _rightPanelController,
+                                onWidthChanged: (_) {
+                                  _syncMinimapState();
+                                  _scheduleDebouncedHitRegionsReport();
+                                },
+                                child: KeyedSubtree(
+                                  key: _anchorRightInspectorKey,
+                                  child: buildRightPanelContent(
+                                    isMobileSheet: false,
+                                  ),
+                                ),
+                              ),
+                            )
+                          else
+                            Positioned.fill(
+                              child: AetherPersistentBottomSheet(
+                                key: const ValueKey(
+                                  'mobile_inspector_bottom_sheet',
+                                ),
+                                visible: _showInspector && !_immersiveMode,
+                                controller: _inspectorSheetController,
+                                initialDetent: (_inspectorTabIndex == 2 ||
+                                        _inspectorTabIndex == 3)
+                                    ? AetherSheetDetent.full
+                                    : AetherSheetDetent.half,
+                                detentRatios: (
+                                  peek: 0.34,
+                                  half: 0.54,
+                                  full: 0.92,
+                                ),
+                                onDismissed: () => _setInspectorVisible(false),
+                                child: KeyedSubtree(
+                                  key: _anchorRightInspectorKey,
+                                  child: buildRightPanelContent(
+                                    isMobileSheet: true,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          // 7.2 手机端项目待办非模态底部抽屉
+                          if (isMobilePhoneScreen)
+                            Positioned.fill(
+                              child: AetherPersistentBottomSheet(
+                                key: const ValueKey('mobile_todo_bottom_sheet'),
+                                visible:
+                                    _showFloatingTodoSidebar && !_immersiveMode,
+                                controller: _todoSheetController,
+                                initialDetent: AetherSheetDetent.half,
+                                detentRatios: (
+                                  peek: 0.34,
+                                  half: 0.56,
+                                  full: 0.88,
+                                ),
+                                onDismissed: () =>
+                                    _setFloatingTodoVisible(false),
+                                child: LayoutBuilder(
+                                  builder: (sheetCtx, sheetBox) =>
+                                      ProjectTodoFloatingSidebar(
+                                    controller: ctrl,
+                                    expanded: true,
+                                    isMobileSheet: true,
+                                    maxExpandedWidth: sheetBox.maxWidth,
+                                    maxExpandedHeight: sheetBox.maxHeight,
+                                    onToggleExpanded: () =>
+                                        _setFloatingTodoVisible(false),
+                                    onFocusNode: (nodeId) {
+                                      _setFloatingTodoVisible(false);
+                                      _focusAndRevealNode(nodeId);
+                                    },
+                                  ),
+                                ),
+                              ),
+                            ),
                           // 7.5 项目统一管理主页层（保留底层画布状态不卸载，切回零重置）
                           if (_renderedHomePage)
                             Positioned.fill(

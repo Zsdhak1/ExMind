@@ -23,15 +23,20 @@ class AetherSwipeListItem extends StatefulWidget {
 class _Swipe extends State<AetherSwipeListItem> {
   final x = _spring();
   double raw = 0, _restOffset = 0;
-  bool armed = false, _fullArmed = false, _dragging = false, _hovered = false, _pressed = false;
+  bool armed = false,
+      _fullArmed = false,
+      _dragging = false,
+      _hovered = false,
+      _pressed = false;
   double width(double sign) =>
       (sign > 0 ? widget.leadingActions : widget.trailingActions).length *
       widget.actionWidth;
   VoidCallback? get full =>
       raw > 0 ? widget.onFullLeading : widget.onFullTrailing;
 
-  double _fullThreshold(double w, double itemWidth) =>
-      w > 0 ? math.min(math.max(w + 44, itemWidth * 0.48), itemWidth * 0.62) : 9999.0;
+  double _fullThreshold(double w, double itemWidth) => w > 0
+      ? math.min(math.max(w + 44, itemWidth * 0.48), itemWidth * 0.62)
+      : 9999.0;
 
   void _settleTo(double target) {
     _restOffset = target;
@@ -85,7 +90,9 @@ class _Swipe extends State<AetherSwipeListItem> {
     }
     _fullArmed = false;
     final speed = details.velocity.pixelsPerSecond.dx * raw.sign;
-    _settleTo((armed && speed > -400 || speed > 400) && w > 0 ? raw.sign * w : 0);
+    _settleTo(
+      (armed && speed > -400 || speed > 400) && w > 0 ? raw.sign * w : 0,
+    );
   }
 
   @override
@@ -259,7 +266,10 @@ class _Refresh extends State<AetherPullToRefresh> {
     value: 0.65,
     spec: AetherSpringSpec.popoverSnappy,
   );
-  bool refreshing = false, active = false, _armed = false, _manualDragging = false;
+  bool refreshing = false,
+      active = false,
+      _armed = false,
+      _manualDragging = false;
   double raw = 0, _dragDy = 0;
 
   double get _pullProgress => (raw / widget.threshold).clamp(0.0, 1.0);
@@ -514,9 +524,7 @@ class _Wheel extends State<AetherWheelPicker> {
     final dark = theme.brightness == Brightness.dark;
     final hairline = AetherTheme.layoutOf(context).hairline;
     final radius = theme.shapes.md;
-    final frameBg = dark
-        ? c.surfaceContainerHigh
-        : c.surfaceContainerLowest;
+    final frameBg = dark ? c.surfaceContainerHigh : c.surfaceContainerLowest;
     final frameH = widget.rowHeight * widget.visibleRows;
     final fadeH = math.min(frameH * 0.34, widget.rowHeight * 1.15);
     return Focus(
@@ -566,9 +574,7 @@ class _Wheel extends State<AetherWheelPicker> {
                   color: c.primaryContainer.withValues(
                     alpha: dark ? 0.45 : 0.72,
                   ),
-                  borderRadius: BorderRadius.circular(
-                    math.max(6, radius - 3),
-                  ),
+                  borderRadius: BorderRadius.circular(math.max(6, radius - 3)),
                 ),
               ),
               ScrollConfiguration(
@@ -610,8 +616,7 @@ class _Wheel extends State<AetherWheelPicker> {
                             behavior: HitTestBehavior.opaque,
                             onTapDown: (_) => setState(() => _pressedRow = i),
                             onTapUp: (_) => setState(() => _pressedRow = -1),
-                            onTapCancel: () =>
-                                setState(() => _pressedRow = -1),
+                            onTapCancel: () => setState(() => _pressedRow = -1),
                             onTap: () {
                               _focus.requestFocus();
                               _selectIndex(i);

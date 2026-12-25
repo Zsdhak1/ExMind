@@ -26,6 +26,11 @@ class LeftGlobalSidebar extends StatelessWidget {
     required this.onJumpBackHarness,
     required this.onOpenMcpSettings,
     required this.onOpenDeliverablesHub,
+    this.isMobileSheet = false,
+    this.onSelectSheet,
+    this.onAddSheet,
+    this.onRenameSheet,
+    this.onDeleteSheet,
   });
 
   final MindMapController controller;
@@ -38,6 +43,11 @@ class LeftGlobalSidebar extends StatelessWidget {
   final ValueChanged<String> onJumpBackHarness;
   final VoidCallback onOpenMcpSettings;
   final VoidCallback onOpenDeliverablesHub;
+  final bool isMobileSheet;
+  final ValueChanged<String>? onSelectSheet;
+  final VoidCallback? onAddSheet;
+  final void Function(MindCanvasSheet sheet)? onRenameSheet;
+  final ValueChanged<String>? onDeleteSheet;
 
   @override
   Widget build(BuildContext context) {
@@ -45,11 +55,14 @@ class LeftGlobalSidebar extends StatelessWidget {
     final project = controller.activeProject;
 
     return Material(
-      color: colors.surfaceContainerLow,
+      type: isMobileSheet ? MaterialType.transparency : MaterialType.canvas,
+      color: isMobileSheet ? null : colors.surfaceContainerLow,
       child: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+            padding: isMobileSheet
+                ? const EdgeInsets.fromLTRB(12, 2, 8, 8)
+                : const EdgeInsets.fromLTRB(12, 8, 8, 8),
             child: Row(
               children: [
                 Expanded(
@@ -79,6 +92,17 @@ class LeftGlobalSidebar extends StatelessWidget {
               ],
             ),
           ),
+          if (isMobileSheet && onSelectSheet != null && project != null) ...[
+            const AetherDivider(),
+            _MobileSheetSwitcherBar(
+              sheets: project.resolvedSheets,
+              activeSheetId: project.activeSheetId,
+              onSelectSheet: onSelectSheet!,
+              onAddSheet: onAddSheet,
+              onRenameSheet: onRenameSheet,
+              onDeleteSheet: onDeleteSheet,
+            ),
+          ],
           const AetherDivider(),
           Expanded(
             child: project == null
@@ -107,7 +131,7 @@ class LeftGlobalSidebar extends StatelessWidget {
           ),
           const AetherDivider(),
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+            padding: EdgeInsets.fromLTRB(12, 8, 12, isMobileSheet ? 10 : 12),
             child: SizedBox(
               width: double.infinity,
               child: AetherButton(
@@ -121,6 +145,203 @@ class LeftGlobalSidebar extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// 移动端底部抽屉专属的多画布横向切换条（单手切换、新建、长按或菜单重命名/删除）。
+class _MobileSheetSwitcherBar extends StatelessWidget {
+  const _MobileSheetSwitcherBar({
+    required this.sheets,
+    required this.activeSheetId,
+    required this.onSelectSheet,
+    this.onAddSheet,
+    this.onRenameSheet,
+    this.onDeleteSheet,
+  });
+
+  final List<MindCanvasSheet> sheets;
+  final String activeSheetId;
+  final ValueChanged<String> onSelectSheet;
+  final VoidCallback? onAddSheet;
+  final void Function(MindCanvasSheet sheet)? onRenameSheet;
+  final ValueChanged<String>? onDeleteSheet;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AetherTheme.colorsOf(context);
+    final isTouch =
+        AetherTheme.metricsOf(context).density == AetherDensity.touch;
+    final canDelete = sheets.length > 1 && onDeleteSheet != null;
+    final chipHeight = isTouch ? 34.0 : 28.0;
+
+    return Container(
+      key: const ValueKey('mobile_sidebar_sheet_bar'),
+      padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
+      child: Row(
+        children: [
+          AetherIcon(
+            AetherIcons.layers,
+            size: 14,
+            color: colors.onSurfaceVariant,
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (var i = 0; i < sheets.length; i++) ...[
+                    if (i > 0) const SizedBox(width: 6),
+                    _MobileSheetChip(
+                      key: ValueKey('mobile_sidebar_sheet_${sheets[i].id}'),
+                      sheet: sheets[i],
+                      selected: sheets[i].id == activeSheetId,
+                      height: chipHeight,
+                      onSelect: () => onSelectSheet(sheets[i].id),
+                      onRename: onRenameSheet == null
+                          ? null
+                          : () => onRenameSheet!(sheets[i]),
+                      onDelete: canDelete
+                          ? () => onDeleteSheet!(sheets[i].id)
+                          : null,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          if (onAddSheet != null) ...[
+            const SizedBox(width: 4),
+            ExMindTooltip(
+              message: '新建画布',
+              child: AetherIconButton(
+                key: const ValueKey('mobile_sidebar_add_sheet_btn'),
+                icon: AetherIcons.add,
+                semanticLabel: '新建画布',
+                size: AetherControlSize.small,
+                onPressed: onAddSheet,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _MobileSheetChip extends StatelessWidget {
+  const _MobileSheetChip({
+    super.key,
+    required this.sheet,
+    required this.selected,
+    required this.height,
+    required this.onSelect,
+    this.onRename,
+    this.onDelete,
+  });
+
+  final MindCanvasSheet sheet;
+  final bool selected;
+  final double height;
+  final VoidCallback onSelect;
+  final VoidCallback? onRename;
+  final VoidCallback? onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AetherTheme.colorsOf(context);
+    final isDark = colors.scheme.brightness == Brightness.dark;
+    final hasActions = onRename != null || onDelete != null;
+    final bg = selected
+        ? colors.primaryContainer
+        : colors.scheme.onSurface.withValues(alpha: isDark ? 0.06 : 0.045);
+    final border = selected
+        ? colors.primary.withValues(alpha: isDark ? 0.45 : 0.35)
+        : colors.scheme.onSurface.withValues(alpha: isDark ? 0.10 : 0.08);
+    final fg = selected ? colors.onPrimaryContainer : colors.onSurface;
+    final radius = BorderRadius.circular(height / 2);
+
+    Widget buildChip(VoidCallback? openMenu) {
+      return Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: radius,
+          onTap: onSelect,
+          onLongPress: openMenu,
+          child: Container(
+            height: height,
+            padding: EdgeInsets.only(
+              left: 10,
+              right: (selected && openMenu != null) ? 4 : 10,
+            ),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: radius,
+              border: Border.all(color: border),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 132),
+                  child: Text(
+                    sheet.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                      color: fg,
+                    ),
+                  ),
+                ),
+                if (selected && openMenu != null) ...[
+                  const SizedBox(width: 2),
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: openMenu,
+                    child: Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: AetherIcon(
+                        AetherIcons.moreVert,
+                        size: 14,
+                        color: fg,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (!hasActions) {
+      return buildChip(null);
+    }
+
+    return AetherMenu(
+      width: 176,
+      adaptToMobileSheet: true,
+      items: [
+        AetherMenuSectionHeader(sheet.title),
+        if (onRename != null)
+          AetherMenuItem(
+            '重命名画布',
+            icon: AetherIcons.edit,
+            onPressed: onRename,
+          ),
+        if (onDelete != null)
+          AetherMenuItem(
+            '删除画布',
+            icon: AetherIcons.delete,
+            destructive: true,
+            onPressed: onDelete,
+          ),
+      ],
+      trigger: (_, open) => buildChip(open),
     );
   }
 }
@@ -223,6 +444,8 @@ class _OutlineTabState extends State<_OutlineTab> {
   @override
   Widget build(BuildContext context) {
     final colors = AetherTheme.colorsOf(context);
+    final isTouch =
+        AetherTheme.metricsOf(context).density == AetherDensity.touch;
     final scheme = colors.scheme;
     final ctrl = widget.controller;
     final project = widget.project;
@@ -241,6 +464,9 @@ class _OutlineTabState extends State<_OutlineTab> {
             size: AetherControlSize.small,
             hintText: '筛选节点标题或备注...',
             leadingIcon: AetherIcons.search,
+            clearable: true,
+            textInputAction: TextInputAction.search,
+            scrollPadding: const EdgeInsets.only(bottom: 96),
             onChanged: (v) => setState(() => _query = v),
           ),
         ),
@@ -351,7 +577,8 @@ class _OutlineTabState extends State<_OutlineTab> {
                     );
                     final progress = progressMap[node.id] ?? TaskProgress.empty;
                     final title = extractPlainFirstLine(node.title);
-                    final indent = (row.depth.clamp(0, 6)) * 13.0;
+                    final indent =
+                        (row.depth.clamp(0, 6)) * (isTouch ? 10.0 : 13.0);
 
                     return _OutlineNodeTile(
                       node: node,
@@ -418,6 +645,8 @@ class _OutlineNodeTileState extends State<_OutlineNodeTile> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final isTouch =
+        AetherTheme.metricsOf(context).density == AetherDensity.touch;
     final node = widget.node;
     final harness = node.harness;
     final radius = BorderRadius.circular(8);
@@ -445,12 +674,17 @@ class _OutlineNodeTileState extends State<_OutlineNodeTile> {
             color: widget.isSelected ? scheme.primary : null,
             borderRadius: radius,
             child: Padding(
-              padding: EdgeInsets.fromLTRB(6 + widget.indent, 5.5, 6, 5.5),
+              padding: EdgeInsets.fromLTRB(
+                6 + widget.indent,
+                isTouch ? 9.5 : 5.5,
+                6,
+                isTouch ? 9.5 : 5.5,
+              ),
               child: Row(
                 children: [
                   SizedBox(
-                    width: 18,
-                    height: 18,
+                    width: isTouch ? 26 : 18,
+                    height: isTouch ? 26 : 18,
                     child: widget.showChevron
                         ? GestureDetector(
                             behavior: HitTestBehavior.opaque,
@@ -460,7 +694,7 @@ class _OutlineNodeTileState extends State<_OutlineNodeTile> {
                                 node.isCollapsed
                                     ? AetherIcons.chevronRight
                                     : AetherIcons.expandMore,
-                                size: 14,
+                                size: isTouch ? 16 : 14,
                                 color: scheme.onSurfaceVariant,
                               ),
                             ),
@@ -1020,45 +1254,58 @@ class _HarnessMonitorCard extends StatelessWidget {
               ),
           ],
           const SizedBox(height: 8),
-          Row(
-            children: [
-              AetherButton(
-                label: '详情',
-                variant: AetherButtonVariant.text,
-                tone: AetherTone.neutral,
-                size: AetherControlSize.small,
-                onPressed: onOpenDetails,
-              ),
-              const Spacer(),
-              if (hasWorkspace && controller.supportsHarnessJumpBack)
-                ExMindTooltip(
-                  message: '打开工作目录',
-                  child: AetherIconButton(
-                    icon: AetherIcons.folderOpen,
-                    semanticLabel: '打开工作目录',
-                    size: AetherControlSize.small,
-                    onPressed: () async {
-                      final res =
-                          await controller.openNodeHarnessWorkspace(node.id);
-                      if (!context.mounted) return;
-                      AetherToastManager.of(context).show(
-                        res.message,
-                        tone: res.success
-                            ? AetherFeedbackTone.info
-                            : AetherFeedbackTone.warning,
-                      );
-                    },
-                  ),
-                ),
-              if (controller.supportsHarnessJumpBack)
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 6,
+              runSpacing: 6,
+              children: [
                 AetherButton(
-                  label: '跳回现场',
-                  leadingIcon: AetherIcons.openInNew,
-                  variant: AetherButtonVariant.tonal,
+                  label: '详情',
+                  variant: AetherButtonVariant.text,
+                  tone: AetherTone.neutral,
                   size: AetherControlSize.small,
-                  onPressed: onJumpBack,
+                  onPressed: onOpenDetails,
                 ),
-            ],
+                Wrap(
+                  spacing: 4,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    if (hasWorkspace && controller.supportsHarnessJumpBack)
+                      ExMindTooltip(
+                        message: '打开工作目录',
+                        child: AetherIconButton(
+                          icon: AetherIcons.folderOpen,
+                          semanticLabel: '打开工作目录',
+                          size: AetherControlSize.small,
+                          onPressed: () async {
+                            final res = await controller
+                                .openNodeHarnessWorkspace(node.id);
+                            if (!context.mounted) return;
+                            AetherToastManager.of(context).show(
+                              res.message,
+                              tone: res.success
+                                  ? AetherFeedbackTone.info
+                                  : AetherFeedbackTone.warning,
+                            );
+                          },
+                        ),
+                      ),
+                    if (controller.supportsHarnessJumpBack)
+                      AetherButton(
+                        label: '跳回现场',
+                        leadingIcon: AetherIcons.openInNew,
+                        variant: AetherButtonVariant.tonal,
+                        size: AetherControlSize.small,
+                        onPressed: onJumpBack,
+                      ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -1208,6 +1455,9 @@ class _MaterialsTabState extends State<_MaterialsTab> {
             size: AetherControlSize.small,
             hintText: '搜索文件名、路径或所属节点...',
             leadingIcon: AetherIcons.search,
+            clearable: true,
+            textInputAction: TextInputAction.search,
+            scrollPadding: const EdgeInsets.only(bottom: 96),
             onChanged: (v) => setState(() => _query = v),
           ),
         ),
@@ -1215,44 +1465,51 @@ class _MaterialsTabState extends State<_MaterialsTab> {
           padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
           child: Row(
             children: [
-              AetherTag(
-                label: '全部',
-                checked: _filter == _MaterialFilter.all,
-                onChanged: (_) =>
-                    setState(() => _filter = _MaterialFilter.all),
-                showCheckmark: false,
-                size: AetherControlSize.small,
-              ),
-              const SizedBox(width: 4),
-              AetherTag(
-                label: '本地',
-                checked: _filter == _MaterialFilter.local,
-                onChanged: (_) =>
-                    setState(() => _filter = _MaterialFilter.local),
-                showCheckmark: false,
-                size: AetherControlSize.small,
-              ),
-              const SizedBox(width: 4),
-              AetherTag(
-                label: '链接',
-                checked: _filter == _MaterialFilter.web,
-                onChanged: (_) =>
-                    setState(() => _filter = _MaterialFilter.web),
-                showCheckmark: false,
-                size: AetherControlSize.small,
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      AetherTag(
+                        label: '全部',
+                        checked: _filter == _MaterialFilter.all,
+                        onChanged: (_) =>
+                            setState(() => _filter = _MaterialFilter.all),
+                        showCheckmark: false,
+                        size: AetherControlSize.small,
+                      ),
+                      const SizedBox(width: 4),
+                      AetherTag(
+                        label: '本地',
+                        checked: _filter == _MaterialFilter.local,
+                        onChanged: (_) =>
+                            setState(() => _filter = _MaterialFilter.local),
+                        showCheckmark: false,
+                        size: AetherControlSize.small,
+                      ),
+                      const SizedBox(width: 4),
+                      AetherTag(
+                        label: '链接',
+                        checked: _filter == _MaterialFilter.web,
+                        onChanged: (_) =>
+                            setState(() => _filter = _MaterialFilter.web),
+                        showCheckmark: false,
+                        size: AetherControlSize.small,
+                      ),
+                    ],
+                  ),
+                ),
               ),
               const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  '${allItems.length} 份 / $distinctNodes 节点',
-                  textAlign: TextAlign.right,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    color: scheme.onSurfaceVariant,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
+              Text(
+                '${allItems.length} 份 / $distinctNodes 节点',
+                textAlign: TextAlign.right,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  color: scheme.onSurfaceVariant,
+                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
             ],

@@ -545,7 +545,10 @@ class _SwitchState extends State<AetherSwitch> with _Springs<AetherSwitch> {
               activeDown || drag != null,
               dragTarget ?? (w.value ? 1 : 0),
             );
-            press.drive(feel?.grip ?? AetherMotionTokens.sliderBloom, activeDown);
+            press.drive(
+              feel?.grip ?? AetherMotionTokens.sliderBloom,
+              activeDown,
+            );
             final bg = !visuallyEnabled
                 ? (w.value ? c.outlineVariant : c.surfaceContainer)
                 : w.value
@@ -558,17 +561,16 @@ class _SwitchState extends State<AetherSwitch> with _Springs<AetherSwitch> {
                 : w.value
                 ? ink.onBase
                 : dark
-                ? (activeHover || activeDown
-                      ? c.onSurface
-                      : c.onSurfaceVariant)
+                ? (activeHover || activeDown ? c.onSurface : c.onSurfaceVariant)
                 : c.surfaceContainerLowest;
             final border = !visuallyEnabled
                 ? c.outlineVariant
                 : activeHover || focus
                 ? c.onSurface
                 : c.outline;
-            final thumbBorderWidth =
-                (visuallyEnabled && w.value && !activeDown) ? 0.0 : hairline;
+            final thumbBorderWidth = (visuallyEnabled && w.value && !activeDown)
+                ? 0.0
+                : hairline;
             final thumbBorderColor = !visuallyEnabled
                 ? c.outlineVariant
                 : dark

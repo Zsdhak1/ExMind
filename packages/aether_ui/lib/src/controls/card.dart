@@ -97,6 +97,8 @@ class _CardState extends State<AetherCard> with _Springs<AetherCard> {
     final line = AetherTheme.layoutOf(context).hairline;
     final elevated = w.variant == AetherCardVariant.elevated;
     final allowHoverLift = !w.compact && w.elevateOnHover;
+    final decorative = AetherTheme.performanceOf(context)
+        .decorativeMotionEnabled;
     final lab = AetherSurfaceLab.maybeOf(context);
     selectBadge.drive(_selectBadgePair, w.showSelectedIndicator && w.selected);
 
@@ -124,8 +126,9 @@ class _CardState extends State<AetherCard> with _Springs<AetherCard> {
           : w.variant == AetherCardVariant.outlined
           ? line
           : 0.0;
-      final selectionTarget =
-          w.selected && !w.compact ? (dark ? .09 : .06) : 0.0;
+      final selectionTarget = w.selected && !w.compact
+          ? (dark ? .09 : .06)
+          : 0.0;
       final sheenTarget =
           w.onPressed != null && hover && !down && !reduced && !w.compact
           ? (dark ? .14 : .09)
@@ -192,7 +195,7 @@ class _CardState extends State<AetherCard> with _Springs<AetherCard> {
               );
             }
             final sheenAlpha = _sheenOpacity.value;
-            if (sheenAlpha > .001) {
+            if (decorative && sheenAlpha > .001) {
               final inset = (r.topLeft.x * .30).ceilToDouble();
               final clipBounds = bounds.deflate(inset);
               drawAetherSpecularGlow(
@@ -267,10 +270,7 @@ class _CardState extends State<AetherCard> with _Springs<AetherCard> {
                     if (v <= .01) return const SizedBox.shrink();
                     return Opacity(
                       opacity: (v * 1.4).clamp(0.0, 1.0),
-                      child: Transform.scale(
-                        scale: .4 + .6 * v,
-                        child: child,
-                      ),
+                      child: Transform.scale(scale: .4 + .6 * v, child: child),
                     );
                   },
                   child: Container(

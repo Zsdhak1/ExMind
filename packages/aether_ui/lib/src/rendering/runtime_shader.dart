@@ -3,6 +3,8 @@ import 'dart:ui';
 
 import 'package:flutter/widgets.dart';
 
+import '../theme/theme.dart';
+
 /// Subtree-wide rendering preference. Local opt-outs take precedence.
 class AetherShaderScope extends InheritedWidget {
   const AetherShaderScope({
@@ -54,7 +56,17 @@ mixin RuntimeShader<T extends StatefulWidget> on State<T> {
   FragmentShader? shaderFor(String asset, {required bool forceFallback}) {
     final scope = context
         .dependOnInheritedWidgetOfExactType<AetherShaderScope>();
-    if (_failed || forceFallback || (scope?.forceFallback ?? false)) {
+    final themeFallback =
+        scope == null &&
+        (AetherTheme.maybeOf(
+              context,
+              AetherThemeAspect.performance,
+            )?.performance.forceShaderFallback ??
+            false);
+    if (_failed ||
+        forceFallback ||
+        (scope?.forceFallback ?? false) ||
+        themeFallback) {
       return null;
     }
     final ready = _ready[asset];

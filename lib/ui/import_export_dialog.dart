@@ -17,6 +17,7 @@ Future<ImportExportAction?> showImportExportDialog(
   return showAetherDialog<ImportExportAction>(
     context: context,
     width: 460,
+    adaptToBottomSheet: true,
     header: Builder(
       builder: (dialogCtx) {
         final colors = AetherTheme.colorsOf(dialogCtx);

@@ -242,10 +242,9 @@ class AetherKeySequenceInputState extends State<AetherKeySequenceInput>
     }
   }
 
-  double get _pulsePhase =>
-      _capture.recording && !_reduced
-          ? 1.0 - 0.65 * Curves.easeInOutSine.transform(_pulse.value)
-          : 1.0;
+  double get _pulsePhase => _capture.recording && !_reduced
+      ? 1.0 - 0.65 * Curves.easeInOutSine.transform(_pulse.value)
+      : 1.0;
 
   @override
   void dispose() {
@@ -557,11 +556,7 @@ class AetherKeySequenceInputState extends State<AetherKeySequenceInput>
 }
 
 class _KeyCapPop extends StatelessWidget {
-  const _KeyCapPop({
-    super.key,
-    required this.reduced,
-    required this.child,
-  });
+  const _KeyCapPop({super.key, required this.reduced, required this.child});
   final bool reduced;
   final Widget child;
   @override

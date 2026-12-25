@@ -186,6 +186,28 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
     );
   }
 
+  Future<void> _pickDueDate() async {
+    final initial = widget.node.dueDate == null
+        ? null
+        : DateTime.tryParse(widget.node.dueDate!);
+    final picked = await showAetherDatePicker(
+      context: context,
+      initialValue: initial,
+      mode: AetherDateTimeMode.date,
+      title: '选择截止日期',
+      confirmText: '确定',
+      cancelText: '取消',
+      dateTabLabel: '日期',
+      timeTabLabel: '时间',
+      minYear: 2020,
+      maxYear: 2035,
+      adaptToBottomSheet: true,
+    );
+    if (picked != null && mounted) {
+      _updateDueDate(picked);
+    }
+  }
+
   Future<void> _pickLocalFiles() async {
     if (_pickingFile) return;
     if (!_attachmentService.supportsLocalFiles) {
@@ -220,6 +242,7 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
     final result = await showAetherDialog<({String name, String target})>(
       context: context,
       width: 400,
+      adaptToBottomSheet: true,
       header: const Text('添加链接或文件路径'),
       builder: (_) => const _AddAttachmentDialog(
         key: ValueKey('add_attachment_dialog'),
@@ -323,8 +346,11 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
         ? scheme.primary
         : NodePalette.resolveBranchColor(project, node.id, scheme.primary);
 
+    final isTouch =
+        AetherTheme.metricsOf(context).density == AetherDensity.touch;
+
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
       children: [
         const InspectorSectionLabel('任务与交付物'),
         const SizedBox(height: 6),
@@ -397,22 +423,38 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
           ),
         Row(
           children: [
-            const Text('截止日期', style: TextStyle(fontSize: 12.5)),
-            const Spacer(),
-            AetherDateTimePicker(
-              value: node.dueDate == null
-                  ? null
-                  : DateTime.tryParse(node.dueDate!),
-              placeholder: '设置日期',
-              clearable: true,
-              clearLabel: '清除',
-              size: AetherControlSize.small,
-              mode: AetherDateTimeMode.date,
-              minYear: 2020,
-              maxYear: 2035,
-              onChanged: _updateDueDate,
-              onClear: () => _updateDueDate(null),
+            const Expanded(
+              child: Text(
+                '截止日期',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12.5),
+              ),
             ),
+            const SizedBox(width: 8),
+            AetherButton(
+              key: const ValueKey('due_date_picker_btn'),
+              label: node.dueDate ?? '设置日期',
+              leadingIcon: AetherIcons.calendarToday,
+              variant: AetherButtonVariant.outlined,
+              tone: node.dueDate != null
+                  ? AetherTone.primary
+                  : AetherTone.neutral,
+              size: AetherControlSize.small,
+              onPressed: _pickDueDate,
+            ),
+            if (node.dueDate != null) ...[
+              const SizedBox(width: 4),
+              ExMindTooltip(
+                message: '清除截止日期',
+                child: AetherIconButton(
+                  icon: AetherIcons.close,
+                  semanticLabel: '清除截止日期',
+                  size: AetherControlSize.small,
+                  onPressed: () => _updateDueDate(null),
+                ),
+              ),
+            ],
           ],
         ),
         const SizedBox(height: 16),
@@ -442,12 +484,14 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
 
         Row(
           children: [
-            InspectorSectionLabel(
-              node.attachments.isEmpty
-                  ? '文件附件'
-                  : '文件附件 (${node.attachments.length})',
+            Expanded(
+              child: InspectorSectionLabel(
+                node.attachments.isEmpty
+                    ? '文件附件'
+                    : '文件附件 (${node.attachments.length})',
+              ),
             ),
-            const Spacer(),
+            const SizedBox(width: 6),
             ExMindTooltip(
               message: '添加在线链接或手动粘贴路径',
               child: AetherIconButton(
@@ -538,8 +582,8 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
         const InspectorSectionLabel('节点正文 (Markdown)'),
         const SizedBox(height: 6),
         Wrap(
-          spacing: 4,
-          runSpacing: 4,
+          spacing: isTouch ? 6 : 4,
+          runSpacing: isTouch ? 6 : 4,
           children: [
             _MdChip('粗体', () => _insertMarkdownSnippet('**', '**', '文字')),
             _MdChip('斜体', () => _insertMarkdownSnippet('*', '*', '文字')),
@@ -559,6 +603,9 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
           minLines: 2,
           maxLines: 6,
           size: AetherControlSize.small,
+          keyboardType: TextInputType.multiline,
+          textInputAction: TextInputAction.newline,
+          scrollPadding: const EdgeInsets.only(bottom: 96),
           hintText: '直接写 Markdown（如 **加粗**、`代码`、- 列表）',
           onChanged: (value) {
             if (value.trim().isNotEmpty) {
@@ -578,10 +625,10 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
 
         Row(
           children: [
-            const InspectorSectionLabel('上下文备注'),
-            const Spacer(),
+            const Expanded(child: InspectorSectionLabel('上下文备注')),
+            const SizedBox(width: 8),
             SizedBox(
-              width: 124,
+              width: isTouch ? 136 : 124,
               child: AetherSegmentedControl<bool>(
                 size: AetherControlSize.small,
                 value: _previewNote,
@@ -648,6 +695,8 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
                   minLines: 4,
                   maxLines: 10,
                   showCounter: false,
+                  textInputAction: TextInputAction.newline,
+                  scrollPadding: const EdgeInsets.only(bottom: 96),
                   hintText: '写下想法、要点或给 AI 的上下文...',
                   onChanged: (_) => _commitNote(),
                 ),
@@ -693,19 +742,25 @@ class _AddAttachmentDialogState extends State<_AddAttachmentDialog> {
         AetherTextField(
           controller: _targetCtrl,
           autofocus: true,
+          keyboardType: TextInputType.url,
+          textInputAction: TextInputAction.next,
+          scrollPadding: const EdgeInsets.only(bottom: 96),
           hintText: '粘贴 https://... 链接或本机路径 C:\\...',
           size: AetherControlSize.small,
         ),
         AetherTextField(
           controller: _nameCtrl,
+          textInputAction: TextInputAction.done,
+          scrollPadding: const EdgeInsets.only(bottom: 96),
           hintText: '显示名称（留空则自动提取）',
           size: AetherControlSize.small,
           onSubmitted: (_) => _submit(),
         ),
         const SizedBox(height: 6),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.end,
+        Wrap(
+          alignment: WrapAlignment.end,
           spacing: 8,
+          runSpacing: 8,
           children: [
             AetherButton(
               label: '取消',

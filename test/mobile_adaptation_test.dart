@@ -89,7 +89,7 @@ Widget _wrapAetherApp(
 }
 
 void main() {
-  testWidgets('360x740 窄屏手机：画布、节点快捷编辑栏（含色板与形状子面板）、查找条与待办面板零溢出',
+  testWidgets('360x740 手机端：单行极简顶栏、上下文拇指底栏、非模态底部抽屉、动作表与查找/待办互斥零溢出',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(360, 740));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -113,36 +113,62 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 选中一个子节点，触发 CanvasNodeQuickBar
+    // 1) 顶部极简单行栏（<= 52dp）不溢出屏幕
+    final topBarFinder = find.byKey(const ValueKey('mobile_workbench_top_bar'));
+    expect(topBarFinder, findsOneWidget);
+    final topBarRect = tester.getRect(topBarFinder);
+    expect(topBarRect.left, greaterThanOrEqualTo(0));
+    expect(topBarRect.right, lessThanOrEqualTo(360.5));
+    expect(topBarRect.height, lessThanOrEqualTo(52.0));
+
+    // 2) 选中子节点：手机端由底部上下文拇指栏接管，不弹出遮挡画布的桌面浮窗条
     final project = ctrl.activeProject!;
     final firstChildId = project.nodes[project.rootNodeId]!.childrenIds.first;
     ctrl.selectNode(firstChildId);
     await tester.pumpAndSettle();
 
-    final quickBarFinder = find.byKey(const ValueKey('node_quick_edit_bar'));
-    expect(quickBarFinder, findsOneWidget);
-    final quickBarRect = tester.getRect(quickBarFinder);
-    expect(quickBarRect.left, greaterThanOrEqualTo(0));
-    expect(quickBarRect.right, lessThanOrEqualTo(360.5));
+    expect(find.byKey(const ValueKey('node_quick_edit_bar')), findsNothing);
+    final nodeThumbBar = find.byKey(const ValueKey('mobile_node_thumb_bar'));
+    expect(nodeThumbBar, findsOneWidget);
+    final nodeBarRect = tester.getRect(nodeThumbBar);
+    expect(nodeBarRect.left, greaterThanOrEqualTo(0));
+    expect(nodeBarRect.right, lessThanOrEqualTo(360.5));
+    expect(nodeBarRect.top - topBarRect.bottom, greaterThanOrEqualTo(540.0));
 
-    // 打开填充色子面板与节点形状子面板（在 360px 屏内部横向滚动且零溢出）
-    await tester.tap(find.byKey(const ValueKey('quick_bar_color')));
+    // 3) 点击「样式」弹出非模态半屏底部抽屉，支持半屏/全屏切换，再切「详情」自动扩展
+    await tester.tap(find.byKey(const ValueKey('mobile_node_style_btn')));
     await tester.pumpAndSettle();
     expect(
-      find.byKey(const ValueKey('node_quick_subpanel_color')),
+      find.byKey(const ValueKey('mobile_inspector_bottom_sheet')),
       findsOneWidget,
     );
-
-    await tester.tap(find.byKey(const ValueKey('quick_bar_shape')));
-    await tester.pumpAndSettle();
     expect(
-      find.byKey(const ValueKey('node_quick_subpanel_shape')),
+      find.byKey(const ValueKey('inspector_toggle_sheet_detent_btn')),
       findsOneWidget,
     );
-
-    // 1) 先展开待办面板，再按 Ctrl+F 唤起查找条：移动端应自动互斥收起待办面板并隐藏收起态待办胶囊
-    await tester.tap(find.byKey(const ValueKey('project_todo_floating_pill')));
+    await tester
+        .tap(find.byKey(const ValueKey('inspector_toggle_sheet_detent_btn')));
     await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('收起右侧面板'));
+    await tester.pumpAndSettle();
+    expect(nodeThumbBar, findsOneWidget);
+
+    // 4) 点击「更多」呼出 AetherActionSheet 并安全取消
+    await tester.tap(find.byKey(const ValueKey('mobile_node_more_btn')));
+    await tester.pumpAndSettle();
+    expect(find.text('取消'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+
+    // 5) 取消选中进入浏览底栏（含 FAB 菜单）-> 打开待办底部抽屉 -> Ctrl+F 互斥切到查找条
+    ctrl.selectNode(null);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('mobile_canvas_thumb_bar')), findsOneWidget);
+    expect(find.byKey(const ValueKey('mobile_canvas_fab_menu')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('mobile_todo_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('mobile_todo_bottom_sheet')), findsOneWidget);
     expect(
       find.byKey(const ValueKey('project_todo_floating_panel')),
       findsOneWidget,
@@ -155,16 +181,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('canvas_find_bar')), findsOneWidget);
     expect(find.byKey(const ValueKey('project_todo_floating_panel')), findsNothing);
-    expect(find.byKey(const ValueKey('project_todo_floating_pill')), findsNothing);
 
-    // 关闭查找条后待办胶囊恢复显示
     await tester.tap(find.byKey(const ValueKey('canvas_find_close_btn')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('canvas_find_bar')), findsNothing);
-    expect(
-      find.byKey(const ValueKey('project_todo_floating_pill')),
-      findsOneWidget,
-    );
     expect(tester.takeException(), isNull);
   });
 
@@ -226,7 +246,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('390x844 手机端：左右侧栏抽屉互斥、半透明遮罩点击收起，不残留双侧栏叠加',
+  testWidgets('390x844 手机端：自动启用触控密度、左右/大纲与检视底部抽屉互斥；640dp 平板端保留遮罩抽屉与浮窗快捷栏',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -240,33 +260,44 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 展开左侧抽屉 -> 左侧大纲展开且出现半透明点击收起遮罩
+    // 1) < 600dp 手机端自动将标准密度提升为 AetherDensity.touch
+    final canvasCtx = tester.element(find.byType(MindMapCanvas));
+    expect(AetherTheme.of(canvasCtx).density, AetherDensity.touch);
+
+    // 2) 点击顶栏左侧大纲按钮 -> 展开非模态大纲与画布切换底部抽屉
     await tester.tap(find.byKey(const ValueKey('toggle_left_sidebar_btn')));
     await tester.pumpAndSettle();
-    expect(
-      find.byKey(const ValueKey('close_left_sidebar_btn')),
-      findsOneWidget,
-      reason: '点击左侧导航按钮后左侧抽屉应展开',
-    );
-    expect(find.byKey(const ValueKey('mobile_side_panel_scrim')), findsOneWidget);
+    expect(find.byKey(const ValueKey('mobile_left_bottom_sheet')), findsOneWidget);
+    expect(find.byKey(const ValueKey('close_left_sidebar_btn')), findsOneWidget);
 
-    // 点击遮罩右侧留白区域 -> 收起左侧抽屉
-    await tester.tapAt(const Offset(360, 420));
+    // 关闭大纲抽屉
+    await tester.tap(find.byKey(const ValueKey('close_left_sidebar_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('close_left_sidebar_btn')), findsNothing);
+
+    // 3) 切至 640x844 平板窄窗：验证桌面浮窗快捷栏与半透明点击收起抽屉零退化
+    await tester.binding.setSurfaceSize(const Size(640, 844));
+    await tester.pumpAndSettle();
+    final tabletCtx = tester.element(find.byType(MindMapCanvas));
+    expect(AetherTheme.of(tabletCtx).density, AetherDensity.standard);
+
+    await tester.tap(find.byKey(const ValueKey('toggle_left_sidebar_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('mobile_side_panel_scrim')), findsOneWidget);
+    await tester.tapAt(const Offset(580, 420));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('mobile_side_panel_scrim')), findsNothing);
 
-    // 展开右侧检视面板 -> 遮罩再次出现，且点击左侧留白收起
     await tester.tap(find.bySemanticsLabel('展开右侧样式与详情面板'));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('mobile_side_panel_scrim')), findsOneWidget);
-
-    await tester.tapAt(const Offset(30, 420));
+    await tester.tapAt(const Offset(40, 420));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('mobile_side_panel_scrim')), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('360x740 窄屏设置页：切换顶部单列分类胶囊栏并完整遍历 5 个分组零溢出',
+  testWidgets('360x740 窄屏设置页：通过手机顶栏底部菜单打开并完整遍历 5 个分组零溢出',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(360, 740));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -280,8 +311,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 打开偏好设置
-    await tester.tap(find.bySemanticsLabel('外观与光影设置'));
+    // 通过手机顶栏「更多」自适应底部菜单打开偏好设置
+    await tester.tap(find.byKey(const ValueKey('mobile_more_menu_btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('偏好设置'));
     await tester.pumpAndSettle();
 
     // < 600px 应铺满手机宽度并显示顶部横向分类栏
@@ -416,7 +449,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('390x844 软键盘弹起避让：画布隐藏底栏不遮挡编辑节点，中心浮层上抬避让键盘',
+  testWidgets('390x844 软键盘弹起避让：编辑态切出紧贴键盘顶部的格式辅助条，中心浮层上抬避让键盘',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -429,7 +462,7 @@ void main() {
     await ctrl.initialize();
     addTearDown(ctrl.dispose);
 
-    // 1. 软键盘关闭时底部画布页签可见；软键盘弹起 280px 时自动隐藏底栏
+    // 1. 软键盘关闭时底部拇指操作栏可见；软键盘弹起 280px 且编辑节点时切换为键盘格式辅助条
     await tester.pumpWidget(
       _wrapAetherApp(
         WorkbenchPage(
@@ -440,7 +473,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('sheet_tabs_pill')), findsOneWidget);
+    expect(find.byKey(const ValueKey('mobile_node_thumb_bar')), findsOneWidget);
 
     final rootId = ctrl.activeProject!.rootNodeId;
     ctrl.startEditing(rootId);
@@ -455,7 +488,11 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('sheet_tabs_pill')), findsNothing);
+    expect(find.byKey(const ValueKey('mobile_node_thumb_bar')), findsNothing);
+    final kbBar = find.byKey(const ValueKey('mobile_keyboard_accessory_bar'));
+    expect(kbBar, findsOneWidget);
+    expect(tester.getRect(kbBar).bottom, lessThanOrEqualTo(844.0 - 280.0 + 1.0));
+    expect(find.byKey(const ValueKey('mobile_edit_done_btn')), findsOneWidget);
     expect(find.byType(NodeCard), findsWidgets);
     expect(find.byType(MindMapCanvas), findsOneWidget);
     expect(tester.takeException(), isNull);

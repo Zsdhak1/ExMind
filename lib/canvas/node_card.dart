@@ -92,6 +92,7 @@ class NodeCard extends StatefulWidget {
     required this.onDoubleTap,
     required this.onToggleDone,
     required this.onToggleCollapse,
+    this.onToggleNoteExpanded,
     required this.onCommitEdit,
     required this.onCancelEdit,
     this.onCommitAndAddChild,
@@ -141,6 +142,7 @@ class NodeCard extends StatefulWidget {
   final VoidCallback onDoubleTap;
   final VoidCallback onToggleDone;
   final VoidCallback onToggleCollapse;
+  final VoidCallback? onToggleNoteExpanded;
   final ValueChanged<String> onCommitEdit;
   final VoidCallback onCancelEdit;
   final ValueChanged<String>? onCommitAndAddChild;
@@ -833,8 +835,8 @@ class _NodeCardState extends State<NodeCard> {
         widget.node.dueDate != null ||
         widget.node.attachments.isNotEmpty ||
         widget.node.customProps.isNotEmpty;
-    final showInlineNote =
-        widget.canvasStyle.showAllNotes && widget.node.hasNote;
+    final showInlineNote = widget.node.hasNote &&
+        (widget.node.isNoteExpanded || widget.canvasStyle.showAllNotes);
 
     final (shapePadX, shapePadY) = switch (shape) {
       NodeShape.diamond => (16.0, 10.0),
@@ -1049,25 +1051,70 @@ class _NodeCardState extends State<NodeCard> {
           else
             Flexible(child: primaryBody),
           if (showInlineNote) ...[
-            const SizedBox(height: 4),
-            Text(
-              widget.node.note.replaceAll('\n', ' '),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 10.5,
-                height: 1.3,
+            const SizedBox(height: kNodeInlineNoteTopGap),
+            Container(
+              key: ValueKey('node_inline_note_${widget.node.id}'),
+              width: double.infinity,
+              constraints: const BoxConstraints(
+                maxHeight: kNodeInlineNoteMaxHeight +
+                    kNodeInlineNotePadV * 2 +
+                    kNodeInlineNoteBorderChrome,
+              ),
+              decoration: BoxDecoration(
                 color: isSolid
-                    ? textColor.withValues(alpha: 0.82)
-                    : scheme.onSurfaceVariant,
+                    ? Colors.black.withValues(alpha: 0.14)
+                    : (isDark
+                        ? scheme.surfaceContainerHighest.withValues(alpha: 0.45)
+                        : scheme.surfaceContainerLowest.withValues(alpha: 0.86)),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: isSolid
+                      ? textColor.withValues(alpha: 0.22)
+                      : scheme.outlineVariant.withValues(alpha: 0.42),
+                  width: 1,
+                ),
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(7),
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: kNodeInlineNotePadH,
+                    vertical: kNodeInlineNotePadV,
+                  ),
+                  child: MarkdownNodeContent(
+                    source: widget.node.note.trim(),
+                    baseStyle: TextStyle(
+                      fontSize: kNodeInlineNoteFontSize,
+                      fontWeight: FontWeight.w400,
+                      color: isSolid
+                          ? textColor.withValues(alpha: 0.92)
+                          : scheme.onSurface.withValues(alpha: 0.88),
+                      fontFamily: fontFamily,
+                      fontFamilyFallback: fontFallback,
+                    ),
+                    accentColor: isSolid ? textColor : accent,
+                    isInverted: isSolid,
+                    textAlign: TextAlign.left,
+                  ),
+                ),
               ),
             ),
           ],
           if (hasFooterMeta) ...[
             const SizedBox(height: 5),
             _NodeMetaRow(
+              nodeId: widget.node.id,
               progress: widget.progress,
               hasNote: widget.node.hasNote,
+              isNoteExpanded: showInlineNote,
+              isGlobalShowAllNotes: widget.canvasStyle.showAllNotes,
+              onToggleNoteExpanded: widget.onToggleNoteExpanded == null
+                  ? null
+                  : () {
+                      _lastTapAt = null;
+                      _handledSelectOnDown = false;
+                      widget.onToggleNoteExpanded!();
+                    },
               attachmentCount: widget.node.attachments.length,
               customPropCount: widget.node.customProps.length,
               dueDate: widget.node.dueDate,
@@ -1083,6 +1130,7 @@ class _NodeCardState extends State<NodeCard> {
     final cardStack = AetherMenu(
       controller: _menuController,
       width: 256,
+      adaptToMobileSheet: true,
       items: _buildContextMenuItems(),
       trigger: (_, _) => Stack(
         clipBehavior: Clip.none,
@@ -1096,6 +1144,8 @@ class _NodeCardState extends State<NodeCard> {
                   event.buttons == kPrimaryButton) {
                 _handledSelectOnDown = true;
                 widget.onTap();
+              } else {
+                _handledSelectOnDown = false;
               }
             },
             child: GestureDetector(
@@ -1307,7 +1357,9 @@ class _NodeCardState extends State<NodeCard> {
                 ),
               ),
             ),
-          if (widget.isEditing)
+          if (widget.isEditing &&
+              MediaQuery.sizeOf(context).width >= 600.0 &&
+              MediaQuery.viewInsetsOf(context).bottom <= 80.0)
             Positioned(
               left: 0,
               bottom: -24,
@@ -1550,8 +1602,11 @@ class _TaskCheckbox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
+    final touchFriendly = MediaQuery.sizeOf(context).width < 600.0 ||
+        AetherTheme.modalityOf(context).hoverSuppressed;
+    return AetherTouchHitArea(
+      minHitSize: touchFriendly ? 40.0 : 24.0,
+      hapticStyle: AetherHapticStyle.selection,
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 120),
@@ -1581,8 +1636,12 @@ class _TaskCheckbox extends StatelessWidget {
 
 class _NodeMetaRow extends StatelessWidget {
   const _NodeMetaRow({
+    required this.nodeId,
     required this.progress,
     required this.hasNote,
+    required this.isNoteExpanded,
+    required this.isGlobalShowAllNotes,
+    this.onToggleNoteExpanded,
     required this.attachmentCount,
     required this.customPropCount,
     required this.dueDate,
@@ -1591,8 +1650,12 @@ class _NodeMetaRow extends StatelessWidget {
     required this.accentColor,
   });
 
+  final String nodeId;
   final TaskProgress progress;
   final bool hasNote;
+  final bool isNoteExpanded;
+  final bool isGlobalShowAllNotes;
+  final VoidCallback? onToggleNoteExpanded;
   final int attachmentCount;
   final int customPropCount;
   final String? dueDate;
@@ -1644,7 +1707,16 @@ class _NodeMetaRow extends StatelessWidget {
           const Spacer(),
         if (hasNote) ...[
           const SizedBox(width: 6),
-          AetherIcon(AetherIcons.stickyNote2, size: 12, color: fg),
+          _NoteToggleButton(
+            key: ValueKey('node_note_toggle_$nodeId'),
+            expanded: isNoteExpanded,
+            globalShowAllNotes: isGlobalShowAllNotes,
+            fg: fg,
+            accentColor: accentColor,
+            isInverted: isInverted,
+            invertedFg: invertedFg,
+            onTap: onToggleNoteExpanded,
+          ),
         ],
         if (attachmentCount > 0) ...[
           const SizedBox(width: 5),
@@ -1688,6 +1760,99 @@ class _NodeMetaRow extends StatelessWidget {
           ),
         ],
       ],
+    );
+  }
+}
+
+/// 节点底部备注图标按钮：点击就地展开/收起当前节点内的 Markdown 备注。
+class _NoteToggleButton extends StatefulWidget {
+  const _NoteToggleButton({
+    super.key,
+    required this.expanded,
+    required this.globalShowAllNotes,
+    required this.fg,
+    required this.accentColor,
+    required this.isInverted,
+    required this.invertedFg,
+    this.onTap,
+  });
+
+  final bool expanded;
+  final bool globalShowAllNotes;
+  final Color fg;
+  final Color accentColor;
+  final bool isInverted;
+  final Color invertedFg;
+  final VoidCallback? onTap;
+
+  @override
+  State<_NoteToggleButton> createState() => _NoteToggleButtonState();
+}
+
+class _NoteToggleButtonState extends State<_NoteToggleButton> {
+  bool _hovered = false;
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = widget.onTap != null;
+    final activeColor = widget.isInverted ? widget.invertedFg : widget.accentColor;
+    final iconColor = widget.expanded || _hovered ? activeColor : widget.fg;
+    final bgColor = widget.expanded
+        ? activeColor.withValues(alpha: widget.isInverted ? 0.22 : 0.14)
+        : (_pressed
+            ? activeColor.withValues(alpha: widget.isInverted ? 0.20 : 0.14)
+            : (_hovered
+                ? activeColor.withValues(alpha: widget.isInverted ? 0.14 : 0.09)
+                : Colors.transparent));
+    final tooltip = widget.globalShowAllNotes
+        ? '全局已展开备注，点击编辑'
+        : (widget.expanded ? '收起备注' : '展开查看备注');
+
+    final touchFriendly = MediaQuery.sizeOf(context).width < 600.0 ||
+        AetherTheme.modalityOf(context).hoverSuppressed;
+
+    return ExMindTooltip(
+      message: tooltip,
+      child: Semantics(
+        button: true,
+        label: tooltip,
+        toggled: widget.expanded,
+        child: AetherTouchHitArea(
+          minHitSize: touchFriendly ? 40.0 : 24.0,
+          hapticStyle: enabled ? AetherHapticStyle.selection : null,
+          onHover: (v) => setState(() => _hovered = v),
+          onPressedChanged: (v) => setState(() => _pressed = v),
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            curve: Curves.easeOutCubic,
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1.5),
+            decoration: BoxDecoration(
+              color: bgColor,
+              borderRadius: BorderRadius.circular(5),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AetherIcon(
+                  AetherIcons.stickyNote2,
+                  size: 12,
+                  color: iconColor,
+                ),
+                const SizedBox(width: 1),
+                AetherIcon(
+                  widget.expanded
+                      ? AetherIcons.expandLess
+                      : AetherIcons.expandMore,
+                  size: 11,
+                  color: iconColor,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

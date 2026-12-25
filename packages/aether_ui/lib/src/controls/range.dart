@@ -259,10 +259,9 @@ class _RangeState extends State<AetherRangeSlider>
       );
     }
 
-    final tickCount =
-        w.showTicks && w.divisions != null && w.divisions! > 0
-            ? math.min(25, w.divisions! + 1)
-            : 0;
+    final tickCount = w.showTicks && w.divisions != null && w.divisions! > 0
+        ? math.min(25, w.divisions! + 1)
+        : 0;
 
     return LayoutBuilder(
       builder: (_, constraints) {
@@ -410,8 +409,9 @@ class _RangeState extends State<AetherRangeSlider>
                     ? e.scrollDelta.dy
                     : e.scrollDelta.dx;
                 if (delta == 0) return;
-                final wheelStep =
-                    w.divisions != null ? span / w.divisions! : span * .02;
+                final wheelStep = w.divisions != null
+                    ? span / w.divisions!
+                    : span * .02;
                 if (wheelStep <= 0) return;
                 final targetSecond =
                     secondHover || (lastActiveHandle == 1 && !firstHover);
@@ -490,8 +490,9 @@ class _RangeState extends State<AetherRangeSlider>
                                   pVal * .22 +
                                   (!isDown && isHover ? .10 : 0.0)
                             : 1.0;
-                    final wheelStep =
-                        w.divisions != null ? span / w.divisions! : span / 100;
+                    final wheelStep = w.divisions != null
+                        ? span / w.divisions!
+                        : span / 100;
                     void stepBy(int n) => change(right, v + n * wheelStep);
                     final isFocused = right ? secondFocused : firstFocused;
                     return Positioned(
@@ -663,14 +664,15 @@ class _RangeState extends State<AetherRangeSlider>
                                                     effB + .001)
                                             ? ink.onBase
                                             : c.onSurfaceVariant)
-                                        .withValues(
-                                          alpha: enabled ? .72 : .35,
-                                        ),
+                                        .withValues(alpha: enabled ? .72 : .35),
                               ),
                             ),
                           ),
                         ),
-                      if (z1 > z2) ...[thumb(true), thumb(false)] else ...[
+                      if (z1 > z2) ...[
+                        thumb(true),
+                        thumb(false),
+                      ] else ...[
                         thumb(false),
                         thumb(true),
                       ],

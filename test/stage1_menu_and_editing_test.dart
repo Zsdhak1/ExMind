@@ -455,19 +455,40 @@ void main() {
           tester.getRect(find.byKey(const ValueKey('toggle_minimap_btn')));
       expect(bottomLeft720.overlaps(bottomRight720), isFalse);
 
-      // 2. Ultra-narrow 360x800
-      tester.view.physicalSize = const Size(360, 800);
+      // 2. Narrow tablet 620x800 keeps stacked desktop bars unclipped & non-overlapping
+      tester.view.physicalSize = const Size(620, 800);
       await tester.pumpAndSettle();
 
       expect(tester.takeException(), isNull);
       expect(find.byKey(const ValueKey('app_main_menu_btn')), findsOneWidget);
-      final bottomLeft360 =
+      final bottomLeft620 =
           tester.getRect(find.byKey(const ValueKey('layout_auto_btn')));
-      final bottomRight360 =
+      final bottomRight620 =
           tester.getRect(find.byKey(const ValueKey('toggle_minimap_btn')));
-      expect(bottomLeft360.overlaps(bottomRight360), isFalse);
-      // Stacked cleanly vertically so bottomLeft sits above bottomRight
-      expect(bottomLeft360.bottom, lessThanOrEqualTo(bottomRight360.top));
+      expect(bottomLeft620.overlaps(bottomRight620), isFalse);
+
+      // 3. Phone 360x800 switches to native single-row mobile top bar + bottom thumb bar
+      tester.view.physicalSize = const Size(360, 800);
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      final mobileTopRect =
+          tester.getRect(find.byKey(const ValueKey('mobile_workbench_top_bar')));
+      expect(mobileTopRect.left, greaterThanOrEqualTo(0));
+      expect(mobileTopRect.right, lessThanOrEqualTo(360.5));
+      expect(mobileTopRect.height, lessThanOrEqualTo(52.0));
+      expect(find.byKey(const ValueKey('mobile_more_menu_btn')), findsOneWidget);
+      final mobileBottomFinder =
+          find.byKey(const ValueKey('mobile_node_thumb_bar')).evaluate().isNotEmpty
+              ? find.byKey(const ValueKey('mobile_node_thumb_bar'))
+              : find.byKey(const ValueKey('mobile_canvas_thumb_bar'));
+      expect(mobileBottomFinder, findsOneWidget);
+      final mobileBottomRect = tester.getRect(mobileBottomFinder);
+      expect(mobileTopRect.overlaps(mobileBottomRect), isFalse);
+      expect(
+        mobileBottomRect.top - mobileTopRect.bottom,
+        greaterThanOrEqualTo(800.0 * 0.72),
+      );
     });
   });
 }

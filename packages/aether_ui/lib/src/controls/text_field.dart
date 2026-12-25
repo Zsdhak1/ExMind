@@ -47,6 +47,10 @@ class AetherTextField extends StatefulWidget {
     this.onChanged,
     this.onSubmitted,
     this.keyboardType,
+    this.textInputAction,
+    this.textCapitalization = TextCapitalization.none,
+    this.autofillHints,
+    this.scrollPadding = const EdgeInsets.all(20.0),
     this.inputFormatters,
     this.prefixWidget,
     this.suffixWidget,
@@ -61,7 +65,11 @@ class AetherTextField extends StatefulWidget {
   }) : assert(controller == null || initialValue == null),
        assert(maxLength == null || maxLength > 0);
   final Widget? prefixWidget, suffixWidget, _inputOverlay;
-  final bool tabularFigures, autofocus, monospace, _expandOnReadOnlyFocus, _centerText;
+  final bool tabularFigures,
+      autofocus,
+      monospace,
+      _expandOnReadOnlyFocus,
+      _centerText;
   final TextStyle? style;
   final int minLines, maxLines;
   final AetherSpringController? valueOffset, _valueScale;
@@ -88,6 +96,10 @@ class AetherTextField extends StatefulWidget {
   final AetherControlSize size;
   final ValueChanged<String>? onChanged, onSubmitted;
   final TextInputType? keyboardType;
+  final TextInputAction? textInputAction;
+  final TextCapitalization textCapitalization;
+  final Iterable<String>? autofillHints;
+  final EdgeInsets scrollPadding;
   final List<TextInputFormatter>? inputFormatters;
   @override
   State<AetherTextField> createState() => _FieldState();
@@ -358,12 +370,7 @@ class _FieldState extends State<AetherTextField>
                   listenable: grow,
                   builder: (_, _) => CustomPaint(
                     painter: _Paint(
-                      [
-                        expand,
-                        bgColor,
-                        borderColor,
-                        ?lab?.pageLight?.scroll,
-                      ],
+                      [expand, bgColor, borderColor, ?lab?.pageLight?.scroll],
                       (canvas, size) {
                         final spread = math.max(0.0, expand.value);
                         final rect = (Offset.zero & size).inflate(
@@ -385,10 +392,7 @@ class _FieldState extends State<AetherTextField>
                             4,
                           );
                         }
-                        canvas.drawRRect(
-                          box,
-                          Paint()..color = bgColor.value,
-                        );
+                        canvas.drawRRect(box, Paint()..color = bgColor.value);
                         lab?.rim(
                           canvas,
                           Path()..addRRect(box.deflate(line)),
@@ -463,6 +467,11 @@ class _FieldState extends State<AetherTextField>
                                           enabled: w.enabled,
                                           readOnly: w.readOnly,
                                           keyboardType: w.keyboardType,
+                                          textInputAction: w.textInputAction,
+                                          textCapitalization:
+                                              w.textCapitalization,
+                                          autofillHints: w.autofillHints,
+                                          scrollPadding: w.scrollPadding,
                                           decoration: null,
                                           style: style,
                                           cursorColor: accent,

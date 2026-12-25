@@ -139,11 +139,7 @@ class _ProgressState extends State<AetherProgressBar>
   void didUpdateWidget(AetherProgressBar old) {
     super.didUpdateWidget(old);
     final sweep = widget.value == null;
-    if (_init &&
-        !sweep &&
-        !reduced &&
-        _lastPos < 0.995 &&
-        fraction >= 0.995) {
+    if (_init && !sweep && !reduced && _lastPos < 0.995 && fraction >= 0.995) {
       unawaited(_sheen.forward(from: 0.0));
     }
     _lastPos = fraction;
@@ -166,7 +162,10 @@ class _ProgressState extends State<AetherProgressBar>
     final c = AetherTheme.colorsOf(context), sweep = widget.value == null;
     final thickness = widget.height ?? 4.0;
     final paintHeight = widget.wavy
-        ? math.max(12.0, thickness + math.max(0.0, widget.waveAmplitude) * 2 + 2)
+        ? math.max(
+            12.0,
+            thickness + math.max(0.0, widget.waveAmplitude) * 2 + 2,
+          )
         : thickness;
     final shader = thickness >= 4.0
         ? shaderFor(
@@ -248,12 +247,7 @@ class AetherLinearProgressPainter extends CustomPainter {
     this.sheen,
     this.reduced = false,
   }) : super(
-         repaint: Listenable.merge([
-           clock,
-           progress,
-           waveAmpFactor,
-           sheen,
-         ]),
+         repaint: Listenable.merge([clock, progress, waveAmpFactor, sheen]),
        );
   final Animation<double> clock;
   final AetherSpringController progress;
@@ -325,20 +319,21 @@ class AetherLinearProgressPainter extends CustomPainter {
         canvas.drawRect(
           rect,
           Paint()
-            ..shader = LinearGradient(
-              colors: const [
-                Color(0x00FFFFFF),
-                Color(0x5CFFFFFF),
-                Color(0x00FFFFFF),
-              ],
-            ).createShader(
-              Rect.fromLTWH(
-                sheenCenter - sheenW * 0.5,
-                cy - thickness * 0.5,
-                sheenW,
-                thickness,
-              ),
-            ),
+            ..shader =
+                LinearGradient(
+                  colors: const [
+                    Color(0x00FFFFFF),
+                    Color(0x5CFFFFFF),
+                    Color(0x00FFFFFF),
+                  ],
+                ).createShader(
+                  Rect.fromLTWH(
+                    sheenCenter - sheenW * 0.5,
+                    cy - thickness * 0.5,
+                    sheenW,
+                    thickness,
+                  ),
+                ),
         );
         canvas.restore();
       }
@@ -378,20 +373,21 @@ class AetherLinearProgressPainter extends CustomPainter {
         ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round
         ..strokeWidth = thickness
-        ..shader = LinearGradient(
-          colors: const [
-            Color(0x00FFFFFF),
-            Color(0x5CFFFFFF),
-            Color(0x00FFFFFF),
-          ],
-        ).createShader(
-          Rect.fromLTWH(
-            sheenCenter - halfW,
-            cy - segAmp - thickness,
-            halfW * 2.0,
-            (segAmp + thickness) * 2.0,
-          ),
-        );
+        ..shader =
+            LinearGradient(
+              colors: const [
+                Color(0x00FFFFFF),
+                Color(0x5CFFFFFF),
+                Color(0x00FFFFFF),
+              ],
+            ).createShader(
+              Rect.fromLTWH(
+                sheenCenter - halfW,
+                cy - segAmp - thickness,
+                halfW * 2.0,
+                (segAmp + thickness) * 2.0,
+              ),
+            );
       canvas.drawPath(path, sheenPen);
     }
   }
@@ -411,8 +407,8 @@ class AetherLinearProgressPainter extends CustomPainter {
       1.0,
     );
     final maxAllowedAmp = math.max(0.0, (h - t) * 0.5 - 0.75);
-    final baseAmp = math.min(math.max(0.0, waveAmplitude), maxAllowedAmp) *
-        ampFactor;
+    final baseAmp =
+        math.min(math.max(0.0, waveAmplitude), maxAllowedAmp) * ampFactor;
     final wl = math.max(12.0, waveLength);
     final indetPhase = reduced ? 0.26 : (ms / 1800.0) % 1.0;
     final wavePhase = (ms / 1150.0) % 1.0;
@@ -705,7 +701,8 @@ class _BusyState extends State<AetherBusyIndicator>
         ? c.onSurface.withValues(alpha: 0.12)
         : (widget.trackColor ?? c.secondaryContainer);
     final showTrack = widget.showTrack ?? !indeterminate;
-    final effStroke = widget.strokeWidth ??
+    final effStroke =
+        widget.strokeWidth ??
         ((widget.size * 0.23).round() / 2.0).clamp(2.0, 4.5);
     _progress.drive(AetherMotionTokens.progress, true, _fraction);
     _showFactor.animateTo(
@@ -739,10 +736,7 @@ class _BusyState extends State<AetherBusyIndicator>
           if (v <= 0.001) return SizedBox.square(dimension: widget.size);
           return Opacity(
             opacity: v,
-            child: Transform.scale(
-              scale: 0.84 + 0.16 * v,
-              child: child,
-            ),
+            child: Transform.scale(scale: 0.84 + 0.16 * v, child: child),
           );
         },
         child: SizedBox.square(
@@ -870,8 +864,7 @@ class AetherCircularProgressPainter extends CustomPainter {
     final side = s.shortestSide;
     if (side <= 2.0) return;
     final ms = clock.value * periodMs;
-    final stroke =
-        strokeWidth ?? ((side * 0.23).round() / 2.0).clamp(2.0, 4.5);
+    final stroke = strokeWidth ?? ((side * 0.23).round() / 2.0).clamp(2.0, 4.5);
     final indetPhase = reduced ? 0.12 : (ms / 5332.0) % 1.0;
     final morphPhase = reduced ? 0.0 : (ms / 3250.0) % 1.0;
     final wavePhase = (ms / 1350.0) % 1.0;
@@ -929,8 +922,7 @@ class AetherCircularProgressPainter extends CustomPainter {
           math.exp(-5.2 * v) *
               (math.cos(8.2 * v) + (5.2 / 8.2) * math.sin(8.2 * v));
       final raw1 =
-          1.0 -
-          math.exp(-5.2) * (math.cos(8.2) + (5.2 / 8.2) * math.sin(8.2));
+          1.0 - math.exp(-5.2) * (math.cos(8.2) + (5.2 / 8.2) * math.sin(8.2));
       final eased = v <= 0.0 ? 0.0 : (v >= 1.0 ? 1.0 : raw / raw1);
       final rotRad = (idx0 + eased) * (math.pi * 0.5) + morphPhase * twoPi;
       const samples = 96;
@@ -997,7 +989,16 @@ class AetherCircularProgressPainter extends CustomPainter {
         final trackStart = startRad + sweepRad + effGapRad;
         final trackSweep = (twoPi - sweepRad) - 2.0 * effGapRad;
         if (trackSweep > 0.01) {
-          _drawFlatArc(canvas, cx, cy, r, trackStart, trackSweep, t, trackColor);
+          _drawFlatArc(
+            canvas,
+            cx,
+            cy,
+            r,
+            trackStart,
+            trackSweep,
+            t,
+            trackColor,
+          );
         }
       }
     }
@@ -1016,7 +1017,8 @@ class AetherCircularProgressPainter extends CustomPainter {
         final path = Path();
         for (var i = 0; i <= steps; i++) {
           final theta = startRad + (sweepRad * i) / steps;
-          final rr = r + segAmp * math.sin(waveCount * theta - twoPi * wavePhase);
+          final rr =
+              r + segAmp * math.sin(waveCount * theta - twoPi * wavePhase);
           final ang = -math.pi * 0.5 + theta;
           final x = cx + rr * math.cos(ang);
           final y = cy + rr * math.sin(ang);
@@ -1076,9 +1078,7 @@ class AetherSkeleton extends StatelessWidget {
     final reduced = AetherTheme.motionOf(context).reduceMotion;
     final animating = active && !reduced;
     final base = dark ? c.surfaceContainerHigh : c.surfaceContainerHighest;
-    final highlight = dark
-        ? c.surfaceContainerHighest
-        : c.surfaceContainerLow;
+    final highlight = dark ? c.surfaceContainerHighest : c.surfaceContainerLow;
     return _Loop(
       period: 1440,
       running: active,

@@ -198,10 +198,7 @@ class _PaletteState extends State<AetherCommandPalette> {
             listenable: Listenable.merge([_slide, ctrl.progress]),
             child: panel,
             builder: (_, child) => Transform.translate(
-              offset: Offset(
-                0,
-                ctrl.progress.target == 0 ? 0.0 : _slide.value,
-              ),
+              offset: Offset(0, ctrl.progress.target == 0 ? 0.0 : _slide.value),
               child: child,
             ),
           ),

@@ -17,6 +17,8 @@ class AetherComboBox<T> extends StatefulWidget {
     this.invalid = false,
     this.enabled = true,
     this.morphEnabled = true,
+    this.adaptToMobileSheet = false,
+    this.searchHintText = 'Filter…',
     this.leadingIcon,
     this.size = AetherControlSize.standard,
     this.controller,
@@ -28,8 +30,14 @@ class AetherComboBox<T> extends StatefulWidget {
   final List<T>? selectedValues;
   final ValueChanged<List<T>>? onSelectionChanged;
   final String Function(T)? labelFor;
-  final String placeholder;
-  final bool searchable, clearable, pill, invalid, enabled, morphEnabled;
+  final String placeholder, searchHintText;
+  final bool searchable,
+      clearable,
+      pill,
+      invalid,
+      enabled,
+      morphEnabled,
+      adaptToMobileSheet;
   final AetherIconName? leadingIcon;
   final AetherControlSize size;
   final AetherOverlayController? controller;
@@ -139,7 +147,15 @@ class _ComboState<T> extends State<AetherComboBox<T>> {
         .where((v) => label(v).toLowerCase().contains(query))
         .toList();
     final metrics = AetherTheme.metricsOf(context);
+    final useMobileSheet =
+        widget.adaptToMobileSheet &&
+        (AetherTheme.layoutOf(context).sizeClass ==
+                AetherWindowSizeClass.compact ||
+            AetherTheme.modalityOf(context).hoverSuppressed);
     final selected = filtered.indexWhere((v) => v == widget.value);
+    final maxH = useMobileSheet
+        ? math.max(widget.popupMaxHeight, 360.0)
+        : widget.popupMaxHeight;
     return _place(
       context,
       rect,
@@ -160,6 +176,7 @@ class _ComboState<T> extends State<AetherComboBox<T>> {
         c.close,
         combo: true,
         morphEnabled: widget.morphEnabled,
+        mobileSheet: useMobileSheet,
         initial: selected,
         filter: query,
         header: widget.searchable
@@ -167,8 +184,9 @@ class _ComboState<T> extends State<AetherComboBox<T>> {
                 padding: const EdgeInsets.only(bottom: 4),
                 child: AetherTextField(
                   focusNode: searchFocus,
-                  hintText: 'Filter…',
+                  hintText: widget.searchHintText,
                   leadingIcon: AetherIcons.search,
+                  textInputAction: TextInputAction.search,
                   clearOnEscape: false,
                   onChanged: (s) => setState(() => query = s.toLowerCase()),
                 ),
@@ -177,8 +195,9 @@ class _ComboState<T> extends State<AetherComboBox<T>> {
       ),
       width: rect.width,
       morphEnabled: widget.morphEnabled,
+      mobileSheet: useMobileSheet,
       height: math.min(
-        widget.popupMaxHeight,
+        maxH,
         10 +
             (widget.searchable ? metrics.controlHeight + 4 : 0) +
             math.max(48, filtered.length * (metrics.menuItemHeight + 2)),

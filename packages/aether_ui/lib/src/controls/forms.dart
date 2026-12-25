@@ -21,15 +21,29 @@ class AetherTextArea extends StatefulWidget {
     this.maxLines = 8,
     this.maxLength,
     this.showCounter = true,
+    this.textInputAction,
+    this.textCapitalization = TextCapitalization.none,
+    this.autofillHints,
+    this.scrollPadding = const EdgeInsets.all(20.0),
   }) : assert(minLines > 0 && maxLines >= minLines),
        assert(controller == null || initialValue == null);
   final AetherTextFieldController? controller;
   final String? initialValue, label, helperText, errorText, hintText;
   final ValueChanged<String>? onChanged;
-  final bool enabled, readOnly, invalid, autoGrow, autofocus, monospace, showCounter;
+  final bool enabled,
+      readOnly,
+      invalid,
+      autoGrow,
+      autofocus,
+      monospace,
+      showCounter;
   final TextStyle? style;
   final int minLines, maxLines;
   final int? maxLength;
+  final TextInputAction? textInputAction;
+  final TextCapitalization textCapitalization;
+  final Iterable<String>? autofillHints;
+  final EdgeInsets scrollPadding;
   @override
   AetherTextAreaState createState() => AetherTextAreaState();
 }
@@ -59,6 +73,10 @@ class AetherTextAreaState extends State<AetherTextArea> {
     minLines: widget.minLines,
     maxLines: widget.autoGrow ? widget.maxLines : widget.minLines,
     keyboardType: TextInputType.multiline,
+    textInputAction: widget.textInputAction,
+    textCapitalization: widget.textCapitalization,
+    autofillHints: widget.autofillHints,
+    scrollPadding: widget.scrollPadding,
     onChanged: widget.onChanged,
     maxLength: widget.maxLength,
     showCounter: widget.showCounter,
@@ -114,11 +132,8 @@ class AetherFormField<T> extends FormField<T> {
                    duration: const Duration(milliseconds: 120),
                    curve: Curves.easeOutCubic,
                    reduceMotion: reduced,
-                   builder: (_, color, _) => AetherText(
-                     label,
-                     emphasized: true,
-                     color: color,
-                   ),
+                   builder: (_, color, _) =>
+                       AetherText(label, emphasized: true, color: color),
                  ),
                ),
                if (requiredIndicator) AetherText(' *', color: c.danger),
@@ -292,6 +307,7 @@ class AetherKbd extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = AetherTheme.colorsOf(context);
+    final mono = AetherTheme.typographyOf(context).monoBody;
     final lab = AetherSurfaceLab.maybeOf(context);
     final dark = c.scheme.brightness == Brightness.dark;
     final reduced = AetherTheme.motionOf(context).reduceMotion;
@@ -323,10 +339,7 @@ class AetherKbd extends StatelessWidget {
               curve: Curves.easeOutCubic,
               reduceMotion: reduced,
               builder: (_, border, _) => ConstrainedBox(
-                constraints: BoxConstraints(
-                  minWidth: capMinW,
-                  minHeight: capH,
-                ),
+                constraints: BoxConstraints(minWidth: capMinW, minHeight: capH),
                 child: SizedBox(
                   height: capH,
                   child: Stack(
@@ -399,8 +412,9 @@ class AetherKbd extends StatelessWidget {
                                     child: Text(
                                       key.trim(),
                                       style: TextStyle(
-                                        fontFamily: 'Cascadia Mono',
-                                        fontFamilyFallback: const ['monospace'],
+                                        fontFamily: mono.fontFamily,
+                                        fontFamilyFallback:
+                                            mono.fontFamilyFallback,
                                         fontSize: small ? 10 : 12,
                                         fontFeatures: const [
                                           FontFeature.tabularFigures(),

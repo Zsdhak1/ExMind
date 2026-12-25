@@ -191,8 +191,10 @@ class AetherDoubleSpinBoxState extends State<AetherDoubleSpinBox>
   }
 
   double get current => normalize(widget.value);
-  bool get _downEnabled => enabled && (widget.wrap || current > widget.from + 1e-12);
-  bool get _upEnabled => enabled && (widget.wrap || current < widget.to - 1e-12);
+  bool get _downEnabled =>
+      enabled && (widget.wrap || current > widget.from + 1e-12);
+  bool get _upEnabled =>
+      enabled && (widget.wrap || current < widget.to - 1e-12);
 
   void show(double v) {
     dirty = false;
@@ -295,19 +297,16 @@ class AetherDoubleSpinBoxState extends State<AetherDoubleSpinBox>
   }
 
   void _scheduleRepeat() {
-    _repeatTimer = Timer(
-      Duration(milliseconds: _repeatPrimed ? 75 : 420),
-      () {
-        if (!mounted) return;
-        _repeatPrimed = true;
-        if (_repeatUp ? _upEnabled : _downEnabled) {
-          step(_repeatUp ? 1 : -1);
-          _scheduleRepeat();
-        } else {
-          _stopRepeat();
-        }
-      },
-    );
+    _repeatTimer = Timer(Duration(milliseconds: _repeatPrimed ? 75 : 420), () {
+      if (!mounted) return;
+      _repeatPrimed = true;
+      if (_repeatUp ? _upEnabled : _downEnabled) {
+        step(_repeatUp ? 1 : -1);
+        _scheduleRepeat();
+      } else {
+        _stopRepeat();
+      }
+    });
   }
 
   void _stopRepeat() {
@@ -395,13 +394,10 @@ class AetherDoubleSpinBoxState extends State<AetherDoubleSpinBox>
               ? -e.scrollDelta.dy
               : e.scrollDelta.dx;
           if (delta != 0) {
-            GestureBinding.instance.pointerSignalResolver.register(
-              e,
-              (_) {
-                _commitIfDirty();
-                step(delta.sign);
-              },
-            );
+            GestureBinding.instance.pointerSignalResolver.register(e, (_) {
+              _commitIfDirty();
+              step(delta.sign);
+            });
           }
         }
       },
@@ -461,10 +457,7 @@ class AetherDoubleSpinBoxState extends State<AetherDoubleSpinBox>
                               size: 16,
                               color: prefixColor,
                             )
-                          : AetherText(
-                              w.prefix!,
-                              color: prefixColor,
-                            ),
+                          : AetherText(w.prefix!, color: prefixColor),
                     ),
                   ),
                 ),

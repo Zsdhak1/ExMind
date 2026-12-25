@@ -257,10 +257,7 @@ class _PopconfirmState extends State<AetherPopconfirm> {
 }
 
 class _DialogIconBadge extends StatefulWidget {
-  const _DialogIconBadge({
-    required this.icon,
-    required this.tone,
-  });
+  const _DialogIconBadge({required this.icon, required this.tone});
 
   final AetherIconName icon;
   final AetherTone tone;
@@ -327,11 +324,16 @@ Widget _buildDialogSurface({
   Widget? footer,
   bool destructive = false,
   EdgeInsetsGeometry padding = const EdgeInsets.all(24),
+  BorderRadius? borderRadius,
+  bool showDragHandle = false,
+  bool bottomSafeArea = false,
+  double? maxHeight,
 }) {
   final theme = AetherTheme.of(context);
   final dark = theme.brightness == Brightness.dark;
   final lab = AetherSurfaceLab.maybeOf(context);
-  final radius = BorderRadius.circular(theme.shapes.lgIncreased);
+  final radius =
+      borderRadius ?? BorderRadius.circular(theme.shapes.lgIncreased);
   final scroll = SingleChildScrollView(
     padding: padding,
     child: Column(
@@ -348,6 +350,31 @@ Widget _buildDialogSurface({
         ?footer,
       ],
     ),
+  );
+  final content = Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      if (showDragHandle)
+        SizedBox(
+          height: 18,
+          width: double.infinity,
+          child: Center(
+            child: Container(
+              margin: const EdgeInsets.only(top: 6),
+              width: 36,
+              height: 4,
+              decoration: BoxDecoration(
+                color: theme.colors.outlineVariant,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ),
+        ),
+      Flexible(
+        child: bottomSafeArea ? SafeArea(top: false, child: scroll) : scroll,
+      ),
+    ],
   );
   final inner = destructive
       ? Stack(
@@ -389,11 +416,11 @@ Widget _buildDialogSurface({
                 ),
               ),
             ),
-            scroll,
+            content,
           ],
         )
-      : scroll;
-  return SizedBox(
+      : content;
+  final box = SizedBox(
     width: width,
     child: AetherSurfaceBox(
       lab: lab,
@@ -409,6 +436,12 @@ Widget _buildDialogSurface({
       child: inner,
     ),
   );
+  return maxHeight == null
+      ? box
+      : ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxHeight),
+          child: box,
+        );
 }
 
 class AetherDialog extends StatefulWidget {
@@ -596,6 +629,7 @@ class _AetherDialogRoute<T> extends PopupRoute<T> {
     required this.contentBuilder,
     required this.width,
     required this.padding,
+    required this.adaptToBottomSheet,
     required this.header,
     required this.footer,
     required this.scrimColor,
@@ -611,7 +645,8 @@ class _AetherDialogRoute<T> extends PopupRoute<T> {
 
   final WidgetBuilder contentBuilder;
   final double width;
-  final EdgeInsetsGeometry padding;
+  final EdgeInsetsGeometry? padding;
+  final bool adaptToBottomSheet;
   final Widget? header, footer;
   final Color scrimColor;
   final bool isDark, reduceMotion, dismissible;
@@ -652,6 +687,61 @@ class _AetherDialogRoute<T> extends PopupRoute<T> {
       builder: (ctx, child) {
         final t = animation.value.clamp(0.0, 1.0);
         final reverse = animation.status == AnimationStatus.reverse;
+        final screen = MediaQuery.sizeOf(ctx);
+        final isCompact = screen.width < 600;
+        final viewInsets = MediaQuery.viewInsetsOf(ctx);
+        final effectivePadding = padding ?? EdgeInsets.all(isCompact ? 16 : 24);
+        if (adaptToBottomSheet && isCompact) {
+          final sheetTheme = AetherTheme.maybeOf(ctx) ?? capturedTheme;
+          final corner = sheetTheme?.shapes.lgIncreased ?? 20.0;
+          final slideP = reduceMotion
+              ? (reverse ? 0.0 : 1.0)
+              : reverse
+              ? 1.0 - Curves.easeInCubic.transform(1.0 - t)
+              : Curves.easeOutQuint.transform(t);
+          final maxH = math.max(
+            120.0,
+            screen.height -
+                MediaQuery.paddingOf(ctx).top -
+                viewInsets.bottom -
+                24,
+          );
+          return Padding(
+            padding: EdgeInsets.only(bottom: viewInsets.bottom),
+            child: Align(
+              alignment: Alignment.bottomCenter,
+              child: FractionalTranslation(
+                translation: Offset(0, 1 - slideP),
+                child: Opacity(
+                  opacity: math.min(1.0, slideP * 2.2).clamp(0.0, 1.0),
+                  child: Semantics(
+                    scopesRoute: true,
+                    explicitChildNodes: true,
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: _buildDialogSurface(
+                        context: ctx,
+                        width: screen.width,
+                        progress: slideP,
+                        travel: slideP - 1,
+                        padding: effectivePadding,
+                        borderRadius: BorderRadius.vertical(
+                          top: Radius.circular(corner),
+                        ),
+                        showDragHandle: true,
+                        bottomSafeArea: true,
+                        maxHeight: maxH,
+                        header: header,
+                        body: child!,
+                        footer: footer,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
         final double opacity, scale, riseY, surfaceP;
         if (reduceMotion) {
           opacity = reverse ? 0.0 : 1.0;
@@ -677,10 +767,15 @@ class _AetherDialogRoute<T> extends PopupRoute<T> {
                   ));
           surfaceP = t;
         }
+        final outerMargin = isCompact ? 12.0 : 16.0;
+        final effectiveWidth = math.min(
+          width,
+          math.max(0.0, screen.width - outerMargin * 2),
+        );
         return SafeArea(
-          minimum: const EdgeInsets.all(16),
+          minimum: EdgeInsets.all(outerMargin),
           child: Padding(
-            padding: MediaQuery.viewInsetsOf(ctx),
+            padding: viewInsets,
             child: Center(
               child: Transform.translate(
                 offset: Offset(0, riseY),
@@ -695,10 +790,10 @@ class _AetherDialogRoute<T> extends PopupRoute<T> {
                         type: MaterialType.transparency,
                         child: _buildDialogSurface(
                           context: ctx,
-                          width: width,
+                          width: effectiveWidth,
                           progress: surfaceP,
                           travel: surfaceP - 1,
-                          padding: padding,
+                          padding: effectivePadding,
                           header: header,
                           body: child!,
                           footer: footer,
@@ -751,7 +846,8 @@ Future<T?> showAetherDialog<T>({
   Widget? body,
   Widget? footer,
   double width = 420,
-  EdgeInsetsGeometry padding = const EdgeInsets.all(24),
+  EdgeInsetsGeometry? padding,
+  bool adaptToBottomSheet = false,
   bool barrierDismissible = true,
   bool useRootNavigator = true,
   RouteSettings? routeSettings,
@@ -775,6 +871,7 @@ Future<T?> showAetherDialog<T>({
       contentBuilder: builder ?? (_) => body!,
       width: width,
       padding: padding,
+      adaptToBottomSheet: adaptToBottomSheet,
       header: header,
       footer: footer,
       scrimColor: scrim,
@@ -800,6 +897,7 @@ Future<bool?> showAetherConfirmDialog({
   String confirmText = 'Confirm',
   String cancelText = 'Cancel',
   bool destructive = false,
+  bool adaptToBottomSheet = false,
   bool? barrierDismissible,
   double width = 420,
   FutureOr<void> Function()? onConfirm,
@@ -810,6 +908,7 @@ Future<bool?> showAetherConfirmDialog({
   return showAetherDialog<bool>(
     context: context,
     width: width,
+    adaptToBottomSheet: adaptToBottomSheet,
     header: Text(title),
     barrierDismissible: barrierDismissible ?? !destructive,
     useRootNavigator: useRootNavigator,
@@ -890,7 +989,9 @@ enum AetherTooltipPlacement { top, bottom, start, end }
 class AetherTooltipController {
   _TooltipState? _state;
 
-  void showTemporarily([Duration duration = const Duration(milliseconds: 2000)]) {
+  void showTemporarily([
+    Duration duration = const Duration(milliseconds: 2000),
+  ]) {
     _state?.showTemporarily(duration);
   }
 
@@ -1094,6 +1195,7 @@ class _TooltipState extends State<AetherTooltip> {
         final tipCard = Builder(
           builder: (ctx) {
             final lab = AetherSurfaceLab.maybeOf(ctx);
+            final mono = AetherTheme.typographyOf(ctx).monoBody;
             final tipRadius = BorderRadius.circular(
               AetherTheme.shapesOf(ctx).sm,
             );
@@ -1121,8 +1223,8 @@ class _TooltipState extends State<AetherTooltip> {
                       child: Text(
                         widget.shortcut!,
                         style: style.copyWith(
-                          fontFamily: 'Cascadia Mono',
-                          fontFamilyFallback: const ['monospace'],
+                          fontFamily: mono.fontFamily,
+                          fontFamilyFallback: mono.fontFamilyFallback,
                           fontSize: 11,
                           color: colors.inverseOnSurface,
                         ),

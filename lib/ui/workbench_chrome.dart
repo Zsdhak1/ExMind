@@ -714,6 +714,7 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
           AetherMenu(
             onChanged: onProjectMenuChanged,
             width: 256,
+            adaptToMobileSheet: true,
             items: _buildMainMenuEntries(mainMenu!, activeProject),
             trigger: (_, open) => WorkbenchToolbarIconButton(
               key: const ValueKey('app_main_menu_btn'),
@@ -791,6 +792,7 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
             child: AetherMenu(
               onChanged: onProjectMenuChanged,
               width: 256,
+              adaptToMobileSheet: true,
               items: [
                 if (onOpenHome != null) ...[
                   AetherMenuItem(
@@ -1013,6 +1015,7 @@ class _TopBarGitHubSyncBadge extends StatelessWidget {
     return AetherMenu(
       onChanged: onMenuChanged,
       width: 248,
+      adaptToMobileSheet: true,
       items: [
         AetherMenuSectionHeader(
           '${gh.repoFullName} · ${_formatLastSynced(gh.lastSyncedAt)}',
@@ -1871,6 +1874,7 @@ Future<MarkdownPasteMode?> showMarkdownPasteChoiceDialog(
   return showAetherDialog<MarkdownPasteMode>(
     context: context,
     width: 460,
+    adaptToBottomSheet: true,
     header: const Text('选择 Markdown 粘贴方式'),
     builder: (dialogCtx) => MarkdownPasteChoiceDialog(
       rawText: rawText,
