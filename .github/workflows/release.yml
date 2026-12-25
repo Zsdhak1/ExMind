@@ -30,6 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.meta.outputs.version }}
+      core_version: ${{ steps.meta.outputs.core_version }}
       tag: ${{ steps.meta.outputs.tag }}
       build_number: ${{ steps.meta.outputs.build_number }}
       build_id: ${{ steps.meta.outputs.build_id }}
@@ -66,8 +67,10 @@ jobs:
           BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           BUILD_ID="${STAMP}-${SHORT_SHA}"
           BUILD_NUMBER="${GITHUB_RUN_NUMBER}"
+          CORE_VERSION="${VERSION%%-*}"
 
           echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "core_version=${CORE_VERSION}" >> "${GITHUB_OUTPUT}"
           echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
           echo "build_number=${BUILD_NUMBER}" >> "${GITHUB_OUTPUT}"
           echo "build_id=${BUILD_ID}" >> "${GITHUB_OUTPUT}"
@@ -97,44 +100,44 @@ jobs:
       - name: Build Windows Release (x64)
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           flutter build windows --release `
-            --build-name="${{ needs.prepare.outputs.version }}" `
+            --build-name="${{ needs.prepare.outputs.core_version }}" `
             --build-number="${{ needs.prepare.outputs.build_number }}" `
             --dart-define="EXMIND_APP_VERSION=${{ needs.prepare.outputs.version }}" `
             --dart-define="EXMIND_BUILD_ID=${{ needs.prepare.outputs.build_id }}" `
             --dart-define="EXMIND_BUILT_AT=${{ needs.prepare.outputs.built_at }}"
+          if ($LASTEXITCODE -ne 0) { throw "flutter build windows --release failed with $LASTEXITCODE" }
 
       - name: Package Portable Auto-Update ZIP & Inno Setup Installer
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $ver = '${{ needs.prepare.outputs.version }}'
+          $buildNum = [int]'${{ needs.prepare.outputs.build_number }}'
           $releaseDir = 'build\windows\x64\runner\Release'
+          $stageDir = 'build\windows\installer_stage'
           $outDir = 'dist\windows'
           New-Item -ItemType Directory -Path $outDir -Force | Out-Null
 
-          # 1) 便携自更新 ZIP（供桌面端自动更新器下载解压与静默替换重启）
-          $zipPath = Join-Path $outDir "ExMind-v$ver-windows-x64.zip"
-          Compress-Archive -Path (Join-Path $releaseDir '*') -DestinationPath $zipPath -CompressionLevel Optimal -Force
-
-          # 2) Inno Setup 一键安装程序（GitHub windows-latest 内置 iscc）
-          $isccPath = $null
+          # 1) 确保 Inno Setup 6 可用，并用统一脚本严格校验依赖 + 补齐 MSVC CRT + 编译安装程序
           $isccCmd = Get-Command iscc -ErrorAction SilentlyContinue
-          if ($isccCmd) {
-            $isccPath = $isccCmd.Source
-          } elseif (Test-Path 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe') {
-            $isccPath = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          $defaultIscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not $isccCmd -and -not (Test-Path $defaultIscc)) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "Failed to install Inno Setup ($LASTEXITCODE)" }
           }
-          if ($isccPath) {
-            & $isccPath `
-              "/DAppVersion=$ver" `
-              "/DSourceDir=$(Resolve-Path $releaseDir)" `
-              "/DOutputDir=$(Resolve-Path $outDir)" `
-              'windows\installer\exmind.iss'
-            if ($LASTEXITCODE -ne 0) { throw "ISCC failed with $LASTEXITCODE" }
-          } else {
-            Write-Warning 'Inno Setup (ISCC) not found; skipping setup.exe packaging.'
-          }
+          & .\tool\package_windows_installer.ps1 `
+            -Version $ver `
+            -BuildNumber $buildNum `
+            -ReleaseDir $releaseDir `
+            -StageDir $stageDir `
+            -OutputDir $outDir
+          if ($LASTEXITCODE -ne 0) { throw "Installer packaging failed with $LASTEXITCODE" }
+
+          # 2) 从已补齐 CRT 依赖的同一暂存目录打包便携自更新 ZIP（供桌面端自动更新器下载解压与静默替换重启）
+          $zipPath = Join-Path $outDir "ExMind-v$ver-windows-x64.zip"
+          Compress-Archive -Path (Join-Path $stageDir '*') -DestinationPath $zipPath -CompressionLevel Optimal -Force
 
           Get-ChildItem $outDir | Select-Object Name, Length
 
@@ -358,6 +361,7 @@ jobs:
           manifest = {
               "version": version,
               "tag": tag,
+              "prerelease": "-" in version,
               "buildId": build_id,
               "builtAt": built_at,
               "htmlUrl": f"https://github.com/{repo}/releases/tag/{tag}",

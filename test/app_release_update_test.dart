@@ -1,11 +1,63 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:aether_ui/aether_ui.dart';
+import 'package:exmind/models/mind_map_project.dart';
+import 'package:exmind/models/node_chat.dart';
+import 'package:exmind/models/project_index.dart';
 import 'package:exmind/services/app_release_update_service.dart';
 import 'package:exmind/services/app_version_info.dart';
+import 'package:exmind/state/mind_map_controller.dart';
+import 'package:exmind/storage/storage_repository.dart';
+import 'package:exmind/theme/app_theme.dart';
+import 'package:exmind/ui/settings_page.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class _MemStorage implements ProjectStorageRepository {
+  ProjectIndex _index = ProjectIndex();
+  final Map<String, MindMapProject> _projects = <String, MindMapProject>{};
+
+  @override
+  Future<void> deleteNodeChat(String chatKey) async {}
+
+  @override
+  Future<void> deleteProject(String projectId) async =>
+      _projects.remove(projectId);
+
+  @override
+  Future<void> deleteProjectChats(
+    String projectId,
+    Iterable<String> nodeIds,
+  ) async {}
+
+  @override
+  Future<String> getStorageDescription() async => '内存测试';
+
+  @override
+  Future<ProjectIndex> loadIndex() async => _index;
+
+  @override
+  Future<NodeChatHistory?> loadNodeChat(String nodeId) async => null;
+
+  @override
+  Future<MindMapProject?> loadProject(String projectId) async =>
+      _projects[projectId];
+
+  @override
+  Future<void> saveIndex(ProjectIndex index) async => _index = index;
+
+  @override
+  Future<void> saveNodeChat(NodeChatHistory history) async {}
+
+  @override
+  Future<void> saveProject(MindMapProject project) async =>
+      _projects[project.id] = project;
+}
 
 class _FakePlatformDelegate implements AppReleasePlatformDelegate {
   _FakePlatformDelegate({
@@ -80,6 +132,11 @@ void main() {
       expect(AppReleaseUpdateService.compareSemVer('1.0.0+12', 'v1.0.0'), equals(0));
       expect(AppReleaseUpdateService.compareSemVer('1.1.0', '1.1.0-rc.1'), greaterThan(0));
       expect(AppReleaseUpdateService.compareSemVer('1.0.0-beta.1', '1.0.0'), lessThan(0));
+      expect(AppReleaseUpdateService.compareSemVer('1.0.1-beta.10', '1.0.1-beta.2'), greaterThan(0));
+      expect(AppReleaseUpdateService.compareSemVer('1.0.1-rc.1', '1.0.1-beta.9'), greaterThan(0));
+      expect(AppReleaseUpdateService.compareSemVer('1.0.1-beta.1', '1.0.0'), greaterThan(0));
+      expect(AppReleaseUpdateService.compareSemVer('1.0.1-beta.1', '1.0.1-beta'), greaterThan(0));
+      expect(AppReleaseUpdateService.compareSemVer('1.0.1-alpha', '1.0.1-1'), greaterThan(0));
       expect(AppReleaseUpdateService.compareSemVer('0.9.8', '1.0.0'), lessThan(0));
     });
 
@@ -255,6 +312,422 @@ void main() {
       expect(service.lastError, contains('SHA-256'));
       expect(delegate.installCalled, isFalse);
       service.dispose();
+    });
+  });
+
+  group('测试版（Beta）更新通道隔离、持久化与防串扰测试', () {
+    setUp(() {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+    });
+
+    Map<String, Object?> makeGhRelease({
+      required String tag,
+      required bool prerelease,
+      bool draft = false,
+      String assetName = '',
+      int size = 1024,
+    }) {
+      final resolvedAsset = assetName.isEmpty
+          ? 'ExMind-$tag-windows-x64.zip'
+          : assetName;
+      return <String, Object?>{
+        'tag_name': tag,
+        'name': 'ExMind $tag',
+        'prerelease': prerelease,
+        'draft': draft,
+        'body': 'Release notes for $tag',
+        'published_at': '2026-12-25T08:00:00Z',
+        'html_url': 'https://github.com/Zsdhak1/ExMind/releases/tag/$tag',
+        'assets': <Map<String, Object?>>[
+          <String, Object?>{
+            'name': resolvedAsset,
+            'browser_download_url':
+                'https://github.com/Zsdhak1/ExMind/releases/download/$tag/$resolvedAsset',
+            'size': size,
+          },
+        ],
+      };
+    }
+
+    test('默认正式版通道绝不推送测试版；开启后正确比较 beta.10 > beta.2 并可下载安装；关闭立即清零防串扰',
+        () async {
+      final payload = Uint8List.fromList(utf8.encode('beta-10-zip-bytes'));
+      final requestedPaths = <String>[];
+
+      final client = MockClient((req) async {
+        requestedPaths.add(req.url.path);
+        if (req.url.path.endsWith('/releases/latest')) {
+          return http.Response.bytes(
+            utf8.encode(
+              jsonEncode(
+                makeGhRelease(tag: 'v1.0.0', prerelease: false),
+              ),
+            ),
+            200,
+          );
+        }
+        if (req.url.path.endsWith('/releases')) {
+          return http.Response.bytes(
+            utf8.encode(
+              jsonEncode(<Map<String, Object?>>[
+                makeGhRelease(
+                  tag: 'v1.2.0-beta.99',
+                  prerelease: true,
+                  draft: true,
+                ),
+                makeGhRelease(
+                  tag: 'v1.1.0-beta.2',
+                  prerelease: true,
+                  size: payload.length,
+                ),
+                makeGhRelease(
+                  tag: 'v1.1.0-beta.10',
+                  prerelease: true,
+                  size: payload.length,
+                ),
+                makeGhRelease(tag: 'v1.0.0', prerelease: false),
+              ]),
+            ),
+            200,
+          );
+        }
+        return http.Response('not found', 404);
+      });
+
+      final delegate = _FakePlatformDelegate(
+        isWindows: true,
+        fakePayload: payload,
+      );
+      final service = AppReleaseUpdateService(
+        currentVersion: const AppVersionInfo(version: '1.0.0', buildId: 's1'),
+        httpClient: client,
+        platformDelegate: delegate,
+        persistPreferences: true,
+      );
+      addTearDown(service.dispose);
+
+      // 1. 默认关闭测试版通道：仅请求 /releases/latest，不推送任何 beta
+      expect(service.includeBetaUpdates, isFalse);
+      expect(service.updateChannel, AppUpdateChannel.stable);
+      expect(await service.checkForUpdate(), isFalse);
+      expect(service.availableRelease, isNull);
+      expect(requestedPaths.last, endsWith('/releases/latest'));
+
+      // 2. 开启测试版通道：忽略 draft，正确选中 beta.10（> beta.2），并支持下载安装
+      await service.setIncludeBetaUpdates(true);
+      expect(service.includeBetaUpdates, isTrue);
+      expect(service.updateChannel, AppUpdateChannel.beta);
+      expect(service.availableRelease?.version, '1.1.0-beta.10');
+      expect(service.availableRelease?.isPrerelease, isTrue);
+
+      final res = await service.downloadAndInstall();
+      expect(res.started, isTrue);
+      expect(delegate.installCalled, isTrue);
+      expect(
+        delegate.lastInstalledPath,
+        '/tmp/v1.1.0-beta.10/ExMind-v1.1.0-beta.10-windows-x64.zip',
+      );
+
+      // 3. 验证持久化已写入，重启后保持开启
+      final restored = AppReleaseUpdateService(
+        currentVersion: const AppVersionInfo(version: '1.0.0', buildId: 's1'),
+        httpClient: client,
+        platformDelegate: delegate,
+        persistPreferences: true,
+      );
+      addTearDown(restored.dispose);
+      await restored.loadPreferences();
+      expect(restored.includeBetaUpdates, isTrue);
+
+      // 4. 切回正式版通道：立刻清除缓存中的测试版更新，不发生通道串扰
+      await service.setIncludeBetaUpdates(false);
+      expect(service.includeBetaUpdates, isFalse);
+      expect(service.availableRelease, isNull);
+      expect(service.phase, AppUpdatePhase.upToDate);
+    });
+
+    test('正式版通道遭遇未打 prerelease 标记的 -beta 版本时仍自动兜底拦截', () async {
+      final client = MockClient((req) async {
+        if (req.url.path.endsWith('/releases/latest')) {
+          return http.Response.bytes(
+            utf8.encode(
+              jsonEncode(
+                // 模拟远端误发布：tag 带 -beta.1 但 GitHub prerelease=false
+                makeGhRelease(tag: 'v1.1.0-beta.1', prerelease: false),
+              ),
+            ),
+            200,
+          );
+        }
+        if (req.url.path.endsWith('/releases')) {
+          return http.Response.bytes(
+            utf8.encode(
+              jsonEncode(<Map<String, Object?>>[
+                makeGhRelease(tag: 'v1.1.0-beta.1', prerelease: false),
+                makeGhRelease(tag: 'v1.0.0', prerelease: false),
+              ]),
+            ),
+            200,
+          );
+        }
+        return http.Response('not found', 404);
+      });
+
+      final service = AppReleaseUpdateService(
+        currentVersion: const AppVersionInfo(version: '1.0.0', buildId: 's1'),
+        httpClient: client,
+        platformDelegate: _FakePlatformDelegate(),
+        persistPreferences: false,
+      );
+      addTearDown(service.dispose);
+
+      expect(await service.checkForUpdate(), isFalse);
+      expect(service.availableRelease, isNull);
+    });
+
+    test('运行测试版切回正式版通道：旧正式版不降级并明确提示；当正式版 >= 当前测试版时正常升级', () async {
+      var latestStableTag = 'v1.0.0';
+      final client = MockClient((req) async {
+        if (req.url.path.endsWith('/releases/latest')) {
+          return http.Response.bytes(
+            utf8.encode(
+              jsonEncode(
+                makeGhRelease(tag: latestStableTag, prerelease: false),
+              ),
+            ),
+            200,
+          );
+        }
+        return http.Response('not found', 404);
+      });
+
+      final service = AppReleaseUpdateService(
+        currentVersion: const AppVersionInfo(
+          version: '1.1.0-beta.2',
+          buildId: 'b2',
+        ),
+        httpClient: client,
+        platformDelegate: _FakePlatformDelegate(),
+        initialIncludeBeta: false,
+        persistPreferences: false,
+      );
+      addTearDown(service.dispose);
+
+      expect(service.isCurrentVersionPrerelease, isTrue);
+      // 远端正式版 v1.0.0 < 1.1.0-beta.2 -> 不降级，明确给出说明且不卡死
+      expect(await service.checkForUpdate(), isFalse);
+      expect(service.availableRelease, isNull);
+      expect(service.isAwaitingStableRelease, isTrue);
+      expect(service.statusMessage, contains('不支持自动降级'));
+
+      // 远端发布正式版 v1.1.0（SemVer 上 1.1.0 > 1.1.0-beta.2）-> 自动过渡到正式版
+      latestStableTag = 'v1.1.0';
+      expect(await service.checkForUpdate(), isTrue);
+      expect(service.availableRelease?.version, '1.1.0');
+      expect(service.availableRelease?.isPrerelease, isFalse);
+    });
+
+    test('异步请求在途时切换通道，旧通道响应到达后被丢弃不串扰', () async {
+      final completer = Completer<http.Response>();
+      final client = MockClient((req) async {
+        if (req.url.path.endsWith('/releases')) {
+          return completer.future;
+        }
+        return http.Response.bytes(
+          utf8.encode(jsonEncode(makeGhRelease(tag: 'v1.0.0', prerelease: false))),
+          200,
+        );
+      });
+
+      final service = AppReleaseUpdateService(
+        currentVersion: const AppVersionInfo(version: '1.0.0', buildId: 's1'),
+        httpClient: client,
+        platformDelegate: _FakePlatformDelegate(),
+        initialIncludeBeta: true,
+        persistPreferences: false,
+      );
+      addTearDown(service.dispose);
+
+      final inflightBetaCheck = service.checkForUpdate();
+      // 请求尚未返回时用户切回正式版通道
+      await service.setIncludeBetaUpdates(false, recheck: false);
+
+      // 旧的 Beta 通道响应此时返回，必须被丢弃
+      completer.complete(
+        http.Response.bytes(
+          utf8.encode(
+            jsonEncode(<Map<String, Object?>>[
+              makeGhRelease(tag: 'v1.2.0-beta.1', prerelease: true),
+            ]),
+          ),
+          200,
+        ),
+      );
+      expect(await inflightBetaCheck, isFalse);
+      expect(service.availableRelease, isNull);
+      expect(service.includeBetaUpdates, isFalse);
+    });
+
+    testWidgets('设置页默认关闭测试版开关；开启后展示风险提示并拉取测试版；测试版切回正式版展示不降级说明',
+        (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1100, 820));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final client = MockClient((req) async {
+        if (req.url.path.endsWith('/releases/latest')) {
+          return http.Response.bytes(
+            utf8.encode(
+              jsonEncode(makeGhRelease(tag: 'v1.0.0', prerelease: false)),
+            ),
+            200,
+          );
+        }
+        if (req.url.path.endsWith('/releases')) {
+          return http.Response.bytes(
+            utf8.encode(
+              jsonEncode(<Map<String, Object?>>[
+                makeGhRelease(tag: 'v1.1.0-beta.2', prerelease: true),
+                makeGhRelease(tag: 'v1.0.0', prerelease: false),
+              ]),
+            ),
+            200,
+          );
+        }
+        return http.Response('not found', 404);
+      });
+
+      final updateService = AppReleaseUpdateService(
+        currentVersion: const AppVersionInfo(version: '1.0.0', buildId: 's1'),
+        httpClient: client,
+        platformDelegate: _FakePlatformDelegate(),
+        persistPreferences: false,
+      );
+      final ctrl = MindMapController(
+        storage: _MemStorage(),
+        persistAppearance: false,
+      );
+      await ctrl.initialize();
+      addTearDown(() {
+        updateService.dispose();
+        ctrl.dispose();
+      });
+
+      final aether = AppTheme.aetherData(brightness: Brightness.light);
+      final material = AppTheme.enhanceMaterialTheme(aether.toThemeData());
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: material,
+          home: AetherTheme(
+            data: aether,
+            child: AetherOverlayHost(
+              child: Scaffold(
+                body: SettingsPage(
+                  controller: ctrl,
+                  appUpdateService: updateService,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 滚动到版本与更新区域（SettingsPage 包含左侧导航和右侧内容两个滚动容器）
+      final betaSwitchFinder = find.byKey(
+        const ValueKey('settings_beta_channel_switch'),
+      );
+      await tester.scrollUntilVisible(
+        betaSwitchFinder,
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.pumpAndSettle();
+
+      // 默认关闭，无测试版告警、无测试版更新徽标
+      expect(updateService.includeBetaUpdates, isFalse);
+      expect(
+        find.byKey(const ValueKey('settings_beta_warning_alert')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('settings_beta_available_tag')),
+        findsNothing,
+      );
+
+      // 开启测试版开关 -> 展示不稳定风险提示，并检测到 v1.1.0-beta.2
+      await tester.tap(betaSwitchFinder);
+      await tester.pumpAndSettle();
+
+      expect(updateService.includeBetaUpdates, isTrue);
+      expect(
+        find.byKey(const ValueKey('settings_beta_warning_alert')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('settings_beta_available_tag')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('v1.1.0-beta.2'), findsWidgets);
+
+      // 关闭开关切回正式版 -> 测试版徽标与测试版更新立刻消失
+      await tester.tap(betaSwitchFinder);
+      await tester.pumpAndSettle();
+      expect(updateService.includeBetaUpdates, isFalse);
+      expect(
+        find.byKey(const ValueKey('settings_beta_available_tag')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('settings_beta_warning_alert')),
+        findsNothing,
+      );
+
+      // 切到“当前运行测试版、但已切回正式版通道”的场景 -> 显示明确不降级说明
+      final betaRunningService = AppReleaseUpdateService(
+        currentVersion: const AppVersionInfo(
+          version: '1.1.0-beta.2',
+          buildId: 'b2',
+        ),
+        httpClient: client,
+        platformDelegate: _FakePlatformDelegate(),
+        initialIncludeBeta: false,
+        persistPreferences: false,
+      );
+      addTearDown(betaRunningService.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: material,
+          home: AetherTheme(
+            data: aether,
+            child: AetherOverlayHost(
+              child: Scaffold(
+                body: SettingsPage(
+                  controller: ctrl,
+                  appUpdateService: betaRunningService,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final downgradeNotice = find.byKey(
+        const ValueKey('settings_beta_downgrade_notice'),
+      );
+      await tester.scrollUntilVisible(
+        downgradeNotice,
+        200,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.pumpAndSettle();
+      expect(downgradeNotice, findsOneWidget);
+      expect(find.textContaining('不支持从测试版自动回退'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 5));
+      expect(tester.takeException(), isNull);
     });
   });
 }

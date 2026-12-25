@@ -54,6 +54,7 @@ class SettingsPage extends StatefulWidget {
     this.focusMcpSection = false,
     this.focusCloudSyncSection = false,
     this.onClose,
+    this.appUpdateService,
   });
 
   final MindMapController controller;
@@ -61,6 +62,7 @@ class SettingsPage extends StatefulWidget {
   final bool focusMcpSection;
   final bool focusCloudSyncSection;
   final VoidCallback? onClose;
+  final AppReleaseUpdateService? appUpdateService;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -169,6 +171,10 @@ class _SettingsPageState extends State<SettingsPage> {
     _ghBranchField = TextEditingController(text: gh.branch);
     _ghBasePathField = TextEditingController(text: gh.basePath);
     _ghTokenField = TextEditingController(text: gh.token);
+    unawaited(
+      (widget.appUpdateService ?? AppReleaseUpdateService.instance)
+          .loadPreferences(),
+    );
   }
 
   @override
@@ -1115,26 +1121,31 @@ class _SettingsPageState extends State<SettingsPage> {
         ListenableBuilder(
           listenable: Listenable.merge(<Listenable>[
             WebUpdateService.instance,
-            AppReleaseUpdateService.instance,
+            widget.appUpdateService ?? AppReleaseUpdateService.instance,
           ]),
           builder: (ctx, _) {
             final webUpdater = WebUpdateService.instance;
-            final nativeUpdater = AppReleaseUpdateService.instance;
-            final current = webUpdater.currentVersion;
+            final nativeUpdater =
+                widget.appUpdateService ?? AppReleaseUpdateService.instance;
+            final current = kIsWeb
+                ? webUpdater.currentVersion
+                : nativeUpdater.currentVersion;
             final webAvailable = webUpdater.availableUpdate;
             final nativeAvailable = nativeUpdater.availableRelease;
 
             final isNative = !kIsWeb && nativeUpdater.isSupported;
             final pct = (nativeUpdater.downloadProgress * 100).round();
+            final channelLabel = nativeUpdater.updateChannel.label;
             final subtitle = webAvailable != null
                 ? '发现新版本 ${webAvailable.displayLabel}，点击更新前会自动保存本地更改'
                 : (nativeAvailable != null
                     ? (nativeUpdater.isDownloading
-                        ? '正在下载 ${nativeAvailable.displayLabel}（$pct%）'
-                        : '发现新版本 ${nativeAvailable.displayLabel}，支持一键下载并自动更新')
+                        ? '正在下载${nativeAvailable.isPrerelease ? '测试版' : ''} ${nativeAvailable.displayLabel}（$pct%）'
+                        : '发现${nativeAvailable.isPrerelease ? '测试版' : '新'}版本 ${nativeAvailable.displayLabel}，支持一键下载并自动更新')
                     : (kIsWeb
                         ? '当前 ${current.displayLabel} · 自动检测远端版本并无打扰提示'
-                        : '当前 ${current.displayLabel}（${nativeUpdater.platformLabel}）· 自动检测 GitHub Releases'));
+                        : (nativeUpdater.statusMessage ??
+                            '当前 ${current.displayLabel}（${nativeUpdater.platformLabel} · $channelLabel）')));
 
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1151,6 +1162,14 @@ class _SettingsPageState extends State<SettingsPage> {
                         runSpacing: 6,
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
+                          if (nativeAvailable != null &&
+                              nativeAvailable.isPrerelease)
+                            const AetherTag(
+                              key: ValueKey('settings_beta_available_tag'),
+                              label: '测试版 Beta',
+                              tone: AetherTone.warning,
+                              size: AetherControlSize.small,
+                            ),
                           if (webAvailable != null)
                             AetherButton(
                               key: const ValueKey('settings_apply_update_btn'),
@@ -1179,7 +1198,9 @@ class _SettingsPageState extends State<SettingsPage> {
                                             ? (nativeUpdater.isWindows
                                                 ? '重启安装'
                                                 : '安装 APK')
-                                            : '下载更新')),
+                                            : (nativeAvailable.isPrerelease
+                                                ? '下载测试版'
+                                                : '下载更新'))),
                                 leadingIcon: AetherIcons.download,
                                 variant: AetherButtonVariant.filled,
                                 size: AetherControlSize.small,
@@ -1241,7 +1262,7 @@ class _SettingsPageState extends State<SettingsPage> {
                                             );
                                           } else {
                                             toast.show(
-                                              '已是最新版本（${AppVersionInfo.current.displayLabel}）',
+                                              '已是最新版本（${current.displayLabel}）',
                                               tone: AetherFeedbackTone.success,
                                             );
                                           }
@@ -1254,8 +1275,12 @@ class _SettingsPageState extends State<SettingsPage> {
                                           if (found &&
                                               nativeUpdater.availableRelease !=
                                                   null) {
+                                            final rel =
+                                                nativeUpdater.availableRelease!;
                                             toast.show(
-                                              '发现新版本 ${nativeUpdater.availableRelease!.displayLabel}',
+                                              rel.isPrerelease
+                                                  ? '发现测试版更新 ${rel.displayLabel}'
+                                                  : '发现正式版更新 ${rel.displayLabel}',
                                               tone: AetherFeedbackTone.info,
                                             );
                                           } else if (nativeUpdater.lastError !=
@@ -1267,7 +1292,7 @@ class _SettingsPageState extends State<SettingsPage> {
                                           } else {
                                             toast.show(
                                               nativeUpdater.statusMessage ??
-                                                  '已是最新版本（${AppVersionInfo.current.displayLabel}）',
+                                                  '已是最新版本（${current.displayLabel}）',
                                               tone: AetherFeedbackTone.success,
                                             );
                                           }
@@ -1289,8 +1314,79 @@ class _SettingsPageState extends State<SettingsPage> {
                         ],
                       ),
                     ),
+                    AetherSettingRow(
+                      key: const ValueKey('settings_beta_channel_row'),
+                      title: '接收测试版（Beta）更新',
+                      subtitle: kIsWeb
+                          ? '仅桌面端与 Android 客户端生效（网页版固定跟随线上部署）'
+                          : (nativeUpdater.includeBetaUpdates
+                              ? '已开启：检查并接收测试版（Beta）及更高正式版更新，随时可切回正式版'
+                              : '默认关闭，仅接收正式版（Stable）更新；开启后可提前体验包含不稳定改动的测试版'),
+                      icon: AetherIcons.autoAwesome,
+                      trailing: Builder(
+                        builder: (toastCtx) => AetherSwitch(
+                          key: const ValueKey('settings_beta_channel_switch'),
+                          value: nativeUpdater.includeBetaUpdates,
+                          onChanged: (kIsWeb || nativeUpdater.isInstalling)
+                              ? null
+                              : (enabled) async {
+                                  await nativeUpdater.setIncludeBetaUpdates(
+                                    enabled,
+                                    recheck: isNative,
+                                  );
+                                  if (!toastCtx.mounted) return;
+                                  try {
+                                    AetherToastManager.of(toastCtx).show(
+                                      enabled
+                                          ? '已切换至测试版（Beta）更新通道'
+                                          : (nativeUpdater
+                                                  .isCurrentVersionPrerelease
+                                              ? '已切回正式版通道；不支持自动降级，将等待不低于当前版本的正式版发布'
+                                              : '已切回正式版（Stable）更新通道'),
+                                      tone: AetherFeedbackTone.info,
+                                    );
+                                  } catch (_) {
+                                    // 允许无 Toast 宿主的单测环境安全忽略提示
+                                  }
+                                },
+                        ),
+                      ),
+                    ),
                   ],
                 ),
+                if (!kIsWeb && nativeUpdater.includeBetaUpdates)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 10),
+                    child: AetherInlineAlert(
+                      key: ValueKey('settings_beta_warning_alert'),
+                      tone: AetherFeedbackTone.warning,
+                      title: '测试版通道风险与切换说明',
+                      message:
+                          '测试版（Beta）包含尚在验证中的新特性与调整，可能存在不稳定或交互变更。随时可关闭上方开关切回正式版通道；程序不支持从测试版自动降级到旧正式版，切回后将在发布版本号不低于当前测试版的正式版时自动过渡。',
+                    ),
+                  )
+                else if (!kIsWeb &&
+                    !nativeUpdater.includeBetaUpdates &&
+                    nativeUpdater.isCurrentVersionPrerelease)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: AetherInlineAlert(
+                      key: const ValueKey('settings_beta_downgrade_notice'),
+                      tone: AetherFeedbackTone.info,
+                      title:
+                          '当前安装版本为测试版（v${nativeUpdater.currentVersion.version}）',
+                      message:
+                          '已切回正式版（Stable）更新通道。当前更新机制不支持从测试版自动回退到旧版本正式版，将在后续发布版本号不低于当前测试版的正式版后自动推送升级。',
+                    ),
+                  ),
+                if (nativeUpdater.lastError != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: AetherInlineAlert(
+                      tone: AetherFeedbackTone.danger,
+                      message: nativeUpdater.lastError!,
+                    ),
+                  ),
                 if (nativeUpdater.isDownloading)
                   Padding(
                     padding: const EdgeInsets.only(top: 10),

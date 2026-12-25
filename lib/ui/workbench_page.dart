@@ -2986,10 +2986,20 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                   ),
                   AetherTag(
                     label: release?.displayLabel ?? '最新版',
-                    tone: AetherTone.primary,
+                    tone: release?.isPrerelease == true
+                        ? AetherTone.warning
+                        : AetherTone.primary,
                     size: AetherControlSize.small,
                     outlined: false,
                   ),
+                  if (release?.isPrerelease == true) ...[
+                    const SizedBox(width: 6),
+                    const AetherTag(
+                      label: '测试版 Beta',
+                      tone: AetherTone.warning,
+                      size: AetherControlSize.small,
+                    ),
+                  ],
                   const Spacer(),
                   if (asset != null && asset.sizeBytes > 0)
                     Text(
@@ -3002,6 +3012,13 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                     ),
                 ],
               ),
+              if (release?.isPrerelease == true)
+                const AetherInlineAlert(
+                  compact: true,
+                  tone: AetherFeedbackTone.warning,
+                  message:
+                      '此更新来自测试版（Beta）通道，可能包含尚在验证的不稳定改动；后续切回正式版通道后不支持自动降级，需等待不低于当前版本的正式版发布。',
+                ),
               if (release != null && release.notes.isNotEmpty)
                 Container(
                   constraints: const BoxConstraints(maxHeight: 180),
@@ -3215,6 +3232,14 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                         color: colors.onSurfaceVariant,
                       ),
                     ),
+                    if (!kIsWeb)
+                      Text(
+                        '更新通道：${nativeUpdater.updateChannel.label}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
                     if (info.builtAt.isNotEmpty)
                       Text(
                         '构建时间：${info.builtAt}',
@@ -3234,11 +3259,13 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                       )
                     else if (nativeAvailable != null)
                       Text(
-                        '可更新版本：${nativeAvailable.displayLabel}',
+                        '${nativeAvailable.isPrerelease ? '可更新测试版' : '可更新版本'}：${nativeAvailable.displayLabel}',
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
-                          color: colors.primary,
+                          color: nativeAvailable.isPrerelease
+                              ? colors.warning
+                              : colors.primary,
                         ),
                       ),
                   ],

@@ -28,6 +28,18 @@ class AppVersionInfo {
 
   bool get isDevBuild => buildId.trim().isEmpty || buildId == 'dev-local';
 
+  /// 去除前导 `v` 与 `+build` 后缀后的纯 SemVer 版本串。
+  String get normalizedVersion {
+    final trimmed = version.trim();
+    if (trimmed.isEmpty) return '';
+    final stripped = trimmed.replaceFirst(RegExp(r'^[vV]'), '');
+    final plusIdx = stripped.indexOf('+');
+    return plusIdx >= 0 ? stripped.substring(0, plusIdx) : stripped;
+  }
+
+  /// 当前运行版本是否为预发布 / 测试版（包含 `-beta` / `-rc` / `-alpha` 等预发布标识）。
+  bool get isPrerelease => normalizedVersion.contains('-');
+
   String get displayLabel =>
       isDevBuild ? 'v$version (本地开发)' : 'v$version ($buildId)';
 

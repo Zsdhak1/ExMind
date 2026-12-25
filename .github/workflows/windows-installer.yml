@@ -1,0 +1,232 @@
+name: Windows Installer
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Installer version without leading v (e.g. 1.1.0 or 1.1.0-beta.1; leave empty to use pubspec.yaml + run number)'
+        required: false
+        default: ''
+        type: string
+
+concurrency:
+  group: windows-installer-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-windows-installer:
+    name: Build & Package Windows x64 Installer
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Resolve installer version and build metadata
+        id: meta
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          Set-StrictMode -Version Latest
+          $ErrorActionPreference = 'Stop'
+
+          if ($env:EVENT_NAME -eq 'workflow_dispatch') {
+            $raw = ($env:INPUT_VERSION ?? '').Trim()
+            if ([string]::IsNullOrWhiteSpace($raw)) {
+              $pubspecLine = Select-String -Path 'pubspec.yaml' -Pattern '^\s*version:\s*([^\s+#]+)' | Select-Object -First 1
+              if (-not $pubspecLine) {
+                throw 'Unable to read version from pubspec.yaml'
+              }
+              $baseVer = $pubspecLine.Matches[0].Groups[1].Value.Trim() -replace '^[vV]', ''
+              $version = "$baseVer-build.$($env:RUN_NUMBER)"
+            } else {
+              $version = $raw -replace '^[vV]', ''
+            }
+          } else {
+            $version = $env:REF_NAME -replace '^[vV]', ''
+          }
+
+          if ($version -notmatch '^(?<core>\d+\.\d+\.\d+)(?:-(?<pre>[0-9A-Za-z.-]+))?$') {
+            throw "Invalid SemVer version '$version'. Expected format: X.Y.Z or X.Y.Z-beta.1"
+          }
+          $coreVersion = $Matches['core']
+          $isPrerelease = if ($Matches['pre']) { 'true' } else { 'false' }
+          $shortSha = (git rev-parse --short HEAD).Trim()
+          $stamp = (Get-Date).ToUniversalTime().ToString('yyyyMMdd-HHmmss')
+          $builtAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+          $buildId = "$stamp-$shortSha"
+          $artifactSafeVer = $version -replace '[^0-9A-Za-z._-]', '-'
+          $artifactName = "ExMind-v$artifactSafeVer-windows-x64-installer"
+
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "core_version=$coreVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "is_prerelease=$isPrerelease" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "build_number=$($env:RUN_NUMBER)" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "build_id=$buildId" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "built_at=$builtAt" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "artifact_name=$artifactName" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+          Write-Host "Resolved Windows Installer metadata: version=$version core=$coreVersion prerelease=$isPrerelease build_id=$buildId artifact=$artifactName"
+
+      - name: Install Flutter dependencies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          flutter pub get
+          if ($LASTEXITCODE -ne 0) { throw "flutter pub get failed with exit code $LASTEXITCODE" }
+
+      - name: Build Windows Release (x64)
+        shell: pwsh
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+          CORE_VERSION: ${{ steps.meta.outputs.core_version }}
+          BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
+          BUILD_ID: ${{ steps.meta.outputs.build_id }}
+          BUILT_AT: ${{ steps.meta.outputs.built_at }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          flutter build windows --release `
+            --build-name="$env:CORE_VERSION" `
+            --build-number="$env:BUILD_NUMBER" `
+            --dart-define="EXMIND_APP_VERSION=$env:APP_VERSION" `
+            --dart-define="EXMIND_BUILD_ID=$env:BUILD_ID" `
+            --dart-define="EXMIND_BUILT_AT=$env:BUILT_AT"
+          if ($LASTEXITCODE -ne 0) { throw "flutter build windows --release failed with exit code $LASTEXITCODE" }
+
+      - name: Ensure Inno Setup 6 (ISCC) is installed
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue
+          $defaultPath = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not $iscc -and -not (Test-Path $defaultPath)) {
+            Write-Host 'Inno Setup not preinstalled on runner; installing via Chocolatey...'
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "Failed to install Inno Setup (exit code $LASTEXITCODE)" }
+          }
+          $resolved = if ($iscc) { $iscc.Source } elseif (Test-Path $defaultPath) { $defaultPath } else { (Get-Command iscc -ErrorAction SilentlyContinue)?.Source }
+          if (-not $resolved -or -not (Test-Path $resolved)) {
+            throw 'ISCC.exe is still unavailable after installation check.'
+          }
+          Write-Host "Using Inno Setup Compiler: $resolved"
+
+      - name: Package Windows Installer (EXE + SHA256)
+        shell: pwsh
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+          BUILD_NUMBER: ${{ steps.meta.outputs.build_number }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .\tool\package_windows_installer.ps1 `
+            -Version $env:APP_VERSION `
+            -BuildNumber ([int]$env:BUILD_NUMBER) `
+            -ReleaseDir 'build\windows\x64\runner\Release' `
+            -OutputDir 'dist\windows-installer'
+          if ($LASTEXITCODE -ne 0) { throw "Windows installer packaging failed with exit code $LASTEXITCODE" }
+
+      - name: Smoke-test Windows Installer (silent install, dependency audit & silent uninstall)
+        shell: pwsh
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          Set-StrictMode -Version Latest
+          $ErrorActionPreference = 'Stop'
+
+          $setupExe = Resolve-Path "dist\windows-installer\ExMind-v$($env:APP_VERSION)-windows-x64-setup.exe"
+          $smokeDir = Join-Path $env:RUNNER_TEMP "exmind-installer-smoke-$($env:GITHUB_RUN_ID)"
+          if (Test-Path $smokeDir) {
+            Remove-Item -LiteralPath $smokeDir -Recurse -Force
+          }
+
+          Write-Host "Running silent install smoke test into $smokeDir ..."
+          $installProc = Start-Process -FilePath $setupExe -ArgumentList @(
+            '/VERYSILENT',
+            '/SUPPRESSMSGBOXES',
+            '/NORESTART',
+            '/SP-',
+            "/DIR=$smokeDir"
+          ) -Wait -PassThru
+          if ($installProc.ExitCode -ne 0) {
+            throw "Silent installer exited with non-zero code $($installProc.ExitCode)"
+          }
+
+          $expectedInstalled = @(
+            'exmind.exe',
+            'flutter_windows.dll',
+            'aether_window_plugin.dll',
+            'desktop_drop_plugin.dll',
+            'url_launcher_windows_plugin.dll',
+            'pdfium.dll',
+            'pdfrx_pdfium_gate.dll',
+            'msvcp140.dll',
+            'vcruntime140.dll',
+            'vcruntime140_1.dll',
+            'data\icudtl.dat',
+            'data\app.so',
+            'data\flutter_assets\AssetManifest.bin',
+            'data\flutter_assets\FontManifest.json',
+            'unins000.exe'
+          )
+          $missingInstalled = @()
+          foreach ($rel in $expectedInstalled) {
+            if (-not (Test-Path (Join-Path $smokeDir $rel))) {
+              $missingInstalled += $rel
+            }
+          }
+          if ($missingInstalled.Count -gt 0) {
+            throw "Installed directory is missing required files: $($missingInstalled -join ', ')"
+          }
+          Write-Host "Verified all $($expectedInstalled.Count) required installed files."
+
+          $uninstaller = Join-Path $smokeDir 'unins000.exe'
+          $uninstallProc = Start-Process -FilePath $uninstaller -ArgumentList @(
+            '/VERYSILENT',
+            '/SUPPRESSMSGBOXES',
+            '/NORESTART'
+          ) -Wait -PassThru
+          if ($uninstallProc.ExitCode -ne 0) {
+            throw "Silent uninstaller exited with non-zero code $($uninstallProc.ExitCode)"
+          }
+          Write-Host 'Silent uninstall smoke test succeeded.'
+
+      - name: Upload Windows Installer Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.meta.outputs.artifact_name }}
+          path: |
+            dist/windows-installer/ExMind-v${{ steps.meta.outputs.version }}-windows-x64-setup.exe
+            dist/windows-installer/ExMind-v${{ steps.meta.outputs.version }}-windows-x64-setup.exe.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish Workflow Summary
+        shell: pwsh
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+          ARTIFACT_NAME: ${{ steps.meta.outputs.artifact_name }}
+          BUILD_ID: ${{ steps.meta.outputs.build_id }}
+        run: |
+          $setupPath = "dist\windows-installer\ExMind-v$($env:APP_VERSION)-windows-x64-setup.exe"
+          $shaPath = "$setupPath.sha256"
+          $sizeMb = [Math]::Round((Get-Item $setupPath).Length / 1MB, 2)
+          $shaLine = (Get-Content $shaPath -Raw).Trim()
+          @"
+          ### ExMind Windows x64 Installer Built
+          - **Version**: ``v$($env:APP_VERSION)``
+          - **Build ID**: ``$($env:BUILD_ID)``
+          - **Artifact Name**: ``$($env:ARTIFACT_NAME)``
+          - **Installer File**: ``ExMind-v$($env:APP_VERSION)-windows-x64-setup.exe`` ($sizeMb MB)
+          - **SHA-256**: ``$shaLine``
+          "@ | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append

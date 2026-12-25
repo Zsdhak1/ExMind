@@ -4,10 +4,22 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app_release_update_web.dart'
     if (dart.library.io) 'app_release_update_io.dart' as impl;
 import 'app_version_info.dart';
+
+/// 应用更新通道：默认仅接收正式版（Stable），可按需切换接收测试版（Beta）。
+enum AppUpdateChannel {
+  stable,
+  beta;
+
+  String get label => switch (this) {
+        AppUpdateChannel.stable => '正式版 (Stable)',
+        AppUpdateChannel.beta => '测试版 (Beta)',
+      };
+}
 
 /// 单个可下载的发布资产描述（来自 GitHub Release 或镜像清单）。
 class ReleaseAssetInfo {
@@ -51,6 +63,8 @@ class AppReleaseInfo {
     this.notes = '',
     this.publishedAt = '',
     this.htmlUrl = '',
+    this.isPrerelease = false,
+    this.isDraft = false,
     this.assets = const <ReleaseAssetInfo>[],
     this.matchedAsset,
   });
@@ -61,12 +75,18 @@ class AppReleaseInfo {
   final String notes;
   final String publishedAt;
   final String htmlUrl;
+  final bool isPrerelease;
+  final bool isDraft;
   final List<ReleaseAssetInfo> assets;
   final ReleaseAssetInfo? matchedAsset;
 
   String get displayLabel => 'v$version';
 
-  AppReleaseInfo copyWith({ReleaseAssetInfo? matchedAsset}) {
+  AppReleaseInfo copyWith({
+    ReleaseAssetInfo? matchedAsset,
+    bool? isPrerelease,
+    bool? isDraft,
+  }) {
     return AppReleaseInfo(
       version: version,
       tagName: tagName,
@@ -74,6 +94,8 @@ class AppReleaseInfo {
       notes: notes,
       publishedAt: publishedAt,
       htmlUrl: htmlUrl,
+      isPrerelease: isPrerelease ?? this.isPrerelease,
+      isDraft: isDraft ?? this.isDraft,
       assets: assets,
       matchedAsset: matchedAsset ?? this.matchedAsset,
     );
@@ -87,22 +109,31 @@ class AppReleaseInfo {
     return plusIdx >= 0 ? stripped.substring(0, plusIdx) : stripped;
   }
 
-  /// 从 GitHub Releases API `/releases/latest` 响应解析。
+  /// 判断版本号是否包含 SemVer 预发布标识（如 `1.0.1-beta.1`、`1.2.0-rc.2`）。
+  static bool isPrereleaseVersion(String raw) =>
+      normalizeVersion(raw).contains('-');
+
+  /// 从 GitHub Releases API（`/releases/latest` 或 `/releases` 单项）解析。
   factory AppReleaseInfo.fromGitHubReleaseJson(Map<String, dynamic> json) {
     final tag = (json['tag_name'] as String? ?? '').trim();
+    final version = normalizeVersion(tag);
     final rawAssets = json['assets'] as List<dynamic>? ?? const <dynamic>[];
     final assets = <ReleaseAssetInfo>[
       for (final item in rawAssets)
         if (item is Map<String, dynamic>)
           ReleaseAssetInfo.fromGitHubJson(item),
     ];
+    final prereleaseFlag = json['prerelease'] as bool? ?? false;
+    final draftFlag = json['draft'] as bool? ?? false;
     return AppReleaseInfo(
-      version: normalizeVersion(tag),
+      version: version,
       tagName: tag,
       name: (json['name'] as String? ?? tag).trim(),
       notes: (json['body'] as String? ?? '').trim(),
       publishedAt: (json['published_at'] as String? ?? '').trim(),
       htmlUrl: (json['html_url'] as String? ?? '').trim(),
+      isPrerelease: prereleaseFlag || isPrereleaseVersion(version),
+      isDraft: draftFlag,
       assets: assets,
     );
   }
@@ -126,6 +157,8 @@ class AppReleaseInfo {
             sha256: (item['sha256'] as String?)?.trim(),
           ),
     ];
+    final prereleaseFlag = json['prerelease'] as bool? ?? false;
+    final draftFlag = json['draft'] as bool? ?? false;
     return AppReleaseInfo(
       version: version,
       tagName: tag,
@@ -133,6 +166,8 @@ class AppReleaseInfo {
       notes: (json['notes'] as String? ?? '').trim(),
       publishedAt: (json['publishedAt'] as String? ?? '').trim(),
       htmlUrl: (json['htmlUrl'] as String? ?? '').trim(),
+      isPrerelease: prereleaseFlag || isPrereleaseVersion(version),
+      isDraft: draftFlag,
       assets: assets,
     );
   }
@@ -203,12 +238,16 @@ class AppReleaseUpdateService extends ChangeNotifier {
     defaultValue: '',
   );
 
+  static const String betaChannelPrefsKey = 'exmind.update.include_beta_channel';
+
   AppReleaseUpdateService({
     AppVersionInfo? currentVersion,
     http.Client? httpClient,
     AppReleasePlatformDelegate? platformDelegate,
     String? repository,
     Uri? releaseApiUri,
+    bool initialIncludeBeta = false,
+    bool? persistPreferences,
     this.checkInterval = const Duration(minutes: 30),
     this.initialDelay = const Duration(seconds: 8),
   })  : _currentVersion = currentVersion ?? AppVersionInfo.current,
@@ -220,7 +259,10 @@ class AppReleaseUpdateService extends ChangeNotifier {
         _customUri = releaseApiUri ??
             (customManifestUrl.trim().isNotEmpty
                 ? Uri.tryParse(customManifestUrl.trim())
-                : null);
+                : null),
+        _includeBetaUpdates = initialIncludeBeta,
+        _persistPreferences =
+            persistPreferences ?? (httpClient == null && platformDelegate == null);
 
   final AppVersionInfo _currentVersion;
   final http.Client _httpClient;
@@ -228,6 +270,7 @@ class AppReleaseUpdateService extends ChangeNotifier {
   final AppReleasePlatformDelegate _platform;
   final String _repository;
   final Uri? _customUri;
+  final bool _persistPreferences;
   final Duration checkInterval;
   final Duration initialDelay;
 
@@ -236,6 +279,9 @@ class AppReleaseUpdateService extends ChangeNotifier {
   bool _started = false;
   bool _disposed = false;
   bool _cancelRequested = false;
+  bool _includeBetaUpdates;
+  bool _prefsLoaded = false;
+  int _channelEpoch = 0;
 
   AppUpdatePhase _phase = AppUpdatePhase.idle;
   AppReleaseInfo? _availableRelease;
@@ -247,6 +293,18 @@ class AppReleaseUpdateService extends ChangeNotifier {
   String? _lastError;
 
   AppVersionInfo get currentVersion => _currentVersion;
+  bool get isCurrentVersionPrerelease => _currentVersion.isPrerelease;
+  bool get includeBetaUpdates => _includeBetaUpdates;
+  AppUpdateChannel get updateChannel => _includeBetaUpdates
+      ? AppUpdateChannel.beta
+      : AppUpdateChannel.stable;
+
+  /// 当前运行测试版但已切回正式版通道，且暂无更高正式版可升级时为 true。
+  bool get isAwaitingStableRelease =>
+      !_includeBetaUpdates &&
+      _currentVersion.isPrerelease &&
+      _availableRelease == null;
+
   bool get isSupported => _platform.isSupported;
   bool get isWindows => _platform.isWindows;
   bool get isAndroid => _platform.isAndroid;
@@ -272,10 +330,82 @@ class AppReleaseUpdateService extends ChangeNotifier {
   String? get statusMessage => _statusMessage;
   String? get lastError => _lastError;
 
+  /// 从本机读取用户保存的更新通道偏好（默认关闭测试版，仅接收正式版）。
+  Future<void> loadPreferences() async {
+    if (_prefsLoaded || _disposed) return;
+    _prefsLoaded = true;
+    if (!_persistPreferences) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getBool(betaChannelPrefsKey);
+      if (saved != null && saved != _includeBetaUpdates && !_disposed) {
+        _includeBetaUpdates = saved;
+        _safeNotify();
+      }
+    } catch (_) {
+      // 读取偏好失败时安全保持默认正式版通道
+    }
+  }
+
+  /// 切换是否接收测试版（Beta）更新；立即清理通道不匹配的缓存更新并持久化。
+  Future<void> setIncludeBetaUpdates(
+    bool enabled, {
+    bool recheck = true,
+  }) async {
+    if (_disposed || isInstalling) return;
+    _prefsLoaded = true;
+    if (_includeBetaUpdates == enabled) return;
+
+    if (isDownloading) {
+      _cancelRequested = true;
+    }
+
+    _includeBetaUpdates = enabled;
+    _channelEpoch++;
+    _downloadedFilePath = null;
+    _downloadedBytes = 0;
+    _totalBytes = 0;
+    _lastError = null;
+
+    if (!enabled) {
+      // 关闭测试版通道时立刻清除已缓存的预发布更新，杜绝通道串扰
+      if (_availableRelease?.isPrerelease == true) {
+        _availableRelease = null;
+      }
+      _phase = _availableRelease != null
+          ? AppUpdatePhase.available
+          : AppUpdatePhase.idle;
+      _statusMessage = _currentVersion.isPrerelease
+          ? '已切回正式版通道；不支持自动降级，将在发布不低于当前测试版的正式版后自动更新'
+          : '已切回正式版（Stable）更新通道';
+    } else {
+      if (_phase == AppUpdatePhase.upToDate || _phase == AppUpdatePhase.error) {
+        _phase = AppUpdatePhase.idle;
+      }
+      _statusMessage = '已开启测试版（Beta）更新通道';
+    }
+
+    _safeNotify();
+
+    if (_persistPreferences) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool(betaChannelPrefsKey, enabled);
+      } catch (_) {
+        // 忽略本机持久化异常，不阻断内存通道生效
+      }
+    }
+
+    if (recheck && _platform.isSupported && !_disposed) {
+      await checkForUpdate(silent: true);
+    }
+  }
+
   /// 开启后台自动检测更新（幂等，仅在桌面端/Android 生效）。
   void start() {
     if (!_platform.isSupported || _started || _disposed) return;
     _started = true;
+    unawaited(loadPreferences());
 
     _initialTimer?.cancel();
     _initialTimer = Timer(initialDelay, () {
@@ -298,36 +428,83 @@ class AppReleaseUpdateService extends ChangeNotifier {
     _started = false;
   }
 
-  /// 语义化版本比较：`a > b` 返回正数，相等返回 0，`a < b` 返回负数。
+  static final RegExp _numericIdPattern = RegExp(r'^\d+$');
+
+  /// 完整 SemVer 2.0.0 语义化版本比较：`a > b` 返回正数，相等返回 0，`a < b` 返回负数。
+  ///
+  /// 正确处理预发布标识符分段比较：
+  /// - 正式版 > 同主版本号预发布版（`1.1.0 > 1.1.0-rc.1 > 1.1.0-beta.10 > 1.1.0-beta.2`）；
+  /// - 预发布段内纯数字按数值大小比较（`beta.10 > beta.2`），避免字典序误判；
+  /// - 纯数字段优先级低于非数字段（`1.0.0-1 < 1.0.0-alpha`）；
+  /// - 前缀相同时段数更多者更高（`1.0.0-beta < 1.0.0-beta.1`）。
   static int compareSemVer(String aRaw, String bRaw) {
     final aClean = AppReleaseInfo.normalizeVersion(aRaw);
     final bClean = AppReleaseInfo.normalizeVersion(bRaw);
     if (aClean == bClean) return 0;
 
-    final aParts = aClean.split('-');
-    final bParts = bClean.split('-');
-    final aNums = aParts[0]
+    final aDash = aClean.indexOf('-');
+    final bDash = bClean.indexOf('-');
+    final aCore = aDash >= 0 ? aClean.substring(0, aDash) : aClean;
+    final bCore = bDash >= 0 ? bClean.substring(0, bDash) : bClean;
+
+    final aNums = aCore
         .split('.')
         .map((s) => int.tryParse(s) ?? 0)
         .toList(growable: false);
-    final bNums = bParts[0]
+    final bNums = bCore
         .split('.')
         .map((s) => int.tryParse(s) ?? 0)
         .toList(growable: false);
 
-    final len = aNums.length > bNums.length ? aNums.length : bNums.length;
-    for (var i = 0; i < len; i++) {
+    final coreLen = aNums.length > bNums.length ? aNums.length : bNums.length;
+    for (var i = 0; i < coreLen; i++) {
       final av = i < aNums.length ? aNums[i] : 0;
       final bv = i < bNums.length ? bNums[i] : 0;
       if (av != bv) return av.compareTo(bv);
     }
 
-    // 正式版高于同版本号的预发布版（如 1.1.0 > 1.1.0-rc.1）
-    final aPre = aParts.length > 1 ? aParts.sublist(1).join('-') : '';
-    final bPre = bParts.length > 1 ? bParts.sublist(1).join('-') : '';
+    final aPre = aDash >= 0 ? aClean.substring(aDash + 1) : '';
+    final bPre = bDash >= 0 ? bClean.substring(bDash + 1) : '';
+    if (aPre.isEmpty && bPre.isEmpty) return 0;
     if (aPre.isEmpty && bPre.isNotEmpty) return 1;
     if (aPre.isNotEmpty && bPre.isEmpty) return -1;
-    return aPre.compareTo(bPre);
+
+    final aIds = aPre.split('.');
+    final bIds = bPre.split('.');
+    final minLen = aIds.length < bIds.length ? aIds.length : bIds.length;
+    for (var i = 0; i < minLen; i++) {
+      final ai = aIds[i];
+      final bi = bIds[i];
+      if (ai == bi) continue;
+      final aIsNum = _numericIdPattern.hasMatch(ai);
+      final bIsNum = _numericIdPattern.hasMatch(bi);
+      if (aIsNum && bIsNum) {
+        final cmp = int.parse(ai).compareTo(int.parse(bi));
+        if (cmp != 0) return cmp;
+      } else if (aIsNum != bIsNum) {
+        return aIsNum ? -1 : 1;
+      } else {
+        final cmp = ai.compareTo(bi);
+        if (cmp != 0) return cmp;
+      }
+    }
+    return aIds.length.compareTo(bIds.length);
+  }
+
+  /// 按当前更新通道从候选发布列表中挑选最高可用版本，严格隔离正式版与测试版通道。
+  static AppReleaseInfo? selectCandidateRelease(
+    Iterable<AppReleaseInfo> releases, {
+    required bool includePrerelease,
+  }) {
+    AppReleaseInfo? best;
+    for (final release in releases) {
+      if (release.isDraft || release.version.isEmpty) continue;
+      if (!includePrerelease && release.isPrerelease) continue;
+      if (best == null || compareSemVer(release.version, best.version) > 0) {
+        best = release;
+      }
+    }
+    return best;
   }
 
   /// 解析 `SHA256SUMS.txt` 文本为 `文件名 -> 小写十六进制摘要` 映射。
@@ -372,6 +549,15 @@ class AppReleaseUpdateService extends ChangeNotifier {
         final n = asset.name.toLowerCase();
         if (n.contains('windows') && n.endsWith('.zip')) return asset;
       }
+      for (final arch in architectures) {
+        final key = arch.toLowerCase();
+        for (final asset in lowerAssets) {
+          final n = asset.name.toLowerCase();
+          if (n.contains('windows') && n.contains(key) && n.endsWith('.exe')) {
+            return asset;
+          }
+        }
+      }
       for (final asset in lowerAssets) {
         final n = asset.name.toLowerCase();
         if (n.contains('windows') && n.endsWith('.exe')) return asset;
@@ -402,25 +588,64 @@ class AppReleaseUpdateService extends ChangeNotifier {
     return null;
   }
 
-  Uri _resolveEndpointUri() {
+  Uri _resolveEndpointUri({required bool includeBeta}) {
     if (_customUri != null) return _customUri;
+    if (includeBeta) {
+      return Uri.parse(
+        'https://api.github.com/repos/$_repository/releases?per_page=20',
+      );
+    }
     return Uri.parse(
       'https://api.github.com/repos/$_repository/releases/latest',
     );
   }
 
-  /// 检查远端最新版本（桌面端与 Android 均可随时调用）。
+  List<AppReleaseInfo>? _parseReleasePayload(dynamic decoded) {
+    AppReleaseInfo? parseOne(Map<String, dynamic> map) {
+      final parsed = map.containsKey('tag_name')
+          ? AppReleaseInfo.fromGitHubReleaseJson(map)
+          : AppReleaseInfo.fromManifestJson(map);
+      return parsed.version.isEmpty ? null : parsed;
+    }
+
+    if (decoded is Map<String, dynamic>) {
+      final one = parseOne(decoded);
+      return one == null ? const <AppReleaseInfo>[] : <AppReleaseInfo>[one];
+    }
+    if (decoded is List<dynamic>) {
+      final out = <AppReleaseInfo>[];
+      for (final item in decoded) {
+        if (item is Map<String, dynamic>) {
+          final parsed = parseOne(item);
+          if (parsed != null) out.add(parsed);
+        }
+      }
+      return out;
+    }
+    return null;
+  }
+
+  /// 检查远端最新版本（严格遵循当前正式版 / 测试版更新通道，桌面端与 Android 均可随时调用）。
   Future<bool> checkForUpdate({bool silent = false}) async {
     if (!_platform.isSupported || _disposed) return false;
+    await loadPreferences();
+    if (_disposed) return false;
     if (isChecking || isDownloading || isInstalling) return hasUpdate;
+
+    final requestIncludeBeta = _includeBetaUpdates;
+    final requestEpoch = _channelEpoch;
 
     _phase = AppUpdatePhase.checking;
     _lastError = null;
-    if (!silent) _statusMessage = '正在检查最新版本...';
+    if (!silent) {
+      _statusMessage = requestIncludeBeta
+          ? '正在检查最新版本（含测试版通道）...'
+          : '正在检查最新正式版...';
+    }
     _safeNotify();
 
     try {
-      final uri = _resolveEndpointUri();
+      final uri = _resolveEndpointUri(includeBeta: requestIncludeBeta);
       final response = await _httpClient.get(
         uri,
         headers: const <String, String>{
@@ -430,13 +655,24 @@ class AppReleaseUpdateService extends ChangeNotifier {
         },
       ).timeout(const Duration(seconds: 15));
 
+      if (_disposed || _channelEpoch != requestEpoch) {
+        return false;
+      }
+
       _lastCheckedAt = DateTime.now();
 
       if (response.statusCode == 404) {
-        // 仓库尚未发布任何 Release
         _availableRelease = null;
+        _downloadedFilePath = null;
         _phase = AppUpdatePhase.upToDate;
-        _statusMessage = '暂未发布线上正式版（当前 ${_currentVersion.displayLabel}）';
+        if (!requestIncludeBeta && _currentVersion.isPrerelease) {
+          _statusMessage =
+              '当前运行测试版 v${_currentVersion.version}，已处于正式版通道；不支持自动降级，将在后续正式版发布后自动推送更新';
+        } else {
+          _statusMessage = requestIncludeBeta
+              ? '暂未发布线上正式版或测试版（当前 ${_currentVersion.displayLabel}）'
+              : '暂未发布线上正式版（当前 ${_currentVersion.displayLabel}）';
+        }
         return false;
       }
 
@@ -447,20 +683,63 @@ class AppReleaseUpdateService extends ChangeNotifier {
       }
 
       final decoded = jsonDecode(utf8.decode(response.bodyBytes));
-      if (decoded is! Map<String, dynamic>) {
+      var parsedList = _parseReleasePayload(decoded);
+      if (parsedList == null) {
         _lastError = '远端版本数据格式无效';
         _phase = hasUpdate ? AppUpdatePhase.available : AppUpdatePhase.error;
         return hasUpdate;
       }
 
-      final release = decoded.containsKey('tag_name')
-          ? AppReleaseInfo.fromGitHubReleaseJson(decoded)
-          : AppReleaseInfo.fromManifestJson(decoded);
+      var release = selectCandidateRelease(
+        parsedList,
+        includePrerelease: requestIncludeBeta,
+      );
 
-      if (release.version.isEmpty) {
-        _lastError = '无法解析远端版本号';
-        _phase = hasUpdate ? AppUpdatePhase.available : AppUpdatePhase.error;
-        return hasUpdate;
+      // 容错保护：若 /releases/latest 意外返回了未正确勾选 prerelease 标记的 `-beta` 版本，
+      // 主动回查 /releases 列表并严格筛出正式版，确保正式版通道绝不推送测试版。
+      if (release == null &&
+          !requestIncludeBeta &&
+          _customUri == null &&
+          parsedList.isNotEmpty) {
+        final fallbackRes = await _httpClient.get(
+          Uri.parse(
+            'https://api.github.com/repos/$_repository/releases?per_page=20',
+          ),
+          headers: const <String, String>{
+            'Accept': 'application/vnd.github+json',
+            'User-Agent': 'ExMind-AutoUpdater',
+            'Cache-Control': 'no-cache',
+          },
+        ).timeout(const Duration(seconds: 15));
+        if (_disposed || _channelEpoch != requestEpoch) {
+          return false;
+        }
+        if (fallbackRes.statusCode == 200) {
+          final fallbackDecoded =
+              jsonDecode(utf8.decode(fallbackRes.bodyBytes));
+          final fallbackList = _parseReleasePayload(fallbackDecoded);
+          if (fallbackList != null) {
+            release = selectCandidateRelease(
+              fallbackList,
+              includePrerelease: false,
+            );
+          }
+        }
+      }
+
+      if (release == null) {
+        _availableRelease = null;
+        _downloadedFilePath = null;
+        _phase = AppUpdatePhase.upToDate;
+        if (!requestIncludeBeta && _currentVersion.isPrerelease) {
+          _statusMessage =
+              '当前运行测试版 v${_currentVersion.version}，已切回正式版通道；不支持自动降级，将等待正式版发布后自动更新';
+        } else {
+          _statusMessage = requestIncludeBeta
+              ? '暂未发布可用的线上版本（当前 ${_currentVersion.displayLabel}）'
+              : '暂未发布可用的正式版（当前 ${_currentVersion.displayLabel}）';
+        }
+        return false;
       }
 
       final cmp = compareSemVer(release.version, _currentVersion.version);
@@ -468,11 +747,21 @@ class AppReleaseUpdateService extends ChangeNotifier {
         _availableRelease = null;
         _downloadedFilePath = null;
         _phase = AppUpdatePhase.upToDate;
-        _statusMessage = '已是最新版本（v${_currentVersion.version}）';
+        if (!requestIncludeBeta && _currentVersion.isPrerelease) {
+          _statusMessage =
+              '当前运行测试版 v${_currentVersion.version}，已切回正式版通道；不支持自动降级至旧正式版（${release.displayLabel}），将等待版本号不低于当前测试版的正式版发布后自动更新';
+        } else {
+          _statusMessage = requestIncludeBeta
+              ? '已是最新版本（含测试版通道 · v${_currentVersion.version}）'
+              : '已是最新正式版（v${_currentVersion.version}）';
+        }
         return false;
       }
 
       final archs = await _platform.detectArchitectures();
+      if (_disposed || _channelEpoch != requestEpoch) {
+        return false;
+      }
       var matched = selectBestAsset(
         assets: release.assets,
         isWindows: _platform.isWindows,
@@ -504,12 +793,21 @@ class AppReleaseUpdateService extends ChangeNotifier {
         }
       }
 
+      if (_disposed || _channelEpoch != requestEpoch) {
+        return false;
+      }
+
       _availableRelease = release.copyWith(matchedAsset: matched);
       _phase = AppUpdatePhase.available;
-      _statusMessage = '发现新版本 ${release.displayLabel}';
+      _statusMessage = release.isPrerelease
+          ? '发现测试版更新 ${release.displayLabel}'
+          : '发现正式版更新 ${release.displayLabel}';
       _lastError = null;
       return true;
     } catch (e) {
+      if (_disposed || _channelEpoch != requestEpoch) {
+        return false;
+      }
       _lastCheckedAt = DateTime.now();
       _lastError = '检查更新异常：$e';
       _phase = hasUpdate ? AppUpdatePhase.available : AppUpdatePhase.error;
@@ -636,6 +934,10 @@ class AppReleaseUpdateService extends ChangeNotifier {
         _phase = AppUpdatePhase.readyToInstall;
         _safeNotify();
       } else {
+        // 交接给系统安装器/外部替换脚本后恢复为 readyToInstall：
+        // Windows 端会在约 220ms 后自行退出进程；Android 端若用户在系统安装器点取消返回，
+        // 界面不会永久锁死在“安装中...”，仍可重试或切换更新通道。
+        _phase = AppUpdatePhase.readyToInstall;
         _statusMessage = result.message;
         _safeNotify();
       }

@@ -1265,23 +1265,24 @@ class WorkbenchRightHeaderPill extends StatelessWidget {
             final nativeRelease = nativeUpdateService.availableRelease;
             if (nativeRelease != null && onApplyWebUpdate != null) {
               final pct = (nativeUpdateService.downloadProgress * 100).round();
+              final isBeta = nativeRelease.isPrerelease;
               final label = nativeUpdateService.isDownloading
                   ? '下载 $pct%'
                   : (nativeUpdateService.isReadyToInstall
                       ? '重启更新'
                       : (nativeUpdateService.isInstalling
                           ? '安装中...'
-                          : '有新版本'));
+                          : (isBeta ? '有测试版' : '有新版本')));
               return Padding(
                 padding: const EdgeInsets.only(right: 6),
                 child: ExMindTooltip(
                   message:
-                      '发现新版本 ${nativeRelease.displayLabel}（当前 ${nativeUpdateService.currentVersion.displayLabel}）\n点击查看更新说明并一键升级',
+                      '发现${isBeta ? '测试版 (Beta) ' : '新'}版本 ${nativeRelease.displayLabel}（当前 ${nativeUpdateService.currentVersion.displayLabel}）\n点击查看更新说明并一键升级',
                   child: AetherTag(
                     key: const ValueKey('native_update_available_btn'),
                     label: label,
                     leadingIcon: AetherIcons.download,
-                    tone: AetherTone.primary,
+                    tone: isBeta ? AetherTone.warning : AetherTone.primary,
                     size: AetherControlSize.small,
                     outlined: false,
                     onPressed: nativeUpdateService.isInstalling
