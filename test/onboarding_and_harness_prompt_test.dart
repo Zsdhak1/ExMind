@@ -191,11 +191,10 @@ void main() {
     const hookUrl = 'http://127.0.0.1:47831/api/hook';
     const port = 47831;
 
-    test('覆盖全部 5 种本地 Harness 客户端并包含连通性检查、配置路径、list_projects 与三步同步协议', () {
+    test('覆盖全部 4 种本地 Harness 客户端并包含连通性检查、配置路径、list_projects 与三步同步协议', () {
       final expectedClientSnippets = <HarnessClientKind, List<String>>{
         HarnessClientKind.universal: <String>[
           '通用本地 Agent',
-          'claude mcp add --transport http exmind $mcpUrl',
           '~/.codex/config.toml',
           '.cursor/mcp.json',
           'mcp_config.json',
@@ -206,11 +205,6 @@ void main() {
           'mcp_config.json',
           'streamable-http',
           mcpUrl,
-        ],
-        HarnessClientKind.claudeCode: <String>[
-          'Claude Code',
-          'claude mcp add --transport http exmind $mcpUrl',
-          '~/.claude.json',
         ],
         HarnessClientKind.codex: <String>[
           'Codex CLI',
@@ -389,9 +383,9 @@ void main() {
       expect(find.byKey(const ValueKey('onboarding_step_2')), findsOneWidget);
       expect(find.textContaining('本地 MCP 服务已就绪（监听端口 47831）'), findsOneWidget);
 
-      // 切换到 Claude Code 并一键复制提示词
+      // 切换到 Codex CLI 并一键复制提示词
       await tester.tap(
-        find.byKey(const ValueKey('onboarding_harness_client_claudeCode')),
+        find.byKey(const ValueKey('onboarding_harness_client_codex')),
       );
       await tester.pumpAndSettle();
       await tester.tap(
@@ -401,7 +395,11 @@ void main() {
       expect(copiedClipboardText, isNotNull);
       expect(
         copiedClipboardText,
-        contains('claude mcp add --transport http exmind http://127.0.0.1:47831/mcp'),
+        contains('[mcp_servers.exmind]'),
+      );
+      expect(
+        copiedClipboardText,
+        contains('url = "http://127.0.0.1:47831/mcp"'),
       );
       expect(copiedClipboardText, contains('list_projects'));
       expect(copiedClipboardText, contains('bind_harness_session'));

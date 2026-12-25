@@ -105,14 +105,14 @@ void main() {
       final explicitCmdBinding = HarnessBinding(
         harnessName: 'Custom CLI',
         sessionId: 'c-1',
-        resumeCommand: 'claude --resume c-1',
+        resumeCommand: 'custom-agent --resume c-1',
         updatedAt: DateTime.utc(2026, 12, 24),
       );
       expect(
         HarnessBridgeService.resolveTerminalCommandForConfirm(
           explicitCmdBinding,
         ),
-        'claude --resume c-1',
+        'custom-agent --resume c-1',
       );
 
       final validCodexBinding = HarnessBinding(

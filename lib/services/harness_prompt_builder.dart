@@ -12,12 +12,6 @@ enum HarnessClientKind {
     description: '写入 Antigravity MCP 配置并接入 ExMind 本机 Streamable HTTP 服务。',
     configTargetHint: '~/.gemini/antigravity/mcp_config.json',
   ),
-  claudeCode(
-    label: 'Claude Code',
-    shortLabel: 'Claude Code',
-    description: '通过 claude mcp add 命令或 ~/.claude.json 自动注册 ExMind HTTP MCP。',
-    configTargetHint: 'claude mcp add / ~/.claude.json',
-  ),
   codex(
     label: 'Codex CLI',
     shortLabel: 'Codex',
@@ -226,25 +220,6 @@ class HarnessPromptBuilder {
 ```
 - 写入前先检查该文件中其他远程 HTTP MCP 项使用的字段名（如 `serverUrl` 或 `url`），按同构字段格式合并并确保 JSON 合法。''';
 
-      case HarnessClientKind.claudeCode:
-        return '''
-- 优先直接执行 Claude Code 官方 CLI 命令注册 HTTP MCP：
-```bash
-claude mcp add --transport http exmind $mcpEndpointUrl
-```
-  （如需所有项目通用，可追加 `--scope user`。）
-- 若当前环境无法直接运行 `claude` CLI，则定位 `~/.claude.json`（或当前工作区 `.mcp.json`），保留已有配置并安全合并：
-```json
-{
-  "mcpServers": {
-    "exmind": {
-      "type": "http",
-      "url": "$mcpEndpointUrl"
-    }
-  }
-}
-```''';
-
       case HarnessClientKind.codex:
         return '''
 - 定位 Codex CLI 配置文件 `~/.codex/config.toml`（若目录或文件不存在则自动创建）。
@@ -272,7 +247,6 @@ url = "$mcpEndpointUrl"
       case HarnessClientKind.universal:
         return '''
 - 自动识别你当前所处的本地 Agent / IDE 宿主环境，并更新对应的 MCP 配置（保留全部已有条目，切勿覆盖清空）：
-  - **Claude Code**：执行 `claude mcp add --transport http exmind $mcpEndpointUrl`，或合并到 `~/.claude.json`；
   - **Codex CLI**：在 `~/.codex/config.toml` 中写入 `[mcp_servers.exmind]` 与 `url = "$mcpEndpointUrl"`；
   - **Cursor / Windsurf**：合并到 `.cursor/mcp.json`、`~/.cursor/mcp.json` 或 `~/.codeium/windsurf/mcp_config.json`；
   - **Antigravity 或通用 JSON MCP 客户端**：合并到对应 `mcp_config.json` 的 `mcpServers.exmind`（`"type": "streamable-http"`, `"url": "$mcpEndpointUrl"`）。
