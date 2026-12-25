@@ -2245,6 +2245,8 @@ extension MindMapControllerNodes on MindMapController {
     String sourceNodeId,
     String targetNodeId, {
     String label = '联系',
+    Offset? sourceAnchor,
+    Offset? targetAnchor,
     String? colorHex,
     bool dashed = true,
   }) {
@@ -2261,6 +2263,8 @@ extension MindMapControllerNodes on MindMapController {
       sourceNodeId: sourceNodeId,
       targetNodeId: targetNodeId,
       label: label.trim(),
+      sourceAnchor: sourceAnchor,
+      targetAnchor: targetAnchor,
       colorHex: colorHex,
       dashed: dashed,
     );
@@ -2273,9 +2277,15 @@ extension MindMapControllerNodes on MindMapController {
     return id;
   }
 
-  /// 更新联系线文字、弧度偏移、颜色或虚线状态（拖动弧度时可传 `recordUndo: false`，松手时合并提交）。
+  /// 更新联系线起止节点、自定义接入方向锚点、文字、弧度偏移、颜色或虚线状态。
   void updateRelationship(
     String relationshipId, {
+    String? sourceNodeId,
+    String? targetNodeId,
+    Offset? sourceAnchor,
+    Offset? targetAnchor,
+    bool clearSourceAnchor = false,
+    bool clearTargetAnchor = false,
     String? label,
     Offset? controlOffset,
     String? colorHex,
@@ -2289,7 +2299,23 @@ extension MindMapControllerNodes on MindMapController {
     if (idx < 0) return;
 
     final current = project.relationships[idx];
+    final nextSourceId = sourceNodeId ?? current.sourceNodeId;
+    final nextTargetId = targetNodeId ?? current.targetNodeId;
+    if (nextSourceId == nextTargetId ||
+        !project.nodes.containsKey(nextSourceId) ||
+        !project.nodes.containsKey(nextTargetId)) {
+      return;
+    }
+
     final next = current.copyWith(
+      sourceNodeId: nextSourceId,
+      targetNodeId: nextTargetId,
+      sourceAnchor: clearSourceAnchor
+          ? null
+          : (sourceAnchor ?? current.sourceAnchor),
+      targetAnchor: clearTargetAnchor
+          ? null
+          : (targetAnchor ?? current.targetAnchor),
       label: label,
       controlOffset: controlOffset,
       colorHex: clearColor ? null : (colorHex ?? current.colorHex),

@@ -6,25 +6,29 @@ import '../models/mind_map_project.dart';
 import '../theme/node_palette.dart';
 import 'tree_layout_engine.dart';
 
-/// 联系线解析后的世界坐标几何，供绘制器与交互标签共用。
+/// 联系线解析后的世界坐标几何，供绘制器与交互标签/端点拖拽共用。
 class ResolvedRelationshipGeometry {
   const ResolvedRelationshipGeometry({
     required this.relationship,
     required this.start,
-    required this.control,
+    required this.control1,
+    required this.control2,
     required this.end,
     required this.midpoint,
     required this.tangentAtEnd,
     required this.color,
+    this.isHighlighted = false,
   });
 
   final MindRelationship relationship;
   final Offset start;
-  final Offset control;
+  final Offset control1;
+  final Offset control2;
   final Offset end;
   final Offset midpoint;
   final Offset tangentAtEnd;
   final Color color;
+  final bool isHighlighted;
 }
 
 /// 节点外框解析后的世界坐标矩形。
@@ -179,41 +183,130 @@ class MindAnnotationsResolver {
     Color fallbackAccent, {
     String? overrideRelId,
     Offset? overrideControlOffset,
+    String? overrideSourceNodeId,
+    Offset? overrideSourceAnchor,
+    Offset? overrideFreeStartWorld,
+    String? overrideTargetNodeId,
+    Offset? overrideTargetAnchor,
+    Offset? overrideFreeEndWorld,
+    String? highlightedRelId,
   }) {
     final out = <ResolvedRelationshipGeometry>[];
     for (final rel in project.relationships) {
-      final srcRect = layout.nodeRects[rel.sourceNodeId];
-      final dstRect = layout.nodeRects[rel.targetNodeId];
-      if (srcRect == null || dstRect == null) continue;
+      final isOverriding = overrideRelId == rel.id;
+      final effectiveSrcId = (isOverriding && overrideSourceNodeId != null)
+          ? overrideSourceNodeId
+          : rel.sourceNodeId;
+      final effectiveDstId = (isOverriding && overrideTargetNodeId != null)
+          ? overrideTargetNodeId
+          : rel.targetNodeId;
+      final srcRect = layout.nodeRects[effectiveSrcId];
+      final dstRect = layout.nodeRects[effectiveDstId];
+      if (srcRect == null && !(isOverriding && overrideFreeStartWorld != null)) {
+        continue;
+      }
+      if (dstRect == null && !(isOverriding && overrideFreeEndWorld != null)) {
+        continue;
+      }
 
-      final ctrlOffset = (overrideRelId == rel.id && overrideControlOffset != null)
+      final ctrlOffset = (isOverriding && overrideControlOffset != null)
           ? overrideControlOffset
           : rel.controlOffset;
 
-      final rawMid = (srcRect.center + dstRect.center) * 0.5;
-      final diff = dstRect.center - srcRect.center;
-      final dist = math.max(1.0, diff.distance);
-      final normal = Offset(-diff.dy / dist, diff.dx / dist);
-      // 默认带轻微自然弧度，再叠加用户拖拽的 controlOffset
-      final defaultArch = normal * math.min(64.0, math.max(26.0, dist * 0.16));
-      final control = rawMid + defaultArch + ctrlOffset;
+      final effSrcAnchor = isOverriding && overrideSourceAnchor != null
+          ? overrideSourceAnchor
+          : rel.sourceAnchor;
+      final effDstAnchor = isOverriding && overrideTargetAnchor != null
+          ? overrideTargetAnchor
+          : rel.targetAnchor;
 
-      final start = _anchorOnRect(srcRect, control);
-      final end = _anchorOnRect(dstRect, control);
-      // 二次贝塞尔 t=0.5 中点：0.25*P0 + 0.5*P1 + 0.25*P2
-      final midpoint = start * 0.25 + control * 0.5 + end * 0.25;
-      final tangent = end - control;
+      final hasFreeStart = isOverriding && overrideFreeStartWorld != null;
+      final hasFreeEnd = isOverriding && overrideFreeEndWorld != null;
+      final hasCustomAnchors = effSrcAnchor != null ||
+          effDstAnchor != null ||
+          hasFreeStart ||
+          hasFreeEnd;
+
+      final Offset start;
+      final Offset end;
+      final Offset c1;
+      final Offset c2;
+
+      if (hasCustomAnchors) {
+        final rawStartHint = hasFreeStart
+            ? overrideFreeStartWorld
+            : (effSrcAnchor != null && srcRect != null
+                ? MindRelationship.resolveAnchorPoint(srcRect, effSrcAnchor)
+                : srcRect!.center);
+        final rawEndHint = hasFreeEnd
+            ? overrideFreeEndWorld
+            : (effDstAnchor != null && dstRect != null
+                ? MindRelationship.resolveAnchorPoint(dstRect, effDstAnchor)
+                : dstRect!.center);
+
+        final resolvedSrcAnchor = hasFreeStart
+            ? null
+            : (effSrcAnchor ??
+                MindRelationship.normalizeAnchorOnRect(srcRect!, rawEndHint));
+        final resolvedDstAnchor = hasFreeEnd
+            ? null
+            : (effDstAnchor ??
+                MindRelationship.normalizeAnchorOnRect(dstRect!, rawStartHint));
+
+        start = hasFreeStart
+            ? overrideFreeStartWorld
+            : MindRelationship.resolveAnchorPoint(srcRect!, resolvedSrcAnchor!);
+        end = hasFreeEnd
+            ? overrideFreeEndWorld
+            : MindRelationship.resolveAnchorPoint(dstRect!, resolvedDstAnchor!);
+
+        final diff = end - start;
+        final dist = math.max(1.0, diff.distance);
+        final handleLen = (dist * 0.34).clamp(44.0, 220.0);
+
+        final srcNormal = resolvedSrcAnchor != null
+            ? MindRelationship.resolveAnchorNormal(resolvedSrcAnchor)
+            : Offset(diff.dx / dist, diff.dy / dist);
+        final dstNormal = resolvedDstAnchor != null
+            ? MindRelationship.resolveAnchorNormal(resolvedDstAnchor)
+            : Offset(-diff.dx / dist, -diff.dy / dist);
+
+        // 三次贝塞尔中点（t=0.5）为 0.125*P0 + 0.375*C1 + 0.375*C2 + 0.125*P3，
+        // 将用户 controlOffset 按 0.75 倍叠加到两个控制点（或等量叠加），使中点拖拽 1:1 跟手。
+        c1 = start + srcNormal * handleLen + ctrlOffset * (2.0 / 3.0);
+        c2 = end + dstNormal * handleLen + ctrlOffset * (2.0 / 3.0);
+      } else {
+        final rawMid = (srcRect!.center + dstRect!.center) * 0.5;
+        final diff = dstRect.center - srcRect.center;
+        final dist = math.max(1.0, diff.distance);
+        final normal = Offset(-diff.dy / dist, diff.dx / dist);
+        final defaultArch = normal * math.min(64.0, math.max(26.0, dist * 0.16));
+        final quadCtrl = rawMid + defaultArch + ctrlOffset;
+
+        start = _anchorOnRect(srcRect, quadCtrl);
+        end = _anchorOnRect(dstRect, quadCtrl);
+        // 精确升阶为等价三次贝塞尔（保证历史旧数据弧度完全不变）
+        c1 = start + (quadCtrl - start) * (2.0 / 3.0);
+        c2 = end + (quadCtrl - end) * (2.0 / 3.0);
+      }
+
+      // 三次贝塞尔 t=0.5 中点与终点切线
+      final midpoint =
+          start * 0.125 + c1 * 0.375 + c2 * 0.375 + end * 0.125;
+      final tangent = (end - c2).distance > 0.001 ? (end - c2) : (end - start);
       final color = NodePalette.parseHex(rel.colorHex) ?? fallbackAccent;
 
       out.add(
         ResolvedRelationshipGeometry(
           relationship: rel,
           start: start,
-          control: control,
+          control1: c1,
+          control2: c2,
           end: end,
           midpoint: midpoint,
           tangentAtEnd: tangent,
           color: color,
+          isHighlighted: isOverriding || highlightedRelId == rel.id,
         ),
       );
     }
@@ -320,14 +413,21 @@ class MindRelationshipsPainter extends CustomPainter {
 
     for (final r in relationships) {
       final paint = Paint()
-        ..color = r.color.withValues(alpha: 0.85)
+        ..color = r.color.withValues(alpha: r.isHighlighted ? 0.98 : 0.85)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.85
+        ..strokeWidth = r.isHighlighted ? 2.4 : 1.85
         ..strokeCap = StrokeCap.round;
 
       final path = Path()
         ..moveTo(r.start.dx, r.start.dy)
-        ..quadraticBezierTo(r.control.dx, r.control.dy, r.end.dx, r.end.dy);
+        ..cubicTo(
+          r.control1.dx,
+          r.control1.dy,
+          r.control2.dx,
+          r.control2.dy,
+          r.end.dx,
+          r.end.dy,
+        );
 
       if (r.relationship.dashed) {
         _drawDashed(canvas, path, paint, 6.5, 4.5);
@@ -335,11 +435,18 @@ class MindRelationshipsPainter extends CustomPainter {
         canvas.drawPath(path, paint);
       }
 
-      // 起点小圆点
+      // 起点圆点（高亮拖拽态带白色外环，提示可拖曳改方向或改连节点）
+      if (r.isHighlighted) {
+        canvas.drawCircle(
+          r.start,
+          6.0,
+          Paint()..color = r.color.withValues(alpha: 0.22),
+        );
+      }
       canvas.drawCircle(
         r.start,
-        3.2,
-        Paint()..color = r.color.withValues(alpha: 0.9),
+        r.isHighlighted ? 4.2 : 3.4,
+        Paint()..color = r.color.withValues(alpha: 0.95),
       );
 
       // 终点箭头
@@ -348,8 +455,8 @@ class MindRelationshipsPainter extends CustomPainter {
       if (len > 0.001) {
         final u = Offset(t.dx / len, t.dy / len);
         final perp = Offset(-u.dy, u.dx);
-        const arrowLen = 9.0;
-        const arrowHalfW = 4.6;
+        final arrowLen = r.isHighlighted ? 10.5 : 9.0;
+        final arrowHalfW = r.isHighlighted ? 5.2 : 4.6;
         final tip = r.end;
         final p1 = tip - u * arrowLen + perp * arrowHalfW;
         final p2 = tip - u * arrowLen - perp * arrowHalfW;
@@ -358,6 +465,13 @@ class MindRelationshipsPainter extends CustomPainter {
           ..lineTo(p1.dx, p1.dy)
           ..lineTo(p2.dx, p2.dy)
           ..close();
+        if (r.isHighlighted) {
+          canvas.drawCircle(
+            tip,
+            6.5,
+            Paint()..color = r.color.withValues(alpha: 0.20),
+          );
+        }
         canvas.drawPath(arrow, Paint()..color = r.color);
       }
     }

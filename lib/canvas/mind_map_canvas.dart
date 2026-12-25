@@ -454,13 +454,22 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
   final ValueNotifier<String?> _externalDropHoverNodeId =
       ValueNotifier<String?>(null);
 
-  // M3：跨分支联系线拾取模式 & 中点弧度实时拖拽状态
+  // M3：跨分支联系线拾取模式 & 弧度/起止端点实时拖拽状态
   String? _relationshipSourceId;
   bool get _isAddingRelationship => _relationshipSourceId != null;
+  String? _hoveredRelId;
   String? _draggingRelId;
+  String? _draggingRelPart; // 'control' | 'start' | 'end'
   Offset? _draggingRelBaseOffset;
   Offset? _draggingRelLiveOffset;
   Offset? _draggingRelStartGlobal;
+  String? _draggingRelSourceNodeId;
+  Offset? _draggingRelSourceAnchor;
+  Offset? _draggingRelFreeStartWorld;
+  String? _draggingRelTargetNodeId;
+  Offset? _draggingRelTargetAnchor;
+  Offset? _draggingRelFreeEndWorld;
+  String? _draggingRelCandidateNodeId;
 
   // 连线直接选中状态（以子节点 ID 唯一标识父子分支连线）
   String? _selectedEdgeChildId;
@@ -634,23 +643,168 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     return candidateId != src && project.nodes.containsKey(candidateId);
   }
 
-  String? _hitTestRelationshipTarget(Offset localPos) {
-    if (_relationshipSourceId == null) return null;
+  String? _hitTestRelationshipTarget(
+    Offset localPos, {
+    String? excludeNodeId,
+  }) {
+    final project = widget.controller.activeProject;
+    if (project == null) return null;
     final worldPos = (localPos - _panOffset) / _scale;
+    final excluded = excludeNodeId ?? _relationshipSourceId;
+    if (excluded == null) return null;
+    String? bestId;
+    var bestDist = double.infinity;
     for (final entry in _latestLayout.nodeRects.entries) {
-      if (!_isValidRelationshipTarget(entry.key)) continue;
-      if (entry.value.inflate(12).contains(worldPos)) {
-        return entry.key;
+      if (entry.key == excluded || !project.nodes.containsKey(entry.key)) {
+        continue;
+      }
+      if (!entry.value.inflate(18).contains(worldPos)) continue;
+      final d = (entry.value.center - worldPos).distance;
+      if (d < bestDist) {
+        bestDist = d;
+        bestId = entry.key;
       }
     }
-    return null;
+    return bestId;
   }
 
-  void _completeAddRelationship(String targetNodeId) {
+  void _completeAddRelationship(
+    String targetNodeId, {
+    Offset? pointerLocal,
+  }) {
     final src = _relationshipSourceId;
     if (src == null || !_isValidRelationshipTarget(targetNodeId)) return;
-    widget.controller.addRelationship(src, targetNodeId);
+    final srcRect = _latestLayout.nodeRects[src];
+    final dstRect = _latestLayout.nodeRects[targetNodeId];
+    Offset? srcAnchor;
+    Offset? dstAnchor;
+    final effectiveLocal = pointerLocal ?? _connectPointerLocal.value;
+    if (srcRect != null && dstRect != null && effectiveLocal != null) {
+      final worldPos = (effectiveLocal - _panOffset) / _scale;
+      dstAnchor = MindRelationship.normalizeAnchorOnRect(dstRect, worldPos);
+      final dstPoint = MindRelationship.resolveAnchorPoint(dstRect, dstAnchor);
+      srcAnchor = MindRelationship.normalizeAnchorOnRect(srcRect, dstPoint);
+    }
+    widget.controller.addRelationship(
+      src,
+      targetNodeId,
+      sourceAnchor: srcAnchor,
+      targetAnchor: dstAnchor,
+    );
     _cancelAddRelationship();
+  }
+
+  void _clearRelDragState() {
+    _draggingRelId = null;
+    _draggingRelPart = null;
+    _draggingRelBaseOffset = null;
+    _draggingRelLiveOffset = null;
+    _draggingRelStartGlobal = null;
+    _draggingRelSourceNodeId = null;
+    _draggingRelSourceAnchor = null;
+    _draggingRelFreeStartWorld = null;
+    _draggingRelTargetNodeId = null;
+    _draggingRelTargetAnchor = null;
+    _draggingRelFreeEndWorld = null;
+    _draggingRelCandidateNodeId = null;
+  }
+
+  void _updateRelEndpointDrag({
+    required MindRelationship rel,
+    required bool isStart,
+    required Offset globalPosition,
+  }) {
+    final box = _stackKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null) return;
+    final localPos = box.globalToLocal(globalPosition);
+    final worldPos = (localPos - _panOffset) / _scale;
+    final fixedOtherId = isStart ? rel.targetNodeId : rel.sourceNodeId;
+    final hitId = _hitTestRelationshipTarget(
+      localPos,
+      excludeNodeId: fixedOtherId,
+    );
+    setState(() {
+      if (hitId != null && _latestLayout.nodeRects.containsKey(hitId)) {
+        final hitRect = _latestLayout.nodeRects[hitId]!;
+        final normAnchor =
+            MindRelationship.normalizeAnchorOnRect(hitRect, worldPos);
+        _draggingRelCandidateNodeId = hitId;
+        if (isStart) {
+          _draggingRelSourceNodeId = hitId;
+          _draggingRelSourceAnchor = normAnchor;
+          _draggingRelFreeStartWorld = null;
+        } else {
+          _draggingRelTargetNodeId = hitId;
+          _draggingRelTargetAnchor = normAnchor;
+          _draggingRelFreeEndWorld = null;
+        }
+      } else {
+        _draggingRelCandidateNodeId = null;
+        if (isStart) {
+          _draggingRelFreeStartWorld = worldPos;
+        } else {
+          _draggingRelFreeEndWorld = worldPos;
+        }
+      }
+    });
+  }
+
+  void _finishRelEndpointDrag({
+    required MindRelationship rel,
+    required bool isStart,
+  }) {
+    final relId = _draggingRelId;
+    final nextSrcId = _draggingRelSourceNodeId;
+    final nextSrcAnchor = _draggingRelSourceAnchor;
+    final freeStart = _draggingRelFreeStartWorld;
+    final nextDstId = _draggingRelTargetNodeId;
+    final nextDstAnchor = _draggingRelTargetAnchor;
+    final freeEnd = _draggingRelFreeEndWorld;
+    setState(_clearRelDragState);
+    if (relId != rel.id) return;
+
+    if (isStart) {
+      if (freeStart != null) {
+        // 拖至空白处松手：保留原起点卡片，但将起点吸附到朝向松手方向的自定义外缘位置
+        final origRect = _latestLayout.nodeRects[rel.sourceNodeId];
+        if (origRect != null) {
+          final fallbackAnchor =
+              MindRelationship.normalizeAnchorOnRect(origRect, freeStart);
+          widget.controller.updateRelationship(
+            rel.id,
+            sourceAnchor: fallbackAnchor,
+          );
+        }
+        return;
+      }
+      if (nextSrcId != null && nextSrcAnchor != null) {
+        widget.controller.updateRelationship(
+          rel.id,
+          sourceNodeId: nextSrcId,
+          sourceAnchor: nextSrcAnchor,
+        );
+      }
+    } else {
+      if (freeEnd != null) {
+        final origRect = _latestLayout.nodeRects[rel.targetNodeId];
+        if (origRect != null) {
+          final fallbackAnchor =
+              MindRelationship.normalizeAnchorOnRect(origRect, freeEnd);
+          widget.controller.updateRelationship(
+            rel.id,
+            targetAnchor: fallbackAnchor,
+          );
+        }
+        return;
+      }
+      if (nextDstId != null && nextDstAnchor != null) {
+        widget.controller.updateRelationship(
+          rel.id,
+          targetNodeId: nextDstId,
+          targetAnchor: nextDstAnchor,
+        );
+      }
+    }
   }
 
   Future<void> _showAnnotationEditDialog({
@@ -2031,7 +2185,21 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       layout,
       scheme.primary,
       overrideRelId: _draggingRelId,
-      overrideControlOffset: _draggingRelLiveOffset,
+      overrideControlOffset:
+          _draggingRelPart == 'control' ? _draggingRelLiveOffset : null,
+      overrideSourceNodeId:
+          _draggingRelPart == 'start' ? _draggingRelSourceNodeId : null,
+      overrideSourceAnchor:
+          _draggingRelPart == 'start' ? _draggingRelSourceAnchor : null,
+      overrideFreeStartWorld:
+          _draggingRelPart == 'start' ? _draggingRelFreeStartWorld : null,
+      overrideTargetNodeId:
+          _draggingRelPart == 'end' ? _draggingRelTargetNodeId : null,
+      overrideTargetAnchor:
+          _draggingRelPart == 'end' ? _draggingRelTargetAnchor : null,
+      overrideFreeEndWorld:
+          _draggingRelPart == 'end' ? _draggingRelFreeEndWorld : null,
+      highlightedRelId: _hoveredRelId,
     );
 
     var expandedBounds = layout.bounds;
@@ -2050,9 +2218,16 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       expandedBounds = expandedBounds.expandToInclude(cardRect);
     }
     for (final r in resolvedRelationships) {
-      expandedBounds = expandedBounds.expandToInclude(
-        Rect.fromCenter(center: r.midpoint, width: 120, height: 48),
-      );
+      expandedBounds = expandedBounds
+          .expandToInclude(
+            Rect.fromCenter(center: r.midpoint, width: 120, height: 48),
+          )
+          .expandToInclude(
+            Rect.fromCenter(center: r.start, width: 32, height: 32),
+          )
+          .expandToInclude(
+            Rect.fromCenter(center: r.end, width: 32, height: 32),
+          );
     }
     final contentBounds = expandedBounds.inflate(160);
     final worldOrigin = contentBounds.topLeft;
@@ -2300,6 +2475,121 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                 ),
               );
             }(),
+          // 展开/折叠分支按钮独立渲染在画布外层 Stack（完整 30×28+ 命中盒，不再受 NodeCard 边界裁切导致外侧半边点不到）
+          for (final entry in layout.nodeRects.entries)
+            if (project.nodes.containsKey(entry.key) &&
+                project.nodes[entry.key]!.hasChildren &&
+                widget.controller.editingNodeId != entry.key &&
+                !_draggingNodeIds.contains(entry.key))
+              () {
+                final node = project.nodes[entry.key]!;
+                final rect = entry.value;
+                final isOrg = cs.structure == MapStructure.orgChart;
+                final expandLeft =
+                    !node.isRoot && (layout.branchSides[entry.key] ?? 1) < 0;
+                final anchorX = isOrg
+                    ? rect.center.dx
+                    : (expandLeft ? rect.left : rect.right);
+                final anchorY = isOrg ? rect.bottom : rect.center.dy;
+                final hiddenCount = node.isCollapsed
+                    ? widget.controller.countDescendants(entry.key)
+                    : 0;
+                final label = node.isCollapsed ? '+$hiddenCount' : '−';
+                final hitW =
+                    node.isCollapsed ? math.max(30.0, 20.0 + label.length * 6.5) : 30.0;
+                const hitH = 28.0;
+                final accent = NodePalette.resolveBranchColor(
+                  project,
+                  entry.key,
+                  scheme.primary,
+                );
+                final dimmed =
+                    hasFocusFilter && !effectiveFocusedIds.contains(entry.key);
+                return Positioned(
+                  key: ValueKey('collapse_btn_${entry.key}'),
+                  left: anchorX - worldOrigin.dx - hitW * 0.5,
+                  top: anchorY - worldOrigin.dy - hitH * 0.5,
+                  width: hitW,
+                  height: hitH,
+                  child: Opacity(
+                    opacity: dimmed ? 0.28 : 1.0,
+                    child: ExMindTooltip(
+                      message: node.isCollapsed ? '展开分支' : '折叠分支',
+                      child: MouseRegion(
+                        cursor: SystemMouseCursors.click,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => widget.controller.toggleCollapse(entry.key),
+                          child: Center(
+                            child: Container(
+                              height: 22,
+                              constraints: const BoxConstraints(minWidth: 22),
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 5),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: node.isCollapsed
+                                    ? accent
+                                    : (isDark
+                                        ? scheme.surfaceContainerHighest
+                                        : Colors.white),
+                                borderRadius: BorderRadius.circular(99),
+                                border: Border.all(
+                                  color: node.isCollapsed
+                                      ? accent
+                                      : scheme.outlineVariant,
+                                  width: 1.2,
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: 0.10),
+                                    blurRadius: 4,
+                                  ),
+                                ],
+                              ),
+                              child: Text(
+                                label,
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: node.isCollapsed
+                                      ? Colors.white
+                                      : scheme.onSurfaceVariant,
+                                  height: 1.0,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }(),
+          // 拖拽跨分支联系线端点时的目标节点吸附高亮框
+          if (_draggingRelCandidateNodeId != null &&
+              layout.nodeRects.containsKey(_draggingRelCandidateNodeId!))
+            () {
+              final r = layout.nodeRects[_draggingRelCandidateNodeId!]!;
+              return Positioned(
+                left: r.left - worldOrigin.dx - 4,
+                top: r.top - worldOrigin.dy - 4,
+                width: r.width + 8,
+                height: r.height + 8,
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: scheme.primary.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(13),
+                      border: Border.all(
+                        color: scheme.primary.withValues(alpha: 0.85),
+                        width: 2.0,
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }(),
           // 画布查找命中高亮框（普通命中柔和琥珀环，当前聚焦命中加强外圈）
           if (searchHighlightIds.isNotEmpty)
             for (final hitId in searchHighlightIds)
@@ -2452,6 +2742,155 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                 ),
               ),
             ),
+          // 联系线起止两端点拖拽手柄（支持沿卡片四周自定义接入方向，也支持拖至另一张卡片重新连接）
+          for (final r in resolvedRelationships) ...[
+            Positioned(
+              key: ValueKey('rel_start_handle_${r.relationship.id}'),
+              left: r.start.dx - worldOrigin.dx - 11,
+              top: r.start.dy - worldOrigin.dy - 11,
+              width: 22,
+              height: 22,
+              child: ExMindTooltip(
+                message: '拖拽调整起点接入方向或改连其他卡片',
+                child: MouseRegion(
+                  cursor: _draggingRelId == r.relationship.id &&
+                          _draggingRelPart == 'start'
+                      ? SystemMouseCursors.grabbing
+                      : SystemMouseCursors.grab,
+                  onEnter: (_) =>
+                      setState(() => _hoveredRelId = r.relationship.id),
+                  onExit: (_) {
+                    if (_hoveredRelId == r.relationship.id) {
+                      setState(() => _hoveredRelId = null);
+                    }
+                  },
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onPanStart: (d) {
+                      setState(() {
+                        _draggingRelId = r.relationship.id;
+                        _draggingRelPart = 'start';
+                        _draggingRelSourceNodeId = r.relationship.sourceNodeId;
+                        _draggingRelSourceAnchor = r.relationship.sourceAnchor;
+                        _draggingRelFreeStartWorld = null;
+                        _draggingRelCandidateNodeId = null;
+                      });
+                      _updateRelEndpointDrag(
+                        rel: r.relationship,
+                        isStart: true,
+                        globalPosition: d.globalPosition,
+                      );
+                    },
+                    onPanUpdate: (d) {
+                      if (_draggingRelId != r.relationship.id ||
+                          _draggingRelPart != 'start') {
+                        return;
+                      }
+                      _updateRelEndpointDrag(
+                        rel: r.relationship,
+                        isStart: true,
+                        globalPosition: d.globalPosition,
+                      );
+                    },
+                    onPanEnd: (_) => _finishRelEndpointDrag(
+                      rel: r.relationship,
+                      isStart: true,
+                    ),
+                    onPanCancel: () => setState(_clearRelDragState),
+                    child: Center(
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 110),
+                        width: r.isHighlighted ? 12 : 9,
+                        height: r.isHighlighted ? 12 : 9,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: r.isHighlighted
+                              ? Colors.white
+                              : Colors.transparent,
+                          border: r.isHighlighted
+                              ? Border.all(color: r.color, width: 2.2)
+                              : null,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              key: ValueKey('rel_end_handle_${r.relationship.id}'),
+              left: r.end.dx - worldOrigin.dx - 12,
+              top: r.end.dy - worldOrigin.dy - 12,
+              width: 24,
+              height: 24,
+              child: ExMindTooltip(
+                message: '拖拽调整箭头接入方向或改连其他卡片',
+                child: MouseRegion(
+                  cursor: _draggingRelId == r.relationship.id &&
+                          _draggingRelPart == 'end'
+                      ? SystemMouseCursors.grabbing
+                      : SystemMouseCursors.grab,
+                  onEnter: (_) =>
+                      setState(() => _hoveredRelId = r.relationship.id),
+                  onExit: (_) {
+                    if (_hoveredRelId == r.relationship.id) {
+                      setState(() => _hoveredRelId = null);
+                    }
+                  },
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onPanStart: (d) {
+                      setState(() {
+                        _draggingRelId = r.relationship.id;
+                        _draggingRelPart = 'end';
+                        _draggingRelTargetNodeId = r.relationship.targetNodeId;
+                        _draggingRelTargetAnchor = r.relationship.targetAnchor;
+                        _draggingRelFreeEndWorld = null;
+                        _draggingRelCandidateNodeId = null;
+                      });
+                      _updateRelEndpointDrag(
+                        rel: r.relationship,
+                        isStart: false,
+                        globalPosition: d.globalPosition,
+                      );
+                    },
+                    onPanUpdate: (d) {
+                      if (_draggingRelId != r.relationship.id ||
+                          _draggingRelPart != 'end') {
+                        return;
+                      }
+                      _updateRelEndpointDrag(
+                        rel: r.relationship,
+                        isStart: false,
+                        globalPosition: d.globalPosition,
+                      );
+                    },
+                    onPanEnd: (_) => _finishRelEndpointDrag(
+                      rel: r.relationship,
+                      isStart: false,
+                    ),
+                    onPanCancel: () => setState(_clearRelDragState),
+                    child: Center(
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 110),
+                        width: r.isHighlighted ? 13 : 10,
+                        height: r.isHighlighted ? 13 : 10,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: r.isHighlighted
+                              ? r.color.withValues(alpha: 0.22)
+                              : Colors.transparent,
+                          border: r.isHighlighted
+                              ? Border.all(color: r.color, width: 1.8)
+                              : null,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
           // 联系线中点标签与拖拽调弧度手柄（点击编辑/删除，拖拽平滑调整弧度）
           for (final r in resolvedRelationships)
             Positioned(
@@ -2462,6 +2901,13 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
               child: Center(
                 child: MouseRegion(
                   cursor: SystemMouseCursors.grab,
+                  onEnter: (_) =>
+                      setState(() => _hoveredRelId = r.relationship.id),
+                  onExit: (_) {
+                    if (_hoveredRelId == r.relationship.id) {
+                      setState(() => _hoveredRelId = null);
+                    }
+                  },
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: () => _showAnnotationEditDialog(
@@ -2480,12 +2926,14 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                     ),
                     onPanStart: (d) {
                       _draggingRelId = r.relationship.id;
+                      _draggingRelPart = 'control';
                       _draggingRelBaseOffset = r.relationship.controlOffset;
                       _draggingRelLiveOffset = r.relationship.controlOffset;
                       _draggingRelStartGlobal = d.globalPosition;
                     },
                     onPanUpdate: (d) {
                       if (_draggingRelId != r.relationship.id ||
+                          _draggingRelPart != 'control' ||
                           _draggingRelStartGlobal == null ||
                           _draggingRelBaseOffset == null) {
                         return;
@@ -2493,7 +2941,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                       final deltaWorld =
                           (d.globalPosition - _draggingRelStartGlobal!) /
                               _scale;
-                      // 中点位移量 × 2 对应二次贝塞尔控制点位移，跟手度 1:1
+                      // 中点位移量 × 2 对应贝塞尔控制点位移，跟手度 1:1
                       setState(() {
                         _draggingRelLiveOffset =
                             _draggingRelBaseOffset! + deltaWorld * 2.0;
@@ -2502,10 +2950,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                     onPanEnd: (_) {
                       final relId = _draggingRelId;
                       final live = _draggingRelLiveOffset;
-                      _draggingRelId = null;
-                      _draggingRelBaseOffset = null;
-                      _draggingRelLiveOffset = null;
-                      _draggingRelStartGlobal = null;
+                      setState(_clearRelDragState);
                       if (relId != null && live != null) {
                         widget.controller.updateRelationship(
                           relId,
@@ -2513,14 +2958,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                         );
                       }
                     },
-                    onPanCancel: () {
-                      setState(() {
-                        _draggingRelId = null;
-                        _draggingRelBaseOffset = null;
-                        _draggingRelLiveOffset = null;
-                        _draggingRelStartGlobal = null;
-                      });
-                    },
+                    onPanCancel: () => setState(_clearRelDragState),
                     child: Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 7,
@@ -2597,6 +3035,11 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       },
       onPointerDown: (event) {
         _blankDragKind = event.kind;
+        if (_isAddingRelationship) {
+          _connectPointerLocal.value = event.localPosition;
+          _connectHoverTargetId.value =
+              _hitTestRelationshipTarget(event.localPosition);
+        }
         if (event.kind == PointerDeviceKind.touch) {
           _activeTouchPointers[event.pointer] = event.localPosition;
           if (_activeTouchPointers.length >= 2) {
@@ -2699,7 +3142,17 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                       _marqueeStartLocal = null;
                       _isBlankTouchPanning = false;
                       if (_isAddingRelationship) {
-                        _cancelAddRelationship();
+                        final edgeHit = _hitTestRelationshipTarget(
+                          details.localPosition,
+                        );
+                        if (edgeHit != null) {
+                          _completeAddRelationship(
+                            edgeHit,
+                            pointerLocal: details.localPosition,
+                          );
+                        } else {
+                          _cancelAddRelationship();
+                        }
                         return;
                       }
                       if (_isConnectingToParent) {
@@ -2915,6 +3368,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                             : _connectingNodeIds,
                         nodeRects: layout.nodeRects,
                         color: scheme.primary,
+                        isRelationshipMode: _isAddingRelationship,
                       ),
                     ),
                   ),
@@ -2983,7 +3437,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                           ),
                           const SizedBox(width: 7),
                           Text(
-                            '点击画布中任意目标节点创建跨分支联系线',
+                            '移至目标卡片任意边（上/下/左/右）点击连接，已连线两端也可直接拖拽调整',
                             style: TextStyle(
                               fontSize: 12.5,
                               fontWeight: FontWeight.w500,
@@ -4518,6 +4972,7 @@ class _ConnectParentPreviewPainter extends CustomPainter {
     required this.sourceNodeIds,
     required this.nodeRects,
     required this.color,
+    this.isRelationshipMode = false,
   }) : super(
           repaint: Listenable.merge(<Listenable>[
             camera,
@@ -4532,6 +4987,7 @@ class _ConnectParentPreviewPainter extends CustomPainter {
   final List<String> sourceNodeIds;
   final Map<String, Rect> nodeRects;
   final Color color;
+  final bool isRelationshipMode;
 
   Rect _worldToViewport(Rect worldRect) {
     final s = camera.scale;
@@ -4544,6 +5000,10 @@ class _ConnectParentPreviewPainter extends CustomPainter {
     );
   }
 
+  Offset _worldPointToViewport(Offset worldPoint) =>
+      Offset(worldPoint.dx * camera.scale + camera.pan.dx,
+          worldPoint.dy * camera.scale + camera.pan.dy);
+
   @override
   void paint(Canvas canvas, Size size) {
     final hoverId = hoverTargetListenable.value;
@@ -4551,7 +5011,7 @@ class _ConnectParentPreviewPainter extends CustomPainter {
     final hoverVp = hoverWorld == null ? null : _worldToViewport(hoverWorld);
     final pointer = pointerListenable.value;
 
-    // 1. 高亮当前悬停的合法目标上一级节点
+    // 1. 高亮当前悬停的合法目标节点
     if (hoverVp != null) {
       final highlight = RRect.fromRectAndRadius(
         hoverVp.inflate(4),
@@ -4572,14 +5032,14 @@ class _ConnectParentPreviewPainter extends CustomPainter {
       );
     }
 
-    // 2. 为每个待连接的自由节点绘制实时曲线到目标节点（吸附）或当前光标
+    // 2. 绘制实时预览连线
     final targetPointFallback = pointer;
     if (hoverVp == null && targetPointFallback == null) return;
 
     final linePaint = Paint()
-      ..color = hoverVp != null ? color : color.withValues(alpha: 0.72)
+      ..color = hoverVp != null ? color : color.withValues(alpha: 0.78)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = hoverVp != null ? 2.4 : 1.8
+      ..strokeWidth = hoverVp != null ? 2.4 : 1.85
       ..strokeCap = StrokeCap.round;
 
     final dotPaint = Paint()
@@ -4590,6 +5050,95 @@ class _ConnectParentPreviewPainter extends CustomPainter {
       final srcWorld = nodeRects[srcId];
       if (srcWorld == null) continue;
       final srcVp = _worldToViewport(srcWorld);
+
+      if (isRelationshipMode) {
+        final pointerWorld = pointer == null
+            ? (hoverWorld?.center ?? srcWorld.center)
+            : (pointer - camera.pan) / camera.scale;
+        final Offset? dstAnchor = hoverWorld == null
+            ? null
+            : MindRelationship.normalizeAnchorOnRect(hoverWorld, pointerWorld);
+        final Offset endWorld = (hoverWorld != null && dstAnchor != null)
+            ? MindRelationship.resolveAnchorPoint(hoverWorld, dstAnchor)
+            : pointerWorld;
+        final srcAnchor =
+            MindRelationship.normalizeAnchorOnRect(srcWorld, endWorld);
+        final startWorld =
+            MindRelationship.resolveAnchorPoint(srcWorld, srcAnchor);
+
+        final start = _worldPointToViewport(startWorld);
+        final end = _worldPointToViewport(endWorld);
+        final diff = end - start;
+        final dist = math.max(1.0, diff.distance);
+        final handleLen = (dist * 0.34).clamp(40.0, 200.0);
+        final srcNormal = MindRelationship.resolveAnchorNormal(srcAnchor);
+        final dstNormal = dstAnchor != null
+            ? MindRelationship.resolveAnchorNormal(dstAnchor)
+            : Offset(-diff.dx / dist, -diff.dy / dist);
+
+        final c1 = start + srcNormal * handleLen;
+        final c2 = end + dstNormal * handleLen;
+
+        final path = Path()
+          ..moveTo(start.dx, start.dy)
+          ..cubicTo(c1.dx, c1.dy, c2.dx, c2.dy, end.dx, end.dy);
+
+        // 虚线预览（与正式跨分支联系线风格一致）
+        for (final metric in path.computeMetrics()) {
+          var d = 0.0;
+          while (d < metric.length) {
+            final next = math.min(d + 7.0, metric.length);
+            canvas.drawPath(metric.extractPath(d, next), linePaint);
+            d = next + 4.5;
+          }
+        }
+
+        // 起点端口与自定义方向箭头 + 目标吸附端口外环
+        canvas.drawCircle(start, 4.2, dotPaint);
+        final t = (end - c2).distance > 0.001 ? (end - c2) : diff;
+        final tLen = t.distance;
+        if (tLen > 0.001) {
+          final u = Offset(t.dx / tLen, t.dy / tLen);
+          final perp = Offset(-u.dy, u.dx);
+          const arrowLen = 10.0;
+          const arrowHalfW = 5.0;
+          final arrow = Path()
+            ..moveTo(end.dx, end.dy)
+            ..lineTo(
+              end.dx - u.dx * arrowLen + perp.dx * arrowHalfW,
+              end.dy - u.dy * arrowLen + perp.dy * arrowHalfW,
+            )
+            ..lineTo(
+              end.dx - u.dx * arrowLen - perp.dx * arrowHalfW,
+              end.dy - u.dy * arrowLen - perp.dy * arrowHalfW,
+            )
+            ..close();
+          canvas.drawPath(arrow, dotPaint);
+        }
+        if (hoverVp != null) {
+          canvas.drawCircle(
+            end,
+            7.5,
+            Paint()..color = color.withValues(alpha: 0.22),
+          );
+          canvas.drawCircle(
+            end,
+            4.5,
+            Paint()
+              ..color = Colors.white
+              ..style = PaintingStyle.fill,
+          );
+          canvas.drawCircle(
+            end,
+            4.5,
+            Paint()
+              ..color = color
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 2.0,
+          );
+        }
+        continue;
+      }
 
       final destCenter = hoverVp?.center ?? targetPointFallback!;
       final targetIsLeft = destCenter.dx < srcVp.center.dx;
@@ -4622,6 +5171,7 @@ class _ConnectParentPreviewPainter extends CustomPainter {
   bool shouldRepaint(covariant _ConnectParentPreviewPainter oldDelegate) {
     return oldDelegate.color != color ||
         oldDelegate.sourceNodeIds != sourceNodeIds ||
-        oldDelegate.nodeRects != nodeRects;
+        oldDelegate.nodeRects != nodeRects ||
+        oldDelegate.isRelationshipMode != isRelationshipMode;
   }
 }

@@ -1116,69 +1116,6 @@ class _NodeCardState extends State<NodeCard> {
                 ),
               ),
             ),
-          if (widget.node.hasChildren)
-            Positioned(
-              right: widget.canvasStyle.structure == MapStructure.orgChart
-                  ? 0
-                  : (widget.expandLeft ? null : -13),
-              left: widget.canvasStyle.structure == MapStructure.orgChart
-                  ? 0
-                  : (widget.expandLeft ? -13 : null),
-              top: widget.canvasStyle.structure == MapStructure.orgChart
-                  ? null
-                  : 0,
-              bottom: widget.canvasStyle.structure == MapStructure.orgChart
-                  ? -12
-                  : 0,
-              child: Center(
-                child: ExMindTooltip(
-                  message: widget.node.isCollapsed ? '展开分支' : '折叠分支',
-                  child: InkWell(
-                    onTap: widget.onToggleCollapse,
-                    borderRadius: BorderRadius.circular(99),
-                    child: Container(
-                      height: 22,
-                      constraints: const BoxConstraints(minWidth: 22),
-                      padding: const EdgeInsets.symmetric(horizontal: 5),
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: widget.node.isCollapsed
-                            ? accent
-                            : (isDark
-                                ? scheme.surfaceContainerHighest
-                                : Colors.white),
-                        borderRadius: BorderRadius.circular(99),
-                        border: Border.all(
-                          color: widget.node.isCollapsed
-                              ? accent
-                              : scheme.outlineVariant,
-                          width: 1.2,
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.08),
-                            blurRadius: 4,
-                          ),
-                        ],
-                      ),
-                      child: Text(
-                        widget.node.isCollapsed
-                            ? '+${widget.hiddenDescendantCount}'
-                            : '−',
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w700,
-                          color: widget.node.isCollapsed
-                              ? Colors.white
-                              : scheme.onSurfaceVariant,
-                          height: 1.0,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
           if (widget.isEditing)
             Positioned(
               left: 0,

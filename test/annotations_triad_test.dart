@@ -1,3 +1,4 @@
+import 'package:aether_ui/aether_ui.dart';
 import 'package:exmind/canvas/mind_map_canvas.dart';
 import 'package:exmind/canvas/node_card.dart';
 import 'package:exmind/main.dart';
@@ -6,6 +7,7 @@ import 'package:exmind/models/node_chat.dart';
 import 'package:exmind/models/project_index.dart';
 import 'package:exmind/state/mind_map_controller.dart';
 import 'package:exmind/storage/storage_repository.dart';
+import 'package:exmind/ui/workbench_chrome.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -170,6 +172,132 @@ void main() {
     expect(ctrl.activeProject!.summaries.length, 1);
     final sumId = ctrl.activeProject!.summaries.first.id;
     expect(find.byKey(ValueKey('summary_card_$sumId')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('联系线支持自定义接入方向与端点拖拽重连，折叠按钮外侧半边可完整命中，顶栏禁用态与右上圆形栏正常', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(ExMindApp(storage: _MemStorage()));
+    await tester.pumpAndSettle();
+
+    final ctrl =
+        tester.widget<MindMapCanvas>(find.byType(MindMapCanvas)).controller;
+
+    Finder cardOf(String text) => find
+        .ancestor(
+          of: find.descendant(
+            of: find.byType(MindMapCanvas),
+            matching: find.text(text),
+          ),
+          matching: find.byType(NodeCard),
+        )
+        .first;
+
+    final stage1Id = ctrl.activeProject!.nodes.values
+        .firstWhere((n) => n.title.contains('阶段一'))
+        .id;
+    final stage2Id = ctrl.activeProject!.nodes.values
+        .firstWhere((n) => n.title.contains('阶段二'))
+        .id;
+    final stage3Id = ctrl.activeProject!.nodes.values
+        .firstWhere((n) => n.title.contains('阶段三'))
+        .id;
+
+    // 1. 添加联系线时点击目标卡片「顶部外缘」，应记录朝上的自定义 targetAnchor (dy == -1.0)
+    ctrl.selectNode(stage1Id);
+    await tester.pumpAndSettle();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyR);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+
+    final stage2Rect = tester.getRect(cardOf('阶段二：AI 差异化闭环'));
+    await tester.tapAt(Offset(stage2Rect.center.dx, stage2Rect.top - 4));
+    await tester.pumpAndSettle();
+
+    expect(ctrl.activeProject!.relationships.length, 1);
+    final rel = ctrl.activeProject!.relationships.first;
+    expect(rel.targetNodeId, stage2Id);
+    expect(rel.targetAnchor, isNotNull);
+    expect(rel.targetAnchor!.dy, closeTo(-1.0, 0.01));
+
+    // JSON 往返保留自定义起止方向锚点
+    final roundTrip =
+        MindMapProject.fromJson(ctrl.activeProject!.toJson()).relationships.first;
+    expect(roundTrip.targetAnchor!.dy, closeTo(-1.0, 0.01));
+
+    // 2. 拖拽已连接联系线的箭头端点手柄到「阶段三」右侧外缘，实现拖拽改连与自定义方向
+    final endHandle = find.byKey(ValueKey('rel_end_handle_${rel.id}'));
+    expect(endHandle, findsOneWidget);
+    final stage3Rect = tester.getRect(cardOf('阶段三：跨端与成果归档'));
+    final endCenter = tester.getCenter(endHandle);
+    final dropTarget = Offset(stage3Rect.right + 4, stage3Rect.center.dy);
+    await tester.timedDragFrom(
+      endCenter,
+      dropTarget - endCenter,
+      const Duration(milliseconds: 220),
+    );
+    await tester.pumpAndSettle();
+
+    final updatedRel = ctrl.activeProject!.relationships.first;
+    expect(updatedRel.targetNodeId, stage3Id);
+    expect(updatedRel.targetAnchor, isNotNull);
+    expect(updatedRel.targetAnchor!.dx, closeTo(1.0, 0.01));
+
+    // 撤销可恢复回阶段二
+    ctrl.undo();
+    await tester.pumpAndSettle();
+    expect(ctrl.activeProject!.relationships.first.targetNodeId, stage2Id);
+
+    // 3. 点击折叠按钮「伸出节点外侧的右半边」，验证 100% 命中并切换折叠/展开
+    final collapseBtn = find.byKey(ValueKey('collapse_btn_$stage1Id'));
+    expect(collapseBtn, findsOneWidget);
+    final stage1Rect = tester.getRect(cardOf('阶段一：核心骨架'));
+    final collapseRect = tester.getRect(collapseBtn);
+    final outerRightPoint = Offset(
+      (stage1Rect.right + collapseRect.right) * 0.5,
+      collapseRect.center.dy,
+    );
+    expect(outerRightPoint.dx, greaterThan(stage1Rect.right));
+    expect(ctrl.activeProject!.nodes[stage1Id]!.isCollapsed, isFalse);
+
+    await tester.tapAt(outerRightPoint);
+    await tester.pumpAndSettle();
+    expect(ctrl.activeProject!.nodes[stage1Id]!.isCollapsed, isTrue);
+
+    await tester.tapAt(outerRightPoint);
+    await tester.pumpAndSettle();
+    expect(ctrl.activeProject!.nodes[stage1Id]!.isCollapsed, isFalse);
+
+    // 4. 顶栏禁用态应有明显降不透明度视觉提示，右上角为独立圆形 tonal 按钮组
+    ctrl.clearSelection();
+    await tester.pumpAndSettle();
+    final centerBar = find.byType(WorkbenchCenterToolbarPill);
+    final dimmedIcons = find.descendant(
+      of: centerBar,
+      matching: find.byWidgetPredicate(
+        (w) => w is Opacity && w.opacity <= 0.35,
+      ),
+    );
+    expect(dimmedIcons, findsWidgets);
+
+    final rightBar = find.byType(WorkbenchRightHeaderPill);
+    final circularRightButtons = find.descendant(
+      of: rightBar,
+      matching: find.byWidgetPredicate(
+        (w) =>
+            w is AetherIconButton &&
+            w.flat != true &&
+            w.variant == AetherIconButtonVariant.tonal,
+      ),
+    );
+    expect(circularRightButtons, findsNWidgets(5));
     expect(tester.takeException(), isNull);
   });
 }

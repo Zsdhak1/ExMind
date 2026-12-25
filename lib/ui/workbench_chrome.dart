@@ -1089,12 +1089,14 @@ class WorkbenchCenterToolbarPill extends StatelessWidget {
           icon: AetherIcons.undo,
           semanticLabel: '撤销 (Ctrl+Z)',
           tooltip: '撤销 (Ctrl+Z)',
+          disabledTooltip: '撤销 (Ctrl+Z) · 当前无可撤销操作',
           onPressed: controller.canUndo ? controller.undo : null,
         ),
         WorkbenchToolbarIconButton(
           icon: AetherIcons.redo,
           semanticLabel: '重做 (Ctrl+Y)',
           tooltip: '重做 (Ctrl+Y)',
+          disabledTooltip: '重做 (Ctrl+Y) · 当前无可重做操作',
           onPressed: controller.canRedo ? controller.redo : null,
         ),
         const WorkbenchToolbarDivider(),
@@ -1102,6 +1104,7 @@ class WorkbenchCenterToolbarPill extends StatelessWidget {
           icon: AetherIcons.subdirectoryArrowRight,
           semanticLabel: '新建子节点 (Tab)',
           tooltip: '新建子节点 (Tab)',
+          disabledTooltip: '新建子节点 (Tab) · 请先选中一个节点',
           onPressed: hasSelection
               ? () => controller.addChildNode(selectedNode.id)
               : null,
@@ -1110,6 +1113,9 @@ class WorkbenchCenterToolbarPill extends StatelessWidget {
           icon: AetherIcons.addBox,
           semanticLabel: '新建同级主题 (Enter)',
           tooltip: '新建同级主题 (Enter)',
+          disabledTooltip: hasSelection
+              ? '新建同级主题 (Enter) · 核心根节点不支持同级主题'
+              : '新建同级主题 (Enter) · 请先选中一个分支节点',
           onPressed: isNonRoot
               ? () => controller.addSiblingNode(selectedNode.id)
               : null,
@@ -1118,6 +1124,7 @@ class WorkbenchCenterToolbarPill extends StatelessWidget {
           icon: AetherIcons.stickyNote2,
           semanticLabel: '节点备注与文件附件',
           tooltip: '节点备注与文件附件',
+          disabledTooltip: '节点备注与文件附件 · 请先选中一个节点',
           selected: hasMeta,
           onPressed: hasSelection ? onOpenDetails : null,
         ),
@@ -1128,6 +1135,9 @@ class WorkbenchCenterToolbarPill extends StatelessWidget {
           semanticLabel:
               selectedNode?.isCollapsed == true ? '展开当前分支' : '折叠当前分支',
           tooltip: selectedNode?.isCollapsed == true ? '展开当前分支' : '折叠当前分支',
+          disabledTooltip: hasSelection
+              ? '展开 / 折叠分支 · 当前节点尚无子节点'
+              : '展开 / 折叠分支 · 请先选中含子节点的分支',
           onPressed: hasChildren
               ? () => controller.toggleCollapse(selectedNode.id)
               : null,
@@ -1137,6 +1147,7 @@ class WorkbenchCenterToolbarPill extends StatelessWidget {
           icon: AetherIcons.autoAwesome,
           semanticLabel: 'AI 助手与节点对话',
           tooltip: 'AI 助手：拆解子任务与节点上下文对话',
+          disabledTooltip: 'AI 助手 · 请先选中一个节点',
           onPressed: hasSelection ? onOpenAi : null,
         ),
         WorkbenchToolbarIconButton(
@@ -1150,7 +1161,7 @@ class WorkbenchCenterToolbarPill extends StatelessWidget {
   }
 }
 
-/// 顶部右侧成果汇总、专注模式、主题、设置与检视面板开关胶囊。
+/// 顶部右侧成果汇总、专注模式、主题、设置与检视面板圆形操作按钮组（与主页搜索圆形按钮风格统一）。
 class WorkbenchRightHeaderPill extends StatelessWidget {
   const WorkbenchRightHeaderPill({
     super.key,
@@ -1182,12 +1193,8 @@ class WorkbenchRightHeaderPill extends StatelessWidget {
       resolvedUpdateService,
       nativeUpdateService,
     ]);
-    return AetherFloatingBar(
-      pill: false,
-      height: 36,
-      elevation: 1,
-      spacing: 2,
-      padding: const EdgeInsets.symmetric(horizontal: 4),
+    return Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
         ListenableBuilder(
           listenable: combinedUpdateListenable,
@@ -1195,7 +1202,7 @@ class WorkbenchRightHeaderPill extends StatelessWidget {
             final webUpdate = resolvedUpdateService.availableUpdate;
             if (webUpdate != null && onApplyWebUpdate != null) {
               return Padding(
-                padding: const EdgeInsets.only(right: 4),
+                padding: const EdgeInsets.only(right: 6),
                 child: ExMindTooltip(
                   message:
                       '发现新版本 ${webUpdate.displayLabel}（当前 ${resolvedUpdateService.currentVersion.displayLabel}）\n点击先保存当前更改并平滑更新',
@@ -1225,7 +1232,7 @@ class WorkbenchRightHeaderPill extends StatelessWidget {
                           ? '安装中...'
                           : '有新版本'));
               return Padding(
-                padding: const EdgeInsets.only(right: 4),
+                padding: const EdgeInsets.only(right: 6),
                 child: ExMindTooltip(
                   message:
                       '发现新版本 ${nativeRelease.displayLabel}（当前 ${nativeUpdateService.currentVersion.displayLabel}）\n点击查看更新说明并一键升级',
@@ -1248,34 +1255,38 @@ class WorkbenchRightHeaderPill extends StatelessWidget {
           },
         ),
         if (!compact) ...[
-          WorkbenchToolbarIconButton(
+          _WorkbenchCircularHeaderButton(
             key: const ValueKey('open_deliverables_hub_btn'),
             icon: AetherIcons.star,
             semanticLabel: '跨项目成果汇总与 AI STAR 总结',
             tooltip: '跨项目核心交付物汇总与 STAR 总结',
             onPressed: onOpenDeliverablesHub,
           ),
-          WorkbenchToolbarIconButton(
+          const SizedBox(width: 6),
+          _WorkbenchCircularHeaderButton(
             icon: AetherIcons.centerFocusStrong,
             semanticLabel: '分支专注模式',
             tooltip: '分支专注：高亮选中节点所在链路，淡化无关分支',
             selected: controller.isFocusBranchMode,
             onPressed: controller.toggleFocusBranchMode,
           ),
-          WorkbenchToolbarIconButton(
+          const SizedBox(width: 6),
+          _WorkbenchCircularHeaderButton(
             icon: isDark ? AetherIcons.lightMode : AetherIcons.darkMode,
             semanticLabel: isDark ? '切换为浅色主题' : '切换为深色主题',
             tooltip: isDark ? '切换为浅色主题' : '切换为深色主题',
             onPressed: controller.toggleThemeMode,
           ),
+          const SizedBox(width: 6),
         ],
-        WorkbenchToolbarIconButton(
+        _WorkbenchCircularHeaderButton(
           icon: AetherIcons.settings,
           semanticLabel: '外观与光影设置',
           tooltip: '外观与光影设置',
           onPressed: onOpenSettings,
         ),
-        WorkbenchToolbarIconButton(
+        const SizedBox(width: 6),
+        _WorkbenchCircularHeaderButton(
           icon: AetherIcons.tune,
           semanticLabel: showInspector ? '收起右侧样式与详情面板' : '展开右侧样式与详情面板',
           tooltip: showInspector ? '收起右侧样式与详情面板' : '展开右侧样式与详情面板',
@@ -1283,6 +1294,49 @@ class WorkbenchRightHeaderPill extends StatelessWidget {
           onPressed: onToggleInspector,
         ),
       ],
+    );
+  }
+}
+
+/// 顶栏右上角独立圆形质感图标按钮（与主页搜索圆形按钮一致，采用 AUI 原生 tonal/filled 圆形形态）。
+class _WorkbenchCircularHeaderButton extends StatelessWidget {
+  const _WorkbenchCircularHeaderButton({
+    super.key,
+    required this.icon,
+    required this.semanticLabel,
+    required this.tooltip,
+    this.selected = false,
+    this.onPressed,
+  });
+
+  final AetherIconName icon;
+  final String semanticLabel;
+  final String tooltip;
+  final bool selected;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final disabled = onPressed == null;
+    final btn = AetherIconButton(
+      icon: icon,
+      semanticLabel: semanticLabel,
+      size: AetherControlSize.standard,
+      variant: selected
+          ? AetherIconButtonVariant.filled
+          : AetherIconButtonVariant.tonal,
+      tone: selected ? AetherTone.primary : AetherTone.neutral,
+      selected: selected,
+      onPressed: onPressed,
+    );
+    return ExMindTooltip(
+      message: disabled ? '$tooltip（当前不可用）' : tooltip,
+      child: disabled
+          ? MouseRegion(
+              cursor: SystemMouseCursors.forbidden,
+              child: Opacity(opacity: 0.32, child: btn),
+            )
+          : btn,
     );
   }
 }
@@ -1463,13 +1517,15 @@ class WorkbenchSheetTabsPill extends StatelessWidget {
 }
 
 /// 专用于悬浮工具栏内部的同心圆角（8px）克制图标按钮：
-/// 直接委托给 AUI 原生 `AetherIconButton(flat: true)`，外包 `ExMindTooltip` 保持全站气泡与键帽一致。
+/// 直接委托给 AUI 原生 `AetherIconButton(flat: true)`，外包 `ExMindTooltip` 保持全站气泡与键帽一致；
+/// 不可点击态（`onPressed == null`）明确降不透明度并切换为 `forbidden` 光标与说明文案。
 class WorkbenchToolbarIconButton extends StatelessWidget {
   const WorkbenchToolbarIconButton({
     super.key,
     required this.icon,
     required this.semanticLabel,
     required this.tooltip,
+    this.disabledTooltip,
     this.selected = false,
     this.onPressed,
   });
@@ -1477,23 +1533,34 @@ class WorkbenchToolbarIconButton extends StatelessWidget {
   final AetherIconName icon;
   final String semanticLabel;
   final String tooltip;
+  final String? disabledTooltip;
   final bool selected;
   final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
+    final disabled = onPressed == null;
+    final button = AetherIconButton(
+      icon: icon,
+      semanticLabel: semanticLabel,
+      size: AetherControlSize.small,
+      flat: true,
+      magneticHover: false,
+      selected: selected && !disabled,
+      tone: (selected && !disabled) ? AetherTone.primary : AetherTone.neutral,
+      onPressed: onPressed,
+    );
     return ExMindTooltip(
-      message: tooltip,
-      child: AetherIconButton(
-        icon: icon,
-        semanticLabel: semanticLabel,
-        size: AetherControlSize.small,
-        flat: true,
-        magneticHover: false,
-        selected: selected,
-        tone: selected ? AetherTone.primary : AetherTone.neutral,
-        onPressed: onPressed,
-      ),
+      message: disabled ? (disabledTooltip ?? '$tooltip · 当前不可用') : tooltip,
+      child: disabled
+          ? MouseRegion(
+              cursor: SystemMouseCursors.forbidden,
+              child: Opacity(
+                opacity: 0.30,
+                child: button,
+              ),
+            )
+          : button,
     );
   }
 }

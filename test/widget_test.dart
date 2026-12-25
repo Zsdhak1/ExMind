@@ -13,6 +13,7 @@ import 'package:exmind/services/ai_service.dart';
 import 'package:exmind/storage/storage_repository.dart';
 import 'package:exmind/ui/left_global_sidebar.dart';
 import 'package:exmind/ui/node_inspector.dart';
+import 'package:exmind/ui/workbench_chrome.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -368,12 +369,9 @@ void main() {
     final rootLeftAfter = tester.getRect(rootCardFinder).left;
     expect(rootLeftAfter, lessThan(rootLeftBefore - 60));
 
-    // 顶部右侧浮岛必须留在画布区域内（在右侧边栏左侧，不叠在侧栏上）
+    // 顶部右侧圆形按钮组必须留在画布区域内（在右侧边栏左侧，不叠在侧栏上）
     final rightPillRect = tester.getRect(
-      find.ancestor(
-        of: findExMindTooltip('外观与光影设置'),
-        matching: find.byType(AetherFloatingBar),
-      ).first,
+      find.byType(WorkbenchRightHeaderPill).first,
     );
     final inspectorRect = tester.getRect(find.byType(NodeInspector));
     expect(rightPillRect.right, lessThanOrEqualTo(inspectorRect.left));
@@ -470,7 +468,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('XMind 悬浮布局、选中节点加号按钮与右下计数缩放胶囊正常且无溢出',
+  testWidgets('顶栏三组悬浮布局、选中节点加号按钮与右下计数缩放胶囊正常且无溢出',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(1440, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -484,22 +482,13 @@ void main() {
 
     // 顶部三块浮岛必须按内容紧凑包裹，保留大片空白标题栏区域供 Windows 拖拽窗口
     final leftPillBox = tester.getRect(
-      find.ancestor(
-        of: find.text('ExMind'),
-        matching: find.byType(AetherFloatingBar),
-      ).first,
+      find.byType(WorkbenchLeftHeaderPill).first,
     );
     final centerPillBox = tester.getRect(
-      find.ancestor(
-        of: findExMindTooltip('撤销 (Ctrl+Z)'),
-        matching: find.byType(AetherFloatingBar),
-      ).first,
+      find.byType(WorkbenchCenterToolbarPill).first,
     );
     final rightPillBox = tester.getRect(
-      find.ancestor(
-        of: findExMindTooltip('外观与光影设置'),
-        matching: find.byType(AetherFloatingBar),
-      ).first,
+      find.byType(WorkbenchRightHeaderPill).first,
     );
     expect(centerPillBox.left - leftPillBox.right, greaterThan(120));
     expect(rightPillBox.left - centerPillBox.right, greaterThan(120));

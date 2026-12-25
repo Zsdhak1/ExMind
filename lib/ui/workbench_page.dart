@@ -3528,10 +3528,10 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                     // 3. 画布顶部三组浮岛（自动避让 Android 状态栏/挖孔安全区 + 三档响应式防裁剪）
                                     if (!_immersiveMode && isTopSingleRow)
                                       Positioned(
-                                        top: topSafe + 8,
+                                        top: topSafe + 6,
                                         left: leftOffset + leftSafe + 16,
                                         right: topRightInset,
-                                        height: 36,
+                                        height: 40,
                                         child: Row(
                                           children: [
                                             Flexible(
@@ -3540,6 +3540,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                                 child: SingleChildScrollView(
                                                   scrollDirection:
                                                       Axis.horizontal,
+                                                  clipBehavior: Clip.none,
                                                   child: buildLeftPill(),
                                                 ),
                                               ),
@@ -3554,6 +3555,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                                 child: SingleChildScrollView(
                                                   scrollDirection:
                                                       Axis.horizontal,
+                                                  clipBehavior: Clip.none,
                                                   child: buildRightPill(),
                                                 ),
                                               ),
@@ -3563,10 +3565,10 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                       )
                                     else if (!_immersiveMode) ...[
                                       Positioned(
-                                        top: topSafe + 8,
+                                        top: topSafe + 6,
                                         left: leftOffset + leftSafe + 16,
                                         right: topRightInset,
-                                        height: 36,
+                                        height: 40,
                                         child: Row(
                                           children: [
                                             Flexible(
@@ -3575,6 +3577,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                                 child: SingleChildScrollView(
                                                   scrollDirection:
                                                       Axis.horizontal,
+                                                  clipBehavior: Clip.none,
                                                   child: buildLeftPill(
                                                     compact: !isTopUltraNarrow,
                                                     ultraCompact:
@@ -3589,6 +3592,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                               child: SingleChildScrollView(
                                                 scrollDirection:
                                                     Axis.horizontal,
+                                                clipBehavior: Clip.none,
                                                 child: buildRightPill(
                                                   compact: isTopUltraNarrow,
                                                 ),
