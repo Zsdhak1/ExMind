@@ -2,6 +2,169 @@ part of 'mind_map_controller.dart';
 
 /// 节点树编辑、样式/附件、双模式拖拽与子树/Markdown 剪贴板。
 extension MindMapControllerNodes on MindMapController {
+  static const List<double> _fontSizeSteps = <double>[
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    18,
+    20,
+    22,
+    24,
+    28,
+    32,
+    36,
+  ];
+
+  // ── 内部共用助手：分支色槽固化/分配、mindMap 分边固化与标注引用清理 ──
+
+  void _materializeTopBranchColorSlots(
+    MindMapProject project,
+    Map<String, MindNode> nodes,
+  ) {
+    final root = nodes[project.rootNodeId];
+    if (root == null) return;
+    final nonFloating = root.childrenIds
+        .where((cid) => nodes[cid] != null && !nodes[cid]!.isFloating)
+        .toList();
+    final usedSlots = <int>{};
+    for (final cid in nonFloating) {
+      final slot = nodes[cid]!.style.branchColorSlot;
+      if (slot != null && slot >= 0) usedSlots.add(slot);
+    }
+    var fallbackIdx = 0;
+    for (final cid in nonFloating) {
+      final child = nodes[cid]!;
+      if (child.style.branchColorSlot == null) {
+        var chosen = fallbackIdx;
+        while (usedSlots.contains(chosen)) {
+          chosen++;
+        }
+        nodes[cid] = child.copyWith(
+          style: child.style.copyWith(branchColorSlot: chosen),
+        );
+        usedSlots.add(chosen);
+      }
+      fallbackIdx++;
+    }
+  }
+
+  int _allocateNextTopBranchColorSlot(
+    MindMapProject project,
+    Map<String, MindNode> nodes,
+  ) {
+    var maxSlot = -1;
+    var unslottedNonFloatingCount = 0;
+    for (final node in nodes.values) {
+      final slot = node.style.branchColorSlot;
+      if (slot != null && slot > maxSlot) {
+        maxSlot = slot;
+      }
+    }
+    final root = nodes[project.rootNodeId];
+    if (root != null) {
+      for (final cid in root.childrenIds) {
+        final child = nodes[cid];
+        if (child != null &&
+            !child.isFloating &&
+            child.style.branchColorSlot == null) {
+          unslottedNonFloatingCount++;
+        }
+      }
+    }
+    return maxSlot + unslottedNonFloatingCount + 1;
+  }
+
+  int? _resolveEffectiveBranchSlot(
+    MindMapProject project,
+    Map<String, MindNode> nodes,
+    String nodeId,
+  ) {
+    String? currentId = nodeId;
+    final visited = <String>{};
+    while (currentId != null &&
+        currentId != project.rootNodeId &&
+        visited.add(currentId)) {
+      final node = nodes[currentId];
+      if (node == null) break;
+      if (node.style.branchColorSlot != null) {
+        return node.style.branchColorSlot;
+      }
+      currentId = node.parentId;
+    }
+    return null;
+  }
+
+  void _materializeMindMapBranchSides(
+    MindMapProject project,
+    Map<String, MindNode> nodes,
+  ) {
+    if (project.canvasStyle.structure != MapStructure.mindMap) return;
+    final root = nodes[project.rootNodeId];
+    if (root == null) return;
+    final layout = const TreeLayoutEngine().compute(
+      project,
+      overrideRootId: drillDownRootId,
+    );
+    for (final cid in root.childrenIds) {
+      final child = nodes[cid];
+      if (child == null ||
+          child.isFreePositioned ||
+          child.isFloating ||
+          child.branchSide != null) {
+        continue;
+      }
+      final side = (layout.branchSides[cid] ?? 1) < 0 ? -1 : 1;
+      nodes[cid] = child.copyWith(branchSide: side);
+    }
+  }
+
+  ({
+    List<MindRelationship> relationships,
+    List<MindBoundary> boundaries,
+    List<MindSummary> summaries,
+  }) _pruneAnnotationsForRemovedNodes(
+    MindMapProject project,
+    Set<String> removedIds,
+  ) {
+    final nextRelationships = project.relationships
+        .where(
+          (r) =>
+              !removedIds.contains(r.sourceNodeId) &&
+              !removedIds.contains(r.targetNodeId),
+        )
+        .toList();
+    final nextBoundaries = <MindBoundary>[];
+    for (final b in project.boundaries) {
+      final remaining =
+          b.nodeIds.where((id) => !removedIds.contains(id)).toList();
+      if (remaining.length == b.nodeIds.length) {
+        nextBoundaries.add(b);
+      } else if (remaining.isNotEmpty) {
+        nextBoundaries.add(b.copyWith(nodeIds: remaining));
+      }
+    }
+    final nextSummaries = <MindSummary>[];
+    for (final s in project.summaries) {
+      if (removedIds.contains(s.parentId)) continue;
+      final remaining =
+          s.childIds.where((id) => !removedIds.contains(id)).toList();
+      if (remaining.length == s.childIds.length) {
+        nextSummaries.add(s);
+      } else if (remaining.isNotEmpty) {
+        nextSummaries.add(s.copyWith(childIds: remaining));
+      }
+    }
+    return (
+      relationships: nextRelationships,
+      boundaries: nextBoundaries,
+      summaries: nextSummaries,
+    );
+  }
+
   /// 仅切换当前的“拖动工具模式”，不会影响已有节点各自的自动/自由定位状态。
   void setLayoutMode(LayoutMode mode) {
     final project = _activeProject;
@@ -20,18 +183,28 @@ extension MindMapControllerNodes on MindMapController {
 
     final now = DateTime.now().toUtc();
     final newId = 'node_${MindMapController._uuid.v4().substring(0, 8)}';
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    final NodeStyle inheritedStyle;
+    if (parentId == project.rootNodeId) {
+      _materializeTopBranchColorSlots(project, nodes);
+      final nextSlot = _allocateNextTopBranchColorSlot(project, nodes);
+      inheritedStyle = NodeStyle(branchColorSlot: nextSlot);
+    } else {
+      inheritedStyle = parent.style.inheritedForNewNode(fromRoot: false);
+    }
+    final freshParent = nodes[parentId]!;
     final newNode = MindNode(
       id: newId,
       parentId: parentId,
       title: '新主题',
+      style: inheritedStyle,
       createdAt: now,
       updatedAt: now,
     );
 
-    final nodes = Map<String, MindNode>.from(project.nodes);
     nodes[newId] = newNode;
-    nodes[parentId] = parent.copyWith(
-      childrenIds: <String>[...parent.childrenIds, newId],
+    nodes[parentId] = freshParent.copyWith(
+      childrenIds: <String>[...freshParent.childrenIds, newId],
       isCollapsed: false,
       updatedAt: now,
     );
@@ -40,6 +213,7 @@ extension MindMapControllerNodes on MindMapController {
     _setSingleSelectionInternal(newId);
     if (startEdit) {
       editingNodeId = newId;
+      editingReplaceInitialText = null;
     }
     _safeNotify();
     return newId;
@@ -65,28 +239,43 @@ extension MindMapControllerNodes on MindMapController {
     _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
   }
 
-  /// 折叠到一级分支（保留根节点展开，折叠所有带子节点的一级主题）。
-  void collapseToLevelOne() {
+  /// 展开到指定层级（1..9，根节点为 0 级）：小于目标层级全展开，等于目标层级且含子节点的折叠。
+  bool expandToLevel(int targetLevel) {
     final project = _activeProject;
-    if (project == null) return;
-    final root = project.rootNode;
-    if (root == null) return;
+    if (project == null) return false;
+    final level = targetLevel.clamp(1, 9);
     final now = DateTime.now().toUtc();
     final nodes = Map<String, MindNode>.from(project.nodes);
+    final visited = <String>{};
     var changed = false;
-    if (root.isCollapsed) {
-      nodes[root.id] = root.copyWith(isCollapsed: false, updatedAt: now);
-      changed = true;
-    }
-    for (final childId in root.childrenIds) {
-      final child = project.nodes[childId];
-      if (child != null && child.hasChildren && !child.isCollapsed) {
-        nodes[childId] = child.copyWith(isCollapsed: true, updatedAt: now);
+
+    void walk(String id, int depth) {
+      if (!visited.add(id)) return;
+      final node = nodes[id];
+      if (node == null) return;
+      if (depth < level) {
+        if (node.isCollapsed) {
+          nodes[id] = node.copyWith(isCollapsed: false, updatedAt: now);
+          changed = true;
+        }
+        for (final cid in node.childrenIds) {
+          walk(cid, depth + 1);
+        }
+      } else if (depth == level && node.hasChildren && !node.isCollapsed) {
+        nodes[id] = node.copyWith(isCollapsed: true, updatedAt: now);
         changed = true;
       }
     }
-    if (!changed) return;
+
+    walk(project.rootNodeId, 0);
+    if (!changed) return false;
     _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+    return true;
+  }
+
+  /// 折叠到一级分支（保留根节点展开，折叠所有带子节点的一级主题）。
+  void collapseToLevelOne() {
+    expandToLevel(1);
   }
 
   /// 在空白画布双击或右键指定坐标处创建独立「自由主题」（不连线到根节点，可自由生发独立分支）。
@@ -123,6 +312,7 @@ extension MindMapControllerNodes on MindMapController {
     _setSingleSelectionInternal(newId);
     if (startEdit) {
       editingNodeId = newId;
+      editingReplaceInitialText = null;
     }
     _safeNotify();
     return newId;
@@ -146,35 +336,56 @@ extension MindMapControllerNodes on MindMapController {
 
     final now = DateTime.now().toUtc();
     final newParentId = 'node_${MindMapController._uuid.v4().substring(0, 8)}';
-    final firstIdx = oldParent.childrenIds.indexOf(selectedTargets.first);
-    final updatedParentChildren = List<String>.from(oldParent.childrenIds)
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    final isUnderRoot = oldParent.id == project.rootNodeId;
+    if (isUnderRoot) {
+      _materializeTopBranchColorSlots(project, nodes);
+      _materializeMindMapBranchSides(project, nodes);
+    }
+    final freshPrimary = nodes[nodeId]!;
+    final freshOldParent = nodes[oldParent.id]!;
+    final firstIdx = freshOldParent.childrenIds.indexOf(selectedTargets.first);
+    final updatedParentChildren = List<String>.from(freshOldParent.childrenIds)
       ..removeWhere(selectedTargets.contains);
     final insertAt = firstIdx.clamp(0, updatedParentChildren.length);
     updatedParentChildren.insert(insertAt, newParentId);
 
-    final nodes = Map<String, MindNode>.from(project.nodes);
     nodes[newParentId] = MindNode(
       id: newParentId,
-      parentId: oldParent.id,
+      parentId: freshOldParent.id,
       childrenIds: selectedTargets,
       title: '新主题',
-      freePosition: selectedTargets.length == 1 ? primary.freePosition : null,
+      freePosition:
+          selectedTargets.length == 1 ? freshPrimary.freePosition : null,
+      branchSide: isUnderRoot ? freshPrimary.branchSide : null,
+      style: isUnderRoot
+          ? NodeStyle(branchColorSlot: freshPrimary.style.branchColorSlot)
+          : const NodeStyle(),
       createdAt: now,
       updatedAt: now,
     );
     for (final childId in selectedTargets) {
-      final child = project.nodes[childId];
+      final child = nodes[childId];
       if (child == null) continue;
+      final nextStyle = isUnderRoot
+          ? child.style.copyWith(
+              edgeStyle: child.style.edgeStyle == EdgeStyle.none
+                  ? null
+                  : child.style.edgeStyle,
+              branchColorSlot: null,
+            )
+          : (child.style.edgeStyle == EdgeStyle.none
+              ? child.style.copyWith(edgeStyle: null)
+              : child.style);
       nodes[childId] = child.copyWith(
         parentId: newParentId,
         freePosition: null,
-        style: child.style.edgeStyle == EdgeStyle.none
-            ? child.style.copyWith(edgeStyle: null)
-            : child.style,
+        branchSide: isUnderRoot ? null : child.branchSide,
+        style: nextStyle,
         updatedAt: now,
       );
     }
-    nodes[oldParent.id] = oldParent.copyWith(
+    nodes[freshOldParent.id] = freshOldParent.copyWith(
       childrenIds: updatedParentChildren,
       updatedAt: now,
     );
@@ -183,6 +394,7 @@ extension MindMapControllerNodes on MindMapController {
     _setSingleSelectionInternal(newParentId);
     if (startEdit) {
       editingNodeId = newParentId;
+      editingReplaceInitialText = null;
     }
     _safeNotify();
     return newParentId;
@@ -197,18 +409,205 @@ extension MindMapControllerNodes on MindMapController {
     final parent = project.nodes[node.parentId!];
     if (parent == null) return false;
 
-    final siblings = List<String>.from(parent.childrenIds);
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    if (parent.id == project.rootNodeId) {
+      _materializeTopBranchColorSlots(project, nodes);
+      _materializeMindMapBranchSides(project, nodes);
+    }
+    final freshNode = nodes[nodeId]!;
+    final freshParent = nodes[parent.id]!;
+    final siblings = List<String>.from(freshParent.childrenIds);
     final oldIdx = siblings.indexOf(nodeId);
     if (oldIdx < 0) return false;
-    final nextIdx = (oldIdx + delta).clamp(0, siblings.length - 1);
-    if (nextIdx == oldIdx) return false;
+
+    final int nextIdx;
+    if (freshParent.id == project.rootNodeId &&
+        project.canvasStyle.structure == MapStructure.mindMap &&
+        !freshNode.isFloating &&
+        freshNode.branchSide != null) {
+      final sameSideIndices = <int>[
+        for (var i = 0; i < siblings.length; i++)
+          if (nodes[siblings[i]] != null &&
+              !nodes[siblings[i]]!.isFloating &&
+              nodes[siblings[i]]!.branchSide == freshNode.branchSide)
+            i,
+      ];
+      final pos = sameSideIndices.indexOf(oldIdx);
+      if (pos < 0) return false;
+      final targetPos = (pos + delta).clamp(0, sameSideIndices.length - 1);
+      if (targetPos == pos) return false;
+      nextIdx = sameSideIndices[targetPos];
+    } else {
+      nextIdx = (oldIdx + delta).clamp(0, siblings.length - 1);
+      if (nextIdx == oldIdx) return false;
+    }
 
     siblings.removeAt(oldIdx);
     siblings.insert(nextIdx, nodeId);
 
     final now = DateTime.now().toUtc();
+    nodes[freshParent.id] = freshParent.copyWith(
+      childrenIds: siblings,
+      updatedAt: now,
+    );
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+    return true;
+  }
+
+  /// 提升节点层级（Shift+Tab）：将当前节点（或同父多选的非自由节点）提升为原父节点之后的同级兄弟。
+  bool promoteNode(String nodeId) {
+    final project = _activeProject;
+    if (project == null) return false;
+    final primary = project.nodes[nodeId];
+    if (primary == null || primary.parentId == null) return false;
+    final oldParent = project.nodes[primary.parentId!];
+    if (oldParent == null || oldParent.parentId == null) return false;
+
+    final targets = (selectedCount > 1 && isNodeSelected(nodeId))
+        ? oldParent.childrenIds
+            .where(
+              (cid) =>
+                  _selectedNodeIds.contains(cid) &&
+                  project.nodes[cid] != null &&
+                  !project.nodes[cid]!.isFloating,
+            )
+            .toList()
+        : (primary.isFloating ? const <String>[] : <String>[nodeId]);
+    if (targets.isEmpty) return false;
+
+    final gpId = oldParent.parentId!;
+    final now = DateTime.now().toUtc();
     final nodes = Map<String, MindNode>.from(project.nodes);
-    nodes[parent.id] = parent.copyWith(childrenIds: siblings, updatedAt: now);
+    final toRoot = gpId == project.rootNodeId;
+    int? inheritedSlot;
+    int? inheritedSide;
+    if (toRoot) {
+      _materializeTopBranchColorSlots(project, nodes);
+      _materializeMindMapBranchSides(project, nodes);
+      inheritedSlot = _resolveEffectiveBranchSlot(project, nodes, oldParent.id);
+      inheritedSide = nodes[oldParent.id]?.branchSide;
+    }
+
+    final freshOldParent = nodes[oldParent.id]!;
+    final freshGp = nodes[gpId];
+    if (freshGp == null) return false;
+
+    final targetSet = targets.toSet();
+    final nextOldChildren = freshOldParent.childrenIds
+        .where((cid) => !targetSet.contains(cid))
+        .toList();
+    final nextGpChildren = List<String>.from(freshGp.childrenIds)
+      ..removeWhere(targetSet.contains);
+    final parentPos = nextGpChildren.indexOf(freshOldParent.id);
+    final insertAt = parentPos >= 0 ? parentPos + 1 : nextGpChildren.length;
+    nextGpChildren.insertAll(insertAt, targets);
+
+    nodes[freshOldParent.id] = freshOldParent.copyWith(
+      childrenIds: nextOldChildren,
+      updatedAt: now,
+    );
+    nodes[gpId] = freshGp.copyWith(
+      childrenIds: nextGpChildren,
+      isCollapsed: false,
+      updatedAt: now,
+    );
+    for (final tid in targets) {
+      final t = nodes[tid]!;
+      final nextStyle =
+          (toRoot && t.style.branchColorSlot == null && inheritedSlot != null)
+              ? t.style.copyWith(branchColorSlot: inheritedSlot)
+              : t.style;
+      nodes[tid] = t.copyWith(
+        parentId: gpId,
+        branchSide: toRoot ? inheritedSide : null,
+        freePosition: null,
+        style: nextStyle,
+        updatedAt: now,
+      );
+    }
+
+    final nextPrimary = targets.contains(nodeId) ? nodeId : targets.first;
+    selectedNodeId = nextPrimary;
+    _selectionAnchorId = nextPrimary;
+    _selectedNodeIds
+      ..clear()
+      ..addAll(targets);
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+    return true;
+  }
+
+  /// 降级节点层级（Tab 缩进）：将当前节点（或同父多选的非自由节点）并入前一个非选中同级兄弟的末尾。
+  bool demoteNode(String nodeId) {
+    final project = _activeProject;
+    if (project == null) return false;
+    final primary = project.nodes[nodeId];
+    if (primary == null || primary.parentId == null) return false;
+    final parent = project.nodes[primary.parentId!];
+    if (parent == null) return false;
+
+    final targets = (selectedCount > 1 && isNodeSelected(nodeId))
+        ? parent.childrenIds
+            .where(
+              (cid) =>
+                  _selectedNodeIds.contains(cid) &&
+                  project.nodes[cid] != null &&
+                  !project.nodes[cid]!.isFloating,
+            )
+            .toList()
+        : (primary.isFloating ? const <String>[] : <String>[nodeId]);
+    if (targets.isEmpty) return false;
+
+    final targetSet = targets.toSet();
+    final firstIdx = parent.childrenIds.indexOf(targets.first);
+    if (firstIdx <= 0) return false;
+    String? newParentId;
+    for (var i = firstIdx - 1; i >= 0; i--) {
+      final candidateId = parent.childrenIds[i];
+      if (targetSet.contains(candidateId)) continue;
+      final candidate = project.nodes[candidateId];
+      if (candidate != null && !candidate.isFloating) {
+        newParentId = candidateId;
+        break;
+      }
+    }
+    if (newParentId == null) return false;
+
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    if (parent.id == project.rootNodeId) {
+      _materializeTopBranchColorSlots(project, nodes);
+      _materializeMindMapBranchSides(project, nodes);
+    }
+
+    final freshParent = nodes[parent.id]!;
+    final freshNewParent = nodes[newParentId]!;
+    nodes[freshParent.id] = freshParent.copyWith(
+      childrenIds: freshParent.childrenIds
+          .where((cid) => !targetSet.contains(cid))
+          .toList(),
+      updatedAt: now,
+    );
+    nodes[newParentId] = freshNewParent.copyWith(
+      childrenIds: <String>[...freshNewParent.childrenIds, ...targets],
+      isCollapsed: false,
+      updatedAt: now,
+    );
+    for (final tid in targets) {
+      final t = nodes[tid]!;
+      nodes[tid] = t.copyWith(
+        parentId: newParentId,
+        branchSide: null,
+        freePosition: null,
+        updatedAt: now,
+      );
+    }
+
+    final nextPrimary = targets.contains(nodeId) ? nodeId : targets.first;
+    selectedNodeId = nextPrimary;
+    _selectionAnchorId = nextPrimary;
+    _selectedNodeIds
+      ..clear()
+      ..addAll(targets);
     _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
     return true;
   }
@@ -510,15 +909,33 @@ extension MindMapControllerNodes on MindMapController {
 
     final now = DateTime.now().toUtc();
     final newId = 'node_${MindMapController._uuid.v4().substring(0, 8)}';
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    final isUnderRoot = parent.id == project.rootNodeId;
+    if (isUnderRoot) {
+      _materializeTopBranchColorSlots(project, nodes);
+      _materializeMindMapBranchSides(project, nodes);
+    }
+    final freshNode = nodes[nodeId]!;
+    final freshParent = nodes[parent.id]!;
+    var inheritedStyle = freshNode.style.inheritedForNewNode(fromRoot: false);
+    int? inheritedSide;
+    if (isUnderRoot) {
+      final nextSlot = _allocateNextTopBranchColorSlot(project, nodes);
+      inheritedStyle = inheritedStyle.copyWith(branchColorSlot: nextSlot);
+      inheritedSide = freshNode.branchSide;
+    }
+
     final newNode = MindNode(
       id: newId,
-      parentId: parent.id,
+      parentId: freshParent.id,
       title: '新主题',
+      branchSide: inheritedSide,
+      style: inheritedStyle,
       createdAt: now,
       updatedAt: now,
     );
 
-    final siblings = List<String>.from(parent.childrenIds);
+    final siblings = List<String>.from(freshParent.childrenIds);
     final idx = siblings.indexOf(nodeId);
     if (idx >= 0) {
       siblings.insert(insertBefore ? idx : idx + 1, newId);
@@ -526,14 +943,17 @@ extension MindMapControllerNodes on MindMapController {
       siblings.add(newId);
     }
 
-    final nodes = Map<String, MindNode>.from(project.nodes);
     nodes[newId] = newNode;
-    nodes[parent.id] = parent.copyWith(childrenIds: siblings, updatedAt: now);
+    nodes[freshParent.id] = freshParent.copyWith(
+      childrenIds: siblings,
+      updatedAt: now,
+    );
 
     _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
     _setSingleSelectionInternal(newId);
     if (startEdit) {
       editingNodeId = newId;
+      editingReplaceInitialText = null;
     }
     _safeNotify();
     return newId;
@@ -549,6 +969,7 @@ extension MindMapControllerNodes on MindMapController {
     final trimmed = normalized.trim();
     final nextTitle = trimmed.isEmpty ? node.title : trimmed;
     editingNodeId = null;
+    editingReplaceInitialText = null;
 
     if (nextTitle == node.title) {
       _safeNotify();
@@ -593,7 +1014,46 @@ extension MindMapControllerNodes on MindMapController {
     _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
   }
 
-  /// 将当前节点的视觉样式（保留各子节点自身 Emoji）同步到子分支（支持多选批量同步）。
+  /// 按预设字号阶梯步进放大或缩小节点字号（支持多选批量调整，一步可撤销）。
+  bool adjustNodeFontSize(String nodeId, int stepDelta) {
+    final project = _activeProject;
+    if (project == null || stepDelta == 0) return false;
+    final targetIds = _resolveBatchTargetIds(nodeId);
+    if (targetIds.isEmpty) return false;
+
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    var changed = false;
+    for (final id in targetIds) {
+      final node = project.nodes[id];
+      if (node == null) continue;
+      final current = node.style.fontSize ?? (node.isRoot ? 15.5 : 13.5);
+      final double nextSize;
+      if (stepDelta > 0) {
+        nextSize = MindMapControllerNodes._fontSizeSteps.firstWhere(
+          (step) => step > current + 0.01,
+          orElse: () => MindMapControllerNodes._fontSizeSteps.last,
+        );
+      } else {
+        nextSize = MindMapControllerNodes._fontSizeSteps.lastWhere(
+          (step) => step < current - 0.01,
+          orElse: () => MindMapControllerNodes._fontSizeSteps.first,
+        );
+      }
+      if (node.style.fontSize != nextSize) {
+        nodes[id] = node.copyWith(
+          style: node.style.copyWith(fontSize: nextSize),
+          updatedAt: now,
+        );
+        changed = true;
+      }
+    }
+    if (!changed) return false;
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+    return true;
+  }
+
+  /// 将当前节点的视觉样式（保留各子节点自身 Emoji、自由态与色槽）同步到子分支（支持多选批量同步）。
   void applyStyleToSubtree(String nodeId) {
     final project = _activeProject;
     if (project == null) return;
@@ -617,7 +1077,11 @@ extension MindMapControllerNodes on MindMapController {
         final child = nodes[childId];
         if (child == null) continue;
 
-        final nextStyle = sourceStyle.copyWith(emoji: child.style.emoji);
+        final nextStyle = child.style.appliedFromStyleSource(
+          sourceStyle,
+          targetIsFloating: child.isFloating,
+          preserveEmoji: true,
+        );
         if (nextStyle != child.style) {
           nodes[childId] = child.copyWith(style: nextStyle, updatedAt: now);
           changed = true;
@@ -631,7 +1095,7 @@ extension MindMapControllerNodes on MindMapController {
     }
   }
 
-  /// 将选中节点样式恢复为默认（支持多选一步批量重设）。
+  /// 将选中节点样式恢复为默认（保留自由节点 `EdgeStyle.none` 与分支色槽，支持多选一步批量重设）。
   void resetNodeStyle(String nodeId) {
     final project = _activeProject;
     if (project == null) return;
@@ -643,8 +1107,10 @@ extension MindMapControllerNodes on MindMapController {
     var changed = false;
     for (final id in targetIds) {
       final node = project.nodes[id];
-      if (node == null || node.style.isEmpty) continue;
-      nodes[id] = node.copyWith(style: const NodeStyle(), updatedAt: now);
+      if (node == null) continue;
+      final nextStyle = node.style.resetVisualStylePreservingStructure();
+      if (nextStyle == node.style) continue;
+      nodes[id] = node.copyWith(style: nextStyle, updatedAt: now);
       changed = true;
     }
     if (!changed) return;
@@ -752,7 +1218,7 @@ extension MindMapControllerNodes on MindMapController {
               : node.title;
           nodes[id] = node.copyWith(
             title: nextTitle,
-            style: const NodeStyle(),
+            style: node.style.resetVisualStylePreservingStructure(),
             updatedAt: now,
           );
       }
@@ -1167,8 +1633,11 @@ extension MindMapControllerNodes on MindMapController {
     }
 
     final now = DateTime.now().toUtc();
-    final nodes = Map<String, MindNode>.from(project.nodes)
-      ..removeWhere((key, _) => toRemove.contains(key));
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    _materializeTopBranchColorSlots(project, nodes);
+    for (final id in toRemove) {
+      nodes.remove(id);
+    }
 
     for (final entry in nodes.entries.toList()) {
       final remainingChildren = entry.value.childrenIds
@@ -1182,9 +1651,19 @@ extension MindMapControllerNodes on MindMapController {
       }
     }
 
-    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+    final pruned = _pruneAnnotationsForRemovedNodes(project, toRemove);
+    _commitMutation(
+      project.copyWith(
+        nodes: nodes,
+        relationships: pruned.relationships,
+        boundaries: pruned.boundaries,
+        summaries: pruned.summaries,
+        updatedAt: now,
+      ),
+    );
     if (editingNodeId != null && toRemove.contains(editingNodeId)) {
       editingNodeId = null;
+      editingReplaceInitialText = null;
     }
     _setSingleSelectionInternal(null);
     _safeNotify();
@@ -1204,74 +1683,72 @@ extension MindMapControllerNodes on MindMapController {
 
     final now = DateTime.now().toUtc();
     final nodes = Map<String, MindNode>.from(project.nodes);
+    final isUnderRoot = parent.id == project.rootNodeId;
+    if (isUnderRoot) {
+      _materializeTopBranchColorSlots(project, nodes);
+      _materializeMindMapBranchSides(project, nodes);
+    }
+    final freshNode = nodes[nodeId]!;
+    final freshParent = nodes[parent.id]!;
     nodes.remove(nodeId);
 
-    final siblings = List<String>.from(parent.childrenIds);
+    final siblings = List<String>.from(freshParent.childrenIds);
     final oldIdx = siblings.indexOf(nodeId);
     siblings.removeWhere((id) => id == nodeId);
 
     final existingSiblings = siblings.toSet();
     final promotedIds = <String>[];
-    for (final cid in node.childrenIds) {
+    for (final cid in freshNode.childrenIds) {
       if (cid == nodeId || existingSiblings.contains(cid)) continue;
-      final child = project.nodes[cid];
+      final child = nodes[cid];
       if (child == null) continue;
       promotedIds.add(cid);
       existingSiblings.add(cid);
+      final nextSide = isUnderRoot
+          ? (child.branchSide ?? freshNode.branchSide)
+          : child.branchSide;
+      final nextStyle = (isUnderRoot &&
+              child.style.branchColorSlot == null &&
+              freshNode.style.branchColorSlot != null)
+          ? child.style.copyWith(
+              branchColorSlot: freshNode.style.branchColorSlot,
+            )
+          : child.style;
       nodes[cid] = child.copyWith(
-        parentId: parent.id,
+        parentId: freshParent.id,
+        branchSide: nextSide,
+        style: nextStyle,
         updatedAt: now,
       );
     }
 
-    final insertAt = oldIdx >= 0 ? oldIdx.clamp(0, siblings.length) : siblings.length;
+    final insertAt =
+        oldIdx >= 0 ? oldIdx.clamp(0, siblings.length) : siblings.length;
     siblings.insertAll(insertAt, promotedIds);
-    nodes[parent.id] = parent.copyWith(
+    nodes[freshParent.id] = freshParent.copyWith(
       childrenIds: siblings,
       updatedAt: now,
     );
 
-    final nextRelationships = project.relationships
-        .where((r) => r.sourceNodeId != nodeId && r.targetNodeId != nodeId)
-        .toList();
-    final nextBoundaries = <MindBoundary>[];
-    for (final b in project.boundaries) {
-      if (!b.nodeIds.contains(nodeId)) {
-        nextBoundaries.add(b);
-      } else {
-        final remaining = b.nodeIds.where((id) => id != nodeId).toList();
-        if (remaining.isNotEmpty) {
-          nextBoundaries.add(b.copyWith(nodeIds: remaining));
-        }
-      }
-    }
-    final nextSummaries = <MindSummary>[];
-    for (final s in project.summaries) {
-      if (s.parentId == nodeId) continue;
-      if (!s.childIds.contains(nodeId)) {
-        nextSummaries.add(s);
-      } else {
-        final remaining = s.childIds.where((id) => id != nodeId).toList();
-        if (remaining.isNotEmpty) {
-          nextSummaries.add(s.copyWith(childIds: remaining));
-        }
-      }
-    }
+    final pruned = _pruneAnnotationsForRemovedNodes(project, <String>{nodeId});
 
     if (editingNodeId == nodeId) {
       editingNodeId = null;
+      editingReplaceInitialText = null;
     }
     if (_drillDownRootId == nodeId) {
-      _drillDownRootId = parent.id == project.rootNodeId ? null : parent.id;
+      _drillDownRootId =
+          freshParent.id == project.rootNodeId ? null : freshParent.id;
     }
-    final nextSelected = promotedIds.isNotEmpty ? promotedIds.first : parent.id;
+    final nextSelected =
+        promotedIds.isNotEmpty ? promotedIds.first : freshParent.id;
     _setSingleSelectionInternal(nextSelected);
     _commitMutation(
       project.copyWith(
         nodes: nodes,
-        relationships: nextRelationships,
-        boundaries: nextBoundaries,
-        summaries: nextSummaries,
+        relationships: pruned.relationships,
+        boundaries: pruned.boundaries,
+        summaries: pruned.summaries,
         updatedAt: now,
       ),
     );
@@ -1549,27 +2026,42 @@ extension MindMapControllerNodes on MindMapController {
     collect(nodeId);
 
     final nodes = Map<String, MindNode>.from(project.nodes);
+    _materializeTopBranchColorSlots(project, nodes);
     for (final id in toRemove) {
       nodes.remove(id);
     }
 
-    final siblings = List<String>.from(parent.childrenIds);
+    final freshParent = nodes[parent.id]!;
+    final siblings = List<String>.from(freshParent.childrenIds);
     final oldIndex = siblings.indexOf(nodeId);
     siblings.remove(nodeId);
 
     final now = DateTime.now().toUtc();
-    nodes[parent.id] = parent.copyWith(childrenIds: siblings, updatedAt: now);
+    nodes[freshParent.id] = freshParent.copyWith(
+      childrenIds: siblings,
+      updatedAt: now,
+    );
 
-    String nextSelected = parent.id;
+    String nextSelected = freshParent.id;
     if (siblings.isNotEmpty && oldIndex >= 0) {
       nextSelected = siblings[oldIndex.clamp(0, siblings.length - 1)];
     }
 
     if (editingNodeId != null && toRemove.contains(editingNodeId)) {
       editingNodeId = null;
+      editingReplaceInitialText = null;
     }
+    final pruned = _pruneAnnotationsForRemovedNodes(project, toRemove);
     _setSingleSelectionInternal(nextSelected);
-    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+    _commitMutation(
+      project.copyWith(
+        nodes: nodes,
+        relationships: pruned.relationships,
+        boundaries: pruned.boundaries,
+        summaries: pruned.summaries,
+        updatedAt: now,
+      ),
+    );
     return true;
   }
 
@@ -1618,10 +2110,21 @@ extension MindMapControllerNodes on MindMapController {
 
     final nodes = Map<String, MindNode>.from(project.nodes);
     final now = DateTime.now().toUtc();
+    final targetParentId =
+        effectiveZone == DropZone.inside ? targetId : target.parentId!;
+    _materializeTopBranchColorSlots(project, nodes);
+    if (oldParent.id == project.rootNodeId ||
+        targetParentId == project.rootNodeId) {
+      _materializeMindMapBranchSides(project, nodes);
+    }
+    final priorSlot = _resolveEffectiveBranchSlot(project, nodes, draggedId);
+    final freshDragged = nodes[draggedId]!;
+    final freshOldParent = nodes[oldParent.id]!;
+    final freshTargetForMeta = nodes[targetId]!;
 
-    final oldChildren = List<String>.from(oldParent.childrenIds)
+    final oldChildren = List<String>.from(freshOldParent.childrenIds)
       ..remove(draggedId);
-    nodes[oldParent.id] = oldParent.copyWith(
+    nodes[freshOldParent.id] = freshOldParent.copyWith(
       childrenIds: oldChildren,
       updatedAt: now,
     );
@@ -1635,11 +2138,12 @@ extension MindMapControllerNodes on MindMapController {
         ..remove(draggedId)
         ..add(draggedId);
       final nextSide = targetId == project.rootNodeId ? normalizedSide : null;
-      final sideChanged = nextSide != null && nextSide != dragged.branchSide;
-      if (!dragged.isFreePositioned &&
+      final sideChanged =
+          nextSide != null && nextSide != freshDragged.branchSide;
+      if (!freshDragged.isFreePositioned &&
           !sideChanged &&
-          targetId == oldParent.id &&
-          _sameStringList(targetChildren, oldParent.childrenIds)) {
+          targetId == freshOldParent.id &&
+          _sameStringList(targetChildren, freshOldParent.childrenIds)) {
         return false;
       }
       nodes[targetId] = freshTarget.copyWith(
@@ -1647,19 +2151,26 @@ extension MindMapControllerNodes on MindMapController {
         isCollapsed: false,
         updatedAt: now,
       );
-      nodes[draggedId] = dragged.copyWith(
+      var nextStyle = freshDragged.style.edgeStyle == EdgeStyle.none
+          ? freshDragged.style.copyWith(edgeStyle: null)
+          : freshDragged.style;
+      if (targetId == project.rootNodeId && nextStyle.branchColorSlot == null) {
+        nextStyle = nextStyle.copyWith(
+          branchColorSlot:
+              priorSlot ?? _allocateNextTopBranchColorSlot(project, nodes),
+        );
+      }
+      nodes[draggedId] = freshDragged.copyWith(
         parentId: targetId,
         freePosition: null,
         branchSide: targetId == project.rootNodeId
-            ? (normalizedSide ?? dragged.branchSide)
+            ? (normalizedSide ?? freshDragged.branchSide)
             : null,
-        style: dragged.style.edgeStyle == EdgeStyle.none
-            ? dragged.style.copyWith(edgeStyle: null)
-            : dragged.style,
+        style: nextStyle,
         updatedAt: now,
       );
     } else {
-      final newParentId = target.parentId!;
+      final newParentId = freshTargetForMeta.parentId!;
       final newParent = nodes[newParentId]!;
       final newChildren = List<String>.from(newParent.childrenIds);
       var targetIdx = newChildren.indexOf(targetId);
@@ -1672,26 +2183,35 @@ extension MindMapControllerNodes on MindMapController {
         newChildren.insert(targetIdx, draggedId);
       }
       final nextSide = newParentId == project.rootNodeId
-          ? (normalizedSide ?? target.branchSide)
+          ? (normalizedSide ?? freshTargetForMeta.branchSide)
           : null;
-      final sideChanged = nextSide != null && nextSide != dragged.branchSide;
-      if (!dragged.isFreePositioned &&
+      final sideChanged =
+          nextSide != null && nextSide != freshDragged.branchSide;
+      if (!freshDragged.isFreePositioned &&
           !sideChanged &&
-          newParentId == oldParent.id &&
-          _sameStringList(newChildren, oldParent.childrenIds)) {
+          newParentId == freshOldParent.id &&
+          _sameStringList(newChildren, freshOldParent.childrenIds)) {
         return false;
       }
       nodes[newParentId] = newParent.copyWith(
         childrenIds: newChildren,
         updatedAt: now,
       );
-      nodes[draggedId] = dragged.copyWith(
+      var nextStyle = freshDragged.style.edgeStyle == EdgeStyle.none
+          ? freshDragged.style.copyWith(edgeStyle: null)
+          : freshDragged.style;
+      if (newParentId == project.rootNodeId &&
+          nextStyle.branchColorSlot == null) {
+        nextStyle = nextStyle.copyWith(
+          branchColorSlot:
+              priorSlot ?? _allocateNextTopBranchColorSlot(project, nodes),
+        );
+      }
+      nodes[draggedId] = freshDragged.copyWith(
         parentId: newParentId,
         freePosition: null,
         branchSide: newParentId == project.rootNodeId ? nextSide : null,
-        style: dragged.style.edgeStyle == EdgeStyle.none
-            ? dragged.style.copyWith(edgeStyle: null)
-            : dragged.style,
+        style: nextStyle,
         updatedAt: now,
       );
     }
@@ -1822,6 +2342,18 @@ extension MindMapControllerNodes on MindMapController {
     final validSet = valid.toSet();
     final normalizedSide =
         targetBranchSide == null ? null : (targetBranchSide < 0 ? -1 : 1);
+    final newParentId =
+        effectiveZone == DropZone.inside ? targetId : target.parentId!;
+    _materializeTopBranchColorSlots(project, nodes);
+    if (newParentId == project.rootNodeId ||
+        valid.any((id) => nodes[id]!.parentId == project.rootNodeId)) {
+      _materializeMindMapBranchSides(project, nodes);
+    }
+    final priorSlots = <String, int?>{
+      for (final id in valid)
+        id: _resolveEffectiveBranchSlot(project, nodes, id),
+    };
+    final freshTargetMeta = nodes[targetId]!;
 
     for (final id in valid) {
       final pid = nodes[id]!.parentId!;
@@ -1835,8 +2367,6 @@ extension MindMapControllerNodes on MindMapController {
       );
     }
 
-    final newParentId =
-        effectiveZone == DropZone.inside ? targetId : target.parentId!;
     final newParent = nodes[newParentId]!;
     final nextChildren = List<String>.from(newParent.childrenIds);
     if (effectiveZone == DropZone.inside) {
@@ -1863,15 +2393,23 @@ extension MindMapControllerNodes on MindMapController {
           ? (normalizedSide ??
               (effectiveZone == DropZone.inside
                   ? n.branchSide
-                  : target.branchSide))
+                  : freshTargetMeta.branchSide))
           : null;
+      var nextStyle = n.style.edgeStyle == EdgeStyle.none
+          ? n.style.copyWith(edgeStyle: null)
+          : n.style;
+      if (newParentId == project.rootNodeId &&
+          nextStyle.branchColorSlot == null) {
+        nextStyle = nextStyle.copyWith(
+          branchColorSlot: priorSlots[id] ??
+              _allocateNextTopBranchColorSlot(project, nodes),
+        );
+      }
       nodes[id] = n.copyWith(
         parentId: newParentId,
         freePosition: null,
         branchSide: nextSide,
-        style: n.style.edgeStyle == EdgeStyle.none
-            ? n.style.copyWith(edgeStyle: null)
-            : n.style,
+        style: nextStyle,
         updatedAt: now,
       );
     }
@@ -2061,6 +2599,11 @@ extension MindMapControllerNodes on MindMapController {
     final now = DateTime.now().toUtc();
     final nodes = Map<String, MindNode>.from(project.nodes);
     final validSet = valid.toSet();
+    _materializeTopBranchColorSlots(project, nodes);
+    final effectiveSlots = <String, int?>{
+      for (final id in valid)
+        id: _resolveEffectiveBranchSlot(project, nodes, id),
+    };
 
     for (final id in valid) {
       final pid = nodes[id]!.parentId!;
@@ -2093,7 +2636,11 @@ extension MindMapControllerNodes on MindMapController {
       nodes[id] = n.copyWith(
         parentId: root.id,
         freePosition: targetPos,
-        style: n.style.copyWith(edgeStyle: EdgeStyle.none),
+        branchSide: null,
+        style: n.style.copyWith(
+          edgeStyle: EdgeStyle.none,
+          branchColorSlot: effectiveSlots[id],
+        ),
         updatedAt: now,
       );
     }
@@ -2221,15 +2768,11 @@ extension MindMapControllerNodes on MindMapController {
     final nodes = Map<String, MindNode>.from(project.nodes);
     for (final id in targets) {
       final target = nodes[id]!;
-      final nextEdgeStyle = target.isFloating
-          ? EdgeStyle.none
-          : (copied.edgeStyle == EdgeStyle.none
-              ? target.style.edgeStyle
-              : copied.edgeStyle);
       nodes[id] = target.copyWith(
-        style: copied.copyWith(
-          edgeStyle: nextEdgeStyle,
-          emoji: target.style.emoji,
+        style: target.style.appliedFromStyleSource(
+          copied,
+          targetIsFloating: target.isFloating,
+          preserveEmoji: true,
         ),
         updatedAt: now,
       );
@@ -2696,6 +3239,7 @@ extension MindMapControllerNodes on MindMapController {
     _searchHighlightedNodeIds = const <String>{};
     _searchActiveMatchId = null;
     editingNodeId = null;
+    editingReplaceInitialText = null;
     _commitMutation(
       project.copyWith(
         activeSheetId: newId,
@@ -2728,6 +3272,7 @@ extension MindMapControllerNodes on MindMapController {
     _searchHighlightedNodeIds = const <String>{};
     _searchActiveMatchId = null;
     editingNodeId = null;
+    editingReplaceInitialText = null;
 
     _activeProject = project.copyWith(
       activeSheetId: target.id,
@@ -2743,6 +3288,12 @@ extension MindMapControllerNodes on MindMapController {
     );
     _setSingleSelectionInternal(target.rootNodeId);
     _scheduleSave();
+    _bumpRevisionAndPublish(
+      'sheet_switched',
+      projectId: project.id,
+      sheetId: target.id,
+      nodeId: target.rootNodeId,
+    );
     _safeNotify();
     return true;
   }
@@ -2782,6 +3333,7 @@ extension MindMapControllerNodes on MindMapController {
       _searchHighlightedNodeIds = const <String>{};
       _searchActiveMatchId = null;
       editingNodeId = null;
+      editingReplaceInitialText = null;
       _commitMutation(
         project.copyWith(
           activeSheetId: fallback.id,
@@ -2946,6 +3498,7 @@ extension MindMapControllerNodes on MindMapController {
     _searchHighlightedNodeIds = const <String>{};
     _searchActiveMatchId = null;
     editingNodeId = null;
+    editingReplaceInitialText = null;
     _commitMutation(
       project.copyWith(
         activeSheetId: sheetId,
@@ -3016,6 +3569,7 @@ extension MindMapControllerNodes on MindMapController {
     _setSingleSelectionInternal(newId);
     if (startEdit) {
       editingNodeId = newId;
+      editingReplaceInitialText = null;
     }
     _safeNotify();
     return newId;

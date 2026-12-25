@@ -1,5 +1,8 @@
 import json
+import os
+import tempfile
 import threading
+import time
 import unittest
 from http.cookies import SimpleCookie
 from urllib.error import HTTPError
@@ -16,7 +19,15 @@ class _NoRedirect(HTTPRedirectHandler):
 
 
 class OAuthServerTest(unittest.TestCase):
-    def _start_server(self, *, client_id="cid_test", client_secret="csec_test", exchanger=None):
+    def _start_server(
+        self,
+        *,
+        client_id="cid_test",
+        client_secret="csec_test",
+        exchanger=None,
+        share_store_dir=None,
+        share_max_bytes=5 * 1024 * 1024,
+    ):
         cfg = OAuthConfig(
             client_id=client_id,
             client_secret=client_secret,
@@ -26,6 +37,8 @@ class OAuthServerTest(unittest.TestCase):
             bind_host="127.0.0.1",
             port=0,
             secure_cookie=False,
+            share_store_dir=share_store_dir,
+            share_max_bytes=share_max_bytes,
         )
         kw = {}
         if exchanger is not None:
@@ -152,6 +165,207 @@ class OAuthServerTest(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+    def test_share_cors_preflight(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            server, base = self._start_server(share_store_dir=tmpdir)
+            try:
+                for path in ("/api/share", "/api/share/abcDEF123"):
+                    req = Request(f"{base}{path}", method="OPTIONS")
+                    with urlopen(req) as resp:
+                        self.assertEqual(resp.status, 204)
+                        self.assertEqual(resp.headers["Access-Control-Allow-Origin"], "*")
+                        self.assertIn("POST", resp.headers["Access-Control-Allow-Methods"])
+                        self.assertIn("DELETE", resp.headers["Access-Control-Allow-Methods"])
+                        self.assertIn(
+                            "X-Share-Delete-Token",
+                            resp.headers["Access-Control-Allow-Headers"],
+                        )
+            finally:
+                server.shutdown()
+                server.server_close()
+
+    def test_share_create_get_and_revoke_lifecycle(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            server, base = self._start_server(share_store_dir=tmpdir)
+            try:
+                sample_project = {
+                    "id": "proj_1",
+                    "name": "测试导图",
+                    "rootNodeId": "root",
+                    "nodes": {
+                        "root": {"id": "root", "title": "中心主题", "childrenIds": []}
+                    },
+                }
+                body = json.dumps(
+                    {"project": sample_project, "title": "测试分享", "ttlHours": 24}
+                ).encode("utf-8")
+                create_req = Request(
+                    f"{base}/api/share",
+                    data=body,
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                with urlopen(create_req) as resp:
+                    self.assertEqual(resp.status, 201)
+                    self.assertEqual(resp.headers["Access-Control-Allow-Origin"], "*")
+                    created = json.loads(resp.read().decode("utf-8"))
+
+                self.assertTrue(created["ok"])
+                share_id = created["shareId"]
+                delete_token = created["deleteToken"]
+                self.assertEqual(
+                    created["shareUrl"], f"https://exmind.hljup.cn/?share={share_id}"
+                )
+                self.assertGreater(created["sizeBytes"], 0)
+
+                # Confirm raw delete token is never stored on disk
+                stored_path = os.path.join(tmpdir, f"{share_id}.json")
+                with open(stored_path, "r", encoding="utf-8") as fh:
+                    raw_disk = fh.read()
+                self.assertNotIn(delete_token, raw_disk)
+                self.assertIn("deleteTokenHash", raw_disk)
+
+                # GET returns exact project without deleteTokenHash
+                with urlopen(f"{base}/api/share/{share_id}") as resp:
+                    self.assertEqual(resp.status, 200)
+                    self.assertEqual(resp.headers["Access-Control-Allow-Origin"], "*")
+                    fetched = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(fetched["ok"])
+                self.assertEqual(fetched["title"], "测试分享")
+                self.assertEqual(fetched["project"], sample_project)
+                self.assertNotIn("deleteTokenHash", fetched)
+                self.assertNotIn("deleteToken", fetched)
+
+                # Wrong token rejected with 403
+                bad_del = Request(
+                    f"{base}/api/share/{share_id}",
+                    method="DELETE",
+                    headers={"X-Share-Delete-Token": "wrong-token"},
+                )
+                with self.assertRaises(HTTPError) as bad_ctx:
+                    urlopen(bad_del)
+                self.assertEqual(bad_ctx.exception.code, 403)
+
+                # Valid token deletes share (200), subsequent GET returns 404
+                ok_del = Request(
+                    f"{base}/api/share/{share_id}",
+                    method="DELETE",
+                    headers={"X-Share-Delete-Token": delete_token},
+                )
+                with urlopen(ok_del) as resp:
+                    self.assertEqual(resp.status, 200)
+                    self.assertTrue(json.loads(resp.read().decode("utf-8"))["deleted"])
+                self.assertFalse(os.path.exists(stored_path))
+
+                with self.assertRaises(HTTPError) as missing_ctx:
+                    urlopen(f"{base}/api/share/{share_id}")
+                self.assertEqual(missing_ctx.exception.code, 404)
+            finally:
+                server.shutdown()
+                server.server_close()
+
+    def test_share_expired_returns_410_and_removes_file(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            server, base = self._start_server(share_store_dir=tmpdir)
+            try:
+                share_id = "expired_id_123"
+                stored_path = os.path.join(tmpdir, f"{share_id}.json")
+                with open(stored_path, "w", encoding="utf-8") as fh:
+                    json.dump(
+                        {
+                            "shareId": share_id,
+                            "title": "过期导图",
+                            "createdAt": "2020-01-01T00:00:00Z",
+                            "expiresAt": "2020-01-02T00:00:00Z",
+                            "expiresAtEpoch": time.time() - 10,
+                            "deleteTokenHash": "deadbeef",
+                            "project": {"nodes": {}},
+                        },
+                        fh,
+                    )
+
+                with self.assertRaises(HTTPError) as ctx:
+                    urlopen(f"{base}/api/share/{share_id}")
+                self.assertEqual(ctx.exception.code, 410)
+                payload = json.loads(ctx.exception.read().decode("utf-8"))
+                self.assertEqual(payload["error"], "expired")
+                self.assertFalse(os.path.exists(stored_path))
+            finally:
+                server.shutdown()
+                server.server_close()
+
+    def test_share_validation_and_size_limit(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            server, base = self._start_server(
+                share_store_dir=tmpdir, share_max_bytes=1024
+            )
+            try:
+                # Path traversal & invalid IDs rejected with 400
+                for bad_id in ("abc", "..%2Fsecret", "a/b/c", "bad!id!chars"):
+                    with self.assertRaises(HTTPError) as ctx:
+                        urlopen(f"{base}/api/share/{bad_id}")
+                    self.assertEqual(ctx.exception.code, 400)
+
+                # Missing valid ID returns 404
+                with self.assertRaises(HTTPError) as missing_ctx:
+                    urlopen(f"{base}/api/share/ValidMissing99")
+                self.assertEqual(missing_ctx.exception.code, 404)
+
+                # Oversized body rejected with 413
+                big_body = json.dumps(
+                    {"project": {"nodes": {"r": {"title": "x" * 2048}}}}
+                ).encode("utf-8")
+                big_req = Request(
+                    f"{base}/api/share",
+                    data=big_body,
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                with self.assertRaises(HTTPError) as big_ctx:
+                    urlopen(big_req)
+                self.assertEqual(big_ctx.exception.code, 413)
+                # Ensure CORS header is also included on error responses
+                self.assertEqual(big_ctx.exception.headers["Access-Control-Allow-Origin"], "*")
+
+                # Invalid project payload rejected with 400
+                bad_req = Request(
+                    f"{base}/api/share",
+                    data=json.dumps({"project": {"nodes": []}}).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                with self.assertRaises(HTTPError) as bad_ctx:
+                    urlopen(bad_req)
+                self.assertEqual(bad_ctx.exception.code, 400)
+            finally:
+                server.shutdown()
+                server.server_close()
+
+    def test_share_delete_accepts_query_token(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            server, base = self._start_server(share_store_dir=tmpdir)
+            try:
+                body = json.dumps(
+                    {"project": {"name": "Query Del", "nodes": {"root": {"id": "root"}}}}
+                ).encode("utf-8")
+                req = Request(
+                    f"{base}/api/share",
+                    data=body,
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+                with urlopen(req) as resp:
+                    created = json.loads(resp.read().decode("utf-8"))
+                del_req = Request(
+                    f"{base}/api/share/{created['shareId']}?deleteToken={created['deleteToken']}",
+                    method="DELETE",
+                )
+                with urlopen(del_req) as resp:
+                    self.assertEqual(resp.status, 200)
+            finally:
+                server.shutdown()
+                server.server_close()
 
 
 if __name__ == "__main__":

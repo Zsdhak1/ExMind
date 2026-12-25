@@ -24,13 +24,16 @@ import os
 import re
 import secrets
 import sys
+import tempfile
+import threading
 import time
+from datetime import datetime, timezone
 from http import HTTPStatus
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable
 from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.parse import parse_qs, unquote, urlencode, urlparse
 from urllib.request import Request, urlopen
 
 GITHUB_AUTHORIZE_URL = "https://github.com/login/oauth/authorize"
@@ -38,6 +41,8 @@ GITHUB_TOKEN_URL = "https://github.com/login/oauth/access_token"
 STATE_COOKIE_NAME = "exmind_oauth_state"
 STATE_TTL_SECONDS = 600
 NONCE_PATTERN = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
+SHARE_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{6,32}$")
+SHARE_PRUNE_INTERVAL_SECONDS = 60.0
 
 TokenExchanger = Callable[[str, str, str, str], dict[str, Any]]
 
@@ -85,6 +90,10 @@ class OAuthConfig:
         bind_host: str = "127.0.0.1",
         port: int = 8788,
         secure_cookie: bool = True,
+        share_store_dir: str | None = None,
+        share_max_bytes: int = 5 * 1024 * 1024,
+        share_default_ttl_hours: int = 72,
+        share_max_ttl_hours: int = 168,
     ) -> None:
         self.client_id = client_id.strip()
         self.client_secret = client_secret.strip()
@@ -95,6 +104,15 @@ class OAuthConfig:
         self.bind_host = bind_host
         self.port = port
         self.secure_cookie = secure_cookie
+        default_dir = os.environ.get("SHARE_STORE_DIR", "/var/lib/exmind-shares")
+        self.share_store_dir = (
+            share_store_dir.strip() if share_store_dir is not None else default_dir.strip()
+        ) or os.path.join(tempfile.gettempdir(), "exmind-shares")
+        self.share_max_bytes = max(1024, int(share_max_bytes))
+        self.share_default_ttl_hours = max(1, int(share_default_ttl_hours))
+        self.share_max_ttl_hours = max(
+            self.share_default_ttl_hours, int(share_max_ttl_hours)
+        )
 
     @property
     def is_configured(self) -> bool:
@@ -178,7 +196,277 @@ class OAuthConfig:
             bind_host=os.environ.get("BIND_HOST", "127.0.0.1"),
             port=int(os.environ.get("PORT", "8788")),
             secure_cookie=secure_cookie,
+            share_store_dir=os.environ.get("SHARE_STORE_DIR", "/var/lib/exmind-shares"),
+            share_max_bytes=int(os.environ.get("SHARE_MAX_BYTES", str(5 * 1024 * 1024))),
+            share_default_ttl_hours=int(os.environ.get("SHARE_DEFAULT_TTL_HOURS", "72")),
+            share_max_ttl_hours=int(os.environ.get("SHARE_MAX_TTL_HOURS", "168")),
         )
+
+
+def _format_utc_iso(epoch: float) -> str:
+    return (
+        datetime.fromtimestamp(epoch, tz=timezone.utc)
+        .replace(microsecond=0)
+        .isoformat()
+        .replace("+00:00", "Z")
+    )
+
+
+class ShareStore:
+    """Thread-safe filesystem store for temporary shared mind-map snapshots."""
+
+    def __init__(
+        self,
+        store_dir: str,
+        *,
+        default_ttl_hours: int = 72,
+        max_ttl_hours: int = 168,
+    ) -> None:
+        self._configured_dir = store_dir
+        self._active_dir: str | None = None
+        self.default_ttl_hours = max(1, int(default_ttl_hours))
+        self.max_ttl_hours = max(self.default_ttl_hours, int(max_ttl_hours))
+        self._lock = threading.Lock()
+        self._last_prune_at = 0.0
+
+    def _ensure_dir_locked(self) -> str:
+        if self._active_dir is not None:
+            os.makedirs(self._active_dir, exist_ok=True)
+            return self._active_dir
+        try:
+            os.makedirs(self._configured_dir, exist_ok=True)
+            self._active_dir = os.path.abspath(self._configured_dir)
+        except OSError:
+            fallback = os.path.abspath(
+                os.path.join(tempfile.gettempdir(), "exmind-shares")
+            )
+            os.makedirs(fallback, exist_ok=True)
+            self._active_dir = fallback
+        return self._active_dir
+
+    def _existing_dir_locked(self) -> str | None:
+        if self._active_dir is not None:
+            return self._active_dir if os.path.isdir(self._active_dir) else None
+        if os.path.isdir(self._configured_dir):
+            return os.path.abspath(self._configured_dir)
+        fallback = os.path.abspath(
+            os.path.join(tempfile.gettempdir(), "exmind-shares")
+        )
+        if os.path.isdir(fallback):
+            return fallback
+        return None
+
+    def _path_for_id(self, directory: str, share_id: str) -> str | None:
+        if not SHARE_ID_PATTERN.match(share_id):
+            return None
+        candidate = os.path.abspath(os.path.join(directory, f"{share_id}.json"))
+        try:
+            if os.path.commonpath([directory, candidate]) != directory:
+                return None
+        except ValueError:
+            return None
+        return candidate
+
+    def _prune_expired_locked(self, directory: str, now: float) -> None:
+        if now - self._last_prune_at < SHARE_PRUNE_INTERVAL_SECONDS:
+            return
+        self._last_prune_at = now
+        try:
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    if not entry.is_file() or not entry.name.endswith(".json"):
+                        continue
+                    stem = entry.name[:-5]
+                    if not SHARE_ID_PATTERN.match(stem):
+                        continue
+                    try:
+                        with open(entry.path, "r", encoding="utf-8") as fh:
+                            data = json.load(fh)
+                        exp = data.get("expiresAtEpoch") if isinstance(data, dict) else None
+                        if isinstance(exp, (int, float)) and now > exp:
+                            os.unlink(entry.path)
+                    except (OSError, ValueError):
+                        continue
+        except OSError:
+            return
+
+    def create_share(
+        self,
+        *,
+        project: dict[str, Any],
+        title: str,
+        ttl_hours: int | None = None,
+    ) -> dict[str, Any]:
+        requested_ttl = self.default_ttl_hours if ttl_hours is None else ttl_hours
+        clamped_ttl = max(1, min(self.max_ttl_hours, int(requested_ttl)))
+        now = time.time()
+        expires_epoch = now + clamped_ttl * 3600
+        created_at = _format_utc_iso(now)
+        expires_at = _format_utc_iso(expires_epoch)
+        delete_token = secrets.token_urlsafe(24)
+        delete_token_hash = hashlib.sha256(delete_token.encode("utf-8")).hexdigest()
+        project_bytes = len(
+            json.dumps(project, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        )
+
+        with self._lock:
+            target_dir = self._ensure_dir_locked()
+            self._prune_expired_locked(target_dir, now)
+            share_id = ""
+            dest_path = ""
+            for _ in range(8):
+                candidate_id = secrets.token_urlsafe(9)
+                candidate_path = self._path_for_id(target_dir, candidate_id)
+                if candidate_path and not os.path.exists(candidate_path):
+                    share_id = candidate_id
+                    dest_path = candidate_path
+                    break
+            if not share_id or not dest_path:
+                raise OSError("Failed to allocate unique share ID")
+
+            record = {
+                "shareId": share_id,
+                "title": title,
+                "createdAt": created_at,
+                "expiresAt": expires_at,
+                "expiresAtEpoch": expires_epoch,
+                "deleteTokenHash": delete_token_hash,
+                "project": project,
+            }
+            payload_bytes = json.dumps(
+                record, ensure_ascii=False, separators=(",", ":")
+            ).encode("utf-8")
+            fd, tmp_path = tempfile.mkstemp(
+                prefix=".tmp_share_", suffix=".json", dir=target_dir
+            )
+            try:
+                with os.fdopen(fd, "wb") as fh:
+                    fh.write(payload_bytes)
+                    fh.flush()
+                os.replace(tmp_path, dest_path)
+            except Exception:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+                raise
+
+        return {
+            "shareId": share_id,
+            "title": title,
+            "createdAt": created_at,
+            "expiresAt": expires_at,
+            "deleteToken": delete_token,
+            "sizeBytes": project_bytes,
+        }
+
+    def get_share(self, share_id: str) -> tuple[int, dict[str, Any]]:
+        if not SHARE_ID_PATTERN.match(share_id):
+            return (
+                HTTPStatus.BAD_REQUEST,
+                {"ok": False, "error": "invalid_id", "message": "分享链接 ID 格式不正确"},
+            )
+        with self._lock:
+            target_dir = self._existing_dir_locked()
+            if not target_dir:
+                return (
+                    HTTPStatus.NOT_FOUND,
+                    {"ok": False, "error": "not_found", "message": "分享链接不存在或已被撤销"},
+                )
+            path = self._path_for_id(target_dir, share_id)
+            if not path or not os.path.isfile(path):
+                return (
+                    HTTPStatus.NOT_FOUND,
+                    {"ok": False, "error": "not_found", "message": "分享链接不存在或已被撤销"},
+                )
+            try:
+                with open(path, "r", encoding="utf-8") as fh:
+                    record = json.load(fh)
+            except (OSError, ValueError):
+                return (
+                    HTTPStatus.NOT_FOUND,
+                    {"ok": False, "error": "not_found", "message": "分享链接不存在或已被撤销"},
+                )
+            if not isinstance(record, dict):
+                return (
+                    HTTPStatus.NOT_FOUND,
+                    {"ok": False, "error": "not_found", "message": "分享链接不存在或已被撤销"},
+                )
+            exp = record.get("expiresAtEpoch")
+            if not isinstance(exp, (int, float)) or time.time() > exp:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
+                return (
+                    HTTPStatus.GONE,
+                    {"ok": False, "error": "expired", "message": "分享链接已过期"},
+                )
+            return (
+                HTTPStatus.OK,
+                {
+                    "ok": True,
+                    "shareId": str(record.get("shareId", share_id)),
+                    "title": str(record.get("title", "未命名导图")),
+                    "createdAt": str(record.get("createdAt", "")),
+                    "expiresAt": str(record.get("expiresAt", "")),
+                    "project": record.get("project"),
+                },
+            )
+
+    def delete_share(self, share_id: str, delete_token: str) -> tuple[int, dict[str, Any]]:
+        if not SHARE_ID_PATTERN.match(share_id):
+            return (
+                HTTPStatus.BAD_REQUEST,
+                {"ok": False, "error": "invalid_id", "message": "分享链接 ID 格式不正确"},
+            )
+        with self._lock:
+            target_dir = self._existing_dir_locked()
+            if not target_dir:
+                return (
+                    HTTPStatus.NOT_FOUND,
+                    {"ok": False, "error": "not_found", "message": "分享链接不存在或已被撤销"},
+                )
+            path = self._path_for_id(target_dir, share_id)
+            if not path or not os.path.isfile(path):
+                return (
+                    HTTPStatus.NOT_FOUND,
+                    {"ok": False, "error": "not_found", "message": "分享链接不存在或已被撤销"},
+                )
+            try:
+                with open(path, "r", encoding="utf-8") as fh:
+                    record = json.load(fh)
+            except (OSError, ValueError):
+                return (
+                    HTTPStatus.NOT_FOUND,
+                    {"ok": False, "error": "not_found", "message": "分享链接不存在或已被撤销"},
+                )
+            expected_hash = (
+                str(record.get("deleteTokenHash", ""))
+                if isinstance(record, dict)
+                else ""
+            )
+            actual_hash = hashlib.sha256(delete_token.encode("utf-8")).hexdigest()
+            if (
+                not delete_token
+                or not expected_hash
+                or not hmac.compare_digest(expected_hash, actual_hash)
+            ):
+                return (
+                    HTTPStatus.FORBIDDEN,
+                    {"ok": False, "error": "forbidden", "message": "撤销令牌无效"},
+                )
+            try:
+                os.unlink(path)
+            except FileNotFoundError:
+                return (
+                    HTTPStatus.NOT_FOUND,
+                    {"ok": False, "error": "not_found", "message": "分享链接不存在或已被撤销"},
+                )
+            return (
+                HTTPStatus.OK,
+                {"ok": True, "shareId": share_id, "deleted": True},
+            )
 
 
 def default_exchange_code(
@@ -304,7 +592,14 @@ def _render_result_html(
 def build_handler_class(
     config: OAuthConfig,
     exchanger: TokenExchanger = default_exchange_code,
+    share_store: ShareStore | None = None,
 ) -> type[BaseHTTPRequestHandler]:
+    store = share_store or ShareStore(
+        config.share_store_dir,
+        default_ttl_hours=config.share_default_ttl_hours,
+        max_ttl_hours=config.share_max_ttl_hours,
+    )
+
     class ExMindOAuthHandler(BaseHTTPRequestHandler):
         # Never log query strings (which contain temporary OAuth codes) or tokens.
         def log_message(self, format: str, *args: Any) -> None:
@@ -317,18 +612,31 @@ def build_handler_class(
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("X-Content-Type-Options", "nosniff")
 
+        def _send_share_cors_headers(self) -> None:
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Share-Delete-Token")
+
+        @staticmethod
+        def _is_share_path(path: str) -> bool:
+            return path == "/api/share" or path.startswith("/api/share/")
+
         def _send_json(
             self,
             status: int,
             payload: dict[str, Any],
             cors_origin: str | None = None,
+            *,
+            allow_share_cors: bool = False,
         ) -> None:
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self._send_common_security_headers()
-            if cors_origin:
+            if allow_share_cors:
+                self._send_share_cors_headers()
+            elif cors_origin:
                 self.send_header("Access-Control-Allow-Origin", cors_origin)
                 self.send_header("Vary", "Origin")
             self.end_headers()
@@ -377,6 +685,12 @@ def build_handler_class(
 
         def do_OPTIONS(self) -> None:
             parsed = urlparse(self.path)
+            if self._is_share_path(parsed.path):
+                self.send_response(HTTPStatus.NO_CONTENT)
+                self._send_share_cors_headers()
+                self._send_common_security_headers()
+                self.end_headers()
+                return
             if parsed.path != "/auth/github/health":
                 self.send_response(HTTPStatus.NOT_FOUND)
                 self.end_headers()
@@ -388,6 +702,27 @@ def build_handler_class(
                 self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
                 self.send_header("Vary", "Origin")
             self.end_headers()
+
+        def do_POST(self) -> None:
+            parsed = urlparse(self.path)
+            if parsed.path != "/api/share":
+                self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not_found"})
+                return
+            self._handle_share_create()
+
+        def do_DELETE(self) -> None:
+            parsed = urlparse(self.path)
+            if not parsed.path.startswith("/api/share/"):
+                self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not_found"})
+                return
+            query = parse_qs(parsed.query, keep_blank_values=False)
+            share_id = unquote(parsed.path[len("/api/share/"):])
+            delete_token = (
+                self.headers.get("X-Share-Delete-Token", "").strip()
+                or (query.get("deleteToken") or [""])[0].strip()
+            )
+            status, payload = store.delete_share(share_id, delete_token)
+            self._send_json(status, payload, allow_share_cors=True)
 
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
@@ -416,7 +751,138 @@ def build_handler_class(
                 self._handle_callback(query)
                 return
 
+            if path.startswith("/api/share/"):
+                share_id = unquote(path[len("/api/share/"):])
+                status, payload = store.get_share(share_id)
+                self._send_json(status, payload, allow_share_cors=True)
+                return
+
             self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not_found"})
+
+        def _handle_share_create(self) -> None:
+            raw_len = self.headers.get("Content-Length")
+            if raw_len is None:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"ok": False, "error": "missing_content_length", "message": "缺少请求体长度"},
+                    allow_share_cors=True,
+                )
+                return
+            try:
+                content_length = int(raw_len.strip())
+            except ValueError:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"ok": False, "error": "invalid_content_length", "message": "请求体长度无效"},
+                    allow_share_cors=True,
+                )
+                return
+            if content_length < 0:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"ok": False, "error": "invalid_content_length", "message": "请求体长度无效"},
+                    allow_share_cors=True,
+                )
+                return
+            if content_length > config.share_max_bytes:
+                self.close_connection = True
+                self._send_json(
+                    HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                    {
+                        "ok": False,
+                        "error": "payload_too_large",
+                        "message": "导图体积超过 5 MB 限制",
+                    },
+                    allow_share_cors=True,
+                )
+                return
+
+            raw_body = self.rfile.read(min(content_length, config.share_max_bytes + 1))
+            if len(raw_body) > config.share_max_bytes:
+                self.close_connection = True
+                self._send_json(
+                    HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                    {
+                        "ok": False,
+                        "error": "payload_too_large",
+                        "message": "导图体积超过 5 MB 限制",
+                    },
+                    allow_share_cors=True,
+                )
+                return
+
+            try:
+                body = json.loads(raw_body.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"ok": False, "error": "invalid_json", "message": "请求 JSON 格式不正确"},
+                    allow_share_cors=True,
+                )
+                return
+
+            if not isinstance(body, dict):
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"ok": False, "error": "invalid_body", "message": "请求体必须是 JSON 对象"},
+                    allow_share_cors=True,
+                )
+                return
+
+            project = body.get("project")
+            if not isinstance(project, dict) or not isinstance(project.get("nodes"), dict):
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"ok": False, "error": "invalid_project", "message": "缺少有效的导图 project.nodes 数据"},
+                    allow_share_cors=True,
+                )
+                return
+
+            raw_ttl = body.get("ttlHours")
+            ttl_hours: int | None = None
+            if raw_ttl is not None:
+                if isinstance(raw_ttl, bool) or not isinstance(raw_ttl, int):
+                    self._send_json(
+                        HTTPStatus.BAD_REQUEST,
+                        {"ok": False, "error": "invalid_ttl", "message": "ttlHours 必须是整数"},
+                        allow_share_cors=True,
+                    )
+                    return
+                ttl_hours = raw_ttl
+
+            raw_title = body.get("title")
+            if raw_title is None:
+                raw_title = project.get("name")
+            title = str(raw_title or "未命名导图").strip()[:120] or "未命名导图"
+
+            try:
+                created = store.create_share(
+                    project=project,
+                    title=title,
+                    ttl_hours=ttl_hours,
+                )
+            except OSError:
+                self._send_json(
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                    {"ok": False, "error": "storage_error", "message": "服务器保存分享快照失败"},
+                    allow_share_cors=True,
+                )
+                return
+
+            self._send_json(
+                HTTPStatus.CREATED,
+                {
+                    "ok": True,
+                    "shareId": created["shareId"],
+                    "shareUrl": f"{config.public_base_url}/?share={created['shareId']}",
+                    "title": created["title"],
+                    "createdAt": created["createdAt"],
+                    "expiresAt": created["expiresAt"],
+                    "deleteToken": created["deleteToken"],
+                    "sizeBytes": created["sizeBytes"],
+                },
+                allow_share_cors=True,
+            )
 
         def _handle_login(self, query: dict[str, list[str]]) -> None:
             if not config.is_configured:

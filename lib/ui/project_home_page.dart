@@ -40,6 +40,8 @@ class ProjectHomePage extends StatefulWidget {
     required this.onAiGenerateProject,
     required this.onImportLocalFile,
     required this.onExportProject,
+    this.onShareProject,
+    this.onOpenSharedLink,
     required this.onOpenDeliverablesHub,
     required this.onOpenSettings,
     required this.onOpenAiSettings,
@@ -61,6 +63,8 @@ class ProjectHomePage extends StatefulWidget {
   final Future<void> Function() onAiGenerateProject;
   final Future<void> Function() onImportLocalFile;
   final Future<void> Function(String projectId) onExportProject;
+  final Future<void> Function(String projectId)? onShareProject;
+  final Future<void> Function()? onOpenSharedLink;
   final VoidCallback onOpenDeliverablesHub;
   final VoidCallback onOpenSettings;
   final VoidCallback onOpenAiSettings;
@@ -460,6 +464,19 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
                       unawaited(widget.onImportLocalFile());
                     },
                   ),
+                  if (widget.onOpenSharedLink != null) ...[
+                    const SizedBox(height: 2),
+                    _HomeNavTile(
+                      key: const ValueKey('home_nav_open_share'),
+                      icon: AetherIcons.link,
+                      label: '打开分享链接',
+                      selected: false,
+                      onPressed: () {
+                        if (isDrawer) setState(() => _mobileDrawerOpen = false);
+                        unawaited(widget.onOpenSharedLink!());
+                      },
+                    ),
+                  ],
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 10, horizontal: 4),
                     child: AetherDivider(thickness: 0.7),
@@ -947,6 +964,9 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
               onRename: () => unawaited(_handleRenameProject(summary)),
               onDuplicate: () => unawaited(_handleDuplicateProject(summary)),
               onExport: () => unawaited(widget.onExportProject(summary.id)),
+              onShare: widget.onShareProject == null
+                  ? null
+                  : () => unawaited(widget.onShareProject!(summary.id)),
               onMoveToTrash: () => unawaited(_handleMoveToTrash(summary)),
               onRestore: () => unawaited(_handleRestoreFromTrash(summary)),
               onPermanentDelete: () =>
@@ -1232,6 +1252,7 @@ class _ProjectGridCard extends StatefulWidget {
     required this.onRename,
     required this.onDuplicate,
     required this.onExport,
+    this.onShare,
     required this.onMoveToTrash,
     required this.onRestore,
     required this.onPermanentDelete,
@@ -1248,6 +1269,7 @@ class _ProjectGridCard extends StatefulWidget {
   final VoidCallback onRename;
   final VoidCallback onDuplicate;
   final VoidCallback onExport;
+  final VoidCallback? onShare;
   final VoidCallback onMoveToTrash;
   final VoidCallback onRestore;
   final VoidCallback onPermanentDelete;
@@ -1325,6 +1347,12 @@ class _ProjectGridCardState extends State<_ProjectGridCard> {
         icon: AetherIcons.download,
         onPressed: widget.onExport,
       ),
+      if (widget.onShare != null)
+        AetherMenuItem(
+          '在线分享链接...',
+          icon: AetherIcons.link,
+          onPressed: widget.onShare,
+        ),
       const AetherMenuSeparator(),
       AetherMenuItem(
         '移入回收站',

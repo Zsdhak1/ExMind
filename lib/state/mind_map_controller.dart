@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:aether_ui/aether_ui.dart';
 import 'package:aether_ui/surface_lab.dart';
@@ -16,6 +18,7 @@ import '../models/node_chat.dart';
 import '../models/node_template.dart';
 import '../models/project_index.dart';
 import '../models/tutorial_project_factory.dart';
+import '../services/ai_document_reader_service.dart';
 import '../services/ai_service.dart';
 import '../services/attachment_service.dart';
 import '../services/github_sync_service.dart';
@@ -59,6 +62,72 @@ enum NodeAlignment {
   distributeVertical,
 }
 
+/// 待用户审阅的 AI 新增节点批次（支持画布上全部接受 / 仅保留选中 / 全部拒绝）。
+class AiPendingReviewSession {
+  AiPendingReviewSession({
+    required this.projectId,
+    required this.parentNodeId,
+    required this.summary,
+    required Set<String> pendingNodeIds,
+    required Set<String> keptNodeIds,
+    required this.preSnapshot,
+  })  : pendingNodeIds = Set<String>.unmodifiable(pendingNodeIds),
+        keptNodeIds = Set<String>.unmodifiable(keptNodeIds);
+
+  final String projectId;
+  final String parentNodeId;
+  final String summary;
+  final Set<String> pendingNodeIds;
+  final Set<String> keptNodeIds;
+  final MindMapProject preSnapshot;
+
+  int get totalCount => pendingNodeIds.length;
+  int get keptCount => keptNodeIds.length;
+
+  AiPendingReviewSession copyWith({
+    String? summary,
+    Set<String>? keptNodeIds,
+  }) {
+    return AiPendingReviewSession(
+      projectId: projectId,
+      parentNodeId: parentNodeId,
+      summary: summary ?? this.summary,
+      pendingNodeIds: pendingNodeIds,
+      keptNodeIds: keptNodeIds ?? this.keptNodeIds,
+      preSnapshot: preSnapshot,
+    );
+  }
+}
+
+/// 流式生成中的节点对话草稿快照（展示推理过程与实时正文）。
+class AiStreamingDraft {
+  const AiStreamingDraft({
+    this.content = '',
+    this.reasoning = '',
+    this.modelName = '',
+    this.contextLabels = const <String>[],
+  });
+
+  final String content;
+  final String reasoning;
+  final String modelName;
+  final List<String> contextLabels;
+
+  AiStreamingDraft copyWith({
+    String? content,
+    String? reasoning,
+    String? modelName,
+    List<String>? contextLabels,
+  }) {
+    return AiStreamingDraft(
+      content: content ?? this.content,
+      reasoning: reasoning ?? this.reasoning,
+      modelName: modelName ?? this.modelName,
+      contextLabels: contextLabels ?? this.contextLabels,
+    );
+  }
+}
+
 /// 导图大管家（核心壳）：管理项目生命周期、选区、撤销重做与串行防抖存盘；
 /// 外观偏好、内置 AI 协作、本地 MCP/Hook 与节点/剪贴板编辑分别拆分在对应 part 模块中。
 class MindMapController extends ChangeNotifier {
@@ -90,6 +159,7 @@ class MindMapController extends ChangeNotifier {
   static const String _prefAiApiKey = 'exmind.ai.apiKey';
   static const String _prefAiModel = 'exmind.ai.model';
   static const String _prefAiTemperature = 'exmind.ai.temperature';
+  static const String _prefAiConfigV2 = 'exmind.ai.config_v2';
   static const String _prefMcpEnabled = 'exmind.mcp.enabled';
   static const String _prefMcpPort = 'exmind.mcp.port';
   static const String _prefCustomTemplates = 'exmind.templates.custom';
@@ -116,6 +186,7 @@ class MindMapController extends ChangeNotifier {
   String? _selectionAnchorId;
   final Set<String> _selectedNodeIds = <String>{};
   String? editingNodeId;
+  String? editingReplaceInitialText;
   bool isFocusBranchMode = false;
   String? _drillDownRootId;
   Set<String> _searchHighlightedNodeIds = const <String>{};
@@ -147,6 +218,23 @@ class MindMapController extends ChangeNotifier {
   bool _isAiGeneratingMap = false;
   final Set<String> _aiDecomposingKeys = <String>{};
   final Set<String> _aiChatSendingKeys = <String>{};
+  final Map<String, AiStreamingDraft> _aiStreamingDrafts =
+      <String, AiStreamingDraft>{};
+  final Map<String, AiCancellationToken> _aiCancelTokens =
+      <String, AiCancellationToken>{};
+  final Map<String, AiContextBundle> _aiContextPreviewCache =
+      <String, AiContextBundle>{};
+  AiContextScope _aiContextScope = AiContextScope.nodeOnly;
+  bool _aiFetchWebLinks = false;
+  final Set<String> _aiExcludedSourceIds = <String>{};
+  AiPendingReviewSession? _pendingAiReview;
+  MindMapProject? _sharedPreviewBackupProject;
+  String? _sharedPreviewBackupSelectedNodeId;
+  String? _sharedPreviewShareId;
+  DateTime? _sharedPreviewExpiresAt;
+  List<MindMapProject> _sharedPreviewBackupUndo = const <MindMapProject>[];
+  List<MindMapProject> _sharedPreviewBackupRedo = const <MindMapProject>[];
+  bool _sharedPreviewBackupDirty = false;
   final Map<String, List<ChatMessage>> _nodeChats =
       <String, List<ChatMessage>>{};
   final Set<String> _loadedChatKeys = <String>{};
@@ -158,6 +246,9 @@ class MindMapController extends ChangeNotifier {
       <String, ({DateTime updatedAt, MindMapProject project})>{};
   bool _mcpEnabled = true;
   int _mcpPort = HarnessBridgeService.defaultPort;
+  int _bridgeRevision = 1;
+  final Map<String, int> _projectRevisions = <String, int>{};
+  final Map<String, Future<void>> _projectWriteLocks = <String, Future<void>>{};
   bool _onboardingCompleted;
   List<NodeTemplate> _customTemplates = const <NodeTemplate>[];
   GitHubSyncConfig _githubSyncConfig = const GitHubSyncConfig();
@@ -219,6 +310,27 @@ class MindMapController extends ChangeNotifier {
   AiConfig get aiConfig => _aiConfig;
   bool get isAiConfigured => _aiConfig.isConfigured;
   bool get isAiGeneratingMap => _isAiGeneratingMap;
+  AiContextScope get aiContextScope => _aiContextScope;
+  bool get aiFetchWebLinks => _aiFetchWebLinks;
+  Set<String> get aiExcludedSourceIds =>
+      Set<String>.unmodifiable(_aiExcludedSourceIds);
+  AiPendingReviewSession? get pendingAiReview =>
+      (_pendingAiReview != null &&
+              _pendingAiReview!.projectId == _activeProject?.id)
+          ? _pendingAiReview
+          : null;
+  bool get hasPendingAiReview => pendingAiReview != null;
+  bool isPendingAiNode(String nodeId) =>
+      pendingAiReview?.pendingNodeIds.contains(nodeId) ?? false;
+  bool isPendingAiNodeKept(String nodeId) =>
+      pendingAiReview?.keptNodeIds.contains(nodeId) ?? false;
+  AiStreamingDraft? nodeChatStreamingDraft(String nodeId) =>
+      _aiStreamingDrafts[_activeChatKey(nodeId)];
+  AiContextBundle? cachedAiContextBundle(String nodeId) =>
+      _aiContextPreviewCache[_activeChatKey(nodeId)];
+  bool get isViewingSharedProject => _sharedPreviewShareId != null;
+  String? get sharedPreviewShareId => _sharedPreviewShareId;
+  DateTime? get sharedPreviewExpiresAt => _sharedPreviewExpiresAt;
   bool get supportsLocalMcpServer => _harnessBridge.supportsLocalServer;
   bool get supportsHarnessJumpBack =>
       enableLocalBridge && _harnessBridge.supportsJumpBack;
@@ -226,6 +338,8 @@ class MindMapController extends ChangeNotifier {
   bool get hasCompletedOnboarding => _onboardingCompleted;
   int get mcpConfiguredPort => _mcpPort;
   int get mcpActivePort => _harnessBridge.activePort;
+  int get bridgeRevision => _bridgeRevision;
+  int projectRevisionOf(String projectId) => _projectRevisions[projectId] ?? 1;
   HarnessServerState get mcpServerState => _harnessBridge.state;
   String? get mcpServerError => _harnessBridge.lastError;
   String get mcpEndpointUrl => _harnessBridge.mcpEndpointUrl;
@@ -318,6 +432,100 @@ class MindMapController extends ChangeNotifier {
   void _clearInMemoryChatCache() {
     _nodeChats.clear();
     _loadedChatKeys.clear();
+    _aiContextPreviewCache.clear();
+  }
+
+  void _clearSharedPreviewState() {
+    _sharedPreviewBackupProject = null;
+    _sharedPreviewBackupSelectedNodeId = null;
+    _sharedPreviewShareId = null;
+    _sharedPreviewExpiresAt = null;
+    _sharedPreviewBackupUndo = const <MindMapProject>[];
+    _sharedPreviewBackupRedo = const <MindMapProject>[];
+    _sharedPreviewBackupDirty = false;
+  }
+
+  /// 进入只读/临时分享预览模式：备份当前用户项目与撤销栈，期间禁止写盘与云同步。
+  void enterSharedPreviewMode({
+    required MindMapProject sharedProject,
+    required String shareId,
+    DateTime? expiresAt,
+  }) {
+    if (!isViewingSharedProject) {
+      _sharedPreviewBackupProject = _activeProject;
+      _sharedPreviewBackupSelectedNodeId = selectedNodeId;
+      _sharedPreviewBackupUndo = List<MindMapProject>.from(_undoStack);
+      _sharedPreviewBackupRedo = List<MindMapProject>.from(_redoStack);
+      _sharedPreviewBackupDirty = _hasDirtyChanges;
+    }
+    _saveTimer?.cancel();
+    _saveTimer = null;
+    _hasDirtyChanges = false;
+    _sharedPreviewShareId = shareId;
+    _sharedPreviewExpiresAt = expiresAt;
+    _pendingAiReview = null;
+    editingNodeId = null;
+    editingReplaceInitialText = null;
+    _drillDownRootId = null;
+    _undoStack.clear();
+    _redoStack.clear();
+    _activeProject = sharedProject;
+    _setSingleSelectionInternal(sharedProject.rootNodeId);
+    notifyListeners();
+  }
+
+  /// 将当前正在预览的分享项目深拷贝为自己的全新本地项目并切换打开。
+  Future<MindMapProject?> saveSharedPreviewToMyExMind() async {
+    if (!isViewingSharedProject || _activeProject == null) return null;
+    final now = DateTime.now().toUtc();
+    final newId = 'proj_${_uuid.v4().substring(0, 8)}';
+    final cloned = MindMapProject.fromJson(_activeProject!.toJson()).copyWith(
+      id: newId,
+      createdAt: now,
+      updatedAt: now,
+    );
+    _clearSharedPreviewState();
+    await _persistNewProject(cloned, switchToIt: true);
+    _scheduleAutoGitHubSync();
+    _bumpRevisionAndPublish(
+      'project_switched',
+      projectId: cloned.id,
+      sheetId: cloned.activeSheetId,
+      nodeId: cloned.rootNodeId,
+    );
+    notifyListeners();
+    return cloned;
+  }
+
+  /// 退出分享预览模式，无损恢复进入前的本地项目、选区与撤销重做栈。
+  void exitSharedPreviewMode() {
+    if (!isViewingSharedProject) return;
+    final backupProject = _sharedPreviewBackupProject;
+    final backupSelected = _sharedPreviewBackupSelectedNodeId;
+    final backupUndo = _sharedPreviewBackupUndo;
+    final backupRedo = _sharedPreviewBackupRedo;
+    final backupDirty = _sharedPreviewBackupDirty;
+    _clearSharedPreviewState();
+    _pendingAiReview = null;
+    editingNodeId = null;
+    editingReplaceInitialText = null;
+    _drillDownRootId = null;
+    _activeProject = backupProject;
+    _undoStack
+      ..clear()
+      ..addAll(backupUndo);
+    _redoStack
+      ..clear()
+      ..addAll(backupRedo);
+    final restoredSelection = (backupSelected != null &&
+            backupProject?.nodes.containsKey(backupSelected) == true)
+        ? backupSelected
+        : backupProject?.rootNodeId;
+    _setSingleSelectionInternal(restoredSelection);
+    if (backupDirty) {
+      _scheduleSave();
+    }
+    notifyListeners();
   }
 
   Future<void> initialize() async {
@@ -394,6 +602,8 @@ class MindMapController extends ChangeNotifier {
       _activeProject = project;
       _setSingleSelectionInternal(project.rootNodeId);
       editingNodeId = null;
+      editingReplaceInitialText = null;
+      _pendingAiReview = null;
       _undoStack.clear();
       _redoStack.clear();
       _clearInMemoryChatCache();
@@ -445,6 +655,8 @@ class MindMapController extends ChangeNotifier {
     );
     _setSingleSelectionInternal(loaded.rootNodeId);
     editingNodeId = null;
+    editingReplaceInitialText = null;
+    _pendingAiReview = null;
     _undoStack.clear();
     _redoStack.clear();
     _clearInMemoryChatCache();
@@ -459,6 +671,12 @@ class MindMapController extends ChangeNotifier {
       projects: updatedProjects,
     );
     await _storage.saveIndex(_index);
+    _bumpRevisionAndPublish(
+      'project_switched',
+      projectId: loaded.id,
+      sheetId: loaded.activeSheetId,
+      nodeId: loaded.rootNodeId,
+    );
     notifyListeners();
     if (MediaPreviewService.instance.supportsLocalMedia) {
       unawaited(backfillMissingThumbnailsForActiveProject());
@@ -655,6 +873,8 @@ class MindMapController extends ChangeNotifier {
       _activeProject = loaded;
       _setSingleSelectionInternal(loaded?.rootNodeId);
       editingNodeId = null;
+      editingReplaceInitialText = null;
+      _pendingAiReview = null;
       _undoStack.clear();
       _redoStack.clear();
       _clearInMemoryChatCache();
@@ -728,6 +948,8 @@ class MindMapController extends ChangeNotifier {
       _activeProject = loaded;
       _setSingleSelectionInternal(loaded?.rootNodeId);
       editingNodeId = null;
+      editingReplaceInitialText = null;
+      _pendingAiReview = null;
       _undoStack.clear();
       _redoStack.clear();
       _clearInMemoryChatCache();
@@ -743,15 +965,23 @@ class MindMapController extends ChangeNotifier {
       return;
     }
     _setSingleSelectionInternal(nodeId);
+    _bumpRevisionAndPublish(
+      'selection_changed',
+      projectId: _activeProject?.id,
+      sheetId: _activeProject?.activeSheetId,
+      nodeId: nodeId,
+    );
     notifyListeners();
   }
 
   /// 清空当前所有节点选中状态（点击空白画布或按 Esc 时调用）。
   void clearSelection() {
-    final hadEditing = editingNodeId != null;
+    final hadEditing =
+        editingNodeId != null || editingReplaceInitialText != null;
     final hadSelection = selectedNodeId != null || _selectedNodeIds.isNotEmpty;
     if (!hadEditing && !hadSelection) return;
     editingNodeId = null;
+    editingReplaceInitialText = null;
     _setSingleSelectionInternal(null);
     notifyListeners();
   }
@@ -857,6 +1087,48 @@ class MindMapController extends ChangeNotifier {
     setSelectedNodes(range, primaryId: targetId);
   }
 
+  /// Shift+↑/↓ 键盘连续扩选/缩回同级兄弟节点（保持选区锚点不变）。
+  bool extendSiblingSelection(int delta) {
+    final project = _activeProject;
+    final focusId = selectedNodeId;
+    if (project == null || focusId == null || delta == 0) return false;
+    final focusNode = project.nodes[focusId];
+    if (focusNode == null || focusNode.parentId == null) return false;
+    final parent = project.nodes[focusNode.parentId!];
+    if (parent == null) return false;
+
+    final siblings =
+        parent.childrenIds.where(project.nodes.containsKey).toList();
+    if (siblings.length < 2) return false;
+
+    final curIdx = siblings.indexOf(focusId);
+    if (curIdx < 0) return false;
+
+    if (_selectionAnchorId == null || !siblings.contains(_selectionAnchorId)) {
+      _selectionAnchorId = focusId;
+    }
+    final anchorIdx = siblings.indexOf(_selectionAnchorId!);
+    final nextIdx =
+        (curIdx + (delta < 0 ? -1 : 1)).clamp(0, siblings.length - 1);
+    final lo = math.min(anchorIdx, nextIdx);
+    final hi = math.max(anchorIdx, nextIdx);
+    final rangeIds = siblings.sublist(lo, hi + 1).toSet();
+    final nextFocusId = siblings[nextIdx];
+
+    if (selectedNodeId == nextFocusId &&
+        _selectedNodeIds.length == rangeIds.length &&
+        _selectedNodeIds.containsAll(rangeIds)) {
+      return false;
+    }
+
+    selectedNodeId = nextFocusId;
+    _selectedNodeIds
+      ..clear()
+      ..addAll(rangeIds);
+    notifyListeners();
+    return true;
+  }
+
   /// 过滤出当前多选集合里的“顶层”节点（如果某个节点的祖先也已被选中，则忽略该子孙避免重复移动/复制）。
   List<String> topLevelSelectedNodeIds({bool excludeRoot = false}) {
     final project = _activeProject;
@@ -908,16 +1180,18 @@ class MindMapController extends ChangeNotifier {
     setSelectedNodes(visible, primaryId: selectedNodeId ?? project.rootNodeId);
   }
 
-  void startEditing(String nodeId) {
+  void startEditing(String nodeId, {String? replaceInitialText}) {
     if (_activeProject?.nodes.containsKey(nodeId) != true) return;
     _setSingleSelectionInternal(nodeId);
     editingNodeId = nodeId;
+    editingReplaceInitialText = replaceInitialText;
     notifyListeners();
   }
 
   void stopEditing() {
-    if (editingNodeId == null) return;
+    if (editingNodeId == null && editingReplaceInitialText == null) return;
     editingNodeId = null;
+    editingReplaceInitialText = null;
     notifyListeners();
   }
 
@@ -931,7 +1205,9 @@ class MindMapController extends ChangeNotifier {
     final previous = _undoStack.removeLast();
     _redoStack.add(_activeProject!);
     _activeProject = previous;
+    _pendingAiReview = null;
     editingNodeId = null;
+    editingReplaceInitialText = null;
     if (selectedNodeId != null && !previous.nodes.containsKey(selectedNodeId)) {
       _setSingleSelectionInternal(previous.rootNodeId);
     } else {
@@ -947,7 +1223,9 @@ class MindMapController extends ChangeNotifier {
     final next = _redoStack.removeLast();
     _undoStack.add(_activeProject!);
     _activeProject = next;
+    _pendingAiReview = null;
     editingNodeId = null;
+    editingReplaceInitialText = null;
     if (selectedNodeId != null && !next.nodes.containsKey(selectedNodeId)) {
       _setSingleSelectionInternal(next.rootNodeId);
     } else {
@@ -1077,6 +1355,30 @@ class MindMapController extends ChangeNotifier {
     }
   }
 
+  void _bumpRevisionAndPublish(
+    String eventType, {
+    String? projectId,
+    String? sheetId,
+    String? nodeId,
+  }) {
+    _bridgeRevision++;
+    final effectiveProjectId = projectId ?? _activeProject?.id;
+    int? projectRev;
+    if (effectiveProjectId != null && effectiveProjectId.isNotEmpty) {
+      projectRev = (_projectRevisions[effectiveProjectId] ?? 1) + 1;
+      _projectRevisions[effectiveProjectId] = projectRev;
+    }
+    _harnessBridge.publishEvent(<String, dynamic>{
+      'type': eventType,
+      'projectId': effectiveProjectId,
+      'sheetId': sheetId ?? _activeProject?.activeSheetId,
+      'nodeId': nodeId ?? selectedNodeId,
+      'revision': _bridgeRevision,
+      'projectRevision': ?projectRev,
+      'updatedAt': DateTime.now().toUtc().toIso8601String(),
+    });
+  }
+
   void _commitMutation(MindMapProject nextProject) {
     final previous = _activeProject;
     if (previous != null) {
@@ -1086,6 +1388,11 @@ class MindMapController extends ChangeNotifier {
     _activeProject = nextProject;
     _updateIndexSummaryFor(nextProject);
     _scheduleSave();
+    _bumpRevisionAndPublish(
+      'project_updated',
+      projectId: nextProject.id,
+      sheetId: nextProject.activeSheetId,
+    );
     notifyListeners();
   }
 
@@ -1097,6 +1404,7 @@ class MindMapController extends ChangeNotifier {
   }
 
   void _updateIndexSummaryFor(MindMapProject project) {
+    if (isViewingSharedProject) return;
     _projectPreviewCache[project.id] = (
       updatedAt: project.updatedAt,
       project: project,
@@ -1116,6 +1424,7 @@ class MindMapController extends ChangeNotifier {
   }
 
   void _scheduleSave() {
+    if (isViewingSharedProject) return;
     _hasDirtyChanges = true;
     _saveTimer?.cancel();
     _saveTimer = Timer(_saveDebounceDuration, () {
@@ -1127,11 +1436,14 @@ class MindMapController extends ChangeNotifier {
   Future<void> flushSave() async {
     _saveTimer?.cancel();
     _saveTimer = null;
+    if (isViewingSharedProject) return;
 
     while (_inFlightSave != null) {
       await _inFlightSave;
     }
-    if (!_hasDirtyChanges || _activeProject == null) return;
+    if (!_hasDirtyChanges || _activeProject == null || isViewingSharedProject) {
+      return;
+    }
 
     final future = _runFlushLoop();
     _inFlightSave = future;
@@ -1148,7 +1460,9 @@ class MindMapController extends ChangeNotifier {
     isSaving = true;
     _safeNotify();
     try {
-      while (_hasDirtyChanges && _activeProject != null) {
+      while (_hasDirtyChanges &&
+          _activeProject != null &&
+          !isViewingSharedProject) {
         final projectToSave = _activeProject!;
         final indexToSave = _index;
         _hasDirtyChanges = false;
@@ -1182,6 +1496,12 @@ class MindMapController extends ChangeNotifier {
     _saveTimer?.cancel();
     _appearanceSaveTimer?.cancel();
     _autoSyncTimer?.cancel();
+    for (final token in _aiCancelTokens.values) {
+      token.cancel();
+    }
+    _aiCancelTokens.clear();
+    _aiStreamingDrafts.clear();
+    _aiContextPreviewCache.clear();
     _aiService.close();
     _githubSyncService.close();
     unawaited(_harnessBridge.stop());

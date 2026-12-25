@@ -3,12 +3,13 @@ import 'dart:math' as math;
 import 'package:aether_ui/aether_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// 双向联动 Markdown 格式开关（对应右侧面板 `B / I / S / U` 按钮）。
+/// 双向联动 Markdown 格式开关（对应右侧面板 `B / I / S / U / Code` 按钮）。
 enum MdInlineFormat {
   bold,
   italic,
   strikethrough,
   underline,
+  code,
 }
 
 /// 行内 Markdown 片段。
@@ -228,6 +229,35 @@ bool _wrapsWholeLineSingleItalic(String text) {
   return true;
 }
 
+bool _wrapsWholeLineInlineCode(String text) {
+  if (text.length <= 2) return false;
+  if (!text.startsWith('`') || !text.endsWith('`')) return false;
+  // 排除围栏代码块 ```...``` 与双反引号包裹，避免误剥离代码围栏
+  if (text.startsWith('``') || text.endsWith('``')) return false;
+  final inner = text.substring(1, text.length - 1);
+  return inner.isNotEmpty && !inner.contains('`');
+}
+
+int _countTrailingChar(String text, int endExclusive, String ch) {
+  var count = 0;
+  var i = endExclusive - 1;
+  while (i >= 0 && text[i] == ch) {
+    count++;
+    i--;
+  }
+  return count;
+}
+
+int _countLeadingChar(String text, int startInclusive, String ch) {
+  var count = 0;
+  var i = startInclusive;
+  while (i < text.length && text[i] == ch) {
+    count++;
+    i++;
+  }
+  return count;
+}
+
 ({Set<MdInlineFormat> formats, String core}) _peelWholeLineFormats(
   String body,
 ) {
@@ -268,6 +298,12 @@ bool _wrapsWholeLineSingleItalic(String text) {
       changed = true;
       continue;
     }
+    if (_wrapsWholeLineInlineCode(current)) {
+      formats.add(MdInlineFormat.code);
+      current = current.substring(1, current.length - 1);
+      // 行内代码内部为字面量，停止继续剥离外层格式符
+      break;
+    }
   }
 
   return (formats: formats, core: current);
@@ -275,6 +311,9 @@ bool _wrapsWholeLineSingleItalic(String text) {
 
 String _wrapWithFormats(String core, Set<MdInlineFormat> formats) {
   var out = core;
+  if (formats.contains(MdInlineFormat.code)) {
+    out = '`$out`';
+  }
   if (formats.contains(MdInlineFormat.italic)) {
     out = '*$out*';
   }
@@ -288,6 +327,107 @@ String _wrapWithFormats(String core, Set<MdInlineFormat> formats) {
     out = '<u>$out</u>';
   }
   return out;
+}
+
+/// 在节点内联编辑选区上直接包裹或剥离指定行内 Markdown 标记（保持选区与光标位置稳定）。
+TextEditingValue applyInlineMarkdownToTextSelection(
+  TextEditingValue value,
+  MdInlineFormat format,
+) {
+  final (String open, String close) = switch (format) {
+    MdInlineFormat.bold => ('**', '**'),
+    MdInlineFormat.italic => ('*', '*'),
+    MdInlineFormat.strikethrough => ('~~', '~~'),
+    MdInlineFormat.underline => ('<u>', '</u>'),
+    MdInlineFormat.code => ('`', '`'),
+  };
+
+  final text = value.text;
+  final sel = value.selection.isValid
+      ? value.selection
+      : TextSelection.collapsed(offset: text.length);
+  final start = math.min(sel.start, sel.end).clamp(0, text.length);
+  final end = math.max(sel.start, sel.end).clamp(0, text.length);
+
+  // 避免斜体操作误拆成对的 `**...**` 粗体定界符
+  bool isItalicBoundaryOfBold(int beforeEnd, int afterStart) {
+    if (format != MdInlineFormat.italic) return false;
+    final beforeCount = _countTrailingChar(text, beforeEnd, '*');
+    final afterCount = _countLeadingChar(text, afterStart, '*');
+    return beforeCount >= 2 &&
+        afterCount >= 2 &&
+        beforeCount.isEven &&
+        afterCount.isEven;
+  }
+
+  if (start == end) {
+    final hasBefore =
+        start >= open.length && text.substring(start - open.length, start) == open;
+    final hasAfter = end + close.length <= text.length &&
+        text.substring(end, end + close.length) == close;
+    if (hasBefore && hasAfter && !isItalicBoundaryOfBold(start, end)) {
+      final nextText = text.substring(0, start - open.length) +
+          text.substring(end + close.length);
+      return TextEditingValue(
+        text: nextText,
+        selection: TextSelection.collapsed(offset: start - open.length),
+      );
+    }
+    final nextText = text.replaceRange(start, end, '$open$close');
+    return TextEditingValue(
+      text: nextText,
+      selection: TextSelection.collapsed(offset: start + open.length),
+    );
+  }
+
+  final selected = text.substring(start, end);
+  final hasOuterBefore =
+      start >= open.length && text.substring(start - open.length, start) == open;
+  final hasOuterAfter = end + close.length <= text.length &&
+      text.substring(end, end + close.length) == close;
+  if (hasOuterBefore &&
+      hasOuterAfter &&
+      !isItalicBoundaryOfBold(start, end)) {
+    final nextText = text.substring(0, start - open.length) +
+        selected +
+        text.substring(end + close.length);
+    return TextEditingValue(
+      text: nextText,
+      selection: TextSelection(
+        baseOffset: start - open.length,
+        extentOffset: end - open.length,
+      ),
+    );
+  }
+
+  final hasBoldOuterOnly = format == MdInlineFormat.italic &&
+      ((selected.startsWith('**') && !selected.startsWith('***')) ||
+          (selected.endsWith('**') && !selected.endsWith('***')));
+  final hasInner = selected.length >= open.length + close.length &&
+      selected.startsWith(open) &&
+      selected.endsWith(close) &&
+      !hasBoldOuterOnly;
+  if (hasInner) {
+    final inner =
+        selected.substring(open.length, selected.length - close.length);
+    final nextText = text.replaceRange(start, end, inner);
+    return TextEditingValue(
+      text: nextText,
+      selection: TextSelection(
+        baseOffset: start,
+        extentOffset: start + inner.length,
+      ),
+    );
+  }
+
+  final nextText = text.replaceRange(start, end, '$open$selected$close');
+  return TextEditingValue(
+    text: nextText,
+    selection: TextSelection(
+      baseOffset: start + open.length,
+      extentOffset: end + open.length,
+    ),
+  );
 }
 
 /// 将节点文本解析为轻量 Markdown 块列表，保留每一行有意换行。

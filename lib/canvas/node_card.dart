@@ -43,6 +43,7 @@ enum NodeContextAction {
   pasteStyle,
   editNote,
   aiDecompose,
+  aiExtractFromDocument,
   aiChat,
   harnessLink,
   copy,
@@ -82,6 +83,9 @@ class NodeCard extends StatefulWidget {
     required this.isEditing,
     required this.isDimmed,
     required this.isBeingDragged,
+    this.isPendingAi = false,
+    this.isPendingAiKept = true,
+    this.onTogglePendingAiKeep,
     this.hasCopiedStyle = false,
     this.expandLeft = false,
     required this.onTap,
@@ -90,6 +94,9 @@ class NodeCard extends StatefulWidget {
     required this.onToggleCollapse,
     required this.onCommitEdit,
     required this.onCancelEdit,
+    this.onCommitAndAddChild,
+    this.onAdjustFontSize,
+    this.editReplaceInitialText,
     required this.onContextAction,
     this.onTapHarness,
     this.onToggleContentCollapsed,
@@ -123,6 +130,9 @@ class NodeCard extends StatefulWidget {
   final bool isEditing;
   final bool isDimmed;
   final bool isBeingDragged;
+  final bool isPendingAi;
+  final bool isPendingAiKept;
+  final VoidCallback? onTogglePendingAiKeep;
   final bool hasCopiedStyle;
   final bool expandLeft;
   final double? minEditHeight;
@@ -133,6 +143,9 @@ class NodeCard extends StatefulWidget {
   final VoidCallback onToggleCollapse;
   final ValueChanged<String> onCommitEdit;
   final VoidCallback onCancelEdit;
+  final ValueChanged<String>? onCommitAndAddChild;
+  final ValueChanged<int>? onAdjustFontSize;
+  final String? editReplaceInitialText;
   final ValueChanged<NodeContextAction> onContextAction;
   final VoidCallback? onTapHarness;
   final VoidCallback? onToggleContentCollapsed;
@@ -212,7 +225,8 @@ class _NodeCardState extends State<NodeCard> {
     if (oldWidget.isSelected && !widget.isSelected) {
       _lastTapAt = null;
     }
-    if (widget.isEditing && !oldWidget.isEditing) {
+    if (widget.isEditing &&
+        (!oldWidget.isEditing || widget.node.id != oldWidget.node.id)) {
       _setupEditor();
     } else if (!widget.isEditing && oldWidget.isEditing) {
       _teardownEditor();
@@ -240,11 +254,16 @@ class _NodeCardState extends State<NodeCard> {
   void _setupEditor() {
     _teardownEditor();
     _editFinalized = false;
-    final controller = TextEditingController(text: widget.node.title);
-    controller.selection = TextSelection(
-      baseOffset: 0,
-      extentOffset: widget.node.title.length,
+    final replaceText = widget.editReplaceInitialText;
+    final controller = TextEditingController(
+      text: replaceText ?? widget.node.title,
     );
+    controller.selection = replaceText != null
+        ? TextSelection.collapsed(offset: replaceText.length)
+        : TextSelection(
+            baseOffset: 0,
+            extentOffset: widget.node.title.length,
+          );
     final focusNode = FocusNode(
       onKeyEvent: (_, event) {
         if (event is! KeyDownEvent) return KeyEventResult.ignored;
@@ -253,17 +272,83 @@ class _NodeCardState extends State<NodeCard> {
         final isComposing = composing.isValid && !composing.isCollapsed;
         if (isComposing) return KeyEventResult.ignored;
 
-        if (event.logicalKey == LogicalKeyboardKey.escape) {
+        final hw = HardwareKeyboard.instance;
+        final isPrimaryMod = hw.isControlPressed || hw.isMetaPressed;
+        final isShift = hw.isShiftPressed;
+        final isAlt = hw.isAltPressed;
+        final key = event.logicalKey;
+        final phys = event.physicalKey;
+
+        if (!isPrimaryMod &&
+            !isAlt &&
+            !isShift &&
+            key == LogicalKeyboardKey.tab &&
+            widget.onCommitAndAddChild != null) {
+          if (!_editFinalized) {
+            _editFinalized = true;
+            final text = controller.text;
+            widget.onCommitAndAddChild!(text);
+          }
+          return KeyEventResult.handled;
+        }
+
+        if (isPrimaryMod && !isAlt) {
+          final MdInlineFormat? inlineFmt;
+          if (!isShift && key == LogicalKeyboardKey.keyB) {
+            inlineFmt = MdInlineFormat.bold;
+          } else if (!isShift && key == LogicalKeyboardKey.keyI) {
+            inlineFmt = MdInlineFormat.italic;
+          } else if (!isShift && key == LogicalKeyboardKey.keyU) {
+            inlineFmt = MdInlineFormat.underline;
+          } else if (isShift && key == LogicalKeyboardKey.keyX) {
+            inlineFmt = MdInlineFormat.strikethrough;
+          } else if (!isShift &&
+              (key == LogicalKeyboardKey.backquote ||
+                  phys == PhysicalKeyboardKey.backquote)) {
+            inlineFmt = MdInlineFormat.code;
+          } else {
+            inlineFmt = null;
+          }
+          if (inlineFmt != null) {
+            controller.value = applyInlineMarkdownToTextSelection(
+              controller.value,
+              inlineFmt,
+            );
+            return KeyEventResult.handled;
+          }
+
+          if (widget.onAdjustFontSize != null) {
+            final isDecreaseFont = (!isShift &&
+                    (key == LogicalKeyboardKey.bracketLeft ||
+                        phys == PhysicalKeyboardKey.bracketLeft)) ||
+                (isShift &&
+                    (key == LogicalKeyboardKey.comma ||
+                        phys == PhysicalKeyboardKey.comma));
+            if (isDecreaseFont) {
+              widget.onAdjustFontSize!(-1);
+              return KeyEventResult.handled;
+            }
+            final isIncreaseFont = (!isShift &&
+                    (key == LogicalKeyboardKey.bracketRight ||
+                        phys == PhysicalKeyboardKey.bracketRight)) ||
+                (isShift &&
+                    (key == LogicalKeyboardKey.period ||
+                        phys == PhysicalKeyboardKey.period));
+            if (isIncreaseFont) {
+              widget.onAdjustFontSize!(1);
+              return KeyEventResult.handled;
+            }
+          }
+        }
+
+        if (key == LogicalKeyboardKey.escape) {
           _cancel();
           return KeyEventResult.handled;
         }
-        final isEnter = event.logicalKey == LogicalKeyboardKey.enter ||
-            event.logicalKey == LogicalKeyboardKey.numpadEnter;
+        final isEnter = key == LogicalKeyboardKey.enter ||
+            key == LogicalKeyboardKey.numpadEnter;
         if (isEnter) {
-          final hw = HardwareKeyboard.instance;
-          final isNewlineCombo = hw.isControlPressed ||
-              hw.isMetaPressed ||
-              hw.isShiftPressed;
+          final isNewlineCombo = isPrimaryMod || isShift;
           if (isNewlineCombo) {
             _insertNewlineAtSelection(controller);
             return KeyEventResult.handled;
@@ -538,6 +623,15 @@ class _NodeCardState extends State<NodeCard> {
         iconWidget: const ExMindGlyphIcon(ExMindGlyph.aiDecompose),
         onPressed: () => widget.onContextAction(NodeContextAction.aiDecompose),
       ),
+      if (widget.node.kind == NodeKind.file ||
+          widget.node.kind == NodeKind.image ||
+          widget.node.attachments.isNotEmpty)
+        AetherMenuItem(
+          'AI 读取并提炼分支',
+          icon: AetherIcons.autoAwesome,
+          onPressed: () =>
+              widget.onContextAction(NodeContextAction.aiExtractFromDocument),
+        ),
       AetherMenuItem(
         '围绕节点 AI 对话',
         icon: AetherIcons.chatBubble,
@@ -1070,40 +1164,124 @@ class _NodeCardState extends State<NodeCard> {
                       )
                     : innerBody,
                 builder: (context, selT, cardChild) {
+                  final pendingAccent = widget.isPendingAiKept
+                      ? scheme.primary
+                      : scheme.outlineVariant;
+                  final effectiveBaseBorder =
+                      widget.isPendingAi ? pendingAccent : rawBorderColor;
                   final animBorderColor = Color.lerp(
-                        rawBorderColor,
+                        effectiveBaseBorder,
                         selectedBorderColor,
                         selT,
                       ) ??
                       selectedBorderColor;
-                  final animBorderWidth = restBorderWidth +
-                      (selectedBorderWidth - restBorderWidth) * selT;
+                  final animBorderWidth = widget.isPendingAi
+                      ? math.max(1.8, restBorderWidth)
+                      : restBorderWidth +
+                          (selectedBorderWidth - restBorderWidth) * selT;
+                  final effectiveBorderStyle = widget.isPendingAi
+                      ? NodeBorderStyle.dashed
+                      : (selT > 0.05 && borderStyle == NodeBorderStyle.none
+                          ? NodeBorderStyle.solid
+                          : borderStyle);
                   final shadowAlpha = isDark
                       ? (0.24 + 0.10 * selT)
                       : (0.06 + 0.11 * selT);
-                  return CustomPaint(
-                    painter: _NodeShapePainter(
-                      shape: shape,
-                      fillColor: fillColor,
-                      borderColor: animBorderColor,
-                      borderStyle: selT > 0.05 &&
-                              borderStyle == NodeBorderStyle.none
-                          ? NodeBorderStyle.solid
-                          : borderStyle,
-                      borderWidth: animBorderWidth,
-                      radius: cardRadius,
-                      drawShadow: !isUnderline &&
-                          (fillMode != NodeFillMode.none ||
-                              borderStyle != NodeBorderStyle.none),
-                      shadowColor: (isSolid ? fillColor : Colors.black)
-                          .withValues(alpha: shadowAlpha),
+                  return Opacity(
+                    opacity: (widget.isPendingAi && !widget.isPendingAiKept)
+                        ? 0.44
+                        : 1.0,
+                    child: CustomPaint(
+                      painter: _NodeShapePainter(
+                        shape: shape,
+                        fillColor: fillColor,
+                        borderColor: animBorderColor,
+                        borderStyle: effectiveBorderStyle,
+                        borderWidth: animBorderWidth,
+                        radius: cardRadius,
+                        drawShadow: !isUnderline &&
+                            (fillMode != NodeFillMode.none ||
+                                effectiveBorderStyle != NodeBorderStyle.none),
+                        shadowColor: (isSolid ? fillColor : Colors.black)
+                            .withValues(alpha: shadowAlpha),
+                      ),
+                      child: cardChild,
                     ),
-                    child: cardChild,
                   );
                 },
               ),
             ),
           ),
+          if (widget.isPendingAi && !widget.isEditing)
+            Positioned(
+              right: -6,
+              top: -10,
+              child: ExMindTooltip(
+                message: widget.isPendingAiKept
+                    ? 'AI 新节点（已勾选保留，点击取消保留）'
+                    : 'AI 新节点（将丢弃，点击重新勾选保留）',
+                child: MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    key: ValueKey('pending_ai_toggle_${widget.node.id}'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: widget.onTogglePendingAiKeep,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: widget.isPendingAiKept
+                            ? scheme.primary
+                            : (isDark
+                                ? const Color(0xFF27272A)
+                                : const Color(0xFFF4F4F5)),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: widget.isPendingAiKept
+                              ? scheme.primary
+                              : scheme.outlineVariant,
+                          width: 1,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.16),
+                            blurRadius: 4,
+                          ),
+                        ],
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        spacing: 3,
+                        children: [
+                          AetherIcon(
+                            widget.isPendingAiKept
+                                ? AetherIcons.check
+                                : AetherIcons.close,
+                            size: 10.5,
+                            color: widget.isPendingAiKept
+                                ? scheme.onPrimary
+                                : scheme.onSurfaceVariant,
+                          ),
+                          Text(
+                            widget.isPendingAiKept ? '保留' : '丢弃',
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w700,
+                              color: widget.isPendingAiKept
+                                  ? scheme.onPrimary
+                                  : scheme.onSurfaceVariant,
+                              height: 1.0,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
           if (widget.node.isFreePositioned)
             Positioned(
               right: -5,

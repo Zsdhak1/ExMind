@@ -17,11 +17,13 @@ class InspectorDetailsTab extends StatefulWidget {
     required this.controller,
     required this.node,
     required this.onOpenMcpSettings,
+    this.focusNoteRequestToken = 0,
   });
 
   final MindMapController controller;
   final MindNode node;
   final VoidCallback onOpenMcpSettings;
+  final int focusNoteRequestToken;
 
   @override
   State<InspectorDetailsTab> createState() => _InspectorDetailsTabState();
@@ -31,6 +33,10 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
   late TextEditingController _titleController;
   late AetherTextFieldController _noteController;
   final FocusNode _titleFocus = FocusNode();
+  final FocusScopeNode _noteFocusScope =
+      FocusScopeNode(debugLabel: 'inspector_note_scope');
+  final GlobalKey _noteSectionKey = GlobalKey();
+  int _lastHandledFocusNoteToken = 0;
   bool _noteHasFocus = false;
   final AttachmentService _attachmentService = createAttachmentService();
   bool _previewNote = false;
@@ -44,6 +50,7 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
     _titleFocus.addListener(() {
       if (!_titleFocus.hasFocus) _commitTitle();
     });
+    _maybeFocusNoteField();
   }
 
   @override
@@ -69,6 +76,38 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
         _noteController.text = widget.node.note;
       }
     }
+    if (widget.focusNoteRequestToken != oldWidget.focusNoteRequestToken) {
+      _maybeFocusNoteField();
+    }
+  }
+
+  void _maybeFocusNoteField() {
+    if (widget.focusNoteRequestToken <= 0 ||
+        widget.focusNoteRequestToken == _lastHandledFocusNoteToken) {
+      return;
+    }
+    _lastHandledFocusNoteToken = widget.focusNoteRequestToken;
+    _previewNote = false;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final sectionCtx = _noteSectionKey.currentContext;
+      if (sectionCtx != null) {
+        Scrollable.ensureVisible(
+          sectionCtx,
+          alignment: 0.35,
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOutCubic,
+        );
+      }
+      _noteFocusScope.requestFocus();
+      for (final descendant in _noteFocusScope.descendants) {
+        if (descendant.canRequestFocus) {
+          descendant.requestFocus();
+          return;
+        }
+      }
+      _noteFocusScope.nextFocus();
+    });
   }
 
   void _commitTitle() {
@@ -268,6 +307,7 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
       pendingNote: _noteController.text,
     );
     _titleFocus.dispose();
+    _noteFocusScope.dispose();
     _titleController.dispose();
     _noteController.dispose();
     super.dispose();
@@ -591,21 +631,27 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
                   ),
           )
         else
-          Focus(
-            canRequestFocus: false,
-            skipTraversal: true,
-            onFocusChange: (hasFocus) {
-              _noteHasFocus = hasFocus;
-              if (!hasFocus) _commitNote();
-            },
-            child: AetherTextArea(
-              controller: _noteController,
-              autoGrow: true,
-              minLines: 4,
-              maxLines: 10,
-              showCounter: false,
-              hintText: '写下想法、要点或给 AI 的上下文...',
-              onChanged: (_) => _commitNote(),
+          KeyedSubtree(
+            key: _noteSectionKey,
+            child: FocusScope(
+              node: _noteFocusScope,
+              child: Focus(
+                canRequestFocus: false,
+                skipTraversal: true,
+                onFocusChange: (hasFocus) {
+                  _noteHasFocus = hasFocus;
+                  if (!hasFocus) _commitNote();
+                },
+                child: AetherTextArea(
+                  controller: _noteController,
+                  autoGrow: true,
+                  minLines: 4,
+                  maxLines: 10,
+                  showCounter: false,
+                  hintText: '写下想法、要点或给 AI 的上下文...',
+                  onChanged: (_) => _commitNote(),
+                ),
+              ),
             ),
           ),
       ],

@@ -21,6 +21,8 @@ class NodeInspector extends StatelessWidget {
     required this.onClose,
     required this.onOpenAiSettings,
     required this.onOpenMcpSettings,
+    this.focusNoteRequestToken = 0,
+    this.onFocusNode,
   });
 
   final MindMapController controller;
@@ -29,6 +31,8 @@ class NodeInspector extends StatelessWidget {
   final VoidCallback onClose;
   final VoidCallback onOpenAiSettings;
   final VoidCallback onOpenMcpSettings;
+  final int focusNoteRequestToken;
+  final ValueChanged<String>? onFocusNode;
 
   @override
   Widget build(BuildContext context) {
@@ -81,6 +85,7 @@ class NodeInspector extends StatelessWidget {
                       controller: controller,
                       node: node,
                       onOpenMcpSettings: onOpenMcpSettings,
+                      focusNoteRequestToken: focusNoteRequestToken,
                     ),
               3 => node == null
                   ? _emptySelection(colors)
@@ -88,6 +93,7 @@ class NodeInspector extends StatelessWidget {
                       controller: controller,
                       node: node,
                       onOpenAiSettings: onOpenAiSettings,
+                      onFocusNode: onFocusNode,
                     ),
               _ => node == null
                   ? _emptySelection(colors)

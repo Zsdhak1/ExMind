@@ -340,6 +340,7 @@ class NodePalette {
     }
 
     String? currentId = nodeId;
+    int? boundSlot;
     String? topBranchId;
     final visited = <String>{};
     while (currentId != null &&
@@ -350,8 +351,13 @@ class NodePalette {
       final explicit = parseHex(node.style.accentColorHex) ??
           parseHex(node.style.branchColorHex);
       if (explicit != null) return explicit;
+      if (boundSlot == null && node.style.branchColorSlot != null) {
+        boundSlot = node.style.branchColorSlot;
+      }
       if (node.parentId == project.rootNodeId) {
-        topBranchId = node.id;
+        if (!node.isFloating) {
+          topBranchId = node.id;
+        }
         break;
       }
       currentId = node.parentId;
@@ -361,12 +367,24 @@ class NodePalette {
         ? rainbowById(project.canvasStyle.rainbowPaletteId).colors
         : scheme.branchColors;
 
+    // 优先使用节点绑定的稳定色盘槽位，避免重排/删除/分离导致颜色漂移
+    if (boundSlot != null) {
+      if (!project.canvasStyle.rainbowBranch) {
+        return activeColors.first;
+      }
+      return activeColors[boundSlot % activeColors.length];
+    }
+
+    // 兼容旧版无 branchColorSlot 的 JSON，按非自由一级分支顺序回退取色
     final root = project.rootNode;
     if (root != null && topBranchId != null) {
       if (!project.canvasStyle.rainbowBranch) {
         return activeColors.first;
       }
-      final idx = root.childrenIds.indexOf(topBranchId);
+      final nonFloating = root.childrenIds
+          .where((cid) => project.nodes[cid]?.isFloating != true)
+          .toList();
+      final idx = nonFloating.indexOf(topBranchId);
       if (idx >= 0) {
         return activeColors[idx % activeColors.length];
       }

@@ -22,6 +22,8 @@ import '../services/attachment_service.dart';
 import '../services/export_file_service.dart';
 import '../services/media_preview_service.dart';
 import '../services/mind_map_io_codec.dart';
+import '../services/share_relay_service.dart';
+import '../services/share_url_bridge.dart';
 import '../services/thumbnail_service.dart';
 import '../services/web_boot_signal.dart';
 import '../services/web_update_service.dart';
@@ -45,6 +47,7 @@ import 'onboarding_overlay_layer.dart';
 import 'project_home_page.dart';
 import 'project_todo_floating_sidebar.dart';
 import 'settings_page.dart';
+import 'share_project_dialog.dart';
 import 'shortcuts_cheatsheet_sheet.dart';
 import 'workbench_center_overlay.dart';
 import 'workbench_chrome.dart';
@@ -198,6 +201,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   bool _isProjectMenuOpen = false;
   bool _showInspector = false;
   int _inspectorTabIndex = 0;
+  int _focusNoteRequestToken = 0;
   bool _showLeftSidebar = false;
   int _leftTabIndex = 0;
   bool _showFloatingTodoSidebar = false;
@@ -217,6 +221,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   int _settingsOverlayEpoch = 0;
   bool _returnToDeliverablesAfterSettings = false;
   bool _autoOnboardingTriggered = false;
+  bool _checkedInitialShareUrl = false;
+  bool _savingSharedPreview = false;
   String? _lightboxNodeId;
 
   @override
@@ -238,6 +244,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
             onEditNote: (id) => _openInspectorFor(id, tabIndex: 2),
             onEditStyle: (id) => _openInspectorFor(id, tabIndex: 0),
             onAiDecompose: (id) => unawaited(_runAiDecomposeFor(id)),
+            onAiExtractDocument: (id) =>
+                unawaited(_runAiExtractDocumentFor(id)),
             onAiChat: (id) => _openInspectorFor(id, tabIndex: 3),
             onOpenHarness: (id) => _openInspectorFor(id, tabIndex: 2),
             onTapHarnessChip: (id) => unawaited(_handleTapHarnessChip(id)),
@@ -713,6 +721,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
 
     final ctrl = widget.controller;
     final key = event.logicalKey;
+    final phys = event.physicalKey;
     final hw = HardwareKeyboard.instance;
     final isPrimaryMod = hw.isControlPressed || hw.isMetaPressed;
     final isShift = hw.isShiftPressed;
@@ -720,6 +729,10 @@ class _WorkbenchPageState extends State<WorkbenchPage>
 
     if (isPrimaryMod && isAlt) {
       final selectedId = ctrl.selectedNodeId;
+      if (key == LogicalKeyboardKey.keyM && selectedId != null) {
+        _openInspectorAndFocusNote(selectedId);
+        return true;
+      }
       if (key == LogicalKeyboardKey.keyF) {
         _toggleImmersiveMode();
         return true;
@@ -758,6 +771,71 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     }
 
     if (isPrimaryMod && !isAlt) {
+      final activeTargetId = ctrl.selectedNodeId ??
+          (ctrl.selectedNodeIds.isNotEmpty ? ctrl.selectedNodeIds.first : null);
+      if (!isShift && key == LogicalKeyboardKey.keyB && activeTargetId != null) {
+        ctrl.toggleNodeMarkdownFormat(activeTargetId, MdInlineFormat.bold);
+        return true;
+      }
+      if (!isShift && key == LogicalKeyboardKey.keyI && activeTargetId != null) {
+        ctrl.toggleNodeMarkdownFormat(activeTargetId, MdInlineFormat.italic);
+        return true;
+      }
+      if (!isShift && key == LogicalKeyboardKey.keyU && activeTargetId != null) {
+        ctrl.toggleNodeMarkdownFormat(activeTargetId, MdInlineFormat.underline);
+        return true;
+      }
+      if (isShift && key == LogicalKeyboardKey.keyX && activeTargetId != null) {
+        ctrl.toggleNodeMarkdownFormat(
+          activeTargetId,
+          MdInlineFormat.strikethrough,
+        );
+        return true;
+      }
+      if (!isShift &&
+          (key == LogicalKeyboardKey.backquote ||
+              phys == PhysicalKeyboardKey.backquote) &&
+          activeTargetId != null) {
+        ctrl.toggleNodeMarkdownFormat(activeTargetId, MdInlineFormat.code);
+        return true;
+      }
+      if (((!isShift &&
+                  (key == LogicalKeyboardKey.bracketLeft ||
+                      phys == PhysicalKeyboardKey.bracketLeft)) ||
+              (isShift &&
+                  (key == LogicalKeyboardKey.comma ||
+                      phys == PhysicalKeyboardKey.comma))) &&
+          activeTargetId != null) {
+        ctrl.adjustNodeFontSize(activeTargetId, -1);
+        return true;
+      }
+      if (((!isShift &&
+                  (key == LogicalKeyboardKey.bracketRight ||
+                      phys == PhysicalKeyboardKey.bracketRight)) ||
+              (isShift &&
+                  (key == LogicalKeyboardKey.period ||
+                      phys == PhysicalKeyboardKey.period))) &&
+          activeTargetId != null) {
+        ctrl.adjustNodeFontSize(activeTargetId, 1);
+        return true;
+      }
+      if (isShift && key == LogicalKeyboardKey.space && activeTargetId != null) {
+        ctrl.resetNodeStyle(activeTargetId);
+        AetherToastManager.of(context).show(
+          '已清除节点外观样式（Ctrl+Z 可撤销）',
+          tone: AetherFeedbackTone.info,
+        );
+        return true;
+      }
+      if (isShift &&
+          (key == LogicalKeyboardKey.digit9 ||
+              key == LogicalKeyboardKey.numpad9 ||
+              phys == PhysicalKeyboardKey.digit9 ||
+              phys == PhysicalKeyboardKey.numpad9) &&
+          activeTargetId != null) {
+        ctrl.toggleTask(activeTargetId);
+        return true;
+      }
       if (key == LogicalKeyboardKey.backspace && ctrl.selectedNodeId != null) {
         final removed = ctrl.removeNodeKeepingChildren(ctrl.selectedNodeId!);
         if (removed) {
@@ -858,8 +936,13 @@ class _WorkbenchPageState extends State<WorkbenchPage>
           return true;
         }
       }
-      if (key == LogicalKeyboardKey.backslash) {
-        _setLeftSidebarVisible(!_showLeftSidebar);
+      if (key == LogicalKeyboardKey.backslash ||
+          phys == PhysicalKeyboardKey.backslash) {
+        if (isShift) {
+          _setInspectorVisible(!_showInspector);
+        } else {
+          _setLeftSidebarVisible(!_showLeftSidebar);
+        }
         return true;
       }
       if (isShift && key == LogicalKeyboardKey.keyT) {
@@ -945,8 +1028,25 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     }
 
     if (isAlt && !isPrimaryMod) {
+      if (isShift && key == LogicalKeyboardKey.keyA) {
+        ctrl.expandAllNodes();
+        return true;
+      }
+      if (isShift) {
+        final level = _resolveOutlineLevelKey(key, phys);
+        if (level != null) {
+          ctrl.expandToLevel(level);
+          return true;
+        }
+      }
       final selectedId = ctrl.selectedNodeId;
       if (selectedId != null) {
+        if (isShift && key == LogicalKeyboardKey.arrowLeft) {
+          return ctrl.promoteNode(selectedId);
+        }
+        if (isShift && key == LogicalKeyboardKey.arrowRight) {
+          return ctrl.demoteNode(selectedId);
+        }
         if (key == LogicalKeyboardKey.arrowUp) {
           return ctrl.reorderNode(selectedId, -1);
         }
@@ -1028,6 +1128,16 @@ class _WorkbenchPageState extends State<WorkbenchPage>
       }
     }
 
+    if (isShift &&
+        !isPrimaryMod &&
+        !isAlt &&
+        (key == LogicalKeyboardKey.arrowUp ||
+            key == LogicalKeyboardKey.arrowDown)) {
+      return ctrl.extendSiblingSelection(
+        key == LogicalKeyboardKey.arrowUp ? -1 : 1,
+      );
+    }
+
     if (key == LogicalKeyboardKey.arrowUp ||
         key == LogicalKeyboardKey.arrowDown ||
         key == LogicalKeyboardKey.arrowLeft ||
@@ -1077,7 +1187,82 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         return true;
       }
     }
+    if (!isPrimaryMod && !isAlt && ctrl.selectedCount == 1) {
+      if (key == LogicalKeyboardKey.process) {
+        ctrl.startEditing(selectedId, replaceInitialText: '');
+        return true;
+      }
+      final ch = event.character;
+      if (ch != null &&
+          ch.isNotEmpty &&
+          ch != ' ' &&
+          ch.codeUnits.every((c) => c >= 0x20 && c != 0x7F)) {
+        ctrl.startEditing(selectedId, replaceInitialText: ch);
+        return true;
+      }
+    }
     return false;
+  }
+
+  int? _resolveOutlineLevelKey(
+    LogicalKeyboardKey key,
+    PhysicalKeyboardKey phys,
+  ) {
+    if (key == LogicalKeyboardKey.digit1 ||
+        key == LogicalKeyboardKey.numpad1 ||
+        phys == PhysicalKeyboardKey.digit1 ||
+        phys == PhysicalKeyboardKey.numpad1) {
+      return 1;
+    }
+    if (key == LogicalKeyboardKey.digit2 ||
+        key == LogicalKeyboardKey.numpad2 ||
+        phys == PhysicalKeyboardKey.digit2 ||
+        phys == PhysicalKeyboardKey.numpad2) {
+      return 2;
+    }
+    if (key == LogicalKeyboardKey.digit3 ||
+        key == LogicalKeyboardKey.numpad3 ||
+        phys == PhysicalKeyboardKey.digit3 ||
+        phys == PhysicalKeyboardKey.numpad3) {
+      return 3;
+    }
+    if (key == LogicalKeyboardKey.digit4 ||
+        key == LogicalKeyboardKey.numpad4 ||
+        phys == PhysicalKeyboardKey.digit4 ||
+        phys == PhysicalKeyboardKey.numpad4) {
+      return 4;
+    }
+    if (key == LogicalKeyboardKey.digit5 ||
+        key == LogicalKeyboardKey.numpad5 ||
+        phys == PhysicalKeyboardKey.digit5 ||
+        phys == PhysicalKeyboardKey.numpad5) {
+      return 5;
+    }
+    if (key == LogicalKeyboardKey.digit6 ||
+        key == LogicalKeyboardKey.numpad6 ||
+        phys == PhysicalKeyboardKey.digit6 ||
+        phys == PhysicalKeyboardKey.numpad6) {
+      return 6;
+    }
+    if (key == LogicalKeyboardKey.digit7 ||
+        key == LogicalKeyboardKey.numpad7 ||
+        phys == PhysicalKeyboardKey.digit7 ||
+        phys == PhysicalKeyboardKey.numpad7) {
+      return 7;
+    }
+    if (key == LogicalKeyboardKey.digit8 ||
+        key == LogicalKeyboardKey.numpad8 ||
+        phys == PhysicalKeyboardKey.digit8 ||
+        phys == PhysicalKeyboardKey.numpad8) {
+      return 8;
+    }
+    if (key == LogicalKeyboardKey.digit9 ||
+        key == LogicalKeyboardKey.numpad9 ||
+        phys == PhysicalKeyboardKey.digit9 ||
+        phys == PhysicalKeyboardKey.numpad9) {
+      return 9;
+    }
+    return null;
   }
 
   Future<void> _handleCopyNodes() async {
@@ -2499,7 +2684,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
       final added = await ctrl.decomposeNodeWithAi(nodeId);
       if (!mounted) return;
       AetherToastManager.of(context).show(
-        added > 0 ? '已拆解并添加 $added 个可执行子任务（Ctrl+Z 可撤销）' : '未生成新的子任务',
+        added > 0 ? '已拆解并添加 $added 个可执行子任务（可在画布底栏审阅保留）' : '未生成新的子任务',
         tone: added > 0 ? AetherFeedbackTone.success : AetherFeedbackTone.info,
       );
     } catch (error) {
@@ -2507,6 +2692,137 @@ class _WorkbenchPageState extends State<WorkbenchPage>
       AetherToastManager.of(context).show(
         error.toString(),
         tone: AetherFeedbackTone.danger,
+      );
+    }
+  }
+
+  Future<void> _runAiExtractDocumentFor(String nodeId) async {
+    final ctrl = widget.controller;
+    ctrl.selectNode(nodeId);
+    if (!ctrl.isAiConfigured) {
+      AetherToastManager.of(context).show(
+        '请先配置 AI 供应商密钥后再使用文档/图片提炼',
+        tone: AetherFeedbackTone.warning,
+      );
+      _openSettings(focusAiSection: true);
+      return;
+    }
+    AetherToastManager.of(context).show(
+      'AI 正在读取节点内容并提炼分支，请稍候...',
+      tone: AetherFeedbackTone.info,
+    );
+    try {
+      final added = await ctrl.extractBranchFromNodeDocument(nodeId);
+      if (!mounted) return;
+      AetherToastManager.of(context).show(
+        added > 0 ? '已从节点内容提炼 $added 个分支（可在画布底栏审阅保留）' : '未能从节点内容提炼出新分支',
+        tone: added > 0 ? AetherFeedbackTone.success : AetherFeedbackTone.info,
+      );
+    } catch (error) {
+      if (!mounted) return;
+      AetherToastManager.of(context).show(
+        error.toString(),
+        tone: AetherFeedbackTone.danger,
+      );
+    }
+  }
+
+  Future<void> _openShareCurrentProject() async {
+    final project = widget.controller.activeProject;
+    if (project == null || _hasModalAbove) return;
+    await showShareProjectDialog(context, project: project);
+  }
+
+  Future<void> _shareProjectFromHome(String projectId) async {
+    final snap = await widget.controller.loadProjectSnapshot(projectId);
+    if (!mounted || snap == null || _hasModalAbove) return;
+    await showShareProjectDialog(context, project: snap);
+  }
+
+  Future<void> _openSharedLinkFromDialog() async {
+    if (_hasModalAbove) return;
+    final fetched = await showOpenSharedLinkDialog(context);
+    if (!mounted || fetched == null) return;
+    _enterFetchedSharedProject(fetched);
+  }
+
+  void _enterFetchedSharedProject(FetchedShareResult fetched) {
+    if (_showHomePage) {
+      _setHomePageVisible(false);
+    }
+    if (_activeCenterOverlay != null) {
+      _closeCenterOverlay(forceDismissAll: true);
+    }
+    widget.controller.enterSharedPreviewMode(
+      sharedProject: fetched.project,
+      shareId: fetched.shareId,
+      expiresAt: fetched.expiresAt,
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _viewportController.fitToScreen();
+      }
+    });
+    AetherToastManager.of(context).show(
+      '已打开分享导图「${fetched.project.name}」，可随时点击顶部按钮保存到你的 ExMind',
+      tone: AetherFeedbackTone.info,
+    );
+  }
+
+  void _maybeLoadInitialSharedUrl() {
+    if (_checkedInitialShareUrl) return;
+    _checkedInitialShareUrl = true;
+    final shareId = readInitialShareIdFromBrowserUrl();
+    if (shareId == null || shareId.isEmpty) return;
+    unawaited(_fetchInitialShareById(shareId));
+  }
+
+  Future<void> _fetchInitialShareById(String shareId) async {
+    final service = ShareRelayService();
+    try {
+      final fetched = await service.fetchShare(shareId);
+      if (!mounted) return;
+      _enterFetchedSharedProject(fetched);
+    } catch (error) {
+      if (!mounted) return;
+      AetherToastManager.of(context).show(
+        error.toString(),
+        tone: AetherFeedbackTone.danger,
+      );
+    }
+  }
+
+  Future<void> _handleSaveSharedPreview() async {
+    if (_savingSharedPreview || !widget.controller.isViewingSharedProject) {
+      return;
+    }
+    setState(() => _savingSharedPreview = true);
+    try {
+      final saved = await widget.controller.saveSharedPreviewToMyExMind();
+      clearShareParamFromBrowserUrl();
+      if (!mounted || saved == null) return;
+      AetherToastManager.of(context).show(
+        '已将「${saved.name}」保存到你的 ExMind！',
+        tone: AetherFeedbackTone.success,
+      );
+    } catch (error) {
+      if (!mounted) return;
+      AetherToastManager.of(context).show(
+        '保存分享导图失败：$error',
+        tone: AetherFeedbackTone.danger,
+      );
+    } finally {
+      if (mounted) setState(() => _savingSharedPreview = false);
+    }
+  }
+
+  void _handleExitSharedPreview() {
+    widget.controller.exitSharedPreviewMode();
+    clearShareParamFromBrowserUrl();
+    if (mounted) {
+      AetherToastManager.of(context).show(
+        '已退出分享预览并回到原工作空间',
+        tone: AetherFeedbackTone.info,
       );
     }
   }
@@ -2658,6 +2974,22 @@ class _WorkbenchPageState extends State<WorkbenchPage>
             _maybePromptDeferredFeature(DeferredFeatureKind.freeLayoutMode);
           }
         },
+      ),
+      AetherCommandItem(
+        '在线分享当前导图...',
+        group: '快捷操作',
+        subtitle: '生成临时分享链接，他人打开后可直接保存到自己的 ExMind',
+        keywords: 'share link online relay 分享 链接 在线',
+        icon: AetherIcons.link,
+        onPressed: () => unawaited(_openShareCurrentProject()),
+      ),
+      AetherCommandItem(
+        '打开在线分享链接...',
+        group: '快捷操作',
+        subtitle: '粘贴他人分享的 ExMind 链接，预览或保存到本地',
+        keywords: 'open share link import 打开 分享 链接',
+        icon: AetherIcons.openInNew,
+        onPressed: () => unawaited(_openSharedLinkFromDialog()),
       ),
       AetherCommandItem(
         '适应屏幕居中',
@@ -2943,6 +3275,28 @@ class _WorkbenchPageState extends State<WorkbenchPage>
       _showInspector = true;
       _inspectorTabIndex = tabIndex;
     });
+    _syncMinimapState();
+    _scheduleHitRegionsReport();
+  }
+
+  void _openInspectorAndFocusNote(String nodeId) {
+    if (widget.controller.selectedNodeId != nodeId) {
+      widget.controller.selectNode(nodeId);
+    }
+    final mobile = _isMobileDrawerViewport;
+    setState(() {
+      _showInspector = true;
+      _inspectorTabIndex = 2;
+      _focusNoteRequestToken++;
+      if (mobile) {
+        _showLeftSidebar = false;
+        _showFloatingTodoSidebar = false;
+        _showFindBar = false;
+      }
+    });
+    if (mobile) {
+      widget.controller.clearSearchHighlights();
+    }
     _syncMinimapState();
     _scheduleHitRegionsReport();
   }
@@ -3459,7 +3813,10 @@ class _WorkbenchPageState extends State<WorkbenchPage>
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (!mounted) return;
             notifyWebFirstFrameReady();
-            _maybeAutoStartFirstRunOnboarding();
+            _maybeLoadInitialSharedUrl();
+            if (!ctrl.isViewingSharedProject) {
+              _maybeAutoStartFirstRunOnboarding();
+            }
           });
         }
 
@@ -3651,6 +4008,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
           onOpenOnboarding: _openOnboarding,
           onStartTutorialProject: () =>
               unawaited(_startInteractiveTutorial(startWithTour: true)),
+          onShareProject: () => unawaited(_openShareCurrentProject()),
+          onOpenSharedLink: () => unawaited(_openSharedLinkFromDialog()),
         );
         Widget buildLeftPill({
           bool compact = false,
@@ -3675,6 +4034,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                 onOpenCloudSyncSettings: () =>
                     _openSettings(focusCloudSyncSection: true),
                 onOpenHome: () => _setHomePageVisible(true),
+                onShareProject: () => unawaited(_openShareCurrentProject()),
+                onOpenSharedLink: () => unawaited(_openSharedLinkFromDialog()),
                 homeButtonKey: _anchorTopLeftHomeKey,
                 mainMenu: mainMenuCallbacks,
                 compact: compact,
@@ -3857,11 +4218,13 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                 child: NodeInspector(
                   controller: ctrl,
                   tabIndex: _inspectorTabIndex,
+                  focusNoteRequestToken: _focusNoteRequestToken,
                   onTabChanged: (index) =>
                       setState(() => _inspectorTabIndex = index),
                   onClose: () => _setInspectorVisible(false),
                   onOpenAiSettings: () => _openSettings(focusAiSection: true),
                   onOpenMcpSettings: () => _openSettings(focusMcpSection: true),
+                  onFocusNode: _focusAndRevealNode,
                 ),
               ),
             ],
@@ -3869,6 +4232,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         );
 
         final canPopNow = _activeCenterOverlay == null &&
+            !ctrl.isViewingSharedProject &&
             !_showHomePage &&
             !_showFindBar &&
             !_showInspector &&
@@ -3902,6 +4266,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
               _setFloatingTodoVisible(false);
             } else if (ctrl.isDrilledDown) {
               ctrl.exitDrillDown();
+            } else if (ctrl.isViewingSharedProject) {
+              _handleExitSharedPreview();
             }
           },
           child: AetherCommandPalette(
@@ -4468,6 +4834,117 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                           ),
                                         ),
                                       ),
+                                    // 4.55 在线分享临时预览横幅（顶部居中，支持一键保存到本地 ExMind 或退出预览）
+                                    if (ctrl.isViewingSharedProject &&
+                                        !_immersiveMode)
+                                      Positioned(
+                                        top: topOverlaysY,
+                                        left: leftOffset + leftSafe + 16,
+                                        right: rightOffset + rightSafe + 16,
+                                        child: Center(
+                                          child: ConstrainedBox(
+                                            constraints: const BoxConstraints(
+                                              maxWidth: 640,
+                                            ),
+                                            child: AetherCard(
+                                              key: const ValueKey(
+                                                'shared_preview_banner',
+                                              ),
+                                              variant: AetherCardVariant.elevated,
+                                              compact: true,
+                                              magneticHover: false,
+                                              elevateOnHover: false,
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 14,
+                                                vertical: 8,
+                                              ),
+                                              child: Wrap(
+                                                spacing: 10,
+                                                runSpacing: 6,
+                                                alignment:
+                                                    WrapAlignment.spaceBetween,
+                                                crossAxisAlignment:
+                                                    WrapCrossAlignment.center,
+                                                children: [
+                                                  Row(
+                                                    mainAxisSize:
+                                                        MainAxisSize.min,
+                                                    spacing: 8,
+                                                    children: [
+                                                      AetherIcon(
+                                                        AetherIcons.link,
+                                                        size: 15,
+                                                        color: colors.primary,
+                                                      ),
+                                                      Flexible(
+                                                        child: Text(
+                                                          '正在预览分享导图「${project?.name ?? ''}」（临时中转 · 未保存到本地）',
+                                                          maxLines: 2,
+                                                          overflow: TextOverflow
+                                                              .ellipsis,
+                                                          style: TextStyle(
+                                                            fontSize: 12.5,
+                                                            fontWeight:
+                                                                FontWeight.w600,
+                                                            color: colors
+                                                                .onSurface,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                  Wrap(
+                                                    spacing: 6,
+                                                    runSpacing: 6,
+                                                    crossAxisAlignment:
+                                                        WrapCrossAlignment
+                                                            .center,
+                                                    children: [
+                                                      AetherButton(
+                                                        key: const ValueKey(
+                                                          'save_shared_to_exmind_btn',
+                                                        ),
+                                                        label: _savingSharedPreview
+                                                            ? '保存中...'
+                                                            : '保存到我的 ExMind',
+                                                        leadingIcon:
+                                                            AetherIcons.download,
+                                                        variant:
+                                                            AetherButtonVariant
+                                                                .filled,
+                                                        size: AetherControlSize
+                                                            .small,
+                                                        onPressed:
+                                                            _savingSharedPreview
+                                                                ? null
+                                                                : () => unawaited(
+                                                                    _handleSaveSharedPreview(),
+                                                                  ),
+                                                      ),
+                                                      AetherButton(
+                                                        key: const ValueKey(
+                                                          'exit_shared_preview_btn',
+                                                        ),
+                                                        label: '退出预览',
+                                                        variant:
+                                                            AetherButtonVariant
+                                                                .text,
+                                                        tone:
+                                                            AetherTone.neutral,
+                                                        size: AetherControlSize
+                                                            .small,
+                                                        onPressed:
+                                                            _handleExitSharedPreview,
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
                                     // 4.6 专注当前分支（Drill Down）顶部居中面包屑导航条
                                     if (ctrl.isDrilledDown)
                                       Positioned(
@@ -4622,6 +5099,9 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                         }
                                       },
                                       onExportProject: _exportProjectFromHome,
+                                      onShareProject: _shareProjectFromHome,
+                                      onOpenSharedLink:
+                                          _openSharedLinkFromDialog,
                                       onOpenDeliverablesHub:
                                           _openDeliverablesHub,
                                       onOpenSettings: _openSettings,

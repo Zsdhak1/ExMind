@@ -134,6 +134,7 @@ class NodeStyle {
     this.branchTapered,
     this.branchColorHex,
     this.numberingStyle,
+    this.branchColorSlot,
   });
 
   // ── 已有基础字段（保持兼容）──
@@ -162,6 +163,9 @@ class NodeStyle {
   final String? branchColorHex;
   final NodeNumberingStyle? numberingStyle;
 
+  /// 一级分支绑定的稳定色盘槽位（重排、删除、分离后分支颜色不漂移，切色盘仍可联动）。
+  final int? branchColorSlot;
+
   bool get isEmpty =>
       variant == null &&
       accentColorHex == null &&
@@ -184,7 +188,57 @@ class NodeStyle {
       branchLineWeight == null &&
       branchTapered == null &&
       branchColorHex == null &&
-      numberingStyle == null;
+      numberingStyle == null &&
+      branchColorSlot == null;
+
+  /// 为新建子节点或同级节点继承视觉样式（剔除 emoji、固定宽、编号、色槽及 `EdgeStyle.none`）。
+  NodeStyle inheritedForNewNode({required bool fromRoot}) {
+    if (fromRoot) return const NodeStyle();
+    return NodeStyle(
+      variant: variant,
+      accentColorHex: accentColorHex,
+      fontSize: fontSize,
+      borderRadius: borderRadius,
+      widthTier: widthTier,
+      edgeStyle: edgeStyle == EdgeStyle.none ? null : edgeStyle,
+      shape: shape,
+      fillMode: fillMode,
+      fillColorHex: fillColorHex,
+      borderStyle: borderStyle,
+      borderColorHex: borderColorHex,
+      borderWidth: borderWidth,
+      fontWeightName: fontWeightName,
+      textColorHex: textColorHex,
+      textAlign: textAlign,
+      branchEndpoint: branchEndpoint,
+      branchLineWeight: branchLineWeight,
+      branchTapered: branchTapered,
+      branchColorHex: branchColorHex,
+    );
+  }
+
+  /// 清空外观覆盖，但保留自由节点的 `EdgeStyle.none` 与自身绑定的 `branchColorSlot`。
+  NodeStyle resetVisualStylePreservingStructure() {
+    return NodeStyle(
+      edgeStyle: edgeStyle == EdgeStyle.none ? EdgeStyle.none : null,
+      branchColorSlot: branchColorSlot,
+    );
+  }
+
+  /// 从格式刷/父节点同步视觉样式，保护目标节点自由态 `EdgeStyle.none`、自身色槽及可选 Emoji。
+  NodeStyle appliedFromStyleSource(
+    NodeStyle source, {
+    required bool targetIsFloating,
+    bool preserveEmoji = true,
+  }) {
+    return source.copyWith(
+      edgeStyle: targetIsFloating
+          ? EdgeStyle.none
+          : (source.edgeStyle == EdgeStyle.none ? null : source.edgeStyle),
+      branchColorSlot: branchColorSlot,
+      emoji: preserveEmoji ? emoji : source.emoji,
+    );
+  }
 
   NodeStyle copyWith({
     Object? variant = _unset,
@@ -209,6 +263,7 @@ class NodeStyle {
     Object? branchTapered = _unset,
     Object? branchColorHex = _unset,
     Object? numberingStyle = _unset,
+    Object? branchColorSlot = _unset,
   }) {
     return NodeStyle(
       variant: identical(variant, _unset)
@@ -271,6 +326,9 @@ class NodeStyle {
       numberingStyle: identical(numberingStyle, _unset)
           ? this.numberingStyle
           : numberingStyle as NodeNumberingStyle?,
+      branchColorSlot: identical(branchColorSlot, _unset)
+          ? this.branchColorSlot
+          : branchColorSlot as int?,
     );
   }
 
@@ -300,6 +358,7 @@ class NodeStyle {
     if (branchTapered != null) map['branchTapered'] = branchTapered;
     if (branchColorHex != null) map['branchColorHex'] = branchColorHex;
     if (numberingStyle != null) map['numberingStyle'] = numberingStyle!.name;
+    if (branchColorSlot != null) map['branchColorSlot'] = branchColorSlot;
     return map;
   }
 
@@ -331,6 +390,7 @@ class NodeStyle {
       branchColorHex: json['branchColorHex'] as String?,
       numberingStyle:
           _parseEnum(NodeNumberingStyle.values, json['numberingStyle']),
+      branchColorSlot: (json['branchColorSlot'] as num?)?.toInt(),
     );
   }
 
@@ -359,7 +419,8 @@ class NodeStyle {
           branchLineWeight == other.branchLineWeight &&
           branchTapered == other.branchTapered &&
           branchColorHex == other.branchColorHex &&
-          numberingStyle == other.numberingStyle;
+          numberingStyle == other.numberingStyle &&
+          branchColorSlot == other.branchColorSlot;
 
   @override
   int get hashCode => Object.hashAll(<Object?>[
@@ -385,6 +446,7 @@ class NodeStyle {
         branchTapered,
         branchColorHex,
         numberingStyle,
+        branchColorSlot,
       ]);
 }
 

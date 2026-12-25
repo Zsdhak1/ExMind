@@ -70,6 +70,8 @@ class WorkbenchMainMenuCallbacks {
     this.onOpenHome,
     this.onOpenOnboarding,
     this.onStartTutorialProject,
+    this.onShareProject,
+    this.onOpenSharedLink,
   });
 
   final bool immersiveMode;
@@ -125,6 +127,8 @@ class WorkbenchMainMenuCallbacks {
   final VoidCallback? onOpenHome;
   final VoidCallback? onOpenOnboarding;
   final VoidCallback? onStartTutorialProject;
+  final VoidCallback? onShareProject;
+  final VoidCallback? onOpenSharedLink;
 }
 
 /// 顶部左侧主菜单、全局导航开关、项目切换与本地保存状态胶囊。
@@ -144,6 +148,8 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
     required this.onOpenGitHubAuth,
     required this.onOpenCloudSyncSettings,
     this.onOpenHome,
+    this.onShareProject,
+    this.onOpenSharedLink,
     this.homeButtonKey,
     this.mainMenu,
     this.compact = false,
@@ -163,6 +169,8 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
   final VoidCallback onOpenGitHubAuth;
   final VoidCallback onOpenCloudSyncSettings;
   final VoidCallback? onOpenHome;
+  final VoidCallback? onShareProject;
+  final VoidCallback? onOpenSharedLink;
   final GlobalKey? homeButtonKey;
   final WorkbenchMainMenuCallbacks? mainMenu;
   final bool compact;
@@ -214,6 +222,18 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
         shortcut: 'Ctrl+Shift+E',
         onPressed: onImportExport,
       ),
+      if (menu.onShareProject != null)
+        AetherMenuItem(
+          '在线分享导图...',
+          icon: AetherIcons.link,
+          onPressed: activeProject != null ? menu.onShareProject : null,
+        ),
+      if (menu.onOpenSharedLink != null)
+        AetherMenuItem(
+          '打开分享链接...',
+          icon: AetherIcons.openInNew,
+          onPressed: menu.onOpenSharedLink,
+        ),
       AetherMenuItem(
         '偏好设置',
         icon: AetherIcons.settings,
@@ -354,6 +374,7 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
           AetherMenuItem(
             '重设样式',
             icon: AetherIcons.restartAlt,
+            shortcut: 'Ctrl+Shift+Space',
             onPressed: hasSelection ? menu.onResetStyle : null,
           ),
           const AetherMenuSeparator(),
@@ -372,6 +393,7 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
           AetherMenuItem(
             '展开全部分支',
             icon: AetherIcons.unfoldMore,
+            shortcut: 'Alt+Shift+A',
             onPressed: activeProject != null ? menu.onExpandAll : null,
           ),
           AetherMenuItem(
@@ -606,6 +628,7 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
           AetherMenuItem(
             '右侧检视面板',
             icon: AetherIcons.dockToRight,
+            shortcut: 'Ctrl+Shift+\\',
             checked: menu.showInspector,
             onPressed: menu.onToggleInspector,
           ),
@@ -799,6 +822,18 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
                   shortcut: 'Ctrl+Shift+E',
                   onPressed: onImportExport,
                 ),
+                if (onShareProject != null)
+                  AetherMenuItem(
+                    '在线分享当前导图...',
+                    icon: AetherIcons.link,
+                    onPressed: onShareProject,
+                  ),
+                if (onOpenSharedLink != null)
+                  AetherMenuItem(
+                    '打开分享链接...',
+                    icon: AetherIcons.openInNew,
+                    onPressed: onOpenSharedLink,
+                  ),
                 AetherMenuItem(
                   '新建项目',
                   icon: AetherIcons.createNewFolder,
@@ -1339,7 +1374,9 @@ class WorkbenchRightHeaderPill extends StatelessWidget {
           child: _WorkbenchCircularHeaderButton(
             icon: AetherIcons.dockToRight,
             semanticLabel: showInspector ? '收起右侧样式与详情面板' : '展开右侧样式与详情面板',
-            tooltip: showInspector ? '收起右侧样式与详情面板' : '展开右侧样式与详情面板',
+            tooltip: showInspector
+                ? '收起右侧样式与详情面板 (Ctrl+Shift+\\)'
+                : '展开右侧样式与详情面板 (Ctrl+Shift+\\)',
             selected: showInspector,
             onPressed: onToggleInspector,
           ),

@@ -37,22 +37,20 @@ extension MindMapControllerAppearance on MindMapController {
         _uiScale = savedScale.clamp(0.75, 1.50);
         uiScaleListenable.value = _uiScale;
       }
-      final savedBaseUrl = prefs.getString(MindMapController._prefAiBaseUrl);
-      final savedApiKey = prefs.getString(MindMapController._prefAiApiKey);
-      final savedModel = prefs.getString(MindMapController._prefAiModel);
-      final savedTemp = prefs.getDouble(MindMapController._prefAiTemperature);
-      if (savedBaseUrl != null ||
-          savedApiKey != null ||
-          savedModel != null ||
-          savedTemp != null) {
-        _aiConfig = _aiConfig.copyWith(
-          baseUrl: savedBaseUrl ?? _aiConfig.baseUrl,
-          apiKey: savedApiKey ?? _aiConfig.apiKey,
-          model: savedModel ?? _aiConfig.model,
-          temperature: savedTemp != null && savedTemp.isFinite
-              ? savedTemp.clamp(0.0, 1.5)
-              : _aiConfig.temperature,
-        );
+      final rawAiConfigV2 = prefs.getString(MindMapController._prefAiConfigV2);
+      if (rawAiConfigV2 != null && rawAiConfigV2.trim().isNotEmpty) {
+        try {
+          final decoded = jsonDecode(rawAiConfigV2);
+          if (decoded is Map<String, dynamic>) {
+            _aiConfig = AiConfig.fromJson(decoded);
+          } else {
+            _loadLegacyAiConfig(prefs);
+          }
+        } catch (_) {
+          _loadLegacyAiConfig(prefs);
+        }
+      } else {
+        _loadLegacyAiConfig(prefs);
       }
       _mcpEnabled = prefs.getBool(MindMapController._prefMcpEnabled) ?? true;
       final savedMcpPort = prefs.getInt(MindMapController._prefMcpPort);
@@ -72,6 +70,26 @@ extension MindMapControllerAppearance on MindMapController {
       _bumpAppearanceRevision();
     } catch (_) {
       // 忽略偏好读取异常，回退默认外观设置。
+    }
+  }
+
+  void _loadLegacyAiConfig(SharedPreferences prefs) {
+    final savedBaseUrl = prefs.getString(MindMapController._prefAiBaseUrl);
+    final savedApiKey = prefs.getString(MindMapController._prefAiApiKey);
+    final savedModel = prefs.getString(MindMapController._prefAiModel);
+    final savedTemp = prefs.getDouble(MindMapController._prefAiTemperature);
+    if (savedBaseUrl != null ||
+        savedApiKey != null ||
+        savedModel != null ||
+        savedTemp != null) {
+      _aiConfig = _aiConfig.copyWith(
+        baseUrl: savedBaseUrl ?? _aiConfig.baseUrl,
+        apiKey: savedApiKey ?? _aiConfig.apiKey,
+        model: savedModel ?? _aiConfig.model,
+        temperature: savedTemp != null && savedTemp.isFinite
+            ? savedTemp.clamp(0.0, 1.5)
+            : _aiConfig.temperature,
+      );
     }
   }
 
@@ -112,6 +130,10 @@ extension MindMapControllerAppearance on MindMapController {
         _accentSeed.toARGB32(),
       );
       await prefs.setDouble(MindMapController._prefUiScale, _uiScale);
+      await prefs.setString(
+        MindMapController._prefAiConfigV2,
+        jsonEncode(_aiConfig.toJson()),
+      );
       await prefs.setString(
         MindMapController._prefAiBaseUrl,
         _aiConfig.baseUrl,

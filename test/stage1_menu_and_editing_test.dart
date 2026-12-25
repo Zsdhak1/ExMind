@@ -345,9 +345,15 @@ void main() {
       text = toggleMarkdownFormat(text, MdInlineFormat.strikethrough);
       text = toggleMarkdownFormat(text, MdInlineFormat.underline);
       expect(text, '<u>~~***任务节点***~~</u>');
-      for (final fmt in MdInlineFormat.values) {
+      for (final fmt in const <MdInlineFormat>[
+        MdInlineFormat.bold,
+        MdInlineFormat.italic,
+        MdInlineFormat.strikethrough,
+        MdInlineFormat.underline,
+      ]) {
         expect(isMarkdownFormatActive(text, fmt), isTrue);
       }
+      expect(isMarkdownFormatActive(text, MdInlineFormat.code), isFalse);
       text = toggleMarkdownFormat(text, MdInlineFormat.italic);
       expect(text, '<u>~~**任务节点**~~</u>');
       text = toggleMarkdownFormat(text, MdInlineFormat.underline);

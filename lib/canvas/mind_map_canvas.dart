@@ -202,6 +202,7 @@ class MindMapCanvas extends StatefulWidget {
     required this.onEditNote,
     required this.onEditStyle,
     this.onAiDecompose,
+    this.onAiExtractDocument,
     this.onAiChat,
     this.onOpenHarness,
     this.onTapHarnessChip,
@@ -237,6 +238,7 @@ class MindMapCanvas extends StatefulWidget {
   final ValueChanged<String> onEditNote;
   final ValueChanged<String> onEditStyle;
   final ValueChanged<String>? onAiDecompose;
+  final ValueChanged<String>? onAiExtractDocument;
   final ValueChanged<String>? onAiChat;
   final ValueChanged<String>? onOpenHarness;
   final ValueChanged<String>? onTapHarnessChip;
@@ -2151,6 +2153,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         widget.onEditNote(nodeId);
       case NodeContextAction.aiDecompose:
         widget.onAiDecompose?.call(nodeId);
+      case NodeContextAction.aiExtractFromDocument:
+        widget.onAiExtractDocument?.call(nodeId);
       case NodeContextAction.aiChat:
         widget.onAiChat?.call(nodeId);
       case NodeContextAction.harnessLink:
@@ -2416,6 +2420,14 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                       hasFocusFilter && !effectiveFocusedIds.contains(entry.key),
                   isBeingDragged: project.layoutMode == LayoutMode.auto &&
                       _draggingNodeIds.contains(entry.key),
+                  isPendingAi: widget.controller.isPendingAiNode(entry.key),
+                  isPendingAiKept:
+                      widget.controller.isPendingAiNodeKept(entry.key),
+                  onTogglePendingAiKeep:
+                      widget.controller.isPendingAiNode(entry.key)
+                          ? () => widget.controller
+                              .togglePendingAiNodeKept(entry.key)
+                          : null,
                   hasCopiedStyle: widget.controller.hasCopiedNodeStyle,
                   expandLeft: !project.nodes[entry.key]!.isRoot &&
                       (layout.branchSides[entry.key] ?? 1) < 0,
@@ -2550,6 +2562,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                       : 0,
                   isSelected: widget.controller.isNodeSelected(editId),
                   isEditing: true,
+                  editReplaceInitialText:
+                      widget.controller.editingReplaceInitialText,
                   minEditHeight: editRect.height,
                   isDimmed: hasFocusFilter && !focusedIds.contains(editId),
                   isBeingDragged: false,
@@ -2561,6 +2575,12 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                   onCommitEdit: (value) =>
                       widget.controller.renameNode(editId, value),
                   onCancelEdit: widget.controller.stopEditing,
+                  onCommitAndAddChild: (text) {
+                    widget.controller.renameNode(editId, text);
+                    widget.controller.addChildNode(editId, startEdit: true);
+                  },
+                  onAdjustFontSize: (delta) =>
+                      widget.controller.adjustNodeFontSize(editId, delta),
                   onContextAction: (action) =>
                       _handleContextAction(editId, action),
                   onTapHarness: widget.onTapHarnessChip == null
@@ -4016,6 +4036,102 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                           ],
                         );
                       },
+                    ),
+                  );
+                }(),
+              // 7.9 AI 新节点审阅浮条（接受全部 / 仅保留勾选节点 / 全部拒绝）
+              if (widget.controller.pendingAiReview != null)
+                () {
+                  final review = widget.controller.pendingAiReview!;
+                  final aetherColors = AetherTheme.colorsOf(context);
+                  return Positioned(
+                    left: 16,
+                    right: 16,
+                    bottom: widget.bottomSafeClearance + 10,
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 680),
+                        child: AetherCard(
+                          key: const ValueKey('ai_pending_review_bar'),
+                          variant: AetherCardVariant.elevated,
+                          compact: true,
+                          magneticHover: false,
+                          elevateOnHover: false,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 10,
+                          ),
+                          child: Wrap(
+                            spacing: 10,
+                            runSpacing: 8,
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                spacing: 8,
+                                children: [
+                                  AetherIcon(
+                                    AetherIcons.autoAwesome,
+                                    size: 16,
+                                    color: aetherColors.primary,
+                                  ),
+                                  Flexible(
+                                    child: Text(
+                                      '${review.summary}（已选 ${review.keptCount}/${review.totalCount}，点节点角标可增删）',
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: aetherColors.onSurface,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  AetherButton(
+                                    key: const ValueKey(
+                                      'ai_review_accept_all_btn',
+                                    ),
+                                    label: '全部接受',
+                                    leadingIcon: AetherIcons.check,
+                                    variant: AetherButtonVariant.filled,
+                                    size: AetherControlSize.small,
+                                    onPressed: widget.controller
+                                        .acceptAllPendingAiNodes,
+                                  ),
+                                  AetherButton(
+                                    key: const ValueKey(
+                                      'ai_review_keep_selected_btn',
+                                    ),
+                                    label: '仅保留选中 (${review.keptCount})',
+                                    variant: AetherButtonVariant.tonal,
+                                    size: AetherControlSize.small,
+                                    onPressed: widget.controller
+                                        .keepSelectedPendingAiNodes,
+                                  ),
+                                  AetherButton(
+                                    key: const ValueKey(
+                                      'ai_review_reject_all_btn',
+                                    ),
+                                    label: '全部拒绝',
+                                    leadingIcon: AetherIcons.close,
+                                    variant: AetherButtonVariant.outlined,
+                                    tone: AetherTone.danger,
+                                    size: AetherControlSize.small,
+                                    onPressed: widget.controller
+                                        .rejectAllPendingAiNodes,
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
                     ),
                   );
                 }(),
