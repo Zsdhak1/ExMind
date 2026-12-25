@@ -406,6 +406,10 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('open_home_page_btn')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('project_home_page')), findsOneWidget);
+    final returnBtnRect = tester.getRect(
+      find.byKey(const ValueKey('home_return_canvas_btn')),
+    );
+    expect(returnBtnRect.right, lessThanOrEqualTo(360.0));
     await tester.tap(find.byKey(const ValueKey('home_search_btn')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('home_search_field')), findsOneWidget);

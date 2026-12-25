@@ -799,27 +799,39 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
 
   Widget _buildMobileQuickBar(BuildContext context, MindMapController ctrl) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: [
-            for (final sec in ProjectHomeSection.values) ...[
-              AetherButton(
-                label: _sectionTitle(sec),
-                variant: _section == sec
-                    ? AetherButtonVariant.tonal
-                    : AetherButtonVariant.text,
-                tone: _section == sec
-                    ? AetherTone.primary
-                    : AetherTone.neutral,
-                size: AetherControlSize.small,
-                onPressed: () => _selectSection(sec),
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (var i = 0; i < ProjectHomeSection.values.length; i++) ...[
+                    if (i > 0) const SizedBox(width: 4),
+                    AetherButton(
+                      label: _sectionTitle(ProjectHomeSection.values[i]),
+                      variant: _section == ProjectHomeSection.values[i]
+                          ? AetherButtonVariant.tonal
+                          : AetherButtonVariant.text,
+                      tone: _section == ProjectHomeSection.values[i]
+                          ? AetherTone.primary
+                          : AetherTone.neutral,
+                      size: AetherControlSize.small,
+                      onPressed: () =>
+                          _selectSection(ProjectHomeSection.values[i]),
+                    ),
+                  ],
+                ],
               ),
-              const SizedBox(width: 6),
-            ],
-            if (ctrl.activeProject != null)
-              AetherButton(
+            ),
+          ),
+          if (ctrl.activeProject != null) ...[
+            const SizedBox(width: 8),
+            KeyedSubtree(
+              key: widget.returnToCanvasButtonKey,
+              child: AetherButton(
+                key: const ValueKey('home_return_canvas_btn'),
                 label: '返回画布',
                 leadingIcon: AetherIcons.arrowBack,
                 variant: AetherButtonVariant.outlined,
@@ -827,8 +839,9 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
                 size: AetherControlSize.small,
                 onPressed: widget.onReturnToCanvas,
               ),
+            ),
           ],
-        ),
+        ],
       ),
     );
   }
