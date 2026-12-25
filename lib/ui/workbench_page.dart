@@ -2706,18 +2706,18 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         ),
       ),
       AetherCommandItem(
-        '开始交互式实例教学（示例导图）',
+        '打开上手示例导图',
         group: '快捷操作',
-        subtitle: '打开内置示例导图，按分区导览、箭头提示、实战演练与清单由浅入深上手',
-        keywords: 'tutorial walkthrough tour spotlight checklist 示例 教学 实战 导览 清单',
+        subtitle: '在示例导图上按导览与清单完成 5 项核心编辑练习',
+        keywords: 'tutorial walkthrough tour spotlight checklist 示例 教学 导览 清单',
         icon: AetherIcons.lightbulb,
         onPressed: () =>
             unawaited(_startInteractiveTutorial(startWithTour: true)),
       ),
       AetherCommandItem(
-        '重置示例导图并重新练习',
+        '重置上手示例导图',
         group: '快捷操作',
-        subtitle: '还原交互式示例项目到初始状态并重新开始 5 步实战演练',
+        subtitle: '将示例项目恢复到初始状态并重新开始练习',
         keywords: 'reset tutorial practice 重置 示例 导图 重新 练习',
         icon: AetherIcons.restartAlt,
         onPressed: () => unawaited(
@@ -2729,9 +2729,9 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         ),
       ),
       AetherCommandItem(
-        '打开 / 隐藏上手清单',
+        '显示 / 隐藏上手清单',
         group: '快捷操作',
-        subtitle: '切换画布右下角的新手引导渐进任务清单',
+        subtitle: '切换画布右下角的上手任务清单',
         keywords: 'checklist onboarding progress 清单 进度 新手',
         icon: AetherIcons.taskAlt,
         onPressed: () => _onboardingController.setChecklistVisible(

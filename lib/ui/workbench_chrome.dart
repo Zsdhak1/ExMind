@@ -649,8 +649,8 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
           ),
           if (menu.onStartTutorialProject != null)
             AetherMenuItem(
-              '进入实例教学示例项目',
-              icon: AetherIcons.autoAwesome,
+              '打开上手示例导图',
+              icon: AetherIcons.lightbulb,
               onPressed: menu.onStartTutorialProject,
             ),
           if (menu.onOpenOnboarding != null)

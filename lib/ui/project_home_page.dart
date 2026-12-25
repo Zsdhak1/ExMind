@@ -513,7 +513,7 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
                     _HomeNavTile(
                       key: const ValueKey('home_nav_tutorial'),
                       icon: AetherIcons.lightbulb,
-                      label: '实例教学示例',
+                      label: '上手示例',
                       selected: false,
                       onPressed: () {
                         if (isDrawer) setState(() => _mobileDrawerOpen = false);

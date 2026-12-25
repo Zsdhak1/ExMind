@@ -588,7 +588,7 @@ class OnboardingController extends ChangeNotifier {
           notify: false,
         );
       }
-      _emitCompletionToast('已完成「${lesson.title}」小课堂');
+      _emitCompletionToast('已完成「${lesson.title}」说明');
     }
 
     _spotlightQueue = const <SpotlightLesson>[];
@@ -804,7 +804,7 @@ class OnboardingController extends ChangeNotifier {
         _stepBaseline = null;
         _walkthroughCelebrationVisible = true;
         _emitCompletionToast(
-          '${step.completionSummary} 全部 5 步核心实战已完成！',
+          '${step.completionSummary} 5 项核心练习已全部完成。',
         );
         _updatePersisted(
           _persisted.copyWith(

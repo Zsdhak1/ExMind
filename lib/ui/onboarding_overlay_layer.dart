@@ -32,7 +32,6 @@ Future<void> showDeferredFeatureTeachingDialog(
     builder: (dialogContext) {
       final colors = AetherTheme.colorsOf(dialogContext);
       final isDark = colors.scheme.brightness == Brightness.dark;
-      final hairline = colors.onSurface.withValues(alpha: isDark ? 0.10 : 0.08);
 
       return Column(
         mainAxisSize: MainAxisSize.min,
@@ -40,28 +39,13 @@ Future<void> showDeferredFeatureTeachingDialog(
         children: [
           Row(
             children: [
-              Container(
-                width: 30,
-                height: 30,
-                decoration: BoxDecoration(
-                  color: colors.primary.withValues(alpha: isDark ? 0.18 : 0.10),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                alignment: Alignment.center,
-                child: AetherIcon(
-                  AetherIcons.lightbulb,
-                  size: 18,
-                  color: colors.primary,
-                ),
-              ),
-              const SizedBox(width: 10),
               Expanded(
                 child: Text(
                   '是否开始教学？',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 15.5,
+                    fontSize: 15,
                     fontWeight: FontWeight.w600,
                     letterSpacing: -0.2,
                     color: colors.onSurface,
@@ -69,18 +53,33 @@ Future<void> showDeferredFeatureTeachingDialog(
                 ),
               ),
               const SizedBox(width: 8),
-              AetherTag(
-                label: lesson.estimatedTime,
-                size: AetherControlSize.small,
-                tone: AetherTone.primary,
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: colors.onSurface.withValues(
+                    alpha: isDark ? 0.08 : 0.05,
+                  ),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  lesson.estimatedTime,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w500,
+                    color: colors.onSurfaceVariant,
+                    fontFeatures: const <FontFeature>[
+                      FontFeature.tabularFigures(),
+                    ],
+                  ),
+                ),
               ),
             ],
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
           Text(
             lesson.title,
             style: TextStyle(
-              fontSize: 14.5,
+              fontSize: 14,
               fontWeight: FontWeight.w600,
               letterSpacing: -0.15,
               color: colors.onSurface,
@@ -97,38 +96,21 @@ Future<void> showDeferredFeatureTeachingDialog(
           ),
           const SizedBox(height: 12),
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
               color: colors.surfaceContainerLow,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: hairline),
+              borderRadius: BorderRadius.circular(8),
             ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(top: 2),
-                  child: AetherIcon(
-                    AetherIcons.info,
-                    size: 14,
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    lesson.summary,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      height: 1.45,
-                      color: colors.onSurface.withValues(alpha: 0.88),
-                    ),
-                  ),
-                ),
-              ],
+            child: Text(
+              lesson.summary,
+              style: TextStyle(
+                fontSize: 12.5,
+                height: 1.5,
+                color: colors.onSurfaceVariant,
+              ),
             ),
           ),
-          const SizedBox(height: 18),
+          const SizedBox(height: 16),
           Wrap(
             alignment: WrapAlignment.end,
             crossAxisAlignment: WrapCrossAlignment.center,
@@ -137,7 +119,7 @@ Future<void> showDeferredFeatureTeachingDialog(
             children: [
               AetherButton(
                 key: const ValueKey('deferred_teaching_never_btn'),
-                label: '不再提示这类教学',
+                label: '不再提示',
                 variant: AetherButtonVariant.text,
                 tone: AetherTone.neutral,
                 size: AetherControlSize.small,
@@ -164,7 +146,6 @@ Future<void> showDeferredFeatureTeachingDialog(
               AetherButton(
                 key: const ValueKey('deferred_teaching_accept_btn'),
                 label: '开始教学',
-                leadingIcon: AetherIcons.autoAwesome,
                 variant: AetherButtonVariant.filled,
                 size: AetherControlSize.small,
                 onPressed: () {
@@ -852,30 +833,33 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
       isDark ? colors.surfaceContainerHigh : colors.surface;
 
   Color _hairlineBorderColor(AetherColorPalette colors, bool isDark) =>
-      colors.onSurface.withValues(alpha: isDark ? 0.11 : 0.09);
+      colors.onSurface.withValues(alpha: isDark ? 0.06 : 0.07);
+
+  Color _mutedPositiveColor(bool isDark) =>
+      isDark ? const Color(0xFF34D399) : const Color(0xFF047857);
 
   List<BoxShadow> _cardShadows(bool isDark) => isDark
       ? <BoxShadow>[
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.40),
-            blurRadius: 24,
-            offset: const Offset(0, 10),
+            color: Colors.black.withValues(alpha: 0.34),
+            blurRadius: 20,
+            offset: const Offset(0, 8),
           ),
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.22),
-            blurRadius: 6,
-            offset: const Offset(0, 2),
+            color: Colors.black.withValues(alpha: 0.18),
+            blurRadius: 4,
+            offset: const Offset(0, 1),
           ),
         ]
       : <BoxShadow>[
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.10),
-            blurRadius: 22,
-            offset: const Offset(0, 8),
+            color: Colors.black.withValues(alpha: 0.08),
+            blurRadius: 18,
+            offset: const Offset(0, 6),
           ),
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.04),
-            blurRadius: 5,
+            color: Colors.black.withValues(alpha: 0.03),
+            blurRadius: 4,
             offset: const Offset(0, 1),
           ),
         ];
@@ -898,37 +882,41 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
 
   Widget _buildTipChip(String text, AetherColorPalette colors, bool isDark) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
         color: colors.surfaceContainerLow,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(
-          color: colors.onSurface.withValues(alpha: isDark ? 0.08 : 0.06),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 12,
+          height: 1.45,
+          color: colors.onSurfaceVariant,
         ),
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 1.5),
-            child: AetherIcon(
-              AetherIcons.lightbulb,
-              size: 13.5,
-              color: colors.primary,
-            ),
-          ),
-          const SizedBox(width: 7),
-          Expanded(
-            child: Text(
-              text,
-              style: TextStyle(
-                fontSize: 12,
-                height: 1.4,
-                color: colors.onSurfaceVariant,
-              ),
-            ),
-          ),
-        ],
+    );
+  }
+
+  Widget _buildStepCounterBadge(
+    String text,
+    AetherColorPalette colors,
+    bool isDark,
+  ) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: colors.onSurface.withValues(alpha: isDark ? 0.08 : 0.05),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w500,
+          color: colors.onSurfaceVariant,
+          fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+        ),
       ),
     );
   }
@@ -1036,17 +1024,26 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
                   key: const ValueKey('onboarding_tour_card'),
                   decoration: _floatingCardDecoration(colors, isDark),
                   child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(16),
+                    padding: const EdgeInsets.all(20),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         Row(
                           children: [
-                            AetherTag(
-                              label: '分区导览 ${idx + 1} / $total',
-                              size: AetherControlSize.small,
-                              tone: AetherTone.primary,
+                            Text(
+                              '导览',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w500,
+                                color: colors.onSurfaceVariant,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            _buildStepCounterBadge(
+                              '${idx + 1} / $total',
+                              colors,
+                              isDark,
                             ),
                             const Spacer(),
                             _buildProgressDots(
@@ -1066,21 +1063,21 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
                             color: colors.onSurface,
                           ),
                         ),
-                        const SizedBox(height: 6),
+                        const SizedBox(height: 8),
                         Text(
                           step.description,
                           style: TextStyle(
-                            fontSize: 12.8,
+                            fontSize: 13,
                             height: 1.5,
                             color: colors.onSurfaceVariant,
                           ),
                         ),
                         if (step.tip != null &&
                             step.tip!.trim().isNotEmpty) ...[
-                          const SizedBox(height: 10),
+                          const SizedBox(height: 12),
                           _buildTipChip(step.tip!, colors, isDark),
                         ],
-                        const SizedBox(height: 14),
+                        const SizedBox(height: 16),
                         SizedBox(
                           width: double.infinity,
                           child: Wrap(
@@ -1091,7 +1088,7 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
                             children: [
                               AetherButton(
                                 key: const ValueKey('onboarding_tour_skip_btn'),
-                                label: '跳过导览',
+                                label: '跳过',
                                 variant: AetherButtonVariant.text,
                                 tone: AetherTone.neutral,
                                 size: AetherControlSize.small,
@@ -1209,38 +1206,22 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
                   colors,
                   isDark,
                   radius: 12.0,
-                  borderColor: colors.primary.withValues(
-                    alpha: isDark ? 0.34 : 0.24,
-                  ),
                 ),
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 9),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Row(
                         children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              color: colors.primary,
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Text(
-                              '实战 ${step.stepNumber} / $total',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: colors.onPrimary,
-                                fontFeatures: const <FontFeature>[
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
-                            ),
+                          _buildStepCounterBadge(
+                            '${step.stepNumber} / $total',
+                            colors,
+                            isDark,
                           ),
                           const SizedBox(width: 8),
                           Expanded(
@@ -1251,7 +1232,7 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
                               style: TextStyle(
                                 fontSize: 13.5,
                                 fontWeight: FontWeight.w600,
-                                letterSpacing: -0.1,
+                                letterSpacing: -0.15,
                                 color: colors.onSurface,
                               ),
                             ),
@@ -1269,48 +1250,54 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
                           ],
                         ],
                       ),
-                      const SizedBox(height: 6),
-                      Text(
-                        step.instruction,
-                        style: TextStyle(
-                          fontSize: 12.4,
-                          height: 1.45,
-                          color: colors.onSurfaceVariant,
-                        ),
-                      ),
                       const SizedBox(height: 8),
-                      Wrap(
-                        alignment: WrapAlignment.end,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: 6,
-                        runSpacing: 6,
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
                         children: [
-                          AetherButton(
-                            key: const ValueKey('onboarding_wt_focus_btn'),
-                            label: '定位节点',
-                            leadingIcon: AetherIcons.myLocation,
-                            variant: AetherButtonVariant.tonal,
-                            tone: AetherTone.primary,
-                            size: AetherControlSize.small,
-                            onPressed: () =>
-                                widget.onFocusNode(step.targetNodeId),
+                          Expanded(
+                            child: Text(
+                              step.instruction,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                height: 1.45,
+                                color: colors.onSurfaceVariant,
+                              ),
+                            ),
                           ),
-                          AetherButton(
-                            key: const ValueKey('onboarding_wt_skip_btn'),
-                            label: '跳过此步',
-                            variant: AetherButtonVariant.text,
-                            tone: AetherTone.neutral,
-                            size: AetherControlSize.small,
-                            onPressed: controller.skipCurrentWalkthroughStep,
-                          ),
-                          AetherButton(
-                            key: const ValueKey('onboarding_wt_pause_btn'),
-                            label: '暂停',
-                            leadingIcon: AetherIcons.pause,
-                            variant: AetherButtonVariant.text,
-                            tone: AetherTone.neutral,
-                            size: AetherControlSize.small,
-                            onPressed: controller.pauseWalkthrough,
+                          const SizedBox(width: 8),
+                          Wrap(
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 4,
+                            runSpacing: 4,
+                            children: [
+                              AetherButton(
+                                key: const ValueKey('onboarding_wt_focus_btn'),
+                                label: '定位',
+                                leadingIcon: AetherIcons.myLocation,
+                                variant: AetherButtonVariant.text,
+                                tone: AetherTone.neutral,
+                                size: AetherControlSize.small,
+                                onPressed: () =>
+                                    widget.onFocusNode(step.targetNodeId),
+                              ),
+                              AetherButton(
+                                key: const ValueKey('onboarding_wt_skip_btn'),
+                                label: '跳过',
+                                variant: AetherButtonVariant.text,
+                                tone: AetherTone.neutral,
+                                size: AetherControlSize.small,
+                                onPressed:
+                                    controller.skipCurrentWalkthroughStep,
+                              ),
+                              AetherButton(
+                                key: const ValueKey('onboarding_wt_pause_btn'),
+                                label: '暂停',
+                                variant: AetherButtonVariant.text,
+                                tone: AetherTone.neutral,
+                                size: AetherControlSize.small,
+                                onPressed: controller.pauseWalkthrough,
+                              ),
+                            ],
                           ),
                         ],
                       ),
@@ -1350,12 +1337,9 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
                 colors,
                 isDark,
                 radius: 14.0,
-                borderColor: colors.success.withValues(
-                  alpha: isDark ? 0.36 : 0.28,
-                ),
               ),
               child: Padding(
-                padding: const EdgeInsets.all(14),
+                padding: const EdgeInsets.all(16),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1363,41 +1347,35 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Container(
-                          width: 34,
-                          height: 34,
-                          decoration: BoxDecoration(
-                            color: colors.successContainer,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          alignment: Alignment.center,
+                        Padding(
+                          padding: const EdgeInsets.only(top: 1),
                           child: AetherIcon(
                             AetherIcons.checkCircle,
                             filled: true,
-                            size: 19,
-                            color: colors.success,
+                            size: 18,
+                            color: _mutedPositiveColor(isDark),
                           ),
                         ),
-                        const SizedBox(width: 11),
+                        const SizedBox(width: 8),
                         Expanded(
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Text(
-                                '已完成全部 5 步核心实战',
+                                '已完成 5 项核心练习',
                                 style: TextStyle(
-                                  fontSize: 14.5,
+                                  fontSize: 14,
                                   fontWeight: FontWeight.w600,
                                   letterSpacing: -0.15,
                                   color: colors.onSurface,
                                 ),
                               ),
-                              const SizedBox(height: 3),
+                              const SizedBox(height: 4),
                               Text(
-                                '你已熟练掌握 ExMind 核心操作，随时可前往项目主页新建导图，或重置示例继续练习。',
+                                '可在项目主页新建导图，或重置示例继续练习。',
                                 style: TextStyle(
-                                  fontSize: 12.4,
+                                  fontSize: 12.5,
                                   height: 1.45,
                                   color: colors.onSurfaceVariant,
                                 ),
@@ -1407,7 +1385,7 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
                         ),
                       ],
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 16),
                     Wrap(
                       alignment: WrapAlignment.end,
                       spacing: 8,
@@ -1417,8 +1395,7 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
                           key: const ValueKey(
                             'onboarding_celebration_reset_btn',
                           ),
-                          label: '重置再练一次',
-                          leadingIcon: AetherIcons.restartAlt,
+                          label: '重置示例',
                           variant: AetherButtonVariant.text,
                           tone: AetherTone.neutral,
                           size: AetherControlSize.small,
@@ -1428,10 +1405,9 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
                           key: const ValueKey(
                             'onboarding_celebration_home_btn',
                           ),
-                          label: '打开项目主页',
-                          leadingIcon: AetherIcons.home,
-                          variant: AetherButtonVariant.tonal,
-                          tone: AetherTone.primary,
+                          label: '项目主页',
+                          variant: AetherButtonVariant.outlined,
+                          tone: AetherTone.neutral,
                           size: AetherControlSize.small,
                           onPressed: () {
                             controller.dismissWalkthroughCelebration();
@@ -1443,7 +1419,6 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
                             'onboarding_celebration_close_btn',
                           ),
                           label: '完成',
-                          leadingIcon: AetherIcons.check,
                           variant: AetherButtonVariant.filled,
                           size: AetherControlSize.small,
                           onPressed: controller.dismissWalkthroughCelebration,
@@ -1779,16 +1754,14 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
               tipX: tipX,
               tipY: tipY,
               fillColor: _cardSurfaceColor(colors, isDark),
-              borderColor: colors.primary.withValues(
-                alpha: isDark ? 0.36 : 0.28,
-              ),
-              shadowColor: Colors.black.withValues(alpha: isDark ? 0.38 : 0.14),
+              borderColor: _hairlineBorderColor(colors, isDark),
+              shadowColor: Colors.black.withValues(alpha: isDark ? 0.34 : 0.10),
               isDark: isDark,
             ),
             child: Padding(
               padding: bodyPadding,
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+                padding: const EdgeInsets.fromLTRB(16, 12, 12, 12),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1796,22 +1769,23 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
                     Row(
                       children: [
                         Container(
-                          width: 7,
-                          height: 7,
+                          width: 6,
+                          height: 6,
                           decoration: BoxDecoration(
                             color: colors.primary,
                             shape: BoxShape.circle,
                           ),
                         ),
-                        const SizedBox(width: 7),
+                        const SizedBox(width: 8),
                         Expanded(
                           child: Text(
                             cue.title,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              fontSize: 12.8,
+                              fontSize: 13,
                               fontWeight: FontWeight.w600,
+                              letterSpacing: -0.1,
                               color: colors.onSurface,
                             ),
                           ),
@@ -1834,7 +1808,7 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
                       child: Text(
                         cue.message,
                         style: TextStyle(
-                          fontSize: 12.2,
+                          fontSize: 12.5,
                           height: 1.45,
                           color: colors.onSurfaceVariant,
                         ),
@@ -1842,7 +1816,7 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
                     ),
                     if (cue.shortcutHint != null &&
                         cue.shortcutHint!.trim().isNotEmpty) ...[
-                      const SizedBox(height: 7),
+                      const SizedBox(height: 8),
                       Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -1851,11 +1825,11 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
                             style: TextStyle(
                               fontSize: 11,
                               color: colors.onSurfaceVariant.withValues(
-                                alpha: 0.80,
+                                alpha: 0.78,
                               ),
                             ),
                           ),
-                          const SizedBox(width: 6),
+                          const SizedBox(width: 8),
                           AetherKbd(cue.shortcutHint!, small: true),
                         ],
                       ),
@@ -1896,8 +1870,7 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
       estimatedHeight: lesson.keyTip != null ? 268.0 : 220.0,
     );
 
-    final scrimColor = colors.scrim.withValues(alpha: isDark ? 0.58 : 0.44);
-    final headerLabel = total > 1 ? '功能聚光灯 ${idx + 1} / $total' : '功能聚光灯';
+    final scrimColor = colors.scrim.withValues(alpha: isDark ? 0.56 : 0.42);
 
     return Positioned.fill(
       key: const ValueKey('onboarding_spotlight_overlay'),
@@ -1940,28 +1913,30 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
                 ),
                 child: DecoratedBox(
                   key: const ValueKey('onboarding_spotlight_card'),
-                  decoration: _floatingCardDecoration(
-                    colors,
-                    isDark,
-                    borderColor: colors.primary.withValues(
-                      alpha: isDark ? 0.34 : 0.24,
-                    ),
-                  ),
+                  decoration: _floatingCardDecoration(colors, isDark),
                   child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(16),
+                    padding: const EdgeInsets.all(20),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         Row(
                           children: [
-                            AetherTag(
-                              label: headerLabel,
-                              leadingIcon: AetherIcons.autoAwesome,
-                              size: AetherControlSize.small,
-                              tone: AetherTone.primary,
+                            Text(
+                              '功能说明',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w500,
+                                color: colors.onSurfaceVariant,
+                              ),
                             ),
                             if (total > 1) ...[
+                              const SizedBox(width: 8),
+                              _buildStepCounterBadge(
+                                '${idx + 1} / $total',
+                                colors,
+                                isDark,
+                              ),
                               const Spacer(),
                               _buildProgressDots(
                                 total: total,
@@ -1981,21 +1956,21 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
                             color: colors.onSurface,
                           ),
                         ),
-                        const SizedBox(height: 6),
+                        const SizedBox(height: 8),
                         Text(
                           lesson.description,
                           style: TextStyle(
-                            fontSize: 12.8,
+                            fontSize: 13,
                             height: 1.5,
                             color: colors.onSurfaceVariant,
                           ),
                         ),
                         if (lesson.keyTip != null &&
                             lesson.keyTip!.trim().isNotEmpty) ...[
-                          const SizedBox(height: 10),
+                          const SizedBox(height: 12),
                           _buildTipChip(lesson.keyTip!, colors, isDark),
                         ],
-                        const SizedBox(height: 14),
+                        const SizedBox(height: 16),
                         Wrap(
                           alignment: WrapAlignment.end,
                           crossAxisAlignment: WrapCrossAlignment.center,
@@ -2019,8 +1994,8 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
                                   'onboarding_spotlight_action_btn',
                                 ),
                                 label: lesson.primaryActionLabel!,
-                                variant: AetherButtonVariant.tonal,
-                                tone: AetherTone.primary,
+                                variant: AetherButtonVariant.outlined,
+                                tone: AetherTone.neutral,
                                 size: AetherControlSize.small,
                                 onPressed: () =>
                                     widget.onSpotlightPrimaryAction(lesson),
@@ -2029,7 +2004,7 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
                               key: const ValueKey(
                                 'onboarding_spotlight_next_btn',
                               ),
-                              label: idx < total - 1 ? '下一步' : '完成了解',
+                              label: idx < total - 1 ? '下一步' : '完成',
                               trailingIcon: idx < total - 1
                                   ? AetherIcons.arrowForward
                                   : AetherIcons.check,
@@ -2119,7 +2094,8 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
     final total = controller.totalChecklistCount;
     final progress = controller.checklistProgress.clamp(0.0, 1.0);
     final allDone = controller.isAllChecklistCompleted;
-    final barColor = allDone ? colors.success : colors.primary;
+    final positive = _mutedPositiveColor(isDark);
+    final barColor = allDone ? positive : colors.primary;
 
     return DecoratedBox(
       decoration: _floatingCardDecoration(colors, isDark, radius: 999.0),
@@ -2137,14 +2113,14 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
                 AetherIcon(
                   AetherIcons.taskAlt,
                   size: 15,
-                  color: allDone ? colors.success : colors.primary,
+                  color: allDone ? positive : colors.onSurfaceVariant,
                 ),
-                const SizedBox(width: 7),
+                const SizedBox(width: 8),
                 Text(
                   '上手清单 $completed/$total',
                   style: TextStyle(
                     fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
+                    fontWeight: FontWeight.w500,
                     color: colors.onSurface,
                     fontFeatures: const <FontFeature>[
                       FontFeature.tabularFigures(),
@@ -2153,14 +2129,14 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
                 ),
                 const SizedBox(width: 8),
                 SizedBox(
-                  width: 44,
-                  height: 5,
+                  width: 40,
+                  height: 4,
                   child: ClipRRect(
                     borderRadius: BorderRadius.circular(999),
                     child: DecoratedBox(
                       decoration: BoxDecoration(
                         color: colors.onSurface.withValues(
-                          alpha: isDark ? 0.14 : 0.10,
+                          alpha: isDark ? 0.12 : 0.08,
                         ),
                       ),
                       child: Align(
@@ -2173,7 +2149,7 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
                     ),
                   ),
                 ),
-                const SizedBox(width: 5),
+                const SizedBox(width: 4),
                 AetherIcon(
                   AetherIcons.expandLess,
                   size: 16,
@@ -2218,35 +2194,27 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
             children: [
               // Header + progress bar
               Padding(
-                padding: const EdgeInsets.fromLTRB(12, 10, 6, 8),
+                padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Row(
                       children: [
-                        AetherIcon(
-                          AetherIcons.taskAlt,
-                          size: 16,
-                          color: allDone ? colors.success : colors.primary,
-                        ),
-                        const SizedBox(width: 7),
                         Text(
                           '上手清单',
                           style: TextStyle(
                             fontSize: 13.5,
                             fontWeight: FontWeight.w600,
-                            letterSpacing: -0.1,
+                            letterSpacing: -0.15,
                             color: colors.onSurface,
                           ),
                         ),
-                        const SizedBox(width: 7),
-                        AetherTag(
-                          label: '$completed/$total',
-                          size: AetherControlSize.small,
-                          tone: allDone
-                              ? AetherTone.success
-                              : AetherTone.primary,
+                        const SizedBox(width: 8),
+                        _buildStepCounterBadge(
+                          '$completed / $total',
+                          colors,
+                          isDark,
                         ),
                         const Spacer(),
                         ExMindTooltip(
@@ -2279,7 +2247,7 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
                     ),
                     const SizedBox(height: 8),
                     Padding(
-                      padding: const EdgeInsets.only(right: 6),
+                      padding: const EdgeInsets.only(right: 8),
                       child: AetherProgressBar(
                         value: controller.checklistProgress,
                         showStopIndicator: false,
@@ -2292,38 +2260,36 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
               // Paused walkthrough resume strip
               if (controller.hasPausedWalkthrough)
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
                   child: Container(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 6,
+                      horizontal: 12,
+                      vertical: 8,
                     ),
                     decoration: BoxDecoration(
-                      color: colors.primaryContainer.withValues(
-                        alpha: isDark ? 0.35 : 0.48,
-                      ),
-                      borderRadius: BorderRadius.circular(9),
+                      color: colors.surfaceContainerLow,
+                      borderRadius: BorderRadius.circular(8),
                     ),
                     child: Row(
                       children: [
                         Expanded(
                           child: Text(
-                            '实战演练已暂停',
+                            '练习已暂停',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w500,
-                              color: colors.onPrimaryContainer,
+                              color: colors.onSurfaceVariant,
                             ),
                           ),
                         ),
-                        const SizedBox(width: 6),
+                        const SizedBox(width: 8),
                         AetherButton(
                           key: const ValueKey(
                             'onboarding_checklist_resume_btn',
                           ),
-                          label: '继续实战演练',
+                          label: '继续练习',
                           leadingIcon: AetherIcons.playArrow,
                           variant: AetherButtonVariant.filled,
                           size: AetherControlSize.small,
@@ -2337,12 +2303,12 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
               // Scrollable grouped checklist items
               Flexible(
                 child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
+                  padding: const EdgeInsets.all(8),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       if (coreItems.isNotEmpty) ...[
-                        _buildChecklistSectionLabel('核心上手', colors),
+                        _buildChecklistSectionLabel('核心操作', colors),
                         const SizedBox(height: 4),
                         for (final item in coreItems)
                           _buildChecklistRow(
@@ -2354,7 +2320,7 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
                       ],
                       if (advancedItems.isNotEmpty) ...[
                         const SizedBox(height: 8),
-                        _buildChecklistSectionLabel('进阶探索', colors),
+                        _buildChecklistSectionLabel('进阶功能', colors),
                         const SizedBox(height: 4),
                         for (final item in advancedItems)
                           _buildChecklistRow(
@@ -2371,7 +2337,7 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
               Divider(height: 1, thickness: 1, color: hairline),
               // Footer actions
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
                 child: SizedBox(
                   width: double.infinity,
                   child: Wrap(
@@ -2382,7 +2348,7 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
                     children: [
                       AetherButton(
                         key: const ValueKey('onboarding_checklist_reset_btn'),
-                        label: '重置示例导图',
+                        label: '重置示例',
                         leadingIcon: AetherIcons.restartAlt,
                         variant: AetherButtonVariant.text,
                         tone: AetherTone.neutral,
@@ -2391,10 +2357,9 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
                       ),
                       AetherButton(
                         key: const ValueKey('onboarding_checklist_guide_btn'),
-                        label: '速查与 AI 接入',
-                        leadingIcon: AetherIcons.help,
+                        label: '快捷键与接入',
                         variant: AetherButtonVariant.text,
-                        tone: AetherTone.primary,
+                        tone: AetherTone.neutral,
                         size: AetherControlSize.small,
                         onPressed: widget.onOpenGuideSheet,
                       ),
@@ -2436,11 +2401,9 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
         controller.currentWalkthroughStep?.checklistItemId == item.id;
 
     final rowBg = isActive
-        ? colors.primary.withValues(alpha: isDark ? 0.14 : 0.08)
+        ? colors.primary.withValues(alpha: isDark ? 0.12 : 0.07)
         : Colors.transparent;
-    final rowBorder = isActive
-        ? colors.primary.withValues(alpha: isDark ? 0.34 : 0.24)
-        : Colors.transparent;
+    final positive = _mutedPositiveColor(isDark);
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 2),
@@ -2451,11 +2414,10 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
           borderRadius: BorderRadius.circular(8),
           onTap: () => widget.onJumpToChecklistItem(item.id),
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
             decoration: BoxDecoration(
               color: rowBg,
               borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: rowBorder),
             ),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -2467,7 +2429,7 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
                           AetherIcons.checkCircle,
                           filled: true,
                           size: 16,
-                          color: colors.success,
+                          color: positive,
                         )
                       : Container(
                           width: 16,
@@ -2478,7 +2440,7 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
                               color: isActive
                                   ? colors.primary
                                   : colors.outlineVariant,
-                              width: isActive ? 1.8 : 1.4,
+                              width: isActive ? 1.6 : 1.4,
                             ),
                           ),
                           alignment: Alignment.center,

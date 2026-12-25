@@ -143,7 +143,7 @@ void main() {
         // Mode 1: Product Tour 4 步逐一推进，并验证导览卡片落在可见视口内
         expect(find.byKey(const ValueKey('onboarding_tour_overlay')), findsOneWidget);
         expect(find.byKey(const ValueKey('onboarding_tour_card')), findsOneWidget);
-        expect(find.text('欢迎来到 ExMind 无限画布'), findsOneWidget);
+        expect(find.text('画布操作'), findsOneWidget);
 
         final tourCardRect1 = tester.getRect(
           find.byKey(const ValueKey('onboarding_tour_card')),
@@ -156,7 +156,7 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('onboarding_tour_next_btn')));
         await _pumpFrames(tester);
         expect(onboarding.tourStepIndex, 1);
-        expect(find.text('高频编辑工具栏'), findsOneWidget);
+        expect(find.text('编辑工具栏'), findsOneWidget);
 
         // 支持回退上一步再前进
         await tester.tap(find.byKey(const ValueKey('onboarding_tour_prev_btn')));
@@ -427,14 +427,14 @@ void main() {
           find.byKey(const ValueKey('onboarding_spotlight_overlay')),
           findsOneWidget,
         );
-        expect(find.text('双模式随时无缝切换'), findsOneWidget);
+        expect(find.text('切换排版模式'), findsOneWidget);
 
         // 依次完成 2 步聚光灯小课堂
         await tester.tap(
           find.byKey(const ValueKey('onboarding_spotlight_next_btn')),
         );
         await _pumpFrames(tester, count: 6);
-        expect(find.text('微调定位与一键归位'), findsOneWidget);
+        expect(find.text('微调与一键归位'), findsOneWidget);
 
         await tester.tap(
           find.byKey(const ValueKey('onboarding_spotlight_next_btn')),

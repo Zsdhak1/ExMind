@@ -66,7 +66,7 @@ void main() {
 
       expect(project.id, TutorialProjectFactory.tutorialProjectId);
       expect(project.rootNodeId, TutorialProjectFactory.rootNodeId);
-      expect(project.name, 'ExMind 交互式上手指南');
+      expect(project.name, 'ExMind 上手示例');
       expect(project.canvasStyle.structure, MapStructure.mindMap);
       expect(project.canvasStyle.rainbowBranch, isTrue);
       expect(project.canvasStyle.colorSchemeId, 'colorful');
@@ -130,27 +130,43 @@ void main() {
         isTrue,
       );
 
-      // 全量文案去痕校验（零第三方导图名称痕迹）
+      // 全量文案去痕 + 去 AI 味校验（零第三方导图名称、零感叹号、零装饰 Emoji）
       final forbiddenPattern = RegExp(r'\bxmind\b', caseSensitive: false);
+      final aiPunctPattern = RegExp(r'[!！👋✨🔥🚀💰⚠️✅⏳]');
+      void checkCleanCopy(String text) {
+        expect(forbiddenPattern.hasMatch(text), isFalse);
+        expect(aiPunctPattern.hasMatch(text), isFalse, reason: '存在感叹号或装饰 Emoji: $text');
+      }
       for (final node in project.nodes.values) {
-        expect(forbiddenPattern.hasMatch(node.title), isFalse);
-        expect(forbiddenPattern.hasMatch(node.note), isFalse);
+        checkCleanCopy(node.title);
+        checkCleanCopy(node.note);
       }
       for (final step in OnboardingCatalog.productTourSteps) {
-        expect(forbiddenPattern.hasMatch(step.title), isFalse);
-        expect(forbiddenPattern.hasMatch(step.description), isFalse);
+        checkCleanCopy(step.title);
+        checkCleanCopy(step.description);
+        if (step.tip != null) checkCleanCopy(step.tip!);
       }
       for (final step in OnboardingCatalog.walkthroughSteps) {
-        expect(forbiddenPattern.hasMatch(step.title), isFalse);
-        expect(forbiddenPattern.hasMatch(step.instruction), isFalse);
+        checkCleanCopy(step.title);
+        checkCleanCopy(step.instruction);
+        checkCleanCopy(step.completionSummary);
+        if (step.coachMark != null) {
+          checkCleanCopy(step.coachMark!.title);
+          checkCleanCopy(step.coachMark!.message);
+        }
+      }
+      for (final item in OnboardingCatalog.checklistItems) {
+        checkCleanCopy(item.title);
+        checkCleanCopy(item.subtitle);
       }
       for (final lesson in OnboardingCatalog.deferredLessons.values) {
-        expect(forbiddenPattern.hasMatch(lesson.title), isFalse);
-        expect(forbiddenPattern.hasMatch(lesson.promptQuestion), isFalse);
-        expect(forbiddenPattern.hasMatch(lesson.summary), isFalse);
+        checkCleanCopy(lesson.title);
+        checkCleanCopy(lesson.promptQuestion);
+        checkCleanCopy(lesson.summary);
         for (final s in lesson.steps) {
-          expect(forbiddenPattern.hasMatch(s.title), isFalse);
-          expect(forbiddenPattern.hasMatch(s.description), isFalse);
+          checkCleanCopy(s.title);
+          checkCleanCopy(s.description);
+          if (s.keyTip != null) checkCleanCopy(s.keyTip!);
         }
       }
     });
@@ -648,7 +664,7 @@ void main() {
         ctrl.deferredCompletedKinds,
         contains(DeferredFeatureKind.freeLayoutMode.name),
       );
-      expect(ctrl.lastCompletionToast, contains('自动排版与自由拖动双模式'));
+      expect(ctrl.lastCompletionToast, contains('自由拖动模式'));
 
       // 已教学过的功能不会再次弹窗询问
       expect(

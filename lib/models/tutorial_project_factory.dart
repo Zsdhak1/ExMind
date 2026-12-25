@@ -9,7 +9,7 @@ import 'mind_node.dart';
 /// 自动完成检测在任何端与会话重启后都 100% 稳定可靠。
 abstract final class TutorialProjectFactory {
   static const String tutorialProjectId = 'proj_exmind_tutorial';
-  static const String tutorialProjectName = 'ExMind 交互式上手指南';
+  static const String tutorialProjectName = 'ExMind 上手示例';
 
   static const String rootNodeId = 'tut_root';
 
@@ -36,10 +36,10 @@ abstract final class TutorialProjectFactory {
   static const String advDeliverableId = 'tut_adv_deliverable';
   static const String advAiId = 'tut_adv_ai';
 
-  static const String initialEditNodeTitle = '双击我（或按 F2）改成任意标题';
+  static const String initialEditNodeTitle = '编辑节点标题';
   static const Offset freeOrphanInitialOffset = Offset(260, 220);
 
-  /// 构建一份全新的「ExMind 交互式上手指南」示例导图项目。
+  /// 构建一份全新的「ExMind 上手示例」教学导图项目。
   static MindMapProject create({DateTime? now}) {
     final ts = (now ?? DateTime.now()).toUtc();
     final nodes = <String, MindNode>{
@@ -52,17 +52,17 @@ abstract final class TutorialProjectFactory {
           branchAdvancedId,
           freeOrphanId,
         ],
-        note: '这是一份专供动手练习的示例导图，放心编辑、改色或连线；随时可一键重置还原。',
+        note: '专用于操作练习的示例导图，修改后可随时在右下角清单中还原。',
         createdAt: ts,
         updatedAt: ts,
       ),
 
-      // ── 分支一：核心编辑与结构（右侧）──
+      // ── 分支一：核心编辑（右侧）──
       branchCoreId: MindNode(
         id: branchCoreId,
         parentId: rootNodeId,
         branchSide: 1,
-        title: '一、核心编辑与结构',
+        title: '核心编辑',
         childrenIds: const <String>[
           nodeAddId,
           nodeEditId,
@@ -75,8 +75,8 @@ abstract final class TutorialProjectFactory {
       nodeAddId: MindNode(
         id: nodeAddId,
         parentId: branchCoreId,
-        title: '试试按 Tab 或点 + 为我添加子节点',
-        note: '选中本节点后按 Tab 键，或点击右侧「+」号按钮新建子节点',
+        title: '新建子节点',
+        note: '选中本节点后按 Tab，或点击顶部工具栏「+」创建子节点。',
         createdAt: ts,
         updatedAt: ts,
       ),
@@ -84,14 +84,14 @@ abstract final class TutorialProjectFactory {
         id: nodeEditId,
         parentId: branchCoreId,
         title: initialEditNodeTitle,
-        note: '编辑时按 Enter 提交，按 Ctrl+Enter 可以在节点内换行',
+        note: '双击或按 F2 进入编辑，Enter 提交，Ctrl+Enter 节点内换行。',
         createdAt: ts,
         updatedAt: ts,
       ),
       nodeTaskId: MindNode(
         id: nodeTaskId,
         parentId: branchCoreId,
-        title: '点一下我的勾选框完成第一个任务',
+        title: '勾选完成任务',
         isTask: true,
         isDone: false,
         createdAt: ts,
@@ -100,7 +100,7 @@ abstract final class TutorialProjectFactory {
       nodeFoldId: MindNode(
         id: nodeFoldId,
         parentId: branchCoreId,
-        title: '试试折叠/展开我的子分支',
+        title: '折叠与展开分支',
         childrenIds: const <String>[foldChildAId, foldChildBId],
         createdAt: ts,
         updatedAt: ts,
@@ -108,24 +108,24 @@ abstract final class TutorialProjectFactory {
       foldChildAId: MindNode(
         id: foldChildAId,
         parentId: nodeFoldId,
-        title: '子要点 A',
+        title: '分支项 A',
         createdAt: ts,
         updatedAt: ts,
       ),
       foldChildBId: MindNode(
         id: foldChildBId,
         parentId: nodeFoldId,
-        title: '子要点 B',
+        title: '分支项 B',
         createdAt: ts,
         updatedAt: ts,
       ),
 
-      // ── 分支二：视觉样式与自由整理（右侧）──
+      // ── 分支二：样式与整理（右侧）──
       branchStyleId: MindNode(
         id: branchStyleId,
         parentId: rootNodeId,
         branchSide: 1,
-        title: '二、视觉样式与自由整理',
+        title: '样式与整理',
         childrenIds: const <String>[nodeStyleId, nodeNoteId],
         createdAt: ts,
         updatedAt: ts,
@@ -133,16 +133,16 @@ abstract final class TutorialProjectFactory {
       nodeStyleId: MindNode(
         id: nodeStyleId,
         parentId: branchStyleId,
-        title: '选中我，用上方快捷条换个颜色或形状',
-        note: '也可以打开右侧检视面板精调字号、边框与画布配色',
+        title: '调整样式与形状',
+        note: '选中后通过上方快捷条改色、换形或加粗，也可在右侧面板细调。',
         createdAt: ts,
         updatedAt: ts,
       ),
       nodeNoteId: MindNode(
         id: nodeNoteId,
         parentId: branchStyleId,
-        title: '点我查看备注与附件用法',
-        note: '在右侧详情页可以写长备注、添加自定义属性，还能挂载本地图片或 PDF 文件。',
+        title: '备注与附件',
+        note: '右侧详情页支持长文本备注、自定义属性、本地图片与文件附件。',
         createdAt: ts,
         updatedAt: ts,
       ),
@@ -151,20 +151,20 @@ abstract final class TutorialProjectFactory {
       freeOrphanId: MindNode(
         id: freeOrphanId,
         parentId: rootNodeId,
-        title: '我是自由节点：拖左侧连线手柄把我连到任意分支',
-        note: '选中后可拖动左侧连线手柄或按 Alt+L 连接到任意分支，也可添加跨分支联系线。',
+        title: '独立自由节点',
+        note: '选中后拖动左侧连线手柄，或按 Alt+L 挂载到任意分支。',
         freePosition: freeOrphanInitialOffset,
         style: const NodeStyle(edgeStyle: EdgeStyle.none),
         createdAt: ts,
         updatedAt: ts,
       ),
 
-      // ── 分支三：按需探索的进阶能力（左侧）──
+      // ── 分支三：进阶功能（左侧）──
       branchAdvancedId: MindNode(
         id: branchAdvancedId,
         parentId: rootNodeId,
         branchSide: -1,
-        title: '三、按需探索的进阶能力',
+        title: '进阶功能',
         childrenIds: const <String>[advHomeId, advDeliverableId, advAiId],
         createdAt: ts,
         updatedAt: ts,
@@ -172,14 +172,14 @@ abstract final class TutorialProjectFactory {
       advHomeId: MindNode(
         id: advHomeId,
         parentId: branchAdvancedId,
-        title: '统一项目主页（Ctrl+H）与回收站',
+        title: '项目主页与回收站',
         createdAt: ts,
         updatedAt: ts,
       ),
       advDeliverableId: MindNode(
         id: advDeliverableId,
         parentId: branchAdvancedId,
-        title: '核心交付物标星与 AI STAR 总结',
+        title: '核心交付物与 STAR 总结',
         isDeliverable: true,
         createdAt: ts,
         updatedAt: ts,
@@ -187,7 +187,7 @@ abstract final class TutorialProjectFactory {
       advAiId: MindNode(
         id: advAiId,
         parentId: branchAdvancedId,
-        title: 'AI 拆解与本地 MCP / Harness 联动',
+        title: 'AI 拆解与本地 MCP',
         createdAt: ts,
         updatedAt: ts,
       ),

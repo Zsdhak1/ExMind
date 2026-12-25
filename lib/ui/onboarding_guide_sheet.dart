@@ -809,22 +809,13 @@ class _OnboardingGuideSheetState extends State<OnboardingGuideSheet> {
         if (widget.onStartInteractiveTutorial != null)
           _buildSectionCard(
             key: const ValueKey('onboarding_interactive_tutorial_banner'),
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.all(16),
             child: Row(
               children: [
-                Container(
-                  width: 34,
-                  height: 34,
-                  decoration: BoxDecoration(
-                    color: colors.scheme.primary.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  alignment: Alignment.center,
-                  child: AetherIcon(
-                    AetherIcons.autoAwesome,
-                    size: 18,
-                    color: colors.scheme.primary,
-                  ),
+                AetherIcon(
+                  AetherIcons.lightbulb,
+                  size: 18,
+                  color: colors.scheme.primary,
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -833,7 +824,7 @@ class _OnboardingGuideSheetState extends State<OnboardingGuideSheet> {
                     spacing: 2,
                     children: [
                       Text(
-                        '边做边学：打开交互式示例导图',
+                        '打开上手示例导图',
                         style: TextStyle(
                           fontSize: 13.5,
                           fontWeight: FontWeight.w600,
@@ -841,10 +832,10 @@ class _OnboardingGuideSheetState extends State<OnboardingGuideSheet> {
                         ),
                       ),
                       Text(
-                        '在专属示例项目上完成 5 个核心动作（分区导览 + 箭头指引 + 实战清单），随时可重置重练。',
+                        '在示例项目上完成 5 项核心编辑练习，进度自动同步，随时可重置。',
                         style: TextStyle(
                           fontSize: 12,
-                          height: 1.4,
+                          height: 1.45,
                           color: colors.onSurfaceVariant,
                         ),
                       ),
@@ -854,8 +845,8 @@ class _OnboardingGuideSheetState extends State<OnboardingGuideSheet> {
                 const SizedBox(width: 12),
                 AetherButton(
                   key: const ValueKey('onboarding_launch_tutorial_btn'),
-                  label: '开始实战教学',
-                  leadingIcon: AetherIcons.autoAwesome,
+                  label: '开始练习',
+                  leadingIcon: AetherIcons.playArrow,
                   variant: AetherButtonVariant.filled,
                   size: AetherControlSize.small,
                   onPressed: widget.onStartInteractiveTutorial,
