@@ -1,0 +1,220 @@
+import 'package:aether_ui/aether_ui.dart';
+import 'package:exmind/main.dart';
+import 'package:exmind/models/mind_map_project.dart';
+import 'package:exmind/models/node_chat.dart';
+import 'package:exmind/models/project_index.dart';
+import 'package:exmind/state/mind_map_controller.dart';
+import 'package:exmind/storage/storage_repository.dart';
+import 'package:exmind/ui/project_preview_painter.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+class _InMemoryStorage implements ProjectStorageRepository {
+  ProjectIndex _index = ProjectIndex();
+  final Map<String, MindMapProject> _projects = <String, MindMapProject>{};
+  final Map<String, NodeChatHistory> _chats = <String, NodeChatHistory>{};
+
+  @override
+  Future<ProjectIndex> loadIndex() async => _index;
+
+  @override
+  Future<void> saveIndex(ProjectIndex index) async {
+    _index = ProjectIndex.fromJson(index.toJson());
+  }
+
+  @override
+  Future<MindMapProject?> loadProject(String projectId) async {
+    final p = _projects[projectId];
+    return p == null ? null : MindMapProject.fromJson(p.toJson());
+  }
+
+  @override
+  Future<void> saveProject(MindMapProject project) async {
+    _projects[project.id] = MindMapProject.fromJson(project.toJson());
+  }
+
+  @override
+  Future<void> deleteProject(String projectId) async {
+    _projects.remove(projectId);
+  }
+
+  @override
+  Future<NodeChatHistory?> loadNodeChat(String nodeId) async => _chats[nodeId];
+
+  @override
+  Future<void> saveNodeChat(NodeChatHistory history) async {
+    _chats[history.nodeId] = history;
+  }
+
+  @override
+  Future<void> deleteNodeChat(String chatKey) async {
+    _chats.remove(chatKey);
+  }
+
+  @override
+  Future<void> deleteProjectChats(
+    String projectId,
+    Iterable<String> nodeIds,
+  ) async {
+    _chats.removeWhere((k, _) => k.startsWith('${projectId}__'));
+  }
+
+  @override
+  Future<String> getStorageDescription() async => '内存测试存档';
+}
+
+void main() {
+  test('MindMapController 支持标星收藏、复制副本、跨项目重命名及回收站恢复/清空', () async {
+    final storage = _InMemoryStorage();
+    final ctrl = MindMapController(
+      storage: storage,
+      persistAppearance: false,
+      enableLocalBridge: false,
+    );
+    await ctrl.initialize();
+
+    final firstId = ctrl.activeProject!.id;
+    await ctrl.createProject('项目 Beta');
+    final secondId = ctrl.activeProject!.id;
+    expect(ctrl.projects.length, 2);
+
+    // 标星非当前项目
+    await ctrl.toggleProjectStarred(firstId);
+    expect(ctrl.starredProjects.map((e) => e.id), contains(firstId));
+
+    // 直接重命名非当前项目
+    await ctrl.renameProject(firstId, '核心路线图 v2');
+    expect(
+      ctrl.projects.firstWhere((e) => e.id == firstId).name,
+      '核心路线图 v2',
+    );
+    final loadedFirst = await ctrl.loadProjectSnapshot(firstId);
+    expect(loadedFirst?.name, '核心路线图 v2');
+
+    // 复制副本（不强切活动项目）
+    final copy = await ctrl.duplicateProject(firstId);
+    expect(copy, isNotNull);
+    expect(copy!.name, '核心路线图 v2 (副本)');
+    expect(ctrl.activeProject!.id, secondId);
+    expect(ctrl.projects.length, 3);
+
+    // 移入回收站并恢复
+    await ctrl.moveProjectToTrash(copy.id);
+    expect(ctrl.projects.length, 2);
+    expect(ctrl.trashedProjects.length, 1);
+    expect(ctrl.trashedProjects.first.id, copy.id);
+
+    await ctrl.restoreProjectFromTrash(copy.id);
+    expect(ctrl.projects.length, 3);
+    expect(ctrl.trashedProjects, isEmpty);
+
+    // 再次移入回收站并清空
+    await ctrl.moveProjectToTrash(copy.id);
+    final removed = await ctrl.emptyTrash();
+    expect(removed, 1);
+    expect(ctrl.trashedProjects, isEmpty);
+    expect(ctrl.projects.length, 2);
+
+    ctrl.dispose();
+  });
+
+  testWidgets('统一项目管理主页支持矢量微缩预览卡、星标筛选、搜索、回收站与无损切回画布', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final storage = _InMemoryStorage();
+    await tester.pumpWidget(ExMindApp(storage: storage));
+    await tester.pumpAndSettle();
+
+    // 1. 点击顶栏主页图标按钮进入统一项目管理主页
+    final openHomeBtn = find.byKey(const ValueKey('open_home_page_btn'));
+    expect(openHomeBtn, findsOneWidget);
+    await tester.tap(openHomeBtn);
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('project_home_page')), findsOneWidget);
+    expect(find.byKey(const ValueKey('home_create_project_card')), findsOneWidget);
+    expect(find.byType(ProjectThumbnailPreview), findsOneWidget);
+    expect(find.text('ExMind 开发路线图'), findsWidgets);
+
+    // 2. 在主页通过「新建项目」卡片创建第二个项目并自动进入画布
+    await tester.tap(find.byKey(const ValueKey('home_create_project_card')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(AetherTextField).last, 'Q4 产品规划');
+    await tester.tap(find.text('创建'));
+    await tester.pumpAndSettle();
+
+    // 创建后已退出主页并切到新项目画布
+    expect(find.byKey(const ValueKey('project_home_page')), findsNothing);
+    expect(find.text('Q4 产品规划'), findsWidgets);
+
+    // 3. 使用 Ctrl+H 再次打开主页，现在能看到 2 张实时微缩预览卡
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.keyH);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.keyH);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('project_home_page')), findsOneWidget);
+    expect(find.byType(ProjectThumbnailPreview), findsNWidgets(2));
+
+    // 4. 在主页搜索过滤
+    await tester.tap(find.byKey(const ValueKey('home_search_btn')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('home_search_field')),
+      '产品规划',
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(ProjectThumbnailPreview), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('home_search_close_btn')));
+    await tester.pumpAndSettle();
+
+    // 5. 切换「星标项目」空状态 & 「回收站」空状态
+    await tester.tap(find.byKey(const ValueKey('home_nav_starred')));
+    await tester.pumpAndSettle();
+    expect(find.text('还没有星标项目'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('home_nav_trash')));
+    await tester.pumpAndSettle();
+    expect(find.text('回收站为空'), findsOneWidget);
+
+    // 6. 点击「返回画布」无缝回到当前画布
+    await tester.tap(find.byKey(const ValueKey('home_return_canvas_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('project_home_page')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('窄屏移动端下项目主页自适应折叠导航抽屉且零溢出', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final storage = _InMemoryStorage();
+    await tester.pumpWidget(ExMindApp(storage: storage));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('open_home_page_btn')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('project_home_page')), findsOneWidget);
+    expect(find.byKey(const ValueKey('home_mobile_drawer_btn')), findsOneWidget);
+
+    // 展开移动端左侧导航抽屉
+    await tester.tap(find.byKey(const ValueKey('home_mobile_drawer_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('home_ai_generate_btn')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}

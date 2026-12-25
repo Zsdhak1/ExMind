@@ -379,12 +379,16 @@ extension MindMapControllerGitHubSync on MindMapController {
         if (item.remoteSha.isNotEmpty) {
           nextShas[p.id] = item.remoteSha;
         }
+        final prev = summaryMap[p.id];
         summaryMap[p.id] = ProjectSummary(
           id: p.id,
           name: p.name,
           updatedAt: p.updatedAt,
           nodeCount: p.nodes.length,
+          isStarred: prev?.isStarred ?? false,
+          trashedAt: prev?.trashedAt,
         );
+        _projectPreviewCache[p.id] = (updatedAt: p.updatedAt, project: p);
         if (_activeProject?.id == p.id) {
           _activeProject = p;
           _setSingleSelectionInternal(p.rootNodeId);

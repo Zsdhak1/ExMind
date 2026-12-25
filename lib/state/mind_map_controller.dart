@@ -150,6 +150,9 @@ class MindMapController extends ChangeNotifier {
   final Map<String, ({DateTime updatedAt, List<DeliverableSummaryItem> items})>
       _nonActiveDeliverablesCache =
       <String, ({DateTime updatedAt, List<DeliverableSummaryItem> items})>{};
+  final Map<String, ({DateTime updatedAt, MindMapProject project})>
+      _projectPreviewCache =
+      <String, ({DateTime updatedAt, MindMapProject project})>{};
   bool _mcpEnabled = true;
   int _mcpPort = HarnessBridgeService.defaultPort;
   List<NodeTemplate> _customTemplates = const <NodeTemplate>[];
@@ -226,7 +229,21 @@ class MindMapController extends ChangeNotifier {
   String? get lastCopiedPlainText => _lastCopiedPlainText;
 
   ProjectIndex get index => _index;
-  List<ProjectSummary> get projects => _index.projects;
+  List<ProjectSummary> get allProjects => _index.projects;
+  List<ProjectSummary> get projects =>
+      _index.projects.where((p) => p.isActive).toList(growable: false);
+  List<ProjectSummary> get starredProjects => _index.projects
+      .where((p) => p.isActive && p.isStarred)
+      .toList(growable: false);
+  List<ProjectSummary> get trashedProjects {
+    final list = _index.projects.where((p) => p.isTrashed).toList();
+    list.sort(
+      (a, b) => (b.trashedAt ?? b.updatedAt)
+          .compareTo(a.trashedAt ?? a.updatedAt),
+    );
+    return list;
+  }
+
   MindMapProject? get activeProject => _activeProject;
   bool get isEditing => editingNodeId != null;
   bool get canUndo => _undoStack.isNotEmpty;
@@ -306,13 +323,18 @@ class MindMapController extends ChangeNotifier {
       final loadedIndex = await _storage.loadIndex();
       _index = loadedIndex;
 
-      if (_index.projects.isEmpty) {
+      final activeList = _index.projects.where((p) => p.isActive).toList();
+      if (activeList.isEmpty) {
         final starter = MindMapProject.createStarter();
         await _persistNewProject(starter, switchToIt: true);
       } else {
-        final targetId = _index.lastActiveProjectId ?? _index.projects.first.id;
+        final preferredId = _index.lastActiveProjectId;
+        final targetId = (preferredId != null &&
+                activeList.any((p) => p.id == preferredId))
+            ? preferredId
+            : activeList.first.id;
         final loadedProject = await _storage.loadProject(targetId) ??
-            await _storage.loadProject(_index.projects.first.id);
+            await _storage.loadProject(activeList.first.id);
         if (loadedProject == null) {
           final starter = MindMapProject.createStarter();
           await _persistNewProject(starter, switchToIt: true);
@@ -337,13 +359,19 @@ class MindMapController extends ChangeNotifier {
   Future<void> _persistNewProject(
     MindMapProject project, {
     required bool switchToIt,
+    bool isStarred = false,
   }) async {
     await _storage.saveProject(project);
+    _projectPreviewCache[project.id] = (
+      updatedAt: project.updatedAt,
+      project: project,
+    );
     final summary = ProjectSummary(
       id: project.id,
       name: project.name,
       updatedAt: project.updatedAt,
       nodeCount: project.nodes.length,
+      isStarred: isStarred,
     );
     final updatedProjects = <ProjectSummary>[
       ..._index.projects.where((p) => p.id != project.id),
@@ -366,18 +394,63 @@ class MindMapController extends ChangeNotifier {
     lastSavedAt = DateTime.now();
   }
 
+  /// 按需读取项目完整快照（供主页卡片实时绘制微缩矢量导图），基于 updatedAt 自动缓存。
+  Future<MindMapProject?> loadProjectSnapshot(String projectId) async {
+    final active = _activeProject;
+    if (active != null && active.id == projectId) {
+      _projectPreviewCache[projectId] = (
+        updatedAt: active.updatedAt,
+        project: active,
+      );
+      return active;
+    }
+    ProjectSummary? summary;
+    for (final p in _index.projects) {
+      if (p.id == projectId) {
+        summary = p;
+        break;
+      }
+    }
+    final cached = _projectPreviewCache[projectId];
+    if (cached != null &&
+        (summary == null || cached.updatedAt == summary.updatedAt)) {
+      return cached.project;
+    }
+    final loaded = await _storage.loadProject(projectId);
+    if (loaded != null) {
+      _projectPreviewCache[projectId] = (
+        updatedAt: summary?.updatedAt ?? loaded.updatedAt,
+        project: loaded,
+      );
+    }
+    return loaded;
+  }
+
   Future<void> switchProject(String projectId) async {
     if (_activeProject?.id == projectId) return;
     await flushSave();
     final loaded = await _storage.loadProject(projectId);
     if (loaded == null) return;
     _activeProject = loaded;
+    _projectPreviewCache[projectId] = (
+      updatedAt: loaded.updatedAt,
+      project: loaded,
+    );
     _setSingleSelectionInternal(loaded.rootNodeId);
     editingNodeId = null;
     _undoStack.clear();
     _redoStack.clear();
     _clearInMemoryChatCache();
-    _index = _index.copyWith(lastActiveProjectId: projectId);
+    final updatedProjects = _index.projects.map((p) {
+      if (p.id == projectId && p.isTrashed) {
+        return p.copyWith(trashedAt: null);
+      }
+      return p;
+    }).toList();
+    _index = _index.copyWith(
+      lastActiveProjectId: projectId,
+      projects: updatedProjects,
+    );
     await _storage.saveIndex(_index);
     notifyListeners();
     if (MediaPreviewService.instance.supportsLocalMedia) {
@@ -403,27 +476,167 @@ class MindMapController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 切换项目标星收藏状态（无需先打开该项目）。
+  Future<void> toggleProjectStarred(String projectId) async {
+    var changed = false;
+    final updated = _index.projects.map((p) {
+      if (p.id != projectId) return p;
+      changed = true;
+      return p.copyWith(isStarred: !p.isStarred);
+    }).toList();
+    if (!changed) return;
+    _index = _index.copyWith(projects: updated);
+    await _storage.saveIndex(_index);
+    notifyListeners();
+  }
+
+  /// 复制任意项目的完整副本（保留所有画布、样式与节点内容，分配新 ID）。
+  Future<MindMapProject?> duplicateProject(
+    String projectId, {
+    bool switchToIt = false,
+  }) async {
+    await flushSave();
+    final source = await loadProjectSnapshot(projectId);
+    if (source == null) return null;
+    final now = DateTime.now().toUtc();
+    final newId = 'proj_${_uuid.v4().substring(0, 8)}';
+    final copyName = '${source.name} (副本)';
+    final json = source.toJson();
+    final cloned = MindMapProject.fromJson(json).copyWith(
+      id: newId,
+      name: copyName,
+      createdAt: now,
+      updatedAt: now,
+    );
+    await _persistNewProject(cloned, switchToIt: switchToIt);
+    notifyListeners();
+    return cloned;
+  }
+
   Future<void> renameProject(String projectId, String rawName) async {
     final name = rawName.trim();
-    if (name.isEmpty || _activeProject?.id != projectId) return;
+    if (name.isEmpty) return;
 
-    final project = _activeProject!;
-    final root = project.nodes[project.rootNodeId];
-    final updatedNodes = Map<String, MindNode>.from(project.nodes);
+    final now = DateTime.now().toUtc();
+    if (_activeProject?.id == projectId) {
+      final project = _activeProject!;
+      final root = project.nodes[project.rootNodeId];
+      final updatedNodes = Map<String, MindNode>.from(project.nodes);
+      if (root != null) {
+        updatedNodes[root.id] = root.copyWith(
+          title: name,
+          updatedAt: now,
+        );
+      }
+      _commitMutation(
+        project.copyWith(
+          name: name,
+          nodes: updatedNodes,
+          updatedAt: now,
+        ),
+      );
+      await flushSave();
+      return;
+    }
+
+    final loaded = await _storage.loadProject(projectId);
+    if (loaded == null) return;
+    final root = loaded.nodes[loaded.rootNodeId];
+    final updatedNodes = Map<String, MindNode>.from(loaded.nodes);
     if (root != null) {
       updatedNodes[root.id] = root.copyWith(
         title: name,
-        updatedAt: DateTime.now().toUtc(),
+        updatedAt: now,
       );
     }
-    _commitMutation(
-      project.copyWith(
-        name: name,
-        nodes: updatedNodes,
-        updatedAt: DateTime.now().toUtc(),
-      ),
+    final renamed = loaded.copyWith(
+      name: name,
+      nodes: updatedNodes,
+      updatedAt: now,
     );
+    await _storage.saveProject(renamed);
+    _projectPreviewCache[projectId] = (updatedAt: now, project: renamed);
+    final updatedList = _index.projects.map((p) {
+      if (p.id != projectId) return p;
+      return p.copyWith(
+        name: name,
+        updatedAt: now,
+        nodeCount: renamed.nodes.length,
+      );
+    }).toList();
+    _index = _index.copyWith(projects: updatedList);
+    await _storage.saveIndex(_index);
+    notifyListeners();
+  }
+
+  /// 将项目移入回收站（可随时恢复；若移入的是当前活动项目则自动切往其余活跃项目）。
+  Future<void> moveProjectToTrash(String projectId) async {
     await flushSave();
+    final now = DateTime.now().toUtc();
+    var found = false;
+    final updatedAll = _index.projects.map((p) {
+      if (p.id != projectId) return p;
+      found = true;
+      return p.copyWith(trashedAt: now);
+    }).toList();
+    if (!found) return;
+
+    final remainingActive = updatedAll.where((p) => p.isActive).toList();
+    if (remainingActive.isEmpty) {
+      _index = _index.copyWith(projects: updatedAll);
+      final fresh = MindMapProject.createEmpty(
+        id: 'proj_${_uuid.v4().substring(0, 8)}',
+        name: '我的第一个项目',
+      );
+      await _persistNewProject(fresh, switchToIt: true);
+      notifyListeners();
+      return;
+    }
+
+    final needSwitch = _activeProject?.id == projectId;
+    final nextId = needSwitch
+        ? remainingActive.first.id
+        : (_activeProject?.id ?? remainingActive.first.id);
+    _index = _index.copyWith(
+      lastActiveProjectId: nextId,
+      projects: updatedAll,
+    );
+    await _storage.saveIndex(_index);
+
+    if (needSwitch) {
+      final loaded = await _storage.loadProject(nextId);
+      _activeProject = loaded;
+      _setSingleSelectionInternal(loaded?.rootNodeId);
+      editingNodeId = null;
+      _undoStack.clear();
+      _redoStack.clear();
+      _clearInMemoryChatCache();
+    }
+    notifyListeners();
+  }
+
+  /// 从回收站恢复项目至活跃工作空间。
+  Future<void> restoreProjectFromTrash(String projectId) async {
+    var changed = false;
+    final updated = _index.projects.map((p) {
+      if (p.id != projectId || !p.isTrashed) return p;
+      changed = true;
+      return p.copyWith(trashedAt: null);
+    }).toList();
+    if (!changed) return;
+    _index = _index.copyWith(projects: updated);
+    await _storage.saveIndex(_index);
+    notifyListeners();
+  }
+
+  /// 清空回收站中全部软删除项目及其聊天数据。
+  Future<int> emptyTrash() async {
+    final ids = trashedProjects.map((p) => p.id).toList();
+    if (ids.isEmpty) return 0;
+    for (final id in ids) {
+      await deleteProject(id);
+    }
+    return ids.length;
   }
 
   Future<void> deleteProject(String projectId) async {
@@ -437,10 +650,13 @@ class MindMapController extends ChangeNotifier {
     await _storage.deleteProjectChats(projectId, deletingNodeIds);
     _nodeChats.removeWhere((key, _) => key.startsWith('${projectId}__'));
     _loadedChatKeys.removeWhere((key) => key.startsWith('${projectId}__'));
+    _projectPreviewCache.remove(projectId);
+    _nonActiveDeliverablesCache.remove(projectId);
 
     final remaining =
         _index.projects.where((p) => p.id != projectId).toList();
-    if (remaining.isEmpty) {
+    final remainingActive = remaining.where((p) => p.isActive).toList();
+    if (remainingActive.isEmpty) {
       _index = _index.copyWith(projects: remaining);
       final fresh = MindMapProject.createEmpty(
         id: 'proj_${_uuid.v4().substring(0, 8)}',
@@ -452,8 +668,8 @@ class MindMapController extends ChangeNotifier {
     }
 
     final nextId = _activeProject?.id == projectId
-        ? remaining.first.id
-        : (_activeProject?.id ?? remaining.first.id);
+        ? remainingActive.first.id
+        : (_activeProject?.id ?? remainingActive.first.id);
     _index = _index.copyWith(
       lastActiveProjectId: nextId,
       projects: remaining,
@@ -834,6 +1050,10 @@ class MindMapController extends ChangeNotifier {
   }
 
   void _updateIndexSummaryFor(MindMapProject project) {
+    _projectPreviewCache[project.id] = (
+      updatedAt: project.updatedAt,
+      project: project,
+    );
     final updatedList = _index.projects.map((summary) {
       if (summary.id != project.id) return summary;
       return summary.copyWith(

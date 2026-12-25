@@ -35,6 +35,7 @@ import 'import_export_dialog.dart';
 import 'left_global_sidebar.dart';
 import 'node_inspector.dart';
 import 'node_template_dialogs.dart';
+import 'project_home_page.dart';
 import 'project_todo_floating_sidebar.dart';
 import 'settings_page.dart';
 import 'shortcuts_cheatsheet_sheet.dart';
@@ -95,6 +96,16 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     vsync: this,
     duration: const Duration(milliseconds: 230),
   );
+  late final AnimationController _homeTransitionAnim = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 210),
+    reverseDuration: const Duration(milliseconds: 160),
+  );
+  late final CurvedAnimation _homeTransitionCurve = CurvedAnimation(
+    parent: _homeTransitionAnim,
+    curve: Curves.easeOutCubic,
+    reverseCurve: Curves.easeInCubic,
+  );
   double _sheetTransitionDirection = 1.0;
 
   /// 将小地图开关与右边距通过轻量 ValueNotifier 注入画布，
@@ -138,6 +149,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   bool _showMinimap = false;
   bool _immersiveMode = false;
   bool _reduceMotion = false;
+  bool _showHomePage = false;
+  bool _renderedHomePage = false;
 
   _CenterOverlayKind? _activeCenterOverlay;
   _CenterOverlayKind? _renderedCenterOverlay;
@@ -248,6 +261,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     _rightPanelController.addListener(_onRightPanelTick);
     _leftPanelController.addListener(_onLeftPanelTick);
     _centerOverlayAnim.addStatusListener(_onCenterOverlayAnimStatus);
+    _homeTransitionAnim.addStatusListener(_onHomeTransitionAnimStatus);
     widget.controller.uiScaleListenable.addListener(_onUiScaleChanged);
     widget.windowController?.addListener(_onWindowStateChanged);
   }
@@ -275,6 +289,9 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     _centerOverlayAnim.removeStatusListener(_onCenterOverlayAnimStatus);
     _centerOverlayCurve.dispose();
     _centerOverlayAnim.dispose();
+    _homeTransitionAnim.removeStatusListener(_onHomeTransitionAnimStatus);
+    _homeTransitionCurve.dispose();
+    _homeTransitionAnim.dispose();
     _sheetTransitionAnim.dispose();
     _minimapNotifier.dispose();
     _viewportController.dispose();
@@ -389,6 +406,57 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     }
   }
 
+  void _onHomeTransitionAnimStatus(AnimationStatus status) {
+    if (status == AnimationStatus.dismissed && !_showHomePage && mounted) {
+      setState(() => _renderedHomePage = false);
+      _scheduleHitRegionsReport();
+    }
+  }
+
+  void _setHomePageVisible(bool visible) {
+    if (_showHomePage == visible) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    if (visible) {
+      widget.controller.stopEditing();
+      unawaited(widget.controller.flushSave());
+      setState(() {
+        _showHomePage = true;
+        _renderedHomePage = true;
+      });
+      if (_reduceMotion) {
+        _homeTransitionAnim.value = 1.0;
+      } else {
+        _homeTransitionAnim.forward();
+      }
+      _scheduleHitRegionsReport();
+    } else {
+      setState(() => _showHomePage = false);
+      if (_reduceMotion) {
+        _homeTransitionAnim.value = 0.0;
+        setState(() => _renderedHomePage = false);
+        _scheduleHitRegionsReport();
+      } else {
+        _homeTransitionAnim.reverse();
+      }
+    }
+  }
+
+  Future<void> _openProjectFromHome(String projectId) async {
+    if (widget.controller.activeProject?.id != projectId) {
+      await widget.controller.switchProject(projectId);
+    }
+    if (!mounted) return;
+    _setHomePageVisible(false);
+  }
+
+  Future<void> _exportProjectFromHome(String projectId) async {
+    if (widget.controller.activeProject?.id != projectId) {
+      await widget.controller.switchProject(projectId);
+    }
+    if (!mounted) return;
+    await _openImportExportHub();
+  }
+
   void _setInspectorVisible(bool visible) {
     if (_showInspector == visible) return;
     setState(() => _showInspector = visible);
@@ -429,6 +497,40 @@ class _WorkbenchPageState extends State<WorkbenchPage>
       if (event.logicalKey == LogicalKeyboardKey.escape) {
         _closeCenterOverlay();
         return true;
+      }
+      return false;
+    }
+
+    if (_showHomePage) {
+      final hw = HardwareKeyboard.instance;
+      final isPrimaryMod = hw.isControlPressed || hw.isMetaPressed;
+      if (!_isTextInputFocused()) {
+        if (event.logicalKey == LogicalKeyboardKey.escape &&
+            widget.controller.activeProject != null) {
+          _setHomePageVisible(false);
+          return true;
+        }
+        if (isPrimaryMod &&
+            !hw.isShiftPressed &&
+            !hw.isAltPressed &&
+            event.logicalKey == LogicalKeyboardKey.keyH) {
+          _setHomePageVisible(false);
+          return true;
+        }
+        if (isPrimaryMod &&
+            !hw.isShiftPressed &&
+            !hw.isAltPressed &&
+            event.logicalKey == LogicalKeyboardKey.keyN) {
+          unawaited(_promptCreateProject(exitHomeOnCreate: true));
+          return true;
+        }
+        if (isPrimaryMod &&
+            !hw.isShiftPressed &&
+            !hw.isAltPressed &&
+            event.logicalKey == LogicalKeyboardKey.comma) {
+          _openSettings();
+          return true;
+        }
       }
       return false;
     }
@@ -513,6 +615,10 @@ class _WorkbenchPageState extends State<WorkbenchPage>
       }
       if (!isShift && key == LogicalKeyboardKey.keyR) {
         _centerOnRootNode();
+        return true;
+      }
+      if (!isShift && key == LogicalKeyboardKey.keyH) {
+        _setHomePageVisible(!_showHomePage);
         return true;
       }
       if (!isShift && key == LogicalKeyboardKey.keyN) {
@@ -1853,6 +1959,9 @@ class _WorkbenchPageState extends State<WorkbenchPage>
 
   Future<void> _handleDeliverableJump(DeliverableJumpTarget jump) async {
     _closeCenterOverlay(forceDismissAll: true);
+    if (_showHomePage) {
+      _setHomePageVisible(false);
+    }
     if (widget.controller.activeProject?.id != jump.projectId) {
       await widget.controller.switchProject(jump.projectId);
     }
@@ -2312,6 +2421,15 @@ class _WorkbenchPageState extends State<WorkbenchPage>
               ctrl.toggleNodeContentCollapsed(ctrl.selectedNodeId!),
         ),
       AetherCommandItem(
+        '打开项目主页',
+        group: '快捷操作',
+        subtitle: '浏览全部项目预览卡片、星标收藏、导入文件与回收站',
+        keywords: 'home workspace projects hub 主页 项目 管理 全部 回收站 收藏',
+        icon: AetherIcons.home,
+        shortcut: 'Ctrl+H',
+        onPressed: () => _setHomePageVisible(true),
+      ),
+      AetherCommandItem(
         '新建项目',
         group: '快捷操作',
         keywords: 'new project 新建 项目',
@@ -2744,7 +2862,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     );
   }
 
-  Future<void> _promptCreateProject() async {
+  Future<void> _promptCreateProject({bool exitHomeOnCreate = false}) async {
     if (_hasModalAbove) return;
     final name = await showExMindPromptDialog(
       context: context,
@@ -2754,6 +2872,9 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     );
     if (name != null && name.trim().isNotEmpty && mounted) {
       await widget.controller.createProject(name);
+      if (exitHomeOnCreate && mounted && _showHomePage) {
+        _setHomePageVisible(false);
+      }
     }
   }
 
@@ -2824,7 +2945,9 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                 .length;
 
         final topPillsInteractive =
-            _renderedCenterOverlay == null && !_immersiveMode;
+            !_renderedHomePage &&
+            _renderedCenterOverlay == null &&
+            !_immersiveMode;
         final mainMenuCallbacks = WorkbenchMainMenuCallbacks(
           immersiveMode: _immersiveMode,
           showLeftSidebar: _showLeftSidebar,
@@ -2989,6 +3112,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
           onCheckForUpdate: () => unawaited(_handleCheckForUpdate()),
           onOpenShortcuts: _openShortcutsCheatsheet,
           onOpenAbout: () => unawaited(_showAboutExMindDialog()),
+          onOpenHome: () => _setHomePageVisible(true),
         );
         Widget buildLeftPill({
           bool compact = false,
@@ -3012,6 +3136,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                 onOpenGitHubAuth: () => unawaited(_openGitHubAuthWizard()),
                 onOpenCloudSyncSettings: () =>
                     _openSettings(focusCloudSyncSection: true),
+                onOpenHome: () => _setHomePageVisible(true),
                 mainMenu: mainMenuCallbacks,
                 compact: compact,
                 ultraCompact: ultraCompact,
@@ -3178,6 +3303,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         );
 
         final canPopNow = _activeCenterOverlay == null &&
+            !_showHomePage &&
             !_showFindBar &&
             !_showInspector &&
             !_showLeftSidebar &&
@@ -3189,6 +3315,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
             if (didPop) return;
             if (_activeCenterOverlay != null) {
               _closeCenterOverlay();
+            } else if (_showHomePage) {
+              _setHomePageVisible(false);
             } else if (_showFindBar) {
               setState(() => _showFindBar = false);
               ctrl.clearSearchHighlights();
@@ -3764,6 +3892,73 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                               child: rightPanelContent,
                             ),
                           ),
+                          // 7.5 项目统一管理主页层（保留底层画布状态不卸载，切回零重置）
+                          if (_renderedHomePage)
+                            Positioned.fill(
+                              child: IgnorePointer(
+                                ignoring: !_showHomePage,
+                                child: FadeTransition(
+                                  opacity: _homeTransitionCurve,
+                                  child: ScaleTransition(
+                                    scale: Tween<double>(
+                                      begin: 0.985,
+                                      end: 1.0,
+                                    ).animate(_homeTransitionCurve),
+                                    child: ProjectHomePage(
+                                      controller: ctrl,
+                                      hasCustomWindowControls: window != null,
+                                      interactiveWindowChrome:
+                                          _showHomePage &&
+                                          _renderedCenterOverlay == null,
+                                      onOpenProject: _openProjectFromHome,
+                                      onReturnToCanvas: () =>
+                                          _setHomePageVisible(false),
+                                      onCreateProject: () =>
+                                          _promptCreateProject(
+                                        exitHomeOnCreate: true,
+                                      ),
+                                      onAiGenerateProject: () async {
+                                        final prevId = ctrl.activeProject?.id;
+                                        await _promptAiGenerateProject();
+                                        if (mounted &&
+                                            _showHomePage &&
+                                            ctrl.activeProject?.id != prevId) {
+                                          _setHomePageVisible(false);
+                                        }
+                                      },
+                                      onImportLocalFile: () async {
+                                        final prevId = ctrl.activeProject?.id;
+                                        await _runImportExportAction(
+                                          ImportExportAction.importFile,
+                                        );
+                                        if (mounted &&
+                                            _showHomePage &&
+                                            ctrl.activeProject?.id != prevId) {
+                                          _setHomePageVisible(false);
+                                        }
+                                      },
+                                      onExportProject: _exportProjectFromHome,
+                                      onOpenDeliverablesHub:
+                                          _openDeliverablesHub,
+                                      onOpenSettings: _openSettings,
+                                      onOpenAiSettings: () => _openSettings(
+                                        focusAiSection: true,
+                                      ),
+                                      onOpenCloudSyncSettings: () =>
+                                          _openSettings(
+                                        focusCloudSyncSection: true,
+                                      ),
+                                      onOpenGitHubAuth: () =>
+                                          unawaited(_openGitHubAuthWizard()),
+                                      onCheckForUpdate: () =>
+                                          unawaited(_handleCheckForUpdate()),
+                                      onOpenAbout: () =>
+                                          unawaited(_showAboutExMindDialog()),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
                           // 8. 画布中央悬浮层（设置 / 跨项目成果汇总）：保留底层画布上下文不切页
                           if (_renderedCenterOverlay != null)
                             Positioned.fill(

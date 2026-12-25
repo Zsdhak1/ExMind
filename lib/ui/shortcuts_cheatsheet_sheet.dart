@@ -46,6 +46,7 @@ class ShortcutsCheatsheetSheet extends StatelessWidget {
     (
       group: '工作台侧栏与画布视图',
       items: [
+        (keys: 'Ctrl + H', desc: '打开 / 关闭统一项目管理主页'),
         (keys: 'Ctrl + N', desc: '新建项目'),
         (keys: 'Ctrl + ,', desc: '打开偏好设置'),
         (keys: 'Ctrl + R', desc: '回到核心节点并居中视图'),

@@ -1,3 +1,5 @@
+const Object _summaryUnset = Object();
+
 /// 总目录中的单个项目摘要，启动时只需读取此文件即可秒开。
 class ProjectSummary {
   const ProjectSummary({
@@ -5,24 +7,37 @@ class ProjectSummary {
     required this.name,
     required this.updatedAt,
     required this.nodeCount,
+    this.isStarred = false,
+    this.trashedAt,
   });
 
   final String id;
   final String name;
   final DateTime updatedAt;
   final int nodeCount;
+  final bool isStarred;
+  final DateTime? trashedAt;
+
+  bool get isTrashed => trashedAt != null;
+  bool get isActive => trashedAt == null;
 
   ProjectSummary copyWith({
     String? id,
     String? name,
     DateTime? updatedAt,
     int? nodeCount,
+    bool? isStarred,
+    Object? trashedAt = _summaryUnset,
   }) {
     return ProjectSummary(
       id: id ?? this.id,
       name: name ?? this.name,
       updatedAt: updatedAt ?? this.updatedAt,
       nodeCount: nodeCount ?? this.nodeCount,
+      isStarred: isStarred ?? this.isStarred,
+      trashedAt: identical(trashedAt, _summaryUnset)
+          ? this.trashedAt
+          : trashedAt as DateTime?,
     );
   }
 
@@ -32,10 +47,13 @@ class ProjectSummary {
       'name': name,
       'updatedAt': updatedAt.toUtc().toIso8601String(),
       'nodeCount': nodeCount,
+      if (isStarred) 'isStarred': true,
+      if (trashedAt != null) 'trashedAt': trashedAt!.toUtc().toIso8601String(),
     };
   }
 
   factory ProjectSummary.fromJson(Map<String, dynamic> json) {
+    final rawTrashed = json['trashedAt'] as String?;
     return ProjectSummary(
       id: json['id'] as String? ?? '',
       name: json['name'] as String? ?? '未命名项目',
@@ -43,6 +61,10 @@ class ProjectSummary {
           DateTime.tryParse(json['updatedAt'] as String? ?? '')?.toUtc() ??
               DateTime.now().toUtc(),
       nodeCount: (json['nodeCount'] as num?)?.toInt() ?? 1,
+      isStarred: json['isStarred'] as bool? ?? false,
+      trashedAt: rawTrashed == null || rawTrashed.isEmpty
+          ? null
+          : DateTime.tryParse(rawTrashed)?.toUtc(),
     );
   }
 }

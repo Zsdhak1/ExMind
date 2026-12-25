@@ -444,7 +444,7 @@ extension MindMapControllerAi on MindMapController {
     if (_activeProject != null) {
       collectFromProject(_activeProject!);
     }
-    for (final summary in _index.projects) {
+    for (final summary in projects) {
       if (seenProjectIds.contains(summary.id)) continue;
       final cached = _nonActiveDeliverablesCache[summary.id];
       if (cached != null && cached.updatedAt == summary.updatedAt) {

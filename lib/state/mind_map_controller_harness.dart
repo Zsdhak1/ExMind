@@ -106,7 +106,7 @@ extension MindMapControllerHarness on MindMapController {
       'activeProjectId': active?.id,
       'activeProjectName': active?.name,
       'selectedNodeId': selectedNodeId,
-      'projects': _index.projects.map((p) => p.toJson()).toList(),
+      'projects': projects.map((p) => p.toJson()).toList(),
       'activeOutline': outline,
     };
   }

@@ -66,6 +66,7 @@ class WorkbenchMainMenuCallbacks {
     required this.onCheckForUpdate,
     required this.onOpenShortcuts,
     required this.onOpenAbout,
+    this.onOpenHome,
   });
 
   final bool immersiveMode;
@@ -118,6 +119,7 @@ class WorkbenchMainMenuCallbacks {
   final VoidCallback onCheckForUpdate;
   final VoidCallback onOpenShortcuts;
   final VoidCallback onOpenAbout;
+  final VoidCallback? onOpenHome;
 }
 
 /// 顶部左侧主菜单、全局导航开关、项目切换与本地保存状态胶囊。
@@ -136,6 +138,7 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
     required this.onDeleteProject,
     required this.onOpenGitHubAuth,
     required this.onOpenCloudSyncSettings,
+    this.onOpenHome,
     this.mainMenu,
     this.compact = false,
     this.ultraCompact = false,
@@ -153,6 +156,7 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
   final VoidCallback onDeleteProject;
   final VoidCallback onOpenGitHubAuth;
   final VoidCallback onOpenCloudSyncSettings;
+  final VoidCallback? onOpenHome;
   final WorkbenchMainMenuCallbacks? mainMenu;
   final bool compact;
   final bool ultraCompact;
@@ -184,6 +188,13 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
         onPressed: controller.canRedo ? controller.redo : null,
       ),
       const AetherMenuSeparator(),
+      if (menu.onOpenHome != null)
+        AetherMenuItem(
+          '打开主页',
+          icon: AetherIcons.home,
+          shortcut: 'Ctrl+H',
+          onPressed: menu.onOpenHome,
+        ),
       AetherMenuItem(
         '新建项目',
         icon: AetherIcons.createNewFolder,
@@ -207,6 +218,13 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
         '项目',
         icon: AetherIcons.folder,
         submenu: <AetherMenuEntry>[
+          if (menu.onOpenHome != null)
+            AetherMenuItem(
+              '项目管理主页',
+              icon: AetherIcons.home,
+              shortcut: 'Ctrl+H',
+              onPressed: menu.onOpenHome,
+            ),
           AetherMenuItem(
             '新建项目',
             icon: AetherIcons.createNewFolder,
@@ -657,6 +675,16 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
           ),
           const SizedBox(width: 2),
         ],
+        if (onOpenHome != null) ...[
+          WorkbenchToolbarIconButton(
+            key: const ValueKey('open_home_page_btn'),
+            icon: AetherIcons.home,
+            semanticLabel: '项目主页',
+            tooltip: '打开项目主页 (Ctrl+H)',
+            onPressed: onOpenHome!,
+          ),
+          const SizedBox(width: 2),
+        ],
         Stack(
           clipBehavior: Clip.none,
           children: [
@@ -711,6 +739,15 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
               onChanged: onProjectMenuChanged,
               width: 256,
               items: [
+                if (onOpenHome != null) ...[
+                  AetherMenuItem(
+                    '全部项目（打开主页）',
+                    icon: AetherIcons.home,
+                    shortcut: 'Ctrl+H',
+                    onPressed: onOpenHome,
+                  ),
+                  const AetherMenuSeparator(),
+                ],
                 for (final project in controller.projects)
                   AetherMenuItem(
                     '${project.name} (${project.nodeCount})',
