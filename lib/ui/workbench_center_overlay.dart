@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:aether_ui/aether_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -33,18 +35,51 @@ class WorkbenchCenterOverlay extends StatelessWidget {
     final scheme = colors.scheme;
     final isDark = scheme.brightness == Brightness.dark;
     final scrimBaseAlpha = isDark ? 0.52 : 0.24;
+    final safePad = MediaQuery.paddingOf(context);
+    final viewInsets = MediaQuery.viewInsetsOf(context);
 
     return IgnorePointer(
       ignoring: !isActive,
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final horizontalPad = constraints.maxWidth >= 960 ? 32.0 : 16.0;
-          final bottomPad = constraints.maxHeight >= 720 ? 24.0 : 16.0;
-          final topPad = topClearance > bottomPad ? topClearance : bottomPad;
-          final availW = (constraints.maxWidth - horizontalPad * 2)
-              .clamp(280.0, maxWidth);
-          final availH = (constraints.maxHeight - topPad - bottomPad)
-              .clamp(280.0, maxHeight);
+          final isMobileSheet = constraints.maxWidth < 600;
+          final double horizontalPad;
+          final double topPad;
+          final double bottomPad;
+          final double radius;
+          final double availW;
+          final double availH;
+
+          if (isMobileSheet) {
+            horizontalPad = 0.0;
+            topPad = safePad.top;
+            bottomPad = math.max(safePad.bottom, viewInsets.bottom);
+            radius = safePad.top > 0 ? 14.0 : 0.0;
+            availW = constraints.maxWidth;
+            availH = math.max(240.0, constraints.maxHeight - topPad - bottomPad);
+          } else {
+            horizontalPad = constraints.maxWidth >= 960 ? 32.0 : 16.0;
+            final baseBottomPad = constraints.maxHeight >= 720 ? 24.0 : 16.0;
+            bottomPad = math.max(
+              math.max(baseBottomPad, safePad.bottom),
+              viewInsets.bottom,
+            );
+            final baseTopPad =
+                topClearance > baseBottomPad ? topClearance : baseBottomPad;
+            topPad = math.max(baseTopPad, safePad.top);
+            radius = 16.0;
+            availW = (constraints.maxWidth - horizontalPad * 2)
+                .clamp(280.0, maxWidth);
+            final maxAvailH =
+                math.max(0.0, constraints.maxHeight - topPad - bottomPad);
+            availH = maxAvailH >= 280.0
+                ? maxAvailH.clamp(280.0, maxHeight)
+                : math.min(maxHeight, math.max(200.0, maxAvailH));
+          }
+
+          final surfaceRadius = isMobileSheet
+              ? BorderRadius.vertical(top: Radius.circular(radius))
+              : BorderRadius.circular(radius);
 
           // 将阴影与主体打包为单张静态 GPU 纹理，展开/收起动画全程零重绘
           final cachedSurface = RepaintBoundary(
@@ -54,31 +89,36 @@ class WorkbenchCenterOverlay extends StatelessWidget {
               height: availH,
               decoration: BoxDecoration(
                 color: colors.surface,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(
-                  color: scheme.onSurface.withValues(
-                    alpha: isDark ? 0.10 : 0.08,
-                  ),
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(
-                      alpha: isDark ? 0.42 : 0.14,
-                    ),
-                    blurRadius: 32,
-                    offset: const Offset(0, 14),
-                  ),
-                  BoxShadow(
-                    color: Colors.black.withValues(
-                      alpha: isDark ? 0.22 : 0.05,
-                    ),
-                    blurRadius: 8,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
+                borderRadius: surfaceRadius,
+                border: isMobileSheet
+                    ? null
+                    : Border.all(
+                        color: scheme.onSurface.withValues(
+                          alpha: isDark ? 0.10 : 0.08,
+                        ),
+                      ),
+                boxShadow: isMobileSheet && radius == 0
+                    ? null
+                    : [
+                        BoxShadow(
+                          color: Colors.black.withValues(
+                            alpha: isDark ? 0.42 : 0.14,
+                          ),
+                          blurRadius: isMobileSheet ? 20 : 32,
+                          offset: Offset(0, isMobileSheet ? -4 : 14),
+                        ),
+                        if (!isMobileSheet)
+                          BoxShadow(
+                            color: Colors.black.withValues(
+                              alpha: isDark ? 0.22 : 0.05,
+                            ),
+                            blurRadius: 8,
+                            offset: const Offset(0, 2),
+                          ),
+                      ],
               ),
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(16),
+                borderRadius: surfaceRadius,
                 child: child,
               ),
             ),
@@ -114,14 +154,17 @@ class WorkbenchCenterOverlay extends StatelessWidget {
                     bottomPad,
                   ),
                   child: Align(
-                    alignment: Alignment.center,
+                    alignment: isMobileSheet
+                        ? Alignment.bottomCenter
+                        : Alignment.center,
                     child: AnimatedBuilder(
                       animation: animation,
                       child: cachedSurface,
                       builder: (_, surfaceChild) {
                         final t = animation.value.clamp(0.0, 1.0);
-                        final scale = 0.965 + 0.035 * t;
-                        final translateY = 10.0 * (1.0 - t);
+                        final scale = isMobileSheet ? 1.0 : 0.965 + 0.035 * t;
+                        final translateY =
+                            (isMobileSheet ? 18.0 : 10.0) * (1.0 - t);
                         return Transform.translate(
                           offset: Offset(0, translateY),
                           child: Transform.scale(

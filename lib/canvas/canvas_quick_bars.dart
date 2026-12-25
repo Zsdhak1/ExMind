@@ -1,5 +1,8 @@
+import 'dart:math' as math;
+
 import 'package:aether_ui/aether_ui.dart';
 import 'package:aether_ui/surface_lab.dart';
+import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/mind_map_project.dart';
@@ -140,264 +143,286 @@ class _CanvasNodeQuickBarState extends State<CanvasNodeQuickBar> {
     final activeShape = node.style.shape ?? NodeShape.roundedRect;
     final subFill =
         dark ? colors.surfaceContainerHigh : colors.surfaceContainerLowest;
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        // 可展开的二级紧凑微面板（配色 / 形状，基于 AetherSurfaceBox）
-        if (_subPanel != _NodeQuickSubPanel.none)
-          Padding(
-            key: ValueKey('node_quick_subpanel_${_subPanel.name}'),
-            padding: const EdgeInsets.only(bottom: 6),
-            child: AetherSurfaceBox(
-              lab: lab,
-              borderRadius: BorderRadius.circular(10),
-              fill: subFill,
-              borderColor: colors.outlineVariant,
-              borderWidth: line,
-              elevation: 2,
-              height: 1.4,
-              child: Material(
-                type: MaterialType.transparency,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 5,
-                  ),
-                  child: _subPanel == _NodeQuickSubPanel.color
-                      ? Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            for (final c in _quickColors)
-                              ExMindTooltip(
-                                message: c.label,
-                                child: GestureDetector(
-                                  key: ValueKey(
-                                    'quick_fill_${c.hex ?? 'default'}',
-                                  ),
-                                  behavior: HitTestBehavior.opaque,
-                                  onTap: () {
-                                    widget.onApplyQuickFill(c.hex);
-                                    setState(
-                                      () => _subPanel = _NodeQuickSubPanel.none,
-                                    );
-                                  },
-                                  child: Container(
-                                    width: 22,
-                                    height: 22,
-                                    margin: const EdgeInsets.symmetric(
-                                      horizontal: 2.5,
-                                    ),
-                                    alignment: Alignment.center,
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      color: c.hex == null
-                                          ? Colors.transparent
-                                          : c.color,
-                                      border: Border.all(
-                                        color: node.style.fillColorHex == c.hex
-                                            ? scheme.onSurface
-                                            : (c.hex == null
-                                                ? scheme.outlineVariant
-                                                : Colors.transparent),
-                                        width: node.style.fillColorHex == c.hex
-                                            ? 2.0
-                                            : 1.2,
-                                      ),
-                                    ),
-                                    child: c.hex == null
-                                        ? AetherIcon(
-                                            AetherIcons.restartAlt,
-                                            size: 12,
-                                            color: scheme.onSurfaceVariant,
-                                          )
-                                        : null,
-                                  ),
-                                ),
-                              ),
-                          ],
-                        )
-                      : Row(
-                          mainAxisSize: MainAxisSize.min,
-                          spacing: 4,
-                          children: [
-                            for (final s in _quickShapes)
-                              _QuickPreviewTag(
-                                key: ValueKey('quick_shape_${s.shape.name}'),
-                                label: s.label,
-                                selected: activeShape == s.shape,
-                                leadingBuilder: (fg) => ShapeMiniPreview(
-                                  shape: s.shape,
-                                  color: fg,
-                                  size: const Size(18, 11),
-                                ),
-                                onTap: () {
-                                  widget.onApplyShape(s.shape);
-                                  setState(
-                                    () => _subPanel = _NodeQuickSubPanel.none,
-                                  );
-                                },
-                              ),
-                          ],
-                        ),
-                ),
-              ),
-            ),
+    final barItems = <Widget>[
+      if (widget.selectedCount > 1) ...[
+        AetherBadge(
+          label: '已选 ${widget.selectedCount}',
+          tone: AetherTone.primary,
+          bordered: false,
+        ),
+        _divider(),
+      ],
+      _iconBtn(
+        key: const ValueKey('quick_bar_add_child'),
+        tooltip: '添加子节点 (Tab)',
+        iconWidget: const ExMindGlyphIcon(ExMindGlyph.addChildNode),
+        onTap: widget.onAddChild,
+      ),
+      _iconBtn(
+        key: const ValueKey('quick_bar_task'),
+        tooltip: node.isTask ? '取消任务复选框' : '转为任务节点',
+        icon: AetherIcons.taskAlt,
+        active: node.isTask,
+        onTap: widget.onToggleTask,
+      ),
+      _iconBtn(
+        key: const ValueKey('quick_bar_deliverable'),
+        tooltip: node.isDeliverable ? '取消核心交付物' : '标记为核心交付物',
+        icon: AetherIcons.workspacePremium,
+        active: node.isDeliverable,
+        tone: node.isDeliverable ? AetherTone.warning : AetherTone.neutral,
+        onTap: widget.onToggleDeliverable,
+      ),
+      _divider(),
+      AetherToggleGroup(
+        key: const ValueKey('quick_bar_format_group'),
+        size: AetherControlSize.small,
+        items: [
+          AetherToggleItem(
+            icon: AetherIcons.formatBold,
+            semanticLabel: '加粗 (**文本**)',
+            tooltip: '加粗 (**文本**)',
+            selected: boldActive,
+            onChanged: (_) => widget.onToggleFormat(MdInlineFormat.bold),
           ),
-
-        // 主快捷编辑条（AUI 原生 AetherFloatingBar + AetherToggleGroup + AetherIconButton）
-        AetherFloatingBar(
-          key: const ValueKey('node_quick_edit_bar'),
-          pill: false,
-          height: 36,
-          elevation: 2,
-          spacing: 2,
-          padding: const EdgeInsets.symmetric(horizontal: 5),
-          children: [
-            if (widget.selectedCount > 1) ...[
-              AetherBadge(
-                label: '已选 ${widget.selectedCount}',
-                tone: AetherTone.primary,
-                bordered: false,
-              ),
-              _divider(),
-            ],
-            _iconBtn(
-              key: const ValueKey('quick_bar_add_child'),
-              tooltip: '添加子节点 (Tab)',
-              iconWidget: const ExMindGlyphIcon(ExMindGlyph.addChildNode),
-              onTap: widget.onAddChild,
-            ),
-            _iconBtn(
-              key: const ValueKey('quick_bar_task'),
-              tooltip: node.isTask ? '取消任务复选框' : '转为任务节点',
-              icon: AetherIcons.taskAlt,
-              active: node.isTask,
-              onTap: widget.onToggleTask,
-            ),
-            _iconBtn(
-              key: const ValueKey('quick_bar_deliverable'),
-              tooltip: node.isDeliverable ? '取消核心交付物' : '标记为核心交付物',
-              icon: AetherIcons.workspacePremium,
-              active: node.isDeliverable,
-              tone: node.isDeliverable
-                  ? AetherTone.warning
-                  : AetherTone.neutral,
-              onTap: widget.onToggleDeliverable,
-            ),
-            _divider(),
-            AetherToggleGroup(
-              key: const ValueKey('quick_bar_format_group'),
-              size: AetherControlSize.small,
-              items: [
-                AetherToggleItem(
-                  icon: AetherIcons.formatBold,
-                  semanticLabel: '加粗 (**文本**)',
-                  tooltip: '加粗 (**文本**)',
-                  selected: boldActive,
-                  onChanged: (_) => widget.onToggleFormat(MdInlineFormat.bold),
-                ),
-                AetherToggleItem(
-                  icon: AetherIcons.formatStrikethrough,
-                  semanticLabel: '删除线 (~~文本~~)',
-                  tooltip: '删除线 (~~文本~~)',
-                  selected: strikeActive,
-                  onChanged: (_) =>
-                      widget.onToggleFormat(MdInlineFormat.strikethrough),
-                ),
-              ],
-            ),
-            ExMindTooltip(
-              message: '快速主题配色',
-              child: MouseRegion(
-                cursor: SystemMouseCursors.click,
-                onEnter: (_) => setState(() => _colorHover = true),
-                onExit: (_) => setState(() {
-                  _colorHover = false;
-                  _colorPressed = false;
-                }),
-                child: GestureDetector(
-                  key: const ValueKey('quick_bar_color'),
-                  behavior: HitTestBehavior.opaque,
-                  onTapDown: (_) => setState(() => _colorPressed = true),
-                  onTapUp: (_) => setState(() => _colorPressed = false),
-                  onTapCancel: () => setState(() => _colorPressed = false),
-                  onTap: () => _toggleSub(_NodeQuickSubPanel.color),
-                  child: AetherStateLayer(
-                    hovered: _colorHover,
-                    pressed: _colorPressed,
-                    selected: _subPanel == _NodeQuickSubPanel.color,
-                    borderRadius: BorderRadius.circular(8),
-                    child: SizedBox(
-                      width: 28,
-                      height: 28,
-                      child: Center(
-                        child: Container(
-                          width: 13,
-                          height: 13,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: activeFill ?? scheme.primary,
-                            border: Border.all(
-                              color: scheme.onSurface.withValues(alpha: 0.25),
-                              width: 1.2,
-                            ),
-                          ),
-                        ),
+          AetherToggleItem(
+            icon: AetherIcons.formatStrikethrough,
+            semanticLabel: '删除线 (~~文本~~)',
+            tooltip: '删除线 (~~文本~~)',
+            selected: strikeActive,
+            onChanged: (_) =>
+                widget.onToggleFormat(MdInlineFormat.strikethrough),
+          ),
+        ],
+      ),
+      ExMindTooltip(
+        message: '快速主题配色',
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) => setState(() => _colorHover = true),
+          onExit: (_) => setState(() {
+            _colorHover = false;
+            _colorPressed = false;
+          }),
+          child: GestureDetector(
+            key: const ValueKey('quick_bar_color'),
+            behavior: HitTestBehavior.opaque,
+            onTapDown: (_) => setState(() => _colorPressed = true),
+            onTapUp: (_) => setState(() => _colorPressed = false),
+            onTapCancel: () => setState(() => _colorPressed = false),
+            onTap: () => _toggleSub(_NodeQuickSubPanel.color),
+            child: AetherStateLayer(
+              hovered: _colorHover,
+              pressed: _colorPressed,
+              selected: _subPanel == _NodeQuickSubPanel.color,
+              borderRadius: BorderRadius.circular(8),
+              child: SizedBox(
+                width: 28,
+                height: 28,
+                child: Center(
+                  child: Container(
+                    width: 13,
+                    height: 13,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: activeFill ?? scheme.primary,
+                      border: Border.all(
+                        color: scheme.onSurface.withValues(alpha: 0.25),
+                        width: 1.2,
                       ),
                     ),
                   ),
                 ),
               ),
             ),
-            _iconBtn(
-              key: const ValueKey('quick_bar_shape'),
-              tooltip: '快速切换节点形状',
-              iconWidget: ExMindGlyphIcon(
-                ExMindGlyph.nodeShape,
-                activeNodeShape: node.style.shape,
+          ),
+        ),
+      ),
+      _iconBtn(
+        key: const ValueKey('quick_bar_shape'),
+        tooltip: '快速切换节点形状',
+        iconWidget: ExMindGlyphIcon(
+          ExMindGlyph.nodeShape,
+          activeNodeShape: node.style.shape,
+        ),
+        active: _subPanel == _NodeQuickSubPanel.shape,
+        onTap: () => _toggleSub(_NodeQuickSubPanel.shape),
+      ),
+      _divider(),
+      if (widget.onToggleContentCollapse != null)
+        _iconBtn(
+          key: const ValueKey('quick_bar_content_collapse'),
+          tooltip: node.isContentCollapsed ? '展开内容 (Alt+E)' : '收起收纳 (Alt+E)',
+          icon: node.isContentCollapsed
+              ? AetherIcons.expandMore
+              : AetherIcons.expandLess,
+          onTap: widget.onToggleContentCollapse!,
+        ),
+      _iconBtn(
+        key: const ValueKey('quick_bar_relationship'),
+        tooltip: '添加跨分支联系线 (Ctrl+Shift+R)',
+        iconWidget: const ExMindGlyphIcon(ExMindGlyph.nodeRelationship),
+        onTap: widget.onAddRelationship,
+      ),
+      _iconBtn(
+        key: const ValueKey('quick_bar_boundary'),
+        tooltip: '添加节点外框 (Ctrl+Shift+B)',
+        iconWidget: const ExMindGlyphIcon(ExMindGlyph.nodeBoundary),
+        onTap: widget.onAddBoundary,
+      ),
+      _iconBtn(
+        key: const ValueKey('quick_bar_note'),
+        tooltip: '备注与附件',
+        icon: AetherIcons.stickyNote2,
+        active: node.hasNote || node.attachments.isNotEmpty,
+        onTap: widget.onEditNote,
+      ),
+      _iconBtn(
+        key: const ValueKey('quick_bar_more_style'),
+        tooltip: '打开完整样式检查器',
+        icon: AetherIcons.tune,
+        onTap: widget.onOpenStylePanel,
+      ),
+    ];
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final boundedWidth =
+            constraints.hasBoundedWidth && constraints.maxWidth.isFinite;
+        final subPanelContent = _subPanel == _NodeQuickSubPanel.color
+            ? Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final c in _quickColors)
+                    ExMindTooltip(
+                      message: c.label,
+                      child: GestureDetector(
+                        key: ValueKey('quick_fill_${c.hex ?? 'default'}'),
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () {
+                          widget.onApplyQuickFill(c.hex);
+                          setState(() => _subPanel = _NodeQuickSubPanel.none);
+                        },
+                        child: SizedBox(
+                          width: 26,
+                          height: 26,
+                          child: Center(
+                            child: Container(
+                              width: 21,
+                              height: 21,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: c.hex == null
+                                    ? Colors.transparent
+                                    : c.color,
+                                border: Border.all(
+                                  color: node.style.fillColorHex == c.hex
+                                      ? scheme.onSurface
+                                      : (c.hex == null
+                                          ? scheme.outlineVariant
+                                          : Colors.transparent),
+                                  width: node.style.fillColorHex == c.hex
+                                      ? 2.0
+                                      : 1.2,
+                                ),
+                              ),
+                              child: c.hex == null
+                                  ? AetherIcon(
+                                      AetherIcons.restartAlt,
+                                      size: 12,
+                                      color: scheme.onSurfaceVariant,
+                                    )
+                                  : null,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              )
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 4,
+                children: [
+                  for (final s in _quickShapes)
+                    _QuickPreviewTag(
+                      key: ValueKey('quick_shape_${s.shape.name}'),
+                      label: s.label,
+                      selected: activeShape == s.shape,
+                      leadingBuilder: (fg) => ShapeMiniPreview(
+                        shape: s.shape,
+                        color: fg,
+                        size: const Size(18, 11),
+                      ),
+                      onTap: () {
+                        widget.onApplyShape(s.shape);
+                        setState(() => _subPanel = _NodeQuickSubPanel.none);
+                      },
+                    ),
+                ],
+              );
+
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // 可展开的二级紧凑微面板（配色 / 形状，窄屏自动横向滚动不溢出）
+            if (_subPanel != _NodeQuickSubPanel.none)
+              Padding(
+                key: ValueKey('node_quick_subpanel_${_subPanel.name}'),
+                padding: const EdgeInsets.only(bottom: 6),
+                child: AetherSurfaceBox(
+                  lab: lab,
+                  borderRadius: BorderRadius.circular(10),
+                  fill: subFill,
+                  borderColor: colors.outlineVariant,
+                  borderWidth: line,
+                  elevation: 2,
+                  height: 1.4,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(
+                      math.max(0.0, 10.0 - line),
+                    ),
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: boundedWidth
+                          ? ScrollConfiguration(
+                              behavior: _quickBarScrollBehavior(context),
+                              child: SingleChildScrollView(
+                                scrollDirection: Axis.horizontal,
+                                physics: const ClampingScrollPhysics(),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 4,
+                                ),
+                                child: subPanelContent,
+                              ),
+                            )
+                          : Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 4,
+                              ),
+                              child: subPanelContent,
+                            ),
+                    ),
+                  ),
+                ),
               ),
-              active: _subPanel == _NodeQuickSubPanel.shape,
-              onTap: () => _toggleSub(_NodeQuickSubPanel.shape),
-            ),
-            _divider(),
-            if (widget.onToggleContentCollapse != null)
-              _iconBtn(
-                key: const ValueKey('quick_bar_content_collapse'),
-                tooltip: node.isContentCollapsed ? '展开内容 (Alt+E)' : '收起收纳 (Alt+E)',
-                icon: node.isContentCollapsed
-                    ? AetherIcons.expandMore
-                    : AetherIcons.expandLess,
-                onTap: widget.onToggleContentCollapse!,
-              ),
-            _iconBtn(
-              key: const ValueKey('quick_bar_relationship'),
-              tooltip: '添加跨分支联系线 (Ctrl+Shift+R)',
-              iconWidget: const ExMindGlyphIcon(ExMindGlyph.nodeRelationship),
-              onTap: widget.onAddRelationship,
-            ),
-            _iconBtn(
-              key: const ValueKey('quick_bar_boundary'),
-              tooltip: '添加节点外框 (Ctrl+Shift+B)',
-              iconWidget: const ExMindGlyphIcon(ExMindGlyph.nodeBoundary),
-              onTap: widget.onAddBoundary,
-            ),
-            _iconBtn(
-              key: const ValueKey('quick_bar_note'),
-              tooltip: '备注与附件',
-              icon: AetherIcons.stickyNote2,
-              active: node.hasNote || node.attachments.isNotEmpty,
-              onTap: widget.onEditNote,
-            ),
-            _iconBtn(
-              key: const ValueKey('quick_bar_more_style'),
-              tooltip: '打开完整样式检查器',
-              icon: AetherIcons.tune,
-              onTap: widget.onOpenStylePanel,
+
+            // 主快捷编辑条（AUI 原生 AetherFloatingBar，窄屏在圆角容器内平滑横向滚动）
+            _buildAdaptiveFloatingBar(
+              context: context,
+              barKey: const ValueKey('node_quick_edit_bar'),
+              boundedWidth: boundedWidth,
+              height: 36,
+              horizontalPadding: 5,
+              spacing: 2,
+              children: barItems,
             ),
           ],
-        ),
-      ],
+        );
+      },
     );
   }
 }
@@ -496,148 +521,251 @@ class CanvasEdgeQuickBar extends StatelessWidget {
         )
         .label;
 
-    return AetherFloatingBar(
-      key: const ValueKey('edge_quick_style_bar'),
-      pill: false,
-      height: 36,
-      elevation: 2,
-      spacing: 2,
-      padding: const EdgeInsets.symmetric(horizontal: 6),
-      children: [
-        // 1. 线型速切（曲线 / 折线 / 虚线，附带极简线型图符）
-        for (final item in _edgeStyles)
-          _QuickPreviewTag(
-            key: ValueKey('edge_style_${item.style.name}'),
-            label: item.label,
-            selected: activeStyle == item.style,
-            leadingBuilder: (fg) => ExMindGlyphIcon(
-              item.glyph,
-              size: 13,
-              color: fg,
-            ),
-            onTap: () => onChangeEdgeStyle(item.style),
+    final barItems = <Widget>[
+      // 1. 线型速切（曲线 / 折线 / 虚线，附带极简线型图符）
+      for (final item in _edgeStyles)
+        _QuickPreviewTag(
+          key: ValueKey('edge_style_${item.style.name}'),
+          label: item.label,
+          selected: activeStyle == item.style,
+          leadingBuilder: (fg) => ExMindGlyphIcon(
+            item.glyph,
+            size: 13,
+            color: fg,
           ),
-        _divider(),
-        // 2. 线条粗细（细 / 标准 / 粗）
-        for (final w in _weights)
-          ExMindTooltip(
-            message: '线宽：${w.label}',
-            child: GestureDetector(
-              key: ValueKey('edge_weight_${w.weight.name}'),
-              behavior: HitTestBehavior.opaque,
-              onTap: () => onChangeWeight(w.weight),
-              child: Container(
-                width: 24,
-                height: 24,
-                alignment: Alignment.center,
-                margin: const EdgeInsets.symmetric(horizontal: 1),
-                decoration: BoxDecoration(
-                  color: activeWeight == w.weight
-                      ? scheme.primary.withValues(alpha: isDark ? 0.24 : 0.13)
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Container(
-                  width: 13,
-                  height: w.thickness,
-                  decoration: BoxDecoration(
-                    color: activeWeight == w.weight
-                        ? scheme.primary
-                        : scheme.onSurfaceVariant,
-                    borderRadius: BorderRadius.circular(2),
+          onTap: () => onChangeEdgeStyle(item.style),
+        ),
+      _divider(),
+      // 2. 线条粗细（细 / 标准 / 粗，28×28 触控热区包裹 24×24 视觉指示）
+      Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final w in _weights)
+            ExMindTooltip(
+              message: '线宽：${w.label}',
+              child: GestureDetector(
+                key: ValueKey('edge_weight_${w.weight.name}'),
+                behavior: HitTestBehavior.opaque,
+                onTap: () => onChangeWeight(w.weight),
+                child: SizedBox(
+                  width: 28,
+                  height: 28,
+                  child: Center(
+                    child: Container(
+                      width: 24,
+                      height: 24,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: activeWeight == w.weight
+                            ? scheme.primary
+                                .withValues(alpha: isDark ? 0.24 : 0.13)
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Container(
+                        width: 13,
+                        height: w.thickness,
+                        decoration: BoxDecoration(
+                          color: activeWeight == w.weight
+                              ? scheme.primary
+                              : scheme.onSurfaceVariant,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-        _divider(),
-        // 3. 终点箭头循环切换
-        ExMindTooltip(
-          message: '点击切换终点样式（当前：$currentEndpointLabel）',
-          child: AetherTag(
-            key: const ValueKey('edge_endpoint_cycle_btn'),
-            label: currentEndpointLabel,
-            checked: activeEndpoint != BranchEndpointStyle.none,
-            showCheckmark: false,
-            size: AetherControlSize.small,
-            onChanged: (_) =>
-                onChangeEndpoint(_endpoints[nextEndpointIdx].endpoint),
-          ),
+        ],
+      ),
+      _divider(),
+      // 3. 终点箭头循环切换
+      ExMindTooltip(
+        message: '点击切换终点样式（当前：$currentEndpointLabel）',
+        child: AetherTag(
+          key: const ValueKey('edge_endpoint_cycle_btn'),
+          label: currentEndpointLabel,
+          checked: activeEndpoint != BranchEndpointStyle.none,
+          showCheckmark: false,
+          size: AetherControlSize.small,
+          onChanged: (_) =>
+              onChangeEndpoint(_endpoints[nextEndpointIdx].endpoint),
         ),
-        _divider(),
-        // 4. 分支颜色点
-        for (final c in _edgeColors)
-          ExMindTooltip(
-            message: c.label,
-            child: GestureDetector(
-              key: ValueKey('edge_color_${c.hex ?? 'auto'}'),
-              behavior: HitTestBehavior.opaque,
-              onTap: () => onChangeColor(c.hex),
-              child: Container(
-                width: 18,
-                height: 18,
-                margin: const EdgeInsets.symmetric(horizontal: 2),
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: c.hex == null ? Colors.transparent : c.color,
-                  border: Border.all(
-                    color: activeColorHex == c.hex
-                        ? scheme.onSurface
-                        : (c.hex == null
-                            ? scheme.outlineVariant
-                            : Colors.transparent),
-                    width: activeColorHex == c.hex ? 1.8 : 1.1,
+      ),
+      _divider(),
+      // 4. 分支颜色点（28×28 触控热区包裹 18×18 视觉色点）
+      Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final c in _edgeColors)
+            ExMindTooltip(
+              message: c.label,
+              child: GestureDetector(
+                key: ValueKey('edge_color_${c.hex ?? 'auto'}'),
+                behavior: HitTestBehavior.opaque,
+                onTap: () => onChangeColor(c.hex),
+                child: SizedBox(
+                  width: 28,
+                  height: 28,
+                  child: Center(
+                    child: Container(
+                      width: 18,
+                      height: 18,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: c.hex == null ? Colors.transparent : c.color,
+                        border: Border.all(
+                          color: activeColorHex == c.hex
+                              ? scheme.onSurface
+                              : (c.hex == null
+                                  ? scheme.outlineVariant
+                                  : Colors.transparent),
+                          width: activeColorHex == c.hex ? 1.8 : 1.1,
+                        ),
+                      ),
+                      child: c.hex == null
+                          ? AetherIcon(
+                              AetherIcons.restartAlt,
+                              size: 10.5,
+                              color: scheme.onSurfaceVariant,
+                            )
+                          : null,
+                    ),
                   ),
                 ),
-                child: c.hex == null
-                    ? AetherIcon(
-                        AetherIcons.restartAlt,
-                        size: 10.5,
-                        color: scheme.onSurfaceVariant,
-                      )
-                    : null,
               ),
             ),
-          ),
-        _divider(),
-        // 5. 断开连线 / 重置样式 / 关闭
-        ExMindTooltip(
-          message: '断开此连线（转为自由节点 · Del）',
-          child: AetherIconButton(
-            key: const ValueKey('edge_detach_btn'),
-            iconWidget: const ExMindGlyphIcon(ExMindGlyph.detachParent),
-            semanticLabel: '断开此连线',
-            size: AetherControlSize.small,
-            flat: true,
-            onPressed: onDetach,
-          ),
+        ],
+      ),
+      _divider(),
+      // 5. 断开连线 / 重置样式 / 关闭
+      ExMindTooltip(
+        message: '断开此连线（转为自由节点 · Del）',
+        child: AetherIconButton(
+          key: const ValueKey('edge_detach_btn'),
+          iconWidget: const ExMindGlyphIcon(ExMindGlyph.detachParent),
+          semanticLabel: '断开此连线',
+          size: AetherControlSize.small,
+          flat: true,
+          onPressed: onDetach,
         ),
-        ExMindTooltip(
-          message: '恢复默认连线样式',
-          child: AetherIconButton(
-            key: const ValueKey('edge_reset_btn'),
-            icon: AetherIcons.restartAlt,
-            semanticLabel: '恢复默认连线样式',
-            size: AetherControlSize.small,
-            flat: true,
-            onPressed: onResetEdgeStyle,
-          ),
+      ),
+      ExMindTooltip(
+        message: '恢复默认连线样式',
+        child: AetherIconButton(
+          key: const ValueKey('edge_reset_btn'),
+          icon: AetherIcons.restartAlt,
+          semanticLabel: '恢复默认连线样式',
+          size: AetherControlSize.small,
+          flat: true,
+          onPressed: onResetEdgeStyle,
         ),
-        ExMindTooltip(
-          message: '取消选中连线 (Esc)',
-          child: AetherIconButton(
-            key: const ValueKey('edge_bar_close_btn'),
-            icon: AetherIcons.close,
-            semanticLabel: '取消选中连线',
-            size: AetherControlSize.small,
-            flat: true,
-            onPressed: onClose,
-          ),
+      ),
+      ExMindTooltip(
+        message: '取消选中连线 (Esc)',
+        child: AetherIconButton(
+          key: const ValueKey('edge_bar_close_btn'),
+          icon: AetherIcons.close,
+          semanticLabel: '取消选中连线',
+          size: AetherControlSize.small,
+          flat: true,
+          onPressed: onClose,
         ),
-      ],
+      ),
+    ];
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final boundedWidth =
+            constraints.hasBoundedWidth && constraints.maxWidth.isFinite;
+        return _buildAdaptiveFloatingBar(
+          context: context,
+          barKey: const ValueKey('edge_quick_style_bar'),
+          boundedWidth: boundedWidth,
+          height: 36,
+          horizontalPadding: 6,
+          spacing: 2,
+          children: barItems,
+        );
+      },
     );
   }
+}
+
+ScrollBehavior _quickBarScrollBehavior(BuildContext context) {
+  return ScrollConfiguration.of(context).copyWith(
+    scrollbars: false,
+    dragDevices: const {
+      PointerDeviceKind.touch,
+      PointerDeviceKind.mouse,
+      PointerDeviceKind.stylus,
+      PointerDeviceKind.invertedStylus,
+      PointerDeviceKind.trackpad,
+    },
+  );
+}
+
+/// 保持 AUI `AetherFloatingBar` 完整外框与阴影，在父宽度受限时于圆角内缘平滑横向滚动，
+/// 桌面宽屏下自动按内容自然宽度收缩，视觉与桌面原貌完全一致。
+Widget _buildAdaptiveFloatingBar({
+  required BuildContext context,
+  required Key barKey,
+  required bool boundedWidth,
+  required double height,
+  required double horizontalPadding,
+  required double spacing,
+  required List<Widget> children,
+}) {
+  if (!boundedWidth) {
+    return AetherFloatingBar(
+      key: barKey,
+      pill: false,
+      height: height,
+      elevation: 2,
+      spacing: spacing,
+      padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+      children: children,
+    );
+  }
+
+  final shapes = AetherTheme.shapesOf(context);
+  final line = AetherTheme.layoutOf(context).hairline;
+  final innerRadius = BorderRadius.circular(math.max(0.0, shapes.md - line));
+
+  return AetherFloatingBar(
+    key: barKey,
+    pill: false,
+    height: height,
+    elevation: 2,
+    spacing: 0,
+    padding: EdgeInsets.zero,
+    children: [
+      Flexible(
+        child: ClipRRect(
+          borderRadius: innerRadius,
+          child: ScrollConfiguration(
+            behavior: _quickBarScrollBehavior(context),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              physics: const ClampingScrollPhysics(),
+              padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+              child: SizedBox(
+                height: height,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  spacing: spacing,
+                  children: children,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ],
+  );
 }
 
 /// 附带微型矢量预览或自定义图符的紧凑选项胶囊（对齐 AUI `AetherTag(small)` 视觉尺度）。

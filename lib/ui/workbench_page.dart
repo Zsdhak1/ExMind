@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:aether_ui/aether_ui.dart';
@@ -160,9 +161,18 @@ class _WorkbenchPageState extends State<WorkbenchPage>
       ValueNotifier<({bool show, double rightInset})>(
         (show: false, rightInset: 16.0),
       );
+
+  /// 将动态顶部/底部悬浮栏安全留白（单行/双行顶底栏、软键盘弹起、沉浸模式）同步给画布，
+  /// 避免移动端快捷编辑栏与顶/底悬浮栏重叠，同时保持画布零多余重建。
+  final ValueNotifier<({double top, double bottom})> _canvasClearanceNotifier =
+      ValueNotifier<({double top, double bottom})>(
+        (top: 56.0, bottom: 68.0),
+      );
+
   late final Listenable _canvasRebuildListenable = Listenable.merge(<Listenable>[
     widget.controller,
     _minimapNotifier,
+    _canvasClearanceNotifier,
   ]);
   late final Widget _stableCanvas;
 
@@ -197,6 +207,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   bool _reduceMotion = false;
   bool _showHomePage = false;
   bool _renderedHomePage = false;
+  double _lastWorkbenchWidth = 1280.0;
 
   _CenterOverlayKind? _activeCenterOverlay;
   _CenterOverlayKind? _renderedCenterOverlay;
@@ -216,11 +227,14 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         listenable: _canvasRebuildListenable,
         builder: (context, _) {
           final mini = _minimapNotifier.value;
+          final clearance = _canvasClearanceNotifier.value;
           return MindMapCanvas(
             controller: widget.controller,
             viewportController: _viewportController,
             showMinimap: mini.show,
             minimapRightInset: mini.rightInset,
+            topSafeClearance: clearance.top,
+            bottomSafeClearance: clearance.bottom,
             onEditNote: (id) => _openInspectorFor(id, tabIndex: 2),
             onEditStyle: (id) => _openInspectorFor(id, tabIndex: 0),
             onAiDecompose: (id) => unawaited(_runAiDecomposeFor(id)),
@@ -367,6 +381,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     _homeTransitionAnim.dispose();
     _sheetTransitionAnim.dispose();
     _minimapNotifier.dispose();
+    _canvasClearanceNotifier.dispose();
     _viewportController.dispose();
     _shortcutFocusNode.dispose();
     super.dispose();
@@ -535,9 +550,22 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     await _openImportExportHub();
   }
 
+  bool get _isMobileDrawerViewport => _lastWorkbenchWidth < 680.0;
+
   void _setInspectorVisible(bool visible) {
     if (_showInspector == visible) return;
-    setState(() => _showInspector = visible);
+    final mobile = _isMobileDrawerViewport;
+    setState(() {
+      _showInspector = visible;
+      if (visible && mobile) {
+        _showLeftSidebar = false;
+        _showFloatingTodoSidebar = false;
+        _showFindBar = false;
+      }
+    });
+    if (visible && mobile) {
+      widget.controller.clearSearchHighlights();
+    }
     _syncMinimapState();
     _scheduleHitRegionsReport();
   }
@@ -545,13 +573,58 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   void _setLeftSidebarVisible(bool visible, {int? tabIndex}) {
     final tabChanged = tabIndex != null && tabIndex != _leftTabIndex;
     if (_showLeftSidebar == visible && !tabChanged) return;
+    final mobile = _isMobileDrawerViewport;
     setState(() {
       _showLeftSidebar = visible;
       if (tabIndex != null) _leftTabIndex = tabIndex;
+      if (visible && mobile) {
+        _showInspector = false;
+        _showFloatingTodoSidebar = false;
+        _showFindBar = false;
+      }
     });
+    if (visible && mobile) {
+      widget.controller.clearSearchHighlights();
+      _syncMinimapState();
+    }
     _scheduleHitRegionsReport();
     if (visible && (tabIndex ?? _leftTabIndex) == 1) {
       _maybePromptDeferredFeature(DeferredFeatureKind.localMcpHarness);
+    }
+  }
+
+  void _setFloatingTodoVisible(bool visible) {
+    if (_showFloatingTodoSidebar == visible) return;
+    final mobile = _isMobileDrawerViewport;
+    setState(() {
+      _showFloatingTodoSidebar = visible;
+      if (visible && mobile) {
+        _showLeftSidebar = false;
+        _showInspector = false;
+        _showFindBar = false;
+      }
+    });
+    if (visible && mobile) {
+      widget.controller.clearSearchHighlights();
+      _syncMinimapState();
+    }
+  }
+
+  void _setFindBarVisible(bool visible) {
+    if (_showFindBar == visible) return;
+    final mobile = _isMobileDrawerViewport;
+    setState(() {
+      _showFindBar = visible;
+      if (visible && mobile) {
+        _showLeftSidebar = false;
+        _showInspector = false;
+        _showFloatingTodoSidebar = false;
+      }
+    });
+    if (!visible) {
+      widget.controller.clearSearchHighlights();
+    } else if (mobile) {
+      _syncMinimapState();
     }
   }
 
@@ -790,7 +863,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         return true;
       }
       if (isShift && key == LogicalKeyboardKey.keyT) {
-        setState(() => _showFloatingTodoSidebar = !_showFloatingTodoSidebar);
+        _setFloatingTodoVisible(!_showFloatingTodoSidebar);
         return true;
       }
       if (isShift && key == LogicalKeyboardKey.keyN) {
@@ -865,7 +938,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
           }
           return false;
         }
-        setState(() => _showFindBar = true);
+        _setFindBarVisible(true);
         return true;
       }
       return false;
@@ -2701,9 +2774,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         keywords: 'todo task list floating 待办 任务 清单 悬浮 侧栏',
         icon: AetherIcons.taskAlt,
         shortcut: 'Ctrl+Shift+T',
-        onPressed: () => setState(
-          () => _showFloatingTodoSidebar = !_showFloatingTodoSidebar,
-        ),
+        onPressed: () => _setFloatingTodoVisible(!_showFloatingTodoSidebar),
       ),
       AetherCommandItem(
         '打开上手示例导图',
@@ -3486,7 +3557,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
               );
             }
           },
-          onOpenFind: () => setState(() => _showFindBar = true),
+          onOpenFind: () => _setFindBarVisible(true),
           onInsertChild: () {
             final id = ctrl.selectedNodeId;
             if (id != null) ctrl.addChildNode(id);
@@ -3567,9 +3638,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
               ctrl.enterDrillDown(ctrl.selectedNodeId!);
             }
           },
-          onToggleTodoSidebar: () => setState(
-            () => _showFloatingTodoSidebar = !_showFloatingTodoSidebar,
-          ),
+          onToggleTodoSidebar: () =>
+              _setFloatingTodoVisible(!_showFloatingTodoSidebar),
           onToggleInspector: () => _setInspectorVisible(!_showInspector),
           onToggleMinimap: _toggleMinimap,
           onOpenSettings: _openSettings,
@@ -3725,6 +3795,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         }
 
         final safePad = MediaQuery.paddingOf(context);
+        final viewInsets = MediaQuery.viewInsetsOf(context);
+        final keyboardOpen = viewInsets.bottom > 80.0;
         final leftSidebarContent = SafeArea(
           top: window == null,
           bottom: window == null,
@@ -3801,6 +3873,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
             !_showFindBar &&
             !_showInspector &&
             !_showLeftSidebar &&
+            !_showFloatingTodoSidebar &&
             !ctrl.isDrilledDown &&
             _onboardingController.activeMode != OnboardingMode.productTour &&
             _onboardingController.activeMode != OnboardingMode.featureSpotlight;
@@ -3820,12 +3893,13 @@ class _WorkbenchPageState extends State<WorkbenchPage>
             } else if (_showHomePage) {
               _setHomePageVisible(false);
             } else if (_showFindBar) {
-              setState(() => _showFindBar = false);
-              ctrl.clearSearchHighlights();
+              _setFindBarVisible(false);
             } else if (_showInspector) {
               _setInspectorVisible(false);
             } else if (_showLeftSidebar) {
               _setLeftSidebarVisible(false);
+            } else if (_showFloatingTodoSidebar) {
+              _setFloatingTodoVisible(false);
             } else if (ctrl.isDrilledDown) {
               ctrl.exitDrillDown();
             }
@@ -3857,7 +3931,26 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                   },
                   child: ctrl.isLoading
                       ? const Center(child: AetherBusyIndicator(size: 28))
-                      : Stack(
+                      : LayoutBuilder(
+                          builder: (context, rootBox) {
+                            final rootW = rootBox.maxWidth;
+                            _lastWorkbenchWidth = rootW;
+                            final isMobileDrawerScreen = rootW < 680.0;
+                            final mobileDrawerMaxW =
+                                (rootW * 0.86).clamp(240.0, 340.0).toDouble();
+                            final leftPanelWidth = isMobileDrawerScreen
+                                ? math.min(
+                                    _defaultLeftSidebarWidth,
+                                    mobileDrawerMaxW,
+                                  )
+                                : _defaultLeftSidebarWidth;
+                            final rightPanelWidth = isMobileDrawerScreen
+                                ? math.min(
+                                    _defaultInspectorWidth,
+                                    mobileDrawerMaxW,
+                                  )
+                                : _defaultInspectorWidth;
+                            return Stack(
                           children: [
                             // 1–5. 随左右侧栏平移让位的无限画布与全部浮岛（窄屏移动端侧栏改为覆盖式抽屉，不挤压画布）
                             Positioned.fill(
@@ -3912,6 +4005,45 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                         availBottomW < 640.0;
                                     final bottomReserveForTodo = bottomSafe +
                                         (isBottomStacked ? 108.0 : 64.0);
+                                    final hideBottomBarsForKeyboard =
+                                        keyboardOpen && isOverlayDrawerMode;
+                                    final hideCollapsedTodoForKeyboard =
+                                        (keyboardOpen &&
+                                            isOverlayDrawerMode &&
+                                            !_showFloatingTodoSidebar) ||
+                                        (isOverlayDrawerMode &&
+                                            _showFindBar &&
+                                            !_showFloatingTodoSidebar);
+                                    final nextClearance = (
+                                      top: _immersiveMode
+                                          ? (topSafe + 48.0)
+                                          : topOverlaysY,
+                                      bottom: (_immersiveMode ||
+                                              hideBottomBarsForKeyboard)
+                                          ? (bottomSafe + 16.0)
+                                          : bottomReserveForTodo,
+                                    );
+                                    if (_canvasClearanceNotifier.value !=
+                                        nextClearance) {
+                                      WidgetsBinding.instance
+                                          .addPostFrameCallback((_) {
+                                        if (mounted &&
+                                            _canvasClearanceNotifier.value !=
+                                                nextClearance) {
+                                          _canvasClearanceNotifier.value =
+                                              nextClearance;
+                                        }
+                                      });
+                                    }
+                                    final floatingOverlayMaxW = (viewportBox
+                                                .maxWidth -
+                                            leftOffset -
+                                            rightOffset -
+                                            leftSafe -
+                                            rightSafe -
+                                            32.0)
+                                        .clamp(220.0, 344.0)
+                                        .toDouble();
 
                                   return Stack(
                                   children: [
@@ -4176,8 +4308,9 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                           ),
                                         ),
                                       ),
-                                    // 4. 画布底栏统一响应式布局（自动避让 Android 底部导航手势条 + 窄窗双行零重叠）
-                                    if (!_immersiveMode)
+                                    // 4. 画布底栏统一响应式布局（自动避让 Android 底部导航手势条 + 窄窗双行零重叠；移动端弹起软键盘时自动隐藏）
+                                    if (!_immersiveMode &&
+                                        !hideBottomBarsForKeyboard)
                                       Positioned(
                                         left: leftOffset + leftSafe + 16,
                                         right: rightOffset + rightSafe + 16,
@@ -4304,27 +4437,32 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                                 ],
                                               ),
                                       ),
-                                    // 4.5 左侧独立项目级 Todo 悬浮侧栏（平滑变形展开与收起，自动避让顶栏与底栏）
-                                    if (!_immersiveMode)
+                                    // 4.5 左侧独立项目级 Todo 悬浮侧栏（平滑变形展开与收起，自动避让顶栏、底栏与窄屏安全区）
+                                    if (!_immersiveMode &&
+                                        !hideCollapsedTodoForKeyboard)
                                       Positioned(
-                                        left: leftOffset + 16,
+                                        left: leftOffset + leftSafe + 16,
                                         top: topOverlaysY,
                                         child: KeyedSubtree(
                                           key: _anchorTodoPillKey,
                                           child: ProjectTodoFloatingSidebar(
                                             controller: ctrl,
                                             expanded: _showFloatingTodoSidebar,
-                                            maxExpandedHeight:
-                                                (viewportBox.maxHeight -
-                                                        topOverlaysY -
-                                                        bottomReserveForTodo)
-                                                    .clamp(
-                                              220.0,
-                                              double.infinity,
+                                            maxExpandedWidth: math.min(
+                                              280.0,
+                                              floatingOverlayMaxW,
                                             ),
-                                            onToggleExpanded: () => setState(
-                                              () => _showFloatingTodoSidebar =
-                                                  !_showFloatingTodoSidebar,
+                                            maxExpandedHeight: math.max(
+                                              180.0,
+                                              viewportBox.maxHeight -
+                                                  topOverlaysY -
+                                                  (hideBottomBarsForKeyboard
+                                                      ? 12.0
+                                                      : bottomReserveForTodo),
+                                            ),
+                                            onToggleExpanded: () =>
+                                                _setFloatingTodoVisible(
+                                              !_showFloatingTodoSidebar,
                                             ),
                                             onFocusNode: _focusAndRevealNode,
                                           ),
@@ -4334,8 +4472,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                     if (ctrl.isDrilledDown)
                                       Positioned(
                                         top: topOverlaysY,
-                                        left: leftOffset + 16,
-                                        right: rightOffset + 16,
+                                        left: leftOffset + leftSafe + 16,
+                                        right: rightOffset + rightSafe + 16,
                                         child: Center(
                                           child: DrillDownBreadcrumbBar(
                                             breadcrumb:
@@ -4351,16 +4489,13 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                     if (_showFindBar)
                                       Positioned(
                                         top: topOverlaysY,
-                                        right: rightOffset + 16,
+                                        right: rightOffset + rightSafe + 16,
                                         child: CanvasFindBar(
                                           controller: ctrl,
+                                          maxWidth: floatingOverlayMaxW,
                                           onJumpToNode: _focusAndRevealNode,
-                                          onClose: () {
-                                            setState(
-                                              () => _showFindBar = false,
-                                            );
-                                            ctrl.clearSearchHighlights();
-                                          },
+                                          onClose: () =>
+                                              _setFindBarVisible(false),
                                           onReplacedToast: (msg) =>
                                               AetherToastManager.of(context)
                                                   .show(
@@ -4375,7 +4510,28 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                               ),
                             ),
                           ),
-                          // 6. 左侧滑入全局导航栏（基于 AUI 原生 AetherSidePanel，GPU 平移 + 可拖拽调宽 + 双击复原）
+                          // 5.5 窄屏移动端侧栏半透明点击收起遮罩（覆盖式抽屉模式下轻触画布空白自动收起侧栏）
+                          if (isMobileDrawerScreen &&
+                              !_immersiveMode &&
+                              (_showLeftSidebar || _showInspector))
+                            Positioned.fill(
+                              child: GestureDetector(
+                                key: const ValueKey('mobile_side_panel_scrim'),
+                                behavior: HitTestBehavior.opaque,
+                                onTap: () {
+                                  if (_showInspector) {
+                                    _setInspectorVisible(false);
+                                  }
+                                  if (_showLeftSidebar) {
+                                    _setLeftSidebarVisible(false);
+                                  }
+                                },
+                                child: ColoredBox(
+                                  color: Colors.black.withValues(alpha: 0.34),
+                                ),
+                              ),
+                            ),
+                          // 6. 左侧滑入全局导航栏（基于 AUI 原生 AetherSidePanel，GPU 平移 + 桌面端可拖拽调宽 + 移动端固定安全宽防手势冲突）
                           Positioned(
                             top: 0,
                             bottom: 0,
@@ -4383,8 +4539,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                             child: AetherSidePanel(
                               open: _showLeftSidebar && !_immersiveMode,
                               edge: AetherSidePanelEdge.left,
-                              width: _defaultLeftSidebarWidth,
-                              resizable: true,
+                              width: leftPanelWidth,
+                              resizable: !isMobileDrawerScreen,
                               minWidth: _minLeftSidebarWidth,
                               maxWidth: _maxLeftSidebarWidth,
                               minContentHeight: 96,
@@ -4395,7 +4551,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                               child: leftSidebarContent,
                             ),
                           ),
-                          // 7. 右侧滑入检视面板（基于 AUI 原生 AetherSidePanel，GPU 平移 + 可拖拽调宽 + 双击复原）
+                          // 7. 右侧滑入检视面板（基于 AUI 原生 AetherSidePanel，GPU 平移 + 桌面端可拖拽调宽 + 移动端固定安全宽防手势冲突）
                           Positioned(
                             top: 0,
                             bottom: 0,
@@ -4403,8 +4559,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                             child: AetherSidePanel(
                               open: _showInspector && !_immersiveMode,
                               edge: AetherSidePanelEdge.right,
-                              width: _defaultInspectorWidth,
-                              resizable: true,
+                              width: rightPanelWidth,
+                              resizable: !isMobileDrawerScreen,
                               minWidth: _minInspectorWidth,
                               maxWidth: _maxInspectorWidth,
                               minContentHeight: 96,
@@ -4702,7 +4858,11 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                     bottomRightPillReserve:
                                         isBottomStacked ? 104.0 : 56.0,
                                     suppressOverlays: _showHomePage ||
-                                        _renderedCenterOverlay != null,
+                                        _renderedCenterOverlay != null ||
+                                        (keyboardOpen && isOverlayDrawerMode) ||
+                                        (isOverlayDrawerMode &&
+                                            (_showLeftSidebar ||
+                                                _showInspector)),
                                   );
                                 },
                               ),
@@ -4738,7 +4898,9 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                               ),
                             ),
                         ],
-                      ),
+                      );
+                          },
+                        ),
               ),
             ),
           ),

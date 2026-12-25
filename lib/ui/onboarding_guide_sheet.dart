@@ -455,6 +455,7 @@ class _OnboardingGuideSheetState extends State<OnboardingGuideSheet> {
                                     2 => _buildStep3Harness(
                                         ctrl,
                                         colors,
+                                        compact: compact,
                                         isDark: isDark,
                                       ),
                                     _ => _buildStep4HomeAndSync(
@@ -484,48 +485,53 @@ class _OnboardingGuideSheetState extends State<OnboardingGuideSheet> {
                   color: _chromeBg(colors, isDark),
                   border: Border(top: BorderSide(color: hairline)),
                 ),
-                child: Row(
-                  children: [
-                    AetherButton(
-                      key: const ValueKey('onboarding_skip_btn'),
-                      label: '跳过引导',
-                      variant: AetherButtonVariant.text,
-                      tone: AetherTone.neutral,
-                      size: AetherControlSize.small,
-                      onPressed: _finishOnboarding,
-                    ),
-                    const Spacer(),
-                    if (_currentStep > 0) ...[
-                      AetherButton(
-                        key: const ValueKey('onboarding_prev_btn'),
-                        label: '上一步',
-                        leadingIcon: AetherIcons.arrowBack,
-                        variant: AetherButtonVariant.outlined,
-                        tone: AetherTone.neutral,
-                        size: AetherControlSize.small,
-                        onPressed: () => _goToStep(_currentStep - 1),
-                      ),
-                      const SizedBox(width: 8),
-                    ],
-                    if (_currentStep < _steps.length - 1)
-                      AetherButton(
-                        key: const ValueKey('onboarding_next_btn'),
-                        label: '下一步',
-                        trailingIcon: AetherIcons.arrowForward,
-                        variant: AetherButtonVariant.filled,
-                        size: AetherControlSize.small,
-                        onPressed: () => _goToStep(_currentStep + 1),
-                      )
-                    else
-                      AetherButton(
-                        key: const ValueKey('onboarding_finish_btn'),
-                        label: '开始使用 ExMind',
-                        leadingIcon: AetherIcons.check,
-                        variant: AetherButtonVariant.filled,
-                        size: AetherControlSize.small,
-                        onPressed: _finishOnboarding,
-                      ),
-                  ],
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final narrowFooter = constraints.maxWidth < 380;
+                    return Row(
+                      children: [
+                        AetherButton(
+                          key: const ValueKey('onboarding_skip_btn'),
+                          label: narrowFooter ? '跳过' : '跳过引导',
+                          variant: AetherButtonVariant.text,
+                          tone: AetherTone.neutral,
+                          size: AetherControlSize.small,
+                          onPressed: _finishOnboarding,
+                        ),
+                        const Spacer(),
+                        if (_currentStep > 0) ...[
+                          AetherButton(
+                            key: const ValueKey('onboarding_prev_btn'),
+                            label: '上一步',
+                            leadingIcon: AetherIcons.arrowBack,
+                            variant: AetherButtonVariant.outlined,
+                            tone: AetherTone.neutral,
+                            size: AetherControlSize.small,
+                            onPressed: () => _goToStep(_currentStep - 1),
+                          ),
+                          const SizedBox(width: 8),
+                        ],
+                        if (_currentStep < _steps.length - 1)
+                          AetherButton(
+                            key: const ValueKey('onboarding_next_btn'),
+                            label: '下一步',
+                            trailingIcon: AetherIcons.arrowForward,
+                            variant: AetherButtonVariant.filled,
+                            size: AetherControlSize.small,
+                            onPressed: () => _goToStep(_currentStep + 1),
+                          )
+                        else
+                          AetherButton(
+                            key: const ValueKey('onboarding_finish_btn'),
+                            label: narrowFooter ? '开始使用' : '开始使用 ExMind',
+                            leadingIcon: AetherIcons.check,
+                            variant: AetherButtonVariant.filled,
+                            size: AetherControlSize.small,
+                            onPressed: _finishOnboarding,
+                          ),
+                      ],
+                    );
+                  },
                 ),
               ),
             ],
@@ -810,49 +816,102 @@ class _OnboardingGuideSheetState extends State<OnboardingGuideSheet> {
           _buildSectionCard(
             key: const ValueKey('onboarding_interactive_tutorial_banner'),
             padding: const EdgeInsets.all(16),
-            child: Row(
-              children: [
-                AetherIcon(
-                  AetherIcons.lightbulb,
-                  size: 18,
-                  color: colors.scheme.primary,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    spacing: 2,
+            child: compact
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: 12,
                     children: [
-                      Text(
-                        '打开上手示例导图',
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w600,
-                          color: colors.onSurface,
-                        ),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          AetherIcon(
+                            AetherIcons.lightbulb,
+                            size: 18,
+                            color: colors.scheme.primary,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              spacing: 2,
+                              children: [
+                                Text(
+                                  '打开上手示例导图',
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: colors.onSurface,
+                                  ),
+                                ),
+                                Text(
+                                  '在示例项目上完成 5 项核心编辑练习，进度自动同步，随时可重置。',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    height: 1.45,
+                                    color: colors.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
-                      Text(
-                        '在示例项目上完成 5 项核心编辑练习，进度自动同步，随时可重置。',
-                        style: TextStyle(
-                          fontSize: 12,
-                          height: 1.45,
-                          color: colors.onSurfaceVariant,
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: AetherButton(
+                          key: const ValueKey('onboarding_launch_tutorial_btn'),
+                          label: '开始练习',
+                          leadingIcon: AetherIcons.playArrow,
+                          variant: AetherButtonVariant.filled,
+                          size: AetherControlSize.small,
+                          onPressed: widget.onStartInteractiveTutorial,
                         ),
                       ),
                     ],
+                  )
+                : Row(
+                    children: [
+                      AetherIcon(
+                        AetherIcons.lightbulb,
+                        size: 18,
+                        color: colors.scheme.primary,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          spacing: 2,
+                          children: [
+                            Text(
+                              '打开上手示例导图',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                                color: colors.onSurface,
+                              ),
+                            ),
+                            Text(
+                              '在示例项目上完成 5 项核心编辑练习，进度自动同步，随时可重置。',
+                              style: TextStyle(
+                                fontSize: 12,
+                                height: 1.45,
+                                color: colors.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      AetherButton(
+                        key: const ValueKey('onboarding_launch_tutorial_btn'),
+                        label: '开始练习',
+                        leadingIcon: AetherIcons.playArrow,
+                        variant: AetherButtonVariant.filled,
+                        size: AetherControlSize.small,
+                        onPressed: widget.onStartInteractiveTutorial,
+                      ),
+                    ],
                   ),
-                ),
-                const SizedBox(width: 12),
-                AetherButton(
-                  key: const ValueKey('onboarding_launch_tutorial_btn'),
-                  label: '开始练习',
-                  leadingIcon: AetherIcons.playArrow,
-                  variant: AetherButtonVariant.filled,
-                  size: AetherControlSize.small,
-                  onPressed: widget.onStartInteractiveTutorial,
-                ),
-              ],
-            ),
           ),
         if (compact) ...[
           editCard,
@@ -1080,6 +1139,7 @@ class _OnboardingGuideSheetState extends State<OnboardingGuideSheet> {
   Widget _buildStep3Harness(
     MindMapController ctrl,
     AetherColorPalette colors, {
+    required bool compact,
     required bool isDark,
   }) {
     final positive = _mutedPositiveColor(isDark);
@@ -1208,9 +1268,13 @@ class _OnboardingGuideSheetState extends State<OnboardingGuideSheet> {
                   children: [
                     AetherButton(
                       key: const ValueKey('onboarding_copy_harness_prompt_btn'),
-                      label: _copiedHarnessPrompt
-                          ? '已复制提示词，发送给本地 Agent 即可'
-                          : '一键复制提示词，发给本地 Agent 即可自动配置',
+                      label: compact
+                          ? (_copiedHarnessPrompt
+                              ? '已复制自接入提示词'
+                              : '一键复制自接入提示词')
+                          : (_copiedHarnessPrompt
+                              ? '已复制提示词，发送给本地 Agent 即可'
+                              : '一键复制提示词，发给本地 Agent 即可自动配置'),
                       leadingIcon: _copiedHarnessPrompt
                           ? AetherIcons.check
                           : AetherIcons.contentCopy,

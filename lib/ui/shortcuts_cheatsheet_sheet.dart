@@ -71,7 +71,11 @@ class ShortcutsCheatsheetSheet extends StatelessWidget {
 
   static final RegExp _trailingPlusPattern = RegExp(r'^(.*?)\s*\+\s*\+$');
 
-  Widget _buildKeycaps(BuildContext context, String keys) {
+  Widget _buildKeycaps(
+    BuildContext context,
+    String keys, {
+    bool alignLeft = false,
+  }) {
     final colors = AetherTheme.colorsOf(context);
     final parts = keys
         .split(' / ')
@@ -99,28 +103,31 @@ class ShortcutsCheatsheetSheet extends StatelessWidget {
       return AetherKbd(chord, small: true);
     }
 
+    final wrap = Wrap(
+      spacing: 5,
+      runSpacing: 4,
+      alignment: alignLeft ? WrapAlignment.start : WrapAlignment.end,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        for (var i = 0; i < parts.length; i++) ...[
+          if (i > 0)
+            Text(
+              '/',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w500,
+                color: colors.onSurfaceVariant.withValues(alpha: 0.65),
+              ),
+            ),
+          renderChord(parts[i]),
+        ],
+      ],
+    );
+
+    if (alignLeft) return wrap;
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 260),
-      child: Wrap(
-        spacing: 5,
-        runSpacing: 4,
-        alignment: WrapAlignment.end,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          for (var i = 0; i < parts.length; i++) ...[
-            if (i > 0)
-              Text(
-                '/',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w500,
-                  color: colors.onSurfaceVariant.withValues(alpha: 0.65),
-                ),
-              ),
-            renderChord(parts[i]),
-          ],
-        ],
-      ),
+      child: wrap,
     );
   }
 
@@ -173,61 +180,92 @@ class ShortcutsCheatsheetSheet extends StatelessWidget {
             ),
           ),
           Expanded(
-            child: ListView(
-              padding: const EdgeInsets.all(24),
-              children: [
-                for (final sec in _sections) ...[
-                  Padding(
-                    padding: const EdgeInsets.only(left: 4, bottom: 8),
-                    child: Text(
-                      sec.group,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: scheme.onSurfaceVariant,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final isNarrow = constraints.maxWidth < 520;
+                return ListView(
+                  padding: EdgeInsets.all(isNarrow ? 12 : 24),
+                  children: [
+                    for (final sec in _sections) ...[
+                      Padding(
+                        padding: const EdgeInsets.only(left: 4, bottom: 8),
+                        child: Text(
+                          sec.group,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 16),
-                    child: AetherCard(
-                      variant: AetherCardVariant.outlined,
-                      padding: EdgeInsets.zero,
-                      magneticHover: false,
-                      elevateOnHover: false,
-                      child: Column(
-                        children: [
-                          for (var i = 0; i < sec.items.length; i++) ...[
-                            if (i > 0)
-                              const AetherDivider(insetStart: 12, insetEnd: 12),
-                            Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 10,
-                              ),
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      sec.items[i].desc,
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        color: colors.onSurface,
-                                      ),
-                                    ),
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 16),
+                        child: AetherCard(
+                          variant: AetherCardVariant.outlined,
+                          padding: EdgeInsets.zero,
+                          magneticHover: false,
+                          elevateOnHover: false,
+                          child: Column(
+                            children: [
+                              for (var i = 0; i < sec.items.length; i++) ...[
+                                if (i > 0)
+                                  const AetherDivider(
+                                    insetStart: 12,
+                                    insetEnd: 12,
                                   ),
-                                  const SizedBox(width: 12),
-                                  _buildKeycaps(context, sec.items[i].keys),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ],
+                                Padding(
+                                  padding: EdgeInsets.symmetric(
+                                    horizontal: isNarrow ? 12 : 14,
+                                    vertical: 10,
+                                  ),
+                                  child: isNarrow
+                                      ? Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              sec.items[i].desc,
+                                              style: TextStyle(
+                                                fontSize: 13,
+                                                color: colors.onSurface,
+                                              ),
+                                            ),
+                                            const SizedBox(height: 6),
+                                            _buildKeycaps(
+                                              context,
+                                              sec.items[i].keys,
+                                              alignLeft: true,
+                                            ),
+                                          ],
+                                        )
+                                      : Row(
+                                          children: [
+                                            Expanded(
+                                              child: Text(
+                                                sec.items[i].desc,
+                                                style: TextStyle(
+                                                  fontSize: 13,
+                                                  color: colors.onSurface,
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 12),
+                                            _buildKeycaps(
+                                              context,
+                                              sec.items[i].keys,
+                                            ),
+                                          ],
+                                        ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
-                ],
-              ],
+                    ],
+                  ],
+                );
+              },
             ),
           ),
         ],

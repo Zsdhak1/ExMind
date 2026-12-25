@@ -617,149 +617,181 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
             ),
             const SizedBox(width: 10),
           ],
-          Expanded(
-            child: Row(
-              children: [
-                Flexible(
-                  child: Text(
-                    _sectionTitle(_section),
-                    key: const ValueKey('home_section_title'),
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: isNarrow ? 18 : 20,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -0.3,
-                      color: colors.onSurface,
+          if (isNarrow && _searchExpanded)
+            Expanded(
+              child: Row(
+                children: [
+                  Expanded(
+                    child: SizedBox(
+                      height: 36,
+                      child: AetherTextField(
+                        key: const ValueKey('home_search_field'),
+                        controller: _searchController,
+                        focusNode: _searchFocusNode,
+                        hintText: '搜索项目名称...',
+                        leadingIcon: AetherIcons.search,
+                        clearable: true,
+                        onChanged: (v) => setState(() => _searchQuery = v),
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(width: 10),
-                AetherTag(
-                  label: '$visibleCount 项',
-                  size: AetherControlSize.small,
-                  tone: AetherTone.neutral,
-                ),
-              ],
-            ),
-          ),
-          AetherWindowInteractive(
-            enabled: widget.interactiveWindowChrome,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (_section == ProjectHomeSection.trash && trashCount > 0) ...[
-                  AetherButton(
-                    key: const ValueKey('home_empty_trash_btn'),
-                    label: '清空回收站',
-                    leadingIcon: AetherIcons.deleteForever,
-                    variant: AetherButtonVariant.tonal,
-                    tone: AetherTone.danger,
+                  const SizedBox(width: 4),
+                  AetherIconButton(
+                    key: const ValueKey('home_search_close_btn'),
+                    icon: AetherIcons.close,
+                    semanticLabel: '关闭搜索',
                     size: AetherControlSize.small,
-                    pill: false,
-                    onPressed: () => unawaited(_handleEmptyTrash()),
+                    variant: AetherIconButtonVariant.standard,
+                    onPressed: _closeSearch,
                   ),
-                  const SizedBox(width: 8),
                 ],
-                if (_searchExpanded)
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      SizedBox(
-                        width: isNarrow ? 140 : 204,
-                        height: 36,
-                        child: AetherTextField(
-                          key: const ValueKey('home_search_field'),
-                          controller: _searchController,
-                          focusNode: _searchFocusNode,
-                          hintText: '搜索项目名称...',
-                          leadingIcon: AetherIcons.search,
-                          clearable: true,
-                          onChanged: (v) => setState(() => _searchQuery = v),
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      AetherIconButton(
-                        key: const ValueKey('home_search_close_btn'),
-                        icon: AetherIcons.close,
-                        semanticLabel: '关闭搜索',
-                        size: AetherControlSize.small,
-                        variant: AetherIconButtonVariant.standard,
-                        onPressed: _closeSearch,
-                      ),
-                    ],
-                  )
-                else
-                  ExMindTooltip(
-                    message: '搜索项目',
-                    child: AetherIconButton(
-                      key: const ValueKey('home_search_btn'),
-                      icon: AetherIcons.search,
-                      semanticLabel: '搜索项目',
-                      size: AetherControlSize.standard,
-                      variant: AetherIconButtonVariant.tonal,
-                      onPressed: _openSearch,
-                    ),
-                  ),
-                if (_section != ProjectHomeSection.trash) ...[
-                  const SizedBox(width: 8),
-                  AetherMenu(
-                    width: 176,
-                    items: <AetherMenuEntry>[
-                      const AetherMenuSectionHeader('排序方式'),
-                      AetherMenuItem(
-                        '最近更新',
-                        checked: _sortOrder == ProjectSortOrder.updatedDesc,
-                        onPressed: () => setState(
-                          () => _sortOrder = ProjectSortOrder.updatedDesc,
-                        ),
-                      ),
-                      AetherMenuItem(
-                        '按名称排序',
-                        checked: _sortOrder == ProjectSortOrder.nameAsc,
-                        onPressed: () => setState(
-                          () => _sortOrder = ProjectSortOrder.nameAsc,
-                        ),
-                      ),
-                      AetherMenuItem(
-                        '按节点数量',
-                        checked: _sortOrder == ProjectSortOrder.nodeCountDesc,
-                        onPressed: () => setState(
-                          () => _sortOrder = ProjectSortOrder.nodeCountDesc,
-                        ),
-                      ),
-                    ],
-                    trigger: (_, open) => ExMindTooltip(
-                      message: '排序方式',
-                      child: AetherIconButton(
-                        key: const ValueKey('home_sort_btn'),
-                        icon: AetherIcons.sort,
-                        semanticLabel: '排序方式',
-                        size: AetherControlSize.standard,
-                        variant: AetherIconButtonVariant.standard,
-                        onPressed: open,
+              ),
+            )
+          else ...[
+            Expanded(
+              child: Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      _sectionTitle(_section),
+                      key: const ValueKey('home_section_title'),
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: isNarrow ? 18 : 20,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.3,
+                        color: colors.onSurface,
                       ),
                     ),
                   ),
+                  const SizedBox(width: 10),
+                  AetherTag(
+                    label: '$visibleCount 项',
+                    size: AetherControlSize.small,
+                    tone: AetherTone.neutral,
+                  ),
                 ],
-                if (ctrl.activeProject != null && !isNarrow) ...[
-                  const SizedBox(width: 8),
-                  KeyedSubtree(
-                    key: widget.returnToCanvasButtonKey,
-                    child: AetherButton(
-                      key: const ValueKey('home_return_canvas_btn'),
-                      label: '返回画布',
-                      leadingIcon: AetherIcons.arrowBack,
+              ),
+            ),
+            AetherWindowInteractive(
+              enabled: widget.interactiveWindowChrome,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (_section == ProjectHomeSection.trash && trashCount > 0) ...[
+                    AetherButton(
+                      key: const ValueKey('home_empty_trash_btn'),
+                      label: isNarrow ? '清空' : '清空回收站',
+                      leadingIcon: AetherIcons.deleteForever,
                       variant: AetherButtonVariant.tonal,
-                      tone: AetherTone.neutral,
+                      tone: AetherTone.danger,
                       size: AetherControlSize.small,
                       pill: false,
-                      onPressed: widget.onReturnToCanvas,
+                      onPressed: () => unawaited(_handleEmptyTrash()),
                     ),
-                  ),
+                    const SizedBox(width: 8),
+                  ],
+                  if (_searchExpanded)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        SizedBox(
+                          width: 204,
+                          height: 36,
+                          child: AetherTextField(
+                            key: const ValueKey('home_search_field'),
+                            controller: _searchController,
+                            focusNode: _searchFocusNode,
+                            hintText: '搜索项目名称...',
+                            leadingIcon: AetherIcons.search,
+                            clearable: true,
+                            onChanged: (v) => setState(() => _searchQuery = v),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        AetherIconButton(
+                          key: const ValueKey('home_search_close_btn'),
+                          icon: AetherIcons.close,
+                          semanticLabel: '关闭搜索',
+                          size: AetherControlSize.small,
+                          variant: AetherIconButtonVariant.standard,
+                          onPressed: _closeSearch,
+                        ),
+                      ],
+                    )
+                  else
+                    ExMindTooltip(
+                      message: '搜索项目',
+                      child: AetherIconButton(
+                        key: const ValueKey('home_search_btn'),
+                        icon: AetherIcons.search,
+                        semanticLabel: '搜索项目',
+                        size: AetherControlSize.standard,
+                        variant: AetherIconButtonVariant.tonal,
+                        onPressed: _openSearch,
+                      ),
+                    ),
+                  if (_section != ProjectHomeSection.trash) ...[
+                    const SizedBox(width: 8),
+                    AetherMenu(
+                      width: 176,
+                      items: <AetherMenuEntry>[
+                        const AetherMenuSectionHeader('排序方式'),
+                        AetherMenuItem(
+                          '最近更新',
+                          checked: _sortOrder == ProjectSortOrder.updatedDesc,
+                          onPressed: () => setState(
+                            () => _sortOrder = ProjectSortOrder.updatedDesc,
+                          ),
+                        ),
+                        AetherMenuItem(
+                          '按名称排序',
+                          checked: _sortOrder == ProjectSortOrder.nameAsc,
+                          onPressed: () => setState(
+                            () => _sortOrder = ProjectSortOrder.nameAsc,
+                          ),
+                        ),
+                        AetherMenuItem(
+                          '按节点数量',
+                          checked: _sortOrder == ProjectSortOrder.nodeCountDesc,
+                          onPressed: () => setState(
+                            () => _sortOrder = ProjectSortOrder.nodeCountDesc,
+                          ),
+                        ),
+                      ],
+                      trigger: (_, open) => ExMindTooltip(
+                        message: '排序方式',
+                        child: AetherIconButton(
+                          key: const ValueKey('home_sort_btn'),
+                          icon: AetherIcons.sort,
+                          semanticLabel: '排序方式',
+                          size: AetherControlSize.standard,
+                          variant: AetherIconButtonVariant.standard,
+                          onPressed: open,
+                        ),
+                      ),
+                    ),
+                  ],
+                  if (ctrl.activeProject != null && !isNarrow) ...[
+                    const SizedBox(width: 8),
+                    KeyedSubtree(
+                      key: widget.returnToCanvasButtonKey,
+                      child: AetherButton(
+                        key: const ValueKey('home_return_canvas_btn'),
+                        label: '返回画布',
+                        leadingIcon: AetherIcons.arrowBack,
+                        variant: AetherButtonVariant.tonal,
+                        tone: AetherTone.neutral,
+                        size: AetherControlSize.small,
+                        pill: false,
+                        onPressed: widget.onReturnToCanvas,
+                      ),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );

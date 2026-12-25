@@ -89,63 +89,81 @@ class _NodeTemplatePickerDialogState extends State<NodeTemplatePickerDialog> {
           leadingIcon: AetherIcons.search,
           onChanged: (v) => setState(() => _query = v),
         ),
-        ConstrainedBox(
-          constraints: const BoxConstraints(maxHeight: 400),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (single.isNotEmpty) ...[
-                  _sectionLabel('单节点形态', scheme),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
+        Flexible(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 400),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final availW = constraints.maxWidth.isFinite
+                    ? constraints.maxWidth
+                    : 504.0;
+                final cardWidth =
+                    availW >= 460.0 ? (availW - 8.0) / 2.0 : availW;
+                return SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      for (final tpl in single) _buildCard(tpl, scheme),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                ],
-                if (subtree.isNotEmpty) ...[
-                  _sectionLabel('常用子树结构', scheme),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final tpl in subtree) _buildCard(tpl, scheme),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                ],
-                if (custom.isNotEmpty) ...[
-                  _sectionLabel('我的自定义模板', scheme),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final tpl in custom)
-                        _buildCard(tpl, scheme, allowDelete: true),
-                    ],
-                  ),
-                ],
-                if (single.isEmpty && subtree.isEmpty && custom.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 40),
-                    child: Center(
-                      child: Text(
-                        '没有匹配的模板',
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: scheme.onSurfaceVariant,
+                      if (single.isNotEmpty) ...[
+                        _sectionLabel('单节点形态', scheme),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final tpl in single)
+                              _buildCard(tpl, scheme, width: cardWidth),
+                          ],
                         ),
-                      ),
-                    ),
+                        const SizedBox(height: 16),
+                      ],
+                      if (subtree.isNotEmpty) ...[
+                        _sectionLabel('常用子树结构', scheme),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final tpl in subtree)
+                              _buildCard(tpl, scheme, width: cardWidth),
+                          ],
+                        ),
+                        const SizedBox(height: 16),
+                      ],
+                      if (custom.isNotEmpty) ...[
+                        _sectionLabel('我的自定义模板', scheme),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final tpl in custom)
+                              _buildCard(
+                                tpl,
+                                scheme,
+                                width: cardWidth,
+                                allowDelete: true,
+                              ),
+                          ],
+                        ),
+                      ],
+                      if (single.isEmpty && subtree.isEmpty && custom.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 40),
+                          child: Center(
+                            child: Text(
+                              '没有匹配的模板',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
-              ],
+                );
+              },
             ),
           ),
         ),
@@ -179,10 +197,11 @@ class _NodeTemplatePickerDialogState extends State<NodeTemplatePickerDialog> {
   Widget _buildCard(
     NodeTemplate tpl,
     ColorScheme scheme, {
+    double width = 248,
     bool allowDelete = false,
   }) {
     return SizedBox(
-      width: 248,
+      width: width,
       child: AetherCard(
         key: ValueKey('template_item_${tpl.id}'),
         variant: AetherCardVariant.outlined,
@@ -306,28 +325,38 @@ class ConvertNodeKindDialog extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final opt in _options)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 4),
-            child: AetherListItem(
-              key: ValueKey('convert_kind_${opt.kind.name}'),
-              title: opt.kind == currentKind
-                  ? '${opt.kind.label}（当前）'
-                  : opt.kind.label,
-              subtitle: opt.hint,
-              selected: opt.kind == currentKind,
-              leading: AetherIcon(
-                iconForNodeKind(opt.kind),
-                size: 16,
-                color: opt.kind == currentKind
-                    ? scheme.primary
-                    : scheme.onSurfaceVariant,
-              ),
-              onPressed: opt.kind == currentKind
-                  ? null
-                  : () => Navigator.of(context).pop(opt.kind),
+        Flexible(
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final opt in _options)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: AetherListItem(
+                      key: ValueKey('convert_kind_${opt.kind.name}'),
+                      title: opt.kind == currentKind
+                          ? '${opt.kind.label}（当前）'
+                          : opt.kind.label,
+                      subtitle: opt.hint,
+                      selected: opt.kind == currentKind,
+                      leading: AetherIcon(
+                        iconForNodeKind(opt.kind),
+                        size: 16,
+                        color: opt.kind == currentKind
+                            ? scheme.primary
+                            : scheme.onSurfaceVariant,
+                      ),
+                      onPressed: opt.kind == currentKind
+                          ? null
+                          : () => Navigator.of(context).pop(opt.kind),
+                    ),
+                  ),
+              ],
             ),
           ),
+        ),
         const SizedBox(height: 8),
         Row(
           mainAxisAlignment: MainAxisAlignment.end,

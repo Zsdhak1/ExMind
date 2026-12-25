@@ -1213,6 +1213,40 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
         ? math.min(430.0, hBounds.width * 0.42)
         : math.min(620.0, hBounds.width);
     final top = widget.topSafe + widget.topToolbarReserve + 8.0;
+    final compactBanner = maxBannerWidth < 460.0;
+    final actionButtons = Wrap(
+      alignment: compactBanner ? WrapAlignment.end : WrapAlignment.start,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 4,
+      runSpacing: 4,
+      children: [
+        AetherButton(
+          key: const ValueKey('onboarding_wt_focus_btn'),
+          label: '定位',
+          leadingIcon: AetherIcons.myLocation,
+          variant: AetherButtonVariant.text,
+          tone: AetherTone.neutral,
+          size: AetherControlSize.small,
+          onPressed: () => widget.onFocusNode(step.targetNodeId),
+        ),
+        AetherButton(
+          key: const ValueKey('onboarding_wt_skip_btn'),
+          label: '跳过',
+          variant: AetherButtonVariant.text,
+          tone: AetherTone.neutral,
+          size: AetherControlSize.small,
+          onPressed: controller.skipCurrentWalkthroughStep,
+        ),
+        AetherButton(
+          key: const ValueKey('onboarding_wt_pause_btn'),
+          label: '暂停',
+          variant: AetherButtonVariant.text,
+          tone: AetherTone.neutral,
+          size: AetherControlSize.small,
+          onPressed: controller.pauseWalkthrough,
+        ),
+      ],
+    );
 
     return Positioned(
       top: top,
@@ -1233,9 +1267,9 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
                   radius: 12.0,
                 ),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 12,
+                  padding: EdgeInsets.symmetric(
+                    horizontal: compactBanner ? 12 : 16,
+                    vertical: compactBanner ? 10 : 12,
                   ),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -1276,56 +1310,38 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
                         ],
                       ),
                       const SizedBox(height: 8),
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          Expanded(
-                            child: Text(
-                              step.instruction,
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                height: 1.45,
-                                color: colors.onSurfaceVariant,
+                      if (compactBanner) ...[
+                        Text(
+                          step.instruction,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            height: 1.45,
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: actionButtons,
+                        ),
+                      ] else
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Expanded(
+                              child: Text(
+                                step.instruction,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  height: 1.45,
+                                  color: colors.onSurfaceVariant,
+                                ),
                               ),
                             ),
-                          ),
-                          const SizedBox(width: 8),
-                          Wrap(
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            spacing: 4,
-                            runSpacing: 4,
-                            children: [
-                              AetherButton(
-                                key: const ValueKey('onboarding_wt_focus_btn'),
-                                label: '定位',
-                                leadingIcon: AetherIcons.myLocation,
-                                variant: AetherButtonVariant.text,
-                                tone: AetherTone.neutral,
-                                size: AetherControlSize.small,
-                                onPressed: () =>
-                                    widget.onFocusNode(step.targetNodeId),
-                              ),
-                              AetherButton(
-                                key: const ValueKey('onboarding_wt_skip_btn'),
-                                label: '跳过',
-                                variant: AetherButtonVariant.text,
-                                tone: AetherTone.neutral,
-                                size: AetherControlSize.small,
-                                onPressed:
-                                    controller.skipCurrentWalkthroughStep,
-                              ),
-                              AetherButton(
-                                key: const ValueKey('onboarding_wt_pause_btn'),
-                                label: '暂停',
-                                variant: AetherButtonVariant.text,
-                                tone: AetherTone.neutral,
-                                size: AetherControlSize.small,
-                                onPressed: controller.pauseWalkthrough,
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
+                            const SizedBox(width: 8),
+                            actionButtons,
+                          ],
+                        ),
                     ],
                   ),
                 ),
@@ -2087,13 +2103,16 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
       viewport.width - right - widget.leftSafe - 16.0,
     );
     final cardWidth = math.min(304.0, availableWidth);
-    final maxHeight =
-        (viewport.height -
-                widget.topSafe -
-                widget.bottomSafe -
-                widget.bottomRightPillReserve -
-                100.0)
-            .clamp(220.0, 440.0);
+    final availHeight = math.max(
+      148.0,
+      viewport.height -
+          widget.topSafe -
+          widget.bottomSafe -
+          widget.bottomRightPillReserve -
+          widget.topToolbarReserve -
+          24.0,
+    );
+    final maxHeight = math.min(440.0, availHeight);
 
     return Positioned(
       right: right,

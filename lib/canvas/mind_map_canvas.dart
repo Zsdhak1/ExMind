@@ -228,6 +228,8 @@ class MindMapCanvas extends StatefulWidget {
     this.onExternalFilesDropped,
     this.showMinimap = false,
     this.minimapRightInset = 16.0,
+    this.topSafeClearance = 56.0,
+    this.bottomSafeClearance = 68.0,
   });
 
   final MindMapController controller;
@@ -269,6 +271,8 @@ class MindMapCanvas extends StatefulWidget {
   )? onExternalFilesDropped;
   final bool showMinimap;
   final double minimapRightInset;
+  final double topSafeClearance;
+  final double bottomSafeClearance;
 
   @override
   State<MindMapCanvas> createState() => _MindMapCanvasState();
@@ -286,6 +290,11 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
   Color _lastCanvasBg = Colors.white;
 
   Size _viewportSize = Size.zero;
+  double _lastViewportHeight = 0.0;
+  double _lastRevealedViewportHeight = 0.0;
+  String? _lastEditingNodeId;
+  bool _pendingEnsureEditingVisible = false;
+  double _pendingEditRevealViewInsetBottom = 0.0;
   String? _fittedProjectId;
   String? _fittedSheetId;
   String? _fittedDrillRootId;
@@ -1492,11 +1501,24 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     return _viewportToRelativeToRoot(center);
   }
 
-  void _ensureNodeVisible(String nodeId) {
+  void _ensureNodeVisible(
+    String nodeId, {
+    double? topPadding,
+    double? bottomPadding,
+    double? horizontalPadding,
+  }) {
     if (_viewportSize.isEmpty) return;
     final rect = _latestLayout.nodeRects[nodeId];
     if (rect == null) return;
-    const pad = 56.0;
+    final padX = horizontalPadding ?? math.min(56.0, _viewportSize.width * 0.12);
+    final maxVertPad = math.max(12.0, _viewportSize.height * 0.35);
+    final padTop = (topPadding ?? math.max(56.0, widget.topSafeClearance))
+        .clamp(12.0, maxVertPad)
+        .toDouble();
+    final padBottom =
+        (bottomPadding ?? math.max(56.0, widget.bottomSafeClearance))
+            .clamp(12.0, maxVertPad)
+            .toDouble();
     final vpLeft = rect.left * _scale + _panOffset.dx;
     final vpRight = rect.right * _scale + _panOffset.dx;
     final vpTop = rect.top * _scale + _panOffset.dy;
@@ -1504,15 +1526,22 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
 
     var dx = 0.0;
     var dy = 0.0;
-    if (vpLeft < pad) {
-      dx = pad - vpLeft;
-    } else if (vpRight > _viewportSize.width - pad) {
-      dx = (_viewportSize.width - pad) - vpRight;
+    final availW = _viewportSize.width - padX * 2;
+    if (vpRight - vpLeft > availW) {
+      dx = padX - vpLeft;
+    } else if (vpLeft < padX) {
+      dx = padX - vpLeft;
+    } else if (vpRight > _viewportSize.width - padX) {
+      dx = (_viewportSize.width - padX) - vpRight;
     }
-    if (vpTop < pad) {
-      dy = pad - vpTop;
-    } else if (vpBottom > _viewportSize.height - pad) {
-      dy = (_viewportSize.height - pad) - vpBottom;
+
+    final availH = _viewportSize.height - padTop - padBottom;
+    if (vpBottom - vpTop > availH) {
+      dy = padTop - vpTop;
+    } else if (vpTop < padTop) {
+      dy = padTop - vpTop;
+    } else if (vpBottom > _viewportSize.height - padBottom) {
+      dy = (_viewportSize.height - padBottom) - vpBottom;
     }
     if (dx != 0.0 || dy != 0.0) {
       _camera.panBy(Offset(dx, dy));
@@ -3744,22 +3773,35 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                           (selectedRect.bottom - capsuleReserve) * _scale +
                               _panOffset.dy;
 
-                      const double estBarW = 340.0;
                       const double barH = 36.0;
-                      final maxLeft =
-                          math.max(12.0, _viewportSize.width - estBarW - 12.0);
-                      final left =
-                          (nodeCenterX - estBarW * 0.5).clamp(12.0, maxLeft);
+                      final barMaxW =
+                          math.max(220.0, _viewportSize.width - 24.0);
+                      final effectiveBarW = math.min(360.0, barMaxW);
+                      final maxLeft = math.max(
+                        12.0,
+                        _viewportSize.width - effectiveBarW - 12.0,
+                      );
+                      final left = (nodeCenterX - effectiveBarW * 0.5)
+                          .clamp(12.0, maxLeft)
+                          .toDouble();
+                      final minTop = math.max(56.0, widget.topSafeClearance);
+                      final maxTop = math.max(
+                        minTop,
+                        _viewportSize.height -
+                            widget.bottomSafeClearance -
+                            barH,
+                      );
                       final preferredTop = nodeTopY - barH - 16.0;
-                      final bool flipBelow = preferredTop < 56.0;
+                      final bool flipBelow = preferredTop < minTop;
                       final double top = flipBelow
-                          ? (nodeBottomY + 26.0)
-                              .clamp(
-                                56.0,
-                                math.max(56.0, _viewportSize.height - 68.0),
-                              )
+                          ? (nodeBottomY + 24.0)
+                              .clamp(minTop, maxTop)
                               .toDouble()
-                          : preferredTop;
+                          : preferredTop.clamp(minTop, maxTop).toDouble();
+                      final availMaxW = math.min(
+                        barMaxW,
+                        math.max(220.0, _viewportSize.width - left - 12.0),
+                      );
 
                       return Stack(
                         clipBehavior: Clip.none,
@@ -3786,10 +3828,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                               ),
                               child: ConstrainedBox(
                                 constraints: BoxConstraints(
-                                  maxWidth: math.max(
-                                    240.0,
-                                    _viewportSize.width - 24.0,
-                                  ),
+                                  maxWidth: availMaxW,
                                 ),
                                 child: KeyedSubtree(
                                   key: _quickBarKey,
@@ -3873,18 +3912,31 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                           midWorld.dx * _scale + _panOffset.dx,
                           midWorld.dy * _scale + _panOffset.dy,
                         );
-                        const double estW = 460.0;
-                        final maxLeft =
-                            math.max(12.0, _viewportSize.width - estW - 12.0);
-                        final left = (midVp.dx - estW * 0.5)
+                        const double barH = 36.0;
+                        final barMaxW =
+                            math.max(220.0, _viewportSize.width - 24.0);
+                        final effectiveW = math.min(460.0, barMaxW);
+                        final maxLeft = math.max(
+                          12.0,
+                          _viewportSize.width - effectiveW - 12.0,
+                        );
+                        final left = (midVp.dx - effectiveW * 0.5)
                             .clamp(12.0, maxLeft)
                             .toDouble();
+                        final minTop = math.max(56.0, widget.topSafeClearance);
+                        final maxTop = math.max(
+                          minTop,
+                          _viewportSize.height -
+                              widget.bottomSafeClearance -
+                              barH,
+                        );
                         final top = (midVp.dy - 54.0)
-                            .clamp(
-                              56.0,
-                              math.max(56.0, _viewportSize.height - 68.0),
-                            )
+                            .clamp(minTop, maxTop)
                             .toDouble();
+                        final availMaxW = math.min(
+                          barMaxW,
+                          math.max(220.0, _viewportSize.width - left - 12.0),
+                        );
                         return Stack(
                           clipBehavior: Clip.none,
                           children: [
@@ -3909,45 +3961,55 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                                     ),
                                   ),
                                 ),
-                                child: CanvasEdgeQuickBar(
-                                childNode: edgeChild,
-                                canvasStyle: cs,
-                                onChangeEdgeStyle: (style) => widget.controller
-                                    .updateNodeStyle(
-                                  edgeChild.id,
-                                  (s) => s.copyWith(edgeStyle: style),
-                                ),
-                                onChangeWeight: (weight) => widget.controller
-                                    .updateNodeStyle(
-                                  edgeChild.id,
-                                  (s) => s.copyWith(branchLineWeight: weight),
-                                ),
-                                onChangeEndpoint: (ep) => widget.controller
-                                    .updateNodeStyle(
-                                  edgeChild.id,
-                                  (s) => s.copyWith(branchEndpoint: ep),
-                                ),
-                                onChangeColor: (hex) => widget.controller
-                                    .updateNodeStyle(
-                                  edgeChild.id,
-                                  (s) => s.copyWith(branchColorHex: hex),
-                                ),
-                                onDetach: () {
-                                  final cid = edgeChild.id;
-                                  setState(() => _selectedEdgeChildId = null);
-                                  _detachFromParent(cid);
-                                },
-                                onResetEdgeStyle: () => widget.controller
-                                    .updateNodeStyle(
-                                  edgeChild.id,
-                                  (s) => s.copyWith(
-                                    edgeStyle: null,
-                                    branchLineWeight: null,
-                                    branchEndpoint: null,
-                                    branchColorHex: null,
+                                child: ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    maxWidth: availMaxW,
                                   ),
-                                ),
-                                onClose: _clearEdgeSelection,
+                                  child: CanvasEdgeQuickBar(
+                                    childNode: edgeChild,
+                                    canvasStyle: cs,
+                                    onChangeEdgeStyle: (style) => widget
+                                        .controller
+                                        .updateNodeStyle(
+                                      edgeChild.id,
+                                      (s) => s.copyWith(edgeStyle: style),
+                                    ),
+                                    onChangeWeight: (weight) => widget
+                                        .controller
+                                        .updateNodeStyle(
+                                      edgeChild.id,
+                                      (s) =>
+                                          s.copyWith(branchLineWeight: weight),
+                                    ),
+                                    onChangeEndpoint: (ep) => widget.controller
+                                        .updateNodeStyle(
+                                      edgeChild.id,
+                                      (s) => s.copyWith(branchEndpoint: ep),
+                                    ),
+                                    onChangeColor: (hex) => widget.controller
+                                        .updateNodeStyle(
+                                      edgeChild.id,
+                                      (s) => s.copyWith(branchColorHex: hex),
+                                    ),
+                                    onDetach: () {
+                                      final cid = edgeChild.id;
+                                      setState(
+                                        () => _selectedEdgeChildId = null,
+                                      );
+                                      _detachFromParent(cid);
+                                    },
+                                    onResetEdgeStyle: () => widget.controller
+                                        .updateNodeStyle(
+                                      edgeChild.id,
+                                      (s) => s.copyWith(
+                                        edgeStyle: null,
+                                        branchLineWeight: null,
+                                        branchEndpoint: null,
+                                        branchColorHex: null,
+                                      ),
+                                    ),
+                                    onClose: _clearEdgeSelection,
+                                  ),
                                 ),
                               ),
                             ),
@@ -4057,10 +4119,56 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final nextSize = constraints.biggest;
+        final viewInsetBottom = MediaQuery.viewInsetsOf(context).bottom;
+        final effectiveHeight = math.max(0.0, nextSize.height - viewInsetBottom);
         if (nextSize != _viewportSize) {
           // 窗口拉动改尺寸时保持画布以左上角锚定（彻底消除居中抢拉导致的抽搐）；
           // 右侧面板展开/收起时的居中左移由 WorkbenchPage 外层的弹簧 Transform.translate 独立驱动。
           _viewportSize = nextSize;
+        }
+
+        // 移动端内联编辑自动避让软键盘：当进入编辑态或视口可用高度因软键盘显著收缩（>60px）时，
+        // 在帧末自动平移相机使正在编辑的节点卡片保持在键盘与顶部安全区之间的舒适可见区域。
+        final editingId = widget.controller.editingNodeId;
+        final editingChanged = editingId != _lastEditingNodeId;
+        _lastEditingNodeId = editingId;
+        if (editingId == null) {
+          _lastViewportHeight = effectiveHeight;
+          _lastRevealedViewportHeight = effectiveHeight;
+        } else if (!_viewportSize.isEmpty) {
+          if (_lastViewportHeight == 0.0 ||
+              effectiveHeight > _lastViewportHeight) {
+            _lastViewportHeight = effectiveHeight;
+          }
+          if (effectiveHeight > _lastRevealedViewportHeight) {
+            _lastRevealedViewportHeight = effectiveHeight;
+          }
+          final totalHeightDrop = _lastViewportHeight - effectiveHeight;
+          final heightShrankSignificantly = totalHeightDrop > 60.0 &&
+              (_lastRevealedViewportHeight - effectiveHeight).abs() > 1.0;
+          if (editingChanged || heightShrankSignificantly) {
+            _lastRevealedViewportHeight = effectiveHeight;
+            _pendingEditRevealViewInsetBottom = viewInsetBottom;
+            if (!_pendingEnsureEditingVisible) {
+              _pendingEnsureEditingVisible = true;
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                _pendingEnsureEditingVisible = false;
+                if (!mounted) return;
+                final activeEditId = widget.controller.editingNodeId;
+                if (activeEditId != null) {
+                  final bottomReserve = _pendingEditRevealViewInsetBottom +
+                      math.max(28.0, math.min(widget.bottomSafeClearance, 72.0));
+                  _ensureNodeVisible(
+                    activeEditId,
+                    topPadding: math.max(56.0, widget.topSafeClearance),
+                    bottomPadding: bottomReserve,
+                    horizontalPadding:
+                        math.min(32.0, _viewportSize.width * 0.08),
+                  );
+                }
+              });
+            }
+          }
         }
 
         // 首次冷启动（LayoutBuilder 首次获得非空视口尺寸）时自动居中适配屏幕

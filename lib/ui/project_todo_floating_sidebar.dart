@@ -61,6 +61,7 @@ class ProjectTodoFloatingSidebar extends StatefulWidget {
     required this.onToggleExpanded,
     required this.onFocusNode,
     this.maxExpandedHeight,
+    this.maxExpandedWidth,
   });
 
   final MindMapController controller;
@@ -70,6 +71,9 @@ class ProjectTodoFloatingSidebar extends StatefulWidget {
 
   /// 展开态面板可用最大高度；未传入时自动适配父级有界高度约束或回退到窗口高度推算值。
   final double? maxExpandedHeight;
+
+  /// 展开态面板可用最大宽度；未传入时自动约束在当前视口安全范围内。
+  final double? maxExpandedWidth;
 
   @override
   State<ProjectTodoFloatingSidebar> createState() =>
@@ -595,6 +599,16 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
 
     return LayoutBuilder(
       builder: (context, constraints) {
+        final screenW = MediaQuery.sizeOf(context).width;
+        var availW = math.max(220.0, screenW - 32.0);
+        if (widget.maxExpandedWidth != null &&
+            widget.maxExpandedWidth!.isFinite) {
+          availW = math.min(availW, widget.maxExpandedWidth!);
+        }
+        if (constraints.hasBoundedWidth && constraints.maxWidth.isFinite) {
+          availW = math.min(availW, constraints.maxWidth);
+        }
+        final expandedWidth = availW.clamp(220.0, _expandedWidth).toDouble();
         final expandedHeight = _resolveExpandedHeight(context, constraints);
         final panelLayoutHeight = math.max(
           expandedHeight,
@@ -609,7 +623,7 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
             animation: _morphCtrl,
             builder: (context, _) {
               final t = _morphCtrl.value.clamp(0.0, 1.0);
-              final currentWidth = ui.lerpDouble(pillWidth, _expandedWidth, t)!;
+              final currentWidth = ui.lerpDouble(pillWidth, expandedWidth, t)!;
               final currentHeight = ui.lerpDouble(
                 _collapsedHeight,
                 expandedHeight,
@@ -679,12 +693,12 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
                                     ),
                                     child: OverflowBox(
                                       alignment: Alignment.topLeft,
-                                      minWidth: _expandedWidth,
-                                      maxWidth: _expandedWidth,
+                                      minWidth: expandedWidth,
+                                      maxWidth: expandedWidth,
                                       minHeight: panelLayoutHeight,
                                       maxHeight: panelLayoutHeight,
                                       child: SizedBox(
-                                        width: _expandedWidth,
+                                        width: expandedWidth,
                                         height: panelLayoutHeight,
                                         child: panelContent,
                                       ),

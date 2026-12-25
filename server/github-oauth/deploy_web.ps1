@@ -14,7 +14,7 @@ param(
     [switch]$Upload,
     [string]$RemoteHost = 'gcp@35.212.152.180',
     [string]$RemoteDir = '/srv/exmind-web',
-    [string]$SshKey = 'C:\Users\hhh20\.ssh\id_ed25519'
+    [string]$SshKey = (Join-Path $HOME '.ssh\id_ed25519')
 )
 
 $ErrorActionPreference = 'Stop'

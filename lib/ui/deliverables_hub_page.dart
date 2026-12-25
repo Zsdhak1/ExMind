@@ -225,75 +225,99 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
     return Builder(
       builder: (toastCtx) => Material(
         color: colors.surface,
-        child: Column(
-          children: [
-            // 顶部栏（居中悬浮层规范：左侧标识标题，右侧操作 + 关闭按钮）
-            Container(
-              height: 56,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              decoration: BoxDecoration(
-                color: colors.surfaceContainerLow,
-                border: Border(
-                  bottom: BorderSide(
-                    color: scheme.onSurface.withValues(alpha: 0.07),
-                  ),
-                ),
-              ),
-              child: Row(
-                children: [
-                  AetherIcon(
-                    AetherIcons.workspacePremium,
-                    size: 18,
-                    color: scheme.primary,
-                  ),
-                  const SizedBox(width: 8),
-                  const Expanded(
-                    child: Text(
-                      '跨项目核心交付物汇总 & AI STAR 总结',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: -0.2,
+        child: LayoutBuilder(
+          builder: (context, outerConstraints) {
+            final isCompact = outerConstraints.maxWidth < 600;
+            final outerPadH = isCompact ? 12.0 : 24.0;
+
+            return Column(
+              children: [
+                // 顶部栏（居中悬浮层规范：左侧标识标题，右侧操作 + 关闭按钮）
+                Container(
+                  height: 56,
+                  padding: EdgeInsets.symmetric(horizontal: isCompact ? 12 : 16),
+                  decoration: BoxDecoration(
+                    color: colors.surfaceContainerLow,
+                    border: Border(
+                      bottom: BorderSide(
+                        color: scheme.onSurface.withValues(alpha: 0.07),
                       ),
                     ),
                   ),
-                  AetherButton(
-                    label: '刷新',
-                    leadingIcon: AetherIcons.refresh,
-                    variant: AetherButtonVariant.text,
-                    tone: AetherTone.neutral,
-                    size: AetherControlSize.small,
-                    onPressed: _loading ? null : _reload,
+                  child: Row(
+                    children: [
+                      AetherIcon(
+                        AetherIcons.workspacePremium,
+                        size: 18,
+                        color: scheme.primary,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          isCompact
+                              ? '核心交付物'
+                              : '跨项目核心交付物汇总 & AI STAR 总结',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: -0.2,
+                          ),
+                        ),
+                      ),
+                      if (isCompact)
+                        ExMindTooltip(
+                          message: '刷新',
+                          child: AetherIconButton(
+                            icon: AetherIcons.refresh,
+                            semanticLabel: '刷新',
+                            size: AetherControlSize.small,
+                            onPressed: _loading ? null : _reload,
+                          ),
+                        )
+                      else
+                        AetherButton(
+                          label: '刷新',
+                          leadingIcon: AetherIcons.refresh,
+                          variant: AetherButtonVariant.text,
+                          tone: AetherTone.neutral,
+                          size: AetherControlSize.small,
+                          onPressed: _loading ? null : _reload,
+                        ),
+                      SizedBox(width: isCompact ? 6 : 8),
+                      AetherButton(
+                        key: const ValueKey('export_offline_digest_btn'),
+                        label: isCompact ? '导出 MD' : '离线导出 Markdown',
+                        leadingIcon: AetherIcons.contentCopy,
+                        variant: AetherButtonVariant.outlined,
+                        tone: AetherTone.neutral,
+                        size: AetherControlSize.small,
+                        onPressed: () =>
+                            unawaited(_generateOfflineDigest(toastCtx)),
+                      ),
+                      SizedBox(width: isCompact ? 6 : 8),
+                      ExMindTooltip(
+                        message: '关闭 (Esc)',
+                        child: AetherIconButton(
+                          key: const ValueKey('close_deliverables_overlay_btn'),
+                          icon: AetherIcons.close,
+                          semanticLabel: '返回工作台',
+                          size: AetherControlSize.small,
+                          onPressed: _handleClose,
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 8),
-                  AetherButton(
-                    key: const ValueKey('export_offline_digest_btn'),
-                    label: '离线导出 Markdown',
-                    leadingIcon: AetherIcons.contentCopy,
-                    variant: AetherButtonVariant.outlined,
-                    tone: AetherTone.neutral,
-                    size: AetherControlSize.small,
-                    onPressed: () => unawaited(_generateOfflineDigest(toastCtx)),
-                  ),
-                  const SizedBox(width: 8),
-                  ExMindTooltip(
-                    message: '关闭 (Esc)',
-                    child: AetherIconButton(
-                      key: const ValueKey('close_deliverables_overlay_btn'),
-                      icon: AetherIcons.close,
-                      semanticLabel: '返回工作台',
-                      size: AetherControlSize.small,
-                      onPressed: _handleClose,
-                    ),
-                  ),
-                ],
-              ),
-            ),
+                ),
                 // 顶部等宽 KPI 概览条（纯中性表面 + 8px 栅格 + 等宽数字，窄屏自动切 2×2）
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
+                  padding: EdgeInsets.fromLTRB(
+                    outerPadH,
+                    isCompact ? 12 : 16,
+                    outerPadH,
+                    8,
+                  ),
                   child: LayoutBuilder(
                     builder: (context, constraints) {
                       final tiles = <Widget>[
@@ -350,7 +374,7 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
                     },
                   ),
                 ),
-                // 主体双栏区（严格 16px 模块间距、24px 外边距）
+                // 主体双栏区（宽屏 24px 外边距双栏；窄屏 12px 外边距纵向滚动）
                 Expanded(
                   child: _loading
                       ? const Center(child: AetherBusyIndicator(size: 26))
@@ -368,10 +392,10 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
                             );
                             if (wide) {
                               return Padding(
-                                padding: const EdgeInsets.fromLTRB(
-                                  24,
+                                padding: EdgeInsets.fromLTRB(
+                                  outerPadH,
                                   8,
-                                  24,
+                                  outerPadH,
                                   24,
                                 ),
                                 child: Row(
@@ -386,11 +410,11 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
                               );
                             }
                             return ListView(
-                              padding: const EdgeInsets.fromLTRB(
-                                24,
+                              padding: EdgeInsets.fromLTRB(
+                                outerPadH,
                                 8,
-                                24,
-                                24,
+                                outerPadH,
+                                isCompact ? 16 : 24,
                               ),
                               children: [
                                 SizedBox(height: 360, child: listPane),
@@ -401,7 +425,9 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
                           },
                         ),
                 ),
-          ],
+              ],
+            );
+          },
         ),
       ),
     );
@@ -461,56 +487,76 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
                   ],
                 ),
                 const SizedBox(height: 8),
-                Row(
-                  children: [
-                    AetherTag(
-                      label: '全部状态',
-                      checked: _statusFilter == 'all',
-                      onChanged: (_) => setState(() => _statusFilter = 'all'),
-                      showCheckmark: false,
-                      size: AetherControlSize.small,
-                    ),
-                    const SizedBox(width: 8),
-                    AetherTag(
-                      label: '已完成',
-                      checked: _statusFilter == 'done',
-                      onChanged: (_) => setState(() => _statusFilter = 'done'),
-                      showCheckmark: false,
-                      size: AetherControlSize.small,
-                    ),
-                    const SizedBox(width: 8),
-                    AetherTag(
-                      label: '进行中',
-                      checked: _statusFilter == 'active',
-                      onChanged: (_) =>
-                          setState(() => _statusFilter = 'active'),
-                      showCheckmark: false,
-                      size: AetherControlSize.small,
-                    ),
-                    const Spacer(),
-                    AetherButton(
-                      label: '全选当前',
-                      variant: AetherButtonVariant.text,
-                      tone: AetherTone.neutral,
-                      size: AetherControlSize.small,
-                      onPressed: filtered.isEmpty
-                          ? null
-                          : () => setState(() {
-                                _selectedKeys.addAll(
-                                  filtered.map((e) => e.selectionKey),
-                                );
-                              }),
-                    ),
-                    AetherButton(
-                      label: '清空',
-                      variant: AetherButtonVariant.text,
-                      tone: AetherTone.neutral,
-                      size: AetherControlSize.small,
-                      onPressed: _selectedKeys.isEmpty
-                          ? null
-                          : () => setState(_selectedKeys.clear),
-                    ),
-                  ],
+                SizedBox(
+                  width: double.infinity,
+                  child: Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          AetherTag(
+                            label: '全部状态',
+                            checked: _statusFilter == 'all',
+                            onChanged: (_) =>
+                                setState(() => _statusFilter = 'all'),
+                            showCheckmark: false,
+                            size: AetherControlSize.small,
+                          ),
+                          AetherTag(
+                            label: '已完成',
+                            checked: _statusFilter == 'done',
+                            onChanged: (_) =>
+                                setState(() => _statusFilter = 'done'),
+                            showCheckmark: false,
+                            size: AetherControlSize.small,
+                          ),
+                          AetherTag(
+                            label: '进行中',
+                            checked: _statusFilter == 'active',
+                            onChanged: (_) =>
+                                setState(() => _statusFilter = 'active'),
+                            showCheckmark: false,
+                            size: AetherControlSize.small,
+                          ),
+                        ],
+                      ),
+                      Wrap(
+                        spacing: 4,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          AetherButton(
+                            label: '全选当前',
+                            variant: AetherButtonVariant.text,
+                            tone: AetherTone.neutral,
+                            size: AetherControlSize.small,
+                            onPressed: filtered.isEmpty
+                                ? null
+                                : () => setState(() {
+                                      _selectedKeys.addAll(
+                                        filtered.map((e) => e.selectionKey),
+                                      );
+                                    }),
+                          ),
+                          AetherButton(
+                            label: '清空',
+                            variant: AetherButtonVariant.text,
+                            tone: AetherTone.neutral,
+                            size: AetherControlSize.small,
+                            onPressed: _selectedKeys.isEmpty
+                                ? null
+                                : () => setState(_selectedKeys.clear),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
@@ -599,11 +645,15 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
                       color: colors.onSurfaceVariant,
                     ),
                     const SizedBox(width: 8),
-                    const Text(
-                      'STAR 总结',
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
+                    const Expanded(
+                      child: Text(
+                        'STAR 总结',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                   ],
@@ -650,33 +700,39 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
           ),
           const AetherDivider(),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 188,
-                  child: AetherSegmentedControl<bool>(
-                    size: AetherControlSize.small,
-                    value: _previewMarkdown,
-                    onChanged: (v) => setState(() => _previewMarkdown = v),
-                    segments: const [
-                      AetherSegment<bool>(value: true, label: '渲染预览'),
-                      AetherSegment<bool>(value: false, label: 'Markdown'),
-                    ],
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+            child: SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  SizedBox(
+                    width: 180,
+                    child: AetherSegmentedControl<bool>(
+                      size: AetherControlSize.small,
+                      value: _previewMarkdown,
+                      onChanged: (v) => setState(() => _previewMarkdown = v),
+                      segments: const [
+                        AetherSegment<bool>(value: true, label: '渲染预览'),
+                        AetherSegment<bool>(value: false, label: 'Markdown'),
+                      ],
+                    ),
                   ),
-                ),
-                const Spacer(),
-                AetherButton(
-                  label: '复制结果',
-                  leadingIcon: AetherIcons.contentCopy,
-                  variant: AetherButtonVariant.text,
-                  tone: AetherTone.neutral,
-                  size: AetherControlSize.small,
-                  onPressed: _outputMarkdown.trim().isEmpty
-                      ? null
-                      : () => unawaited(_copyOutput(toastCtx)),
-                ),
-              ],
+                  AetherButton(
+                    label: '复制结果',
+                    leadingIcon: AetherIcons.contentCopy,
+                    variant: AetherButtonVariant.text,
+                    tone: AetherTone.neutral,
+                    size: AetherControlSize.small,
+                    onPressed: _outputMarkdown.trim().isEmpty
+                        ? null
+                        : () => unawaited(_copyOutput(toastCtx)),
+                  ),
+                ],
+              ),
             ),
           ),
           Expanded(

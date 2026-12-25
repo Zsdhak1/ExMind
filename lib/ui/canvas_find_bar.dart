@@ -15,12 +15,14 @@ class CanvasFindBar extends StatefulWidget {
     required this.onJumpToNode,
     required this.onClose,
     required this.onReplacedToast,
+    this.maxWidth,
   });
 
   final MindMapController controller;
   final ValueChanged<String> onJumpToNode;
   final VoidCallback onClose;
   final ValueChanged<String> onReplacedToast;
+  final double? maxWidth;
 
   @override
   State<CanvasFindBar> createState() => _CanvasFindBarState();
@@ -139,6 +141,11 @@ class _CanvasFindBarState extends State<CanvasFindBar> {
     final line = AetherTheme.layoutOf(context).hairline;
     final surfaceFill =
         isDark ? colors.surfaceContainerHigh : colors.surfaceContainerLowest;
+    final screenCap = (MediaQuery.sizeOf(context).width - 24.0)
+        .clamp(220.0, 344.0);
+    final barWidth = widget.maxWidth == null
+        ? screenCap
+        : widget.maxWidth!.clamp(220.0, 344.0);
 
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
@@ -156,7 +163,7 @@ class _CanvasFindBarState extends State<CanvasFindBar> {
         child: Material(
           type: MaterialType.transparency,
           child: SizedBox(
-            width: 344,
+            width: barWidth,
             child: Padding(
               padding: const EdgeInsets.fromLTRB(10, 8, 8, 8),
               child: Column(
@@ -409,10 +416,12 @@ class DrillDownBreadcrumbBar extends StatelessWidget {
             ? '未命名'
             : node.title.replaceAll('\n', ' ').trim(),
     ];
+    final screenW = MediaQuery.sizeOf(context).width;
+    final compact = screenW < 480.0;
     final maxAllowed =
-        (MediaQuery.sizeOf(context).width * 0.45).clamp(160.0, 480.0);
+        (screenW * (compact ? 0.44 : 0.45)).clamp(110.0, 480.0);
     final breadcrumbWidth =
-        _measureBreadcrumbsWidth(context, labels).clamp(72.0, maxAllowed);
+        _measureBreadcrumbsWidth(context, labels).clamp(64.0, maxAllowed);
 
     return AetherFloatingBar(
       key: const ValueKey('drill_down_banner'),
@@ -440,7 +449,7 @@ class DrillDownBreadcrumbBar extends StatelessWidget {
         ),
         AetherButton(
           key: const ValueKey('exit_drill_down_btn'),
-          label: '返回全图 (Esc)',
+          label: compact ? '返回全图' : '返回全图 (Esc)',
           variant: AetherButtonVariant.tonal,
           tone: AetherTone.neutral,
           size: AetherControlSize.small,
