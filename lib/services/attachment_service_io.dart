@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../models/mind_node.dart';
+import 'android_platform_bridge.dart';
 import 'attachment_service.dart';
 
 AttachmentService createPlatformAttachmentService() => IoAttachmentService();
@@ -13,6 +14,23 @@ class IoAttachmentService implements AttachmentService {
 
   @override
   Future<List<PickedLocalFile>> pickLocalFiles() async {
+    if (Platform.isAndroid) {
+      final picked = await AndroidPlatformBridge.pickFiles(
+        mimeTypes: const <String>['*/*'],
+        allowMultiple: true,
+        targetSubdir: 'attachments',
+      );
+      return <PickedLocalFile>[
+        for (final item in picked)
+          PickedLocalFile(
+            name: item.name,
+            path: item.path,
+            mimeType: item.mimeType.isNotEmpty
+                ? item.mimeType
+                : inferMimeFromName(item.name),
+          ),
+      ];
+    }
     if (!Platform.isWindows) return const <PickedLocalFile>[];
     const script = r'''
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -87,7 +105,16 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
         return AttachmentActionResult.fail('找不到本地文件：$localPath（可能已被移动或删除）');
       }
       try {
-        if (Platform.isWindows) {
+        if (Platform.isAndroid) {
+          final mime = attachment.mimeType?.trim() ?? '';
+          final ok = await AndroidPlatformBridge.openLocalFile(
+            path: localPath,
+            mimeType: mime.isNotEmpty ? mime : '*/*',
+          );
+          return ok
+              ? AttachmentActionResult.ok('已打开 ${attachment.name}')
+              : const AttachmentActionResult.fail('未找到可打开该文件类型的系统应用');
+        } else if (Platform.isWindows) {
           final encoded = encodePowerShellUtf16Base64(
             buildWindowsOpenFileScript(localPath),
           );
@@ -125,7 +152,13 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
         return const AttachmentActionResult.fail('链接格式无效（仅支持 http:// 或 https://）');
       }
       try {
-        if (Platform.isWindows) {
+        if (Platform.isAndroid) {
+          final ok =
+              await AndroidPlatformBridge.openExternalUrl(uri.toString());
+          if (!ok) {
+            return const AttachmentActionResult.fail('无法调起系统浏览器打开链接');
+          }
+        } else if (Platform.isWindows) {
           final encoded = encodePowerShellUtf16Base64(
             buildWindowsOpenUrlScript(uri),
           );

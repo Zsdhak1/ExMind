@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../canvas/mind_map_canvas.dart';
 import '../models/mind_map_project.dart';
+import '../services/app_release_update_service.dart';
 import '../services/github_oauth_helper.dart';
 import '../services/github_sync_service.dart';
 import '../services/web_update_service.dart';
@@ -1139,6 +1140,11 @@ class WorkbenchRightHeaderPill extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final resolvedUpdateService = updateService ?? WebUpdateService.instance;
+    final nativeUpdateService = AppReleaseUpdateService.instance;
+    final combinedUpdateListenable = Listenable.merge(<Listenable>[
+      resolvedUpdateService,
+      nativeUpdateService,
+    ]);
     return AetherFloatingBar(
       pill: false,
       height: 36,
@@ -1147,29 +1153,61 @@ class WorkbenchRightHeaderPill extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 4),
       children: [
         ListenableBuilder(
-          listenable: resolvedUpdateService,
+          listenable: combinedUpdateListenable,
           builder: (context, _) {
-            final update = resolvedUpdateService.availableUpdate;
-            if (update == null || onApplyWebUpdate == null) {
-              return const SizedBox.shrink();
-            }
-            return Padding(
-              padding: const EdgeInsets.only(right: 4),
-              child: ExMindTooltip(
-                message:
-                    '发现新版本 ${update.displayLabel}（当前 ${resolvedUpdateService.currentVersion.displayLabel}）\n点击先保存当前更改并平滑更新',
-                child: AetherTag(
-                  key: const ValueKey('web_update_available_btn'),
-                  label: resolvedUpdateService.isApplying ? '更新中...' : '有新版本',
-                  leadingIcon: AetherIcons.refresh,
-                  tone: AetherTone.primary,
-                  size: AetherControlSize.small,
-                  outlined: false,
-                  onPressed:
-                      resolvedUpdateService.isApplying ? null : onApplyWebUpdate,
+            final webUpdate = resolvedUpdateService.availableUpdate;
+            if (webUpdate != null && onApplyWebUpdate != null) {
+              return Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: ExMindTooltip(
+                  message:
+                      '发现新版本 ${webUpdate.displayLabel}（当前 ${resolvedUpdateService.currentVersion.displayLabel}）\n点击先保存当前更改并平滑更新',
+                  child: AetherTag(
+                    key: const ValueKey('web_update_available_btn'),
+                    label: resolvedUpdateService.isApplying ? '更新中...' : '有新版本',
+                    leadingIcon: AetherIcons.refresh,
+                    tone: AetherTone.primary,
+                    size: AetherControlSize.small,
+                    outlined: false,
+                    onPressed: resolvedUpdateService.isApplying
+                        ? null
+                        : onApplyWebUpdate,
+                  ),
                 ),
-              ),
-            );
+              );
+            }
+
+            final nativeRelease = nativeUpdateService.availableRelease;
+            if (nativeRelease != null && onApplyWebUpdate != null) {
+              final pct = (nativeUpdateService.downloadProgress * 100).round();
+              final label = nativeUpdateService.isDownloading
+                  ? '下载 $pct%'
+                  : (nativeUpdateService.isReadyToInstall
+                      ? '重启更新'
+                      : (nativeUpdateService.isInstalling
+                          ? '安装中...'
+                          : '有新版本'));
+              return Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: ExMindTooltip(
+                  message:
+                      '发现新版本 ${nativeRelease.displayLabel}（当前 ${nativeUpdateService.currentVersion.displayLabel}）\n点击查看更新说明并一键升级',
+                  child: AetherTag(
+                    key: const ValueKey('native_update_available_btn'),
+                    label: label,
+                    leadingIcon: AetherIcons.download,
+                    tone: AetherTone.primary,
+                    size: AetherControlSize.small,
+                    outlined: false,
+                    onPressed: nativeUpdateService.isInstalling
+                        ? null
+                        : onApplyWebUpdate,
+                  ),
+                ),
+              );
+            }
+
+            return const SizedBox.shrink();
           },
         ),
         if (!compact) ...[

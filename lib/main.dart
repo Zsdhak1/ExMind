@@ -4,12 +4,15 @@ import 'dart:ui';
 import 'package:aether_ui/aether_ui.dart';
 import 'package:aether_ui/surface_lab.dart';
 import 'package:aether_window/aether_window.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
-import 'package:flutter/services.dart' show BrowserContextMenu;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
+import 'package:flutter/services.dart'
+    show BrowserContextMenu, SystemChrome, SystemUiMode, SystemUiOverlayStyle;
 import 'package:material_ui/material_ui.dart';
 
 import 'models/ai_config.dart';
 import 'services/ai_service.dart';
+import 'services/app_release_update_service.dart';
 import 'services/web_update_service.dart';
 import 'state/mind_map_controller.dart';
 import 'storage/local_storage_factory.dart';
@@ -21,6 +24,8 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (kIsWeb) {
     unawaited(BrowserContextMenu.disableContextMenu());
+  } else if (defaultTargetPlatform == TargetPlatform.android) {
+    unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
   }
   final window = AetherWindowController();
   if (await window.attach()) {
@@ -82,8 +87,12 @@ class _ExMindAppState extends State<ExMindApp> {
       enableLocalBridge: widget.storage == null,
     );
     _controller.initialize();
-    if (kIsWeb && widget.storage == null) {
-      WebUpdateService.instance.start();
+    if (widget.storage == null) {
+      if (kIsWeb) {
+        WebUpdateService.instance.start();
+      } else {
+        AppReleaseUpdateService.instance.start();
+      }
     }
 
     _homeWidget = AetherOverlayHost(
@@ -105,8 +114,12 @@ class _ExMindAppState extends State<ExMindApp> {
 
   @override
   void dispose() {
-    if (kIsWeb && widget.storage == null) {
-      WebUpdateService.instance.stop();
+    if (widget.storage == null) {
+      if (kIsWeb) {
+        WebUpdateService.instance.stop();
+      } else {
+        AppReleaseUpdateService.instance.stop();
+      }
     }
     _lifecycleListener.dispose();
     widget.windowController?.dispose();
@@ -141,6 +154,19 @@ class _ExMindAppState extends State<ExMindApp> {
   }
 
   void _syncWindowDarkMode(bool isDark) {
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      SystemChrome.setSystemUIOverlayStyle(
+        SystemUiOverlayStyle(
+          statusBarColor: Colors.transparent,
+          systemNavigationBarColor: Colors.transparent,
+          statusBarIconBrightness:
+              isDark ? Brightness.light : Brightness.dark,
+          systemNavigationBarIconBrightness:
+              isDark ? Brightness.light : Brightness.dark,
+          statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
+        ),
+      );
+    }
     final window = widget.windowController;
     if (window == null || _lastWindowDarkMode == isDark) return;
     _lastWindowDarkMode = isDark;

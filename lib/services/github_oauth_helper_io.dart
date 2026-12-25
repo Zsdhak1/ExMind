@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'android_platform_bridge.dart';
 import 'attachment_service_io.dart';
 import 'github_oauth_helper.dart';
 
@@ -56,7 +57,9 @@ class _IoGitHubOAuthHelper extends GitHubOAuthHelper {
   Future<bool> openUrlInBrowser(Uri uri) async {
     if (uri.scheme != 'http' && uri.scheme != 'https') return false;
     try {
-      if (Platform.isWindows) {
+      if (Platform.isAndroid) {
+        return await AndroidPlatformBridge.openExternalUrl(uri.toString());
+      } else if (Platform.isWindows) {
         final encoded = IoAttachmentService.encodePowerShellUtf16Base64(
           IoAttachmentService.buildWindowsOpenUrlScript(uri),
         );
@@ -84,6 +87,7 @@ class _IoGitHubOAuthHelper extends GitHubOAuthHelper {
 
   @override
   Future<bool> isGhCliAvailable() async {
+    if (Platform.isAndroid || Platform.isIOS) return false;
     try {
       final res = await Process.run(
         'gh',

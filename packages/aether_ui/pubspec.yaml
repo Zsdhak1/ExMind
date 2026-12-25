@@ -1,0 +1,29 @@
+name: aether_ui
+publish_to: none
+version: 0.1.0
+resolution: workspace
+environment:
+  sdk: ^3.14.3
+  flutter: ">=3.50.3"
+dependencies:
+  flutter:
+    sdk: flutter
+  material_color_utilities: 0.13.0
+  material_ui: ^1.1.0
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+flutter:
+  shaders:
+    - shaders/aether_dashed_border.frag
+    - shaders/aether_circular_progress.frag
+    - shaders/aether_linear_progress.frag
+    - shaders/aether_elevation_shadow.frag
+    - shaders/aether_expressive_shape.frag
+  fonts:
+    - family: AetherRounded
+      fonts:
+        - asset: assets/fonts/MaterialSymbolsRounded-Subset.ttf
+    - family: AetherRoundedFilled
+      fonts:
+        - asset: assets/fonts/MaterialSymbolsRounded-Filled-Subset.ttf

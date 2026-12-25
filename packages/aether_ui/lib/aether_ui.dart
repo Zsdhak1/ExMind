@@ -1,0 +1,44 @@
+/// Aether design tokens, scoped themes and analytical motion.
+library;
+
+export 'package:material_ui/material_ui.dart' show DynamicSchemeVariant;
+
+export 'src/color/color_math.dart';
+export 'src/color/palette.dart';
+export 'src/color/palette_engine.dart';
+export 'src/controls/controls.dart';
+export 'src/core/elevation_shadow.dart';
+export 'src/core/expressive_shape.dart';
+export 'src/core/focus_ring.dart';
+export 'src/core/icon.dart';
+export 'src/core/state_layer.dart';
+export 'src/core/text.dart';
+export 'src/core/touch_hit_area.dart';
+export 'src/data/table.dart';
+export 'src/data/tree.dart';
+export 'src/foundation/icons.dart';
+export 'src/foundation/overlay.dart';
+export 'src/input/haptics.dart';
+export 'src/input/modality.dart';
+export 'src/input/modality_controller.dart';
+export 'src/interaction/hover_indicator.dart';
+export 'src/mobile/mobile.dart';
+export 'src/motion/controller.dart';
+export 'src/motion/simulation.dart';
+export 'src/motion/spring_spec.dart';
+export 'src/motion/viewport_activity.dart';
+export 'src/navigation/navigation.dart';
+export 'src/overlays/overlays.dart';
+export 'src/pickers/color.dart';
+export 'src/pickers/date_time.dart';
+export 'src/rendering/runtime_shader.dart' show AetherShaderScope;
+export 'src/rendering/shape_geometry.dart';
+export 'src/rendering/shape_painter.dart';
+export 'src/theme/theme.dart';
+export 'src/tokens/elevation.dart';
+export 'src/tokens/geometry.dart';
+export 'src/tokens/motion.dart';
+export 'src/tokens/typography.dart';
+export 'src/window/drop_zone.dart';
+export 'src/window/key_sequence.dart';
+export 'src/window/window.dart';

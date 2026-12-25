@@ -1,0 +1,382 @@
+name: Release Multi-Platform
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (SemVer without leading v, e.g. 1.1.0)'
+        required: true
+        type: string
+      prerelease:
+        description: 'Mark GitHub Release as prerelease'
+        required: false
+        default: false
+        type: boolean
+      draft:
+        description: 'Create as draft release'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    name: Prepare Release Metadata
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      build_number: ${{ steps.meta.outputs.build_number }}
+      build_id: ${{ steps.meta.outputs.build_id }}
+      built_at: ${{ steps.meta.outputs.built_at }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      draft: ${{ steps.meta.outputs.draft }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve version and build metadata
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            RAW_VER="${{ inputs.version }}"
+            VERSION="${RAW_VER#v}"
+            TAG="v${VERSION}"
+            PRERELEASE="${{ inputs.prerelease }}"
+            DRAFT="${{ inputs.draft }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+            VERSION="${TAG#v}"
+            if [[ "${VERSION}" == *"-"* ]]; then
+              PRERELEASE="true"
+            else
+              PRERELEASE="false"
+            fi
+            DRAFT="false"
+          fi
+          SHORT_SHA="$(git rev-parse --short HEAD)"
+          STAMP="$(date -u +%Y%m%d-%H%M%S)"
+          BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          BUILD_ID="${STAMP}-${SHORT_SHA}"
+          BUILD_NUMBER="${GITHUB_RUN_NUMBER}"
+
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "build_number=${BUILD_NUMBER}" >> "${GITHUB_OUTPUT}"
+          echo "build_id=${BUILD_ID}" >> "${GITHUB_OUTPUT}"
+          echo "built_at=${BUILT_AT}" >> "${GITHUB_OUTPUT}"
+          echo "prerelease=${PRERELEASE}" >> "${GITHUB_OUTPUT}"
+          echo "draft=${DRAFT}" >> "${GITHUB_OUTPUT}"
+
+          echo "Resolved release: tag=${TAG} version=${VERSION} build_id=${BUILD_ID} build_number=${BUILD_NUMBER}"
+
+  build-windows-x64:
+    name: Build Windows (x64)
+    needs: prepare
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build Windows Release (x64)
+        shell: pwsh
+        run: |
+          flutter build windows --release `
+            --build-name="${{ needs.prepare.outputs.version }}" `
+            --build-number="${{ needs.prepare.outputs.build_number }}" `
+            --dart-define="EXMIND_APP_VERSION=${{ needs.prepare.outputs.version }}" `
+            --dart-define="EXMIND_BUILD_ID=${{ needs.prepare.outputs.build_id }}" `
+            --dart-define="EXMIND_BUILT_AT=${{ needs.prepare.outputs.built_at }}"
+
+      - name: Package Portable Auto-Update ZIP & Inno Setup Installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = '${{ needs.prepare.outputs.version }}'
+          $releaseDir = 'build\windows\x64\runner\Release'
+          $outDir = 'dist\windows'
+          New-Item -ItemType Directory -Path $outDir -Force | Out-Null
+
+          # 1) 便携自更新 ZIP（供桌面端自动更新器下载解压与静默替换重启）
+          $zipPath = Join-Path $outDir "ExMind-v$ver-windows-x64.zip"
+          Compress-Archive -Path (Join-Path $releaseDir '*') -DestinationPath $zipPath -CompressionLevel Optimal -Force
+
+          # 2) Inno Setup 一键安装程序（GitHub windows-latest 内置 iscc）
+          $isccPath = $null
+          $isccCmd = Get-Command iscc -ErrorAction SilentlyContinue
+          if ($isccCmd) {
+            $isccPath = $isccCmd.Source
+          } elseif (Test-Path 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe') {
+            $isccPath = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          }
+          if ($isccPath) {
+            & $isccPath `
+              "/DAppVersion=$ver" `
+              "/DSourceDir=$(Resolve-Path $releaseDir)" `
+              "/DOutputDir=$(Resolve-Path $outDir)" `
+              'windows\installer\exmind.iss'
+            if ($LASTEXITCODE -ne 0) { throw "ISCC failed with $LASTEXITCODE" }
+          } else {
+            Write-Warning 'Inno Setup (ISCC) not found; skipping setup.exe packaging.'
+          }
+
+          Get-ChildItem $outDir | Select-Object Name, Length
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-x64
+          path: dist/windows/*
+          if-no-files-found: error
+
+  build-android:
+    name: Build Android (arm64-v8a / armeabi-v7a / x86_64 / universal / AAB)
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Configure optional Android Release Keystore
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${KEYSTORE_B64:-}" && -n "${KEYSTORE_PASS:-}" && -n "${KEY_ALIAS:-}" && -n "${KEY_PASS:-}" ]]; then
+            echo "${KEYSTORE_B64}" | base64 --decode > android/release-keystore.jks
+            cat > android/key.properties <<EOF
+          storeFile=release-keystore.jks
+          storePassword=${KEYSTORE_PASS}
+          keyAlias=${KEY_ALIAS}
+          keyPassword=${KEY_PASS}
+          EOF
+            echo "Configured Android release keystore from repository secrets."
+          else
+            echo "No ANDROID_KEYSTORE_BASE64 secret set; falling back to default release signing."
+          fi
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build Android Split APKs (arm64-v8a, armeabi-v7a, x86_64)
+        run: |
+          flutter build apk --release --split-per-abi \
+            --build-name="${{ needs.prepare.outputs.version }}" \
+            --build-number="${{ needs.prepare.outputs.build_number }}" \
+            --dart-define="EXMIND_APP_VERSION=${{ needs.prepare.outputs.version }}" \
+            --dart-define="EXMIND_BUILD_ID=${{ needs.prepare.outputs.build_id }}" \
+            --dart-define="EXMIND_BUILT_AT=${{ needs.prepare.outputs.built_at }}"
+
+      - name: Build Android Universal APK
+        run: |
+          flutter build apk --release \
+            --build-name="${{ needs.prepare.outputs.version }}" \
+            --build-number="${{ needs.prepare.outputs.build_number }}" \
+            --dart-define="EXMIND_APP_VERSION=${{ needs.prepare.outputs.version }}" \
+            --dart-define="EXMIND_BUILD_ID=${{ needs.prepare.outputs.build_id }}" \
+            --dart-define="EXMIND_BUILT_AT=${{ needs.prepare.outputs.built_at }}"
+
+      - name: Build Android App Bundle (AAB)
+        run: |
+          flutter build appbundle --release \
+            --build-name="${{ needs.prepare.outputs.version }}" \
+            --build-number="${{ needs.prepare.outputs.build_number }}" \
+            --dart-define="EXMIND_APP_VERSION=${{ needs.prepare.outputs.version }}" \
+            --dart-define="EXMIND_BUILD_ID=${{ needs.prepare.outputs.build_id }}" \
+            --dart-define="EXMIND_BUILT_AT=${{ needs.prepare.outputs.built_at }}"
+
+      - name: Collect and rename Android artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER="${{ needs.prepare.outputs.version }}"
+          OUT="dist/android"
+          mkdir -p "${OUT}"
+
+          for ABI in arm64-v8a armeabi-v7a x86_64; do
+            SRC="build/app/outputs/flutter-apk/app-${ABI}-release.apk"
+            if [[ -f "${SRC}" ]]; then
+              cp "${SRC}" "${OUT}/ExMind-v${VER}-android-${ABI}.apk"
+            fi
+          done
+
+          if [[ -f "build/app/outputs/flutter-apk/app-release.apk" ]]; then
+            cp "build/app/outputs/flutter-apk/app-release.apk" "${OUT}/ExMind-v${VER}-android-universal.apk"
+          fi
+
+          if [[ -f "build/app/outputs/bundle/release/app-release.aab" ]]; then
+            cp "build/app/outputs/bundle/release/app-release.aab" "${OUT}/ExMind-v${VER}-android.aab"
+          fi
+
+          ls -lh "${OUT}"
+
+      - name: Upload Android artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: dist/android/*
+          if-no-files-found: error
+
+  build-web:
+    name: Build Web Bundle
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build Web Release
+        run: |
+          flutter build web --release --no-wasm-dry-run \
+            --dart-define="EXMIND_APP_VERSION=${{ needs.prepare.outputs.version }}" \
+            --dart-define="EXMIND_BUILD_ID=${{ needs.prepare.outputs.build_id }}" \
+            --dart-define="EXMIND_BUILT_AT=${{ needs.prepare.outputs.built_at }}"
+
+      - name: Prune unused Web artifacts, generate version.json & archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER="${{ needs.prepare.outputs.version }}"
+          BID="${{ needs.prepare.outputs.build_id }}"
+          BAT="${{ needs.prepare.outputs.built_at }}"
+
+          # 剔除 Web 端未使用的重型文件（保持首屏与部署包精简）
+          rm -f build/web/assets/packages/pdfrx/assets/pdfium.wasm
+          rm -f build/web/canvaskit/skwasm* build/web/canvaskit/wimp*
+          find build/web/canvaskit -name '*.symbols' -delete || true
+
+          cat > build/web/version.json <<EOF
+          {
+            "version": "${VER}",
+            "buildId": "${BID}",
+            "builtAt": "${BAT}",
+            "notes": "GitHub Actions Release v${VER}"
+          }
+          EOF
+
+          mkdir -p dist/web
+          tar -czf "dist/web/ExMind-v${VER}-web.tar.gz" -C build/web .
+          ls -lh dist/web
+
+      - name: Upload Web artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-web
+          path: dist/web/*
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [prepare, build-windows-x64, build-android, build-web]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-staging
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt and latest.json manifest
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          RELEASE_BUILD_ID: ${{ needs.prepare.outputs.build_id }}
+          RELEASE_BUILT_AT: ${{ needs.prepare.outputs.built_at }}
+          RELEASE_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd release-staging
+          sha256sum ExMind-* > SHA256SUMS.txt
+
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib
+
+          version = os.environ["RELEASE_VERSION"]
+          tag = os.environ["RELEASE_TAG"]
+          build_id = os.environ["RELEASE_BUILD_ID"]
+          built_at = os.environ["RELEASE_BUILT_AT"]
+          repo = os.environ["RELEASE_REPO"]
+
+          assets = []
+          for p in sorted(pathlib.Path(".").glob("ExMind-*")):
+              if not p.is_file():
+                  continue
+              h = hashlib.sha256(p.read_bytes()).hexdigest()
+              assets.append({
+                  "name": p.name,
+                  "size": p.stat().st_size,
+                  "sha256": h,
+                  "url": f"https://github.com/{repo}/releases/download/{tag}/{p.name}",
+              })
+
+          manifest = {
+              "version": version,
+              "tag": tag,
+              "buildId": build_id,
+              "builtAt": built_at,
+              "htmlUrl": f"https://github.com/{repo}/releases/tag/{tag}",
+              "assets": assets,
+          }
+          pathlib.Path("latest.json").write_text(
+              json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+              encoding="utf-8",
+          )
+          PY
+
+          ls -lh
+          cat SHA256SUMS.txt
+
+      - name: Create / Update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          name: ExMind ${{ needs.prepare.outputs.tag }}
+          draft: ${{ needs.prepare.outputs.draft == 'true' }}
+          prerelease: ${{ needs.prepare.outputs.prerelease == 'true' }}
+          generate_release_notes: true
+          files: |
+            release-staging/ExMind-*
+            release-staging/SHA256SUMS.txt
+            release-staging/latest.json

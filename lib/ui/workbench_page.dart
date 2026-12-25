@@ -14,6 +14,7 @@ import '../canvas/rich_node_body.dart';
 import '../models/mind_map_project.dart';
 import '../models/mind_node.dart';
 import '../services/ai_service.dart';
+import '../services/app_release_update_service.dart';
 import '../services/attachment_service.dart';
 import '../services/export_file_service.dart';
 import '../services/media_preview_service.dart';
@@ -2347,35 +2348,240 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   }
 
   Future<void> _handleCheckForUpdate() async {
-    final updater = WebUpdateService.instance;
-    if (!updater.isSupported) {
+    final webUpdater = WebUpdateService.instance;
+    if (webUpdater.isSupported) {
+      final found = await webUpdater.checkForUpdate(forceCheckDev: true);
+      if (!mounted) return;
+      final toast = AetherToastManager.of(context);
+      if (found && webUpdater.availableUpdate != null) {
+        toast.show(
+          '发现新版本 ${webUpdater.availableUpdate!.displayLabel}，可点击右上角「有新版本」平滑更新',
+          tone: AetherFeedbackTone.info,
+        );
+      } else if (webUpdater.lastError != null) {
+        toast.show(webUpdater.lastError!, tone: AetherFeedbackTone.warning);
+      } else {
+        toast.show(
+          '当前已是最新版本（${AppVersionInfo.current.displayLabel}）',
+          tone: AetherFeedbackTone.success,
+        );
+      }
+      return;
+    }
+
+    final nativeUpdater = AppReleaseUpdateService.instance;
+    if (!nativeUpdater.isSupported) {
       AetherToastManager.of(context).show(
-        '当前为桌面端版本 ${AppVersionInfo.current.displayLabel}',
+        '当前版本 ${AppVersionInfo.current.displayLabel}',
         tone: AetherFeedbackTone.info,
       );
       return;
     }
-    final found = await updater.checkForUpdate(forceCheckDev: true);
+
+    final found = await nativeUpdater.checkForUpdate(silent: false);
     if (!mounted) return;
     final toast = AetherToastManager.of(context);
-    if (found && updater.availableUpdate != null) {
-      toast.show(
-        '发现新版本 ${updater.availableUpdate!.displayLabel}，可点击右上角「有新版本」平滑更新',
-        tone: AetherFeedbackTone.info,
-      );
-    } else if (updater.lastError != null) {
-      toast.show(updater.lastError!, tone: AetherFeedbackTone.warning);
+    if (found && nativeUpdater.availableRelease != null) {
+      await _showNativeUpdateDialog();
+    } else if (nativeUpdater.lastError != null) {
+      toast.show(nativeUpdater.lastError!, tone: AetherFeedbackTone.warning);
     } else {
       toast.show(
-        '当前已是最新版本（${AppVersionInfo.current.displayLabel}）',
+        nativeUpdater.statusMessage ??
+            '当前已是最新版本（${AppVersionInfo.current.displayLabel}）',
         tone: AetherFeedbackTone.success,
       );
     }
   }
 
   Future<void> _handleApplyWebUpdate() async {
-    await WebUpdateService.instance.applyUpdate(
-      beforeReload: widget.controller.flushSave,
+    if (WebUpdateService.instance.availableUpdate != null) {
+      await WebUpdateService.instance.applyUpdate(
+        beforeReload: widget.controller.flushSave,
+      );
+      return;
+    }
+    if (AppReleaseUpdateService.instance.availableRelease != null) {
+      await _showNativeUpdateDialog();
+    }
+  }
+
+  Future<void> _showNativeUpdateDialog() async {
+    final updater = AppReleaseUpdateService.instance;
+    await showAetherDialog<void>(
+      context: context,
+      width: 460,
+      header: const Row(
+        children: [
+          ExMindBrandMark(size: 22),
+          SizedBox(width: 8),
+          Text('发现 ExMind 新版本'),
+        ],
+      ),
+      builder: (dialogCtx) => ListenableBuilder(
+        listenable: updater,
+        builder: (_, _) {
+          final colors = AetherTheme.colorsOf(dialogCtx);
+          final release = updater.availableRelease;
+          final asset = release?.matchedAsset;
+          final pct = (updater.downloadProgress * 100).round();
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 12,
+            children: [
+              Row(
+                children: [
+                  AetherTag(
+                    label: updater.currentVersion.displayLabel,
+                    tone: AetherTone.neutral,
+                    size: AetherControlSize.small,
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 8),
+                    child: Text('→'),
+                  ),
+                  AetherTag(
+                    label: release?.displayLabel ?? '最新版',
+                    tone: AetherTone.primary,
+                    size: AetherControlSize.small,
+                    outlined: false,
+                  ),
+                  const Spacer(),
+                  if (asset != null && asset.sizeBytes > 0)
+                    Text(
+                      AppReleaseUpdateService.formatBytes(asset.sizeBytes),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: colors.onSurfaceVariant,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                ],
+              ),
+              if (release != null && release.notes.isNotEmpty)
+                Container(
+                  constraints: const BoxConstraints(maxHeight: 180),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: colors.surfaceContainerLow,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: colors.scheme.outlineVariant
+                          .withValues(alpha: 0.45),
+                    ),
+                  ),
+                  child: SingleChildScrollView(
+                    child: SelectableText(
+                      release.notes,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        height: 1.5,
+                        color: colors.onSurface,
+                      ),
+                    ),
+                  ),
+                ),
+              if (asset != null)
+                Text(
+                  '适配安装包：${asset.name}',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              if (updater.isDownloading) ...[
+                AetherProgressBar(
+                  value: updater.totalBytes > 0
+                      ? updater.downloadProgress
+                      : null,
+                ),
+                Text(
+                  updater.phase == AppUpdatePhase.verifying
+                      ? (updater.statusMessage ?? '正在校验安装包完整性...')
+                      : '已下载 ${AppReleaseUpdateService.formatBytes(updater.downloadedBytes)}'
+                          '${updater.totalBytes > 0 ? ' / ${AppReleaseUpdateService.formatBytes(updater.totalBytes)} ($pct%)' : ''}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: colors.onSurfaceVariant,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ] else if (updater.lastError != null)
+                Text(
+                  updater.lastError!,
+                  style: TextStyle(fontSize: 12, color: colors.error),
+                )
+              else if (updater.statusMessage != null)
+                Text(
+                  updater.statusMessage!,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                spacing: 8,
+                children: [
+                  AetherButton(
+                    label: 'GitHub 发布页',
+                    variant: AetherButtonVariant.text,
+                    tone: AetherTone.neutral,
+                    size: AetherControlSize.small,
+                    onPressed: () => unawaited(updater.openReleasePage()),
+                  ),
+                  const Spacer(),
+                  if (updater.isDownloading)
+                    AetherButton(
+                      label: '取消下载',
+                      variant: AetherButtonVariant.outlined,
+                      tone: AetherTone.neutral,
+                      size: AetherControlSize.small,
+                      onPressed: updater.cancelDownload,
+                    )
+                  else ...[
+                    AetherButton(
+                      label: '稍后再说',
+                      variant: AetherButtonVariant.tonal,
+                      tone: AetherTone.neutral,
+                      size: AetherControlSize.small,
+                      onPressed: () => Navigator.of(dialogCtx).pop(),
+                    ),
+                    if (asset != null)
+                      AetherButton(
+                        label: updater.isInstalling
+                            ? '正在应用...'
+                            : (updater.isReadyToInstall
+                                ? (updater.isWindows ? '立即重启安装' : '立即安装 APK')
+                                : (updater.isWindows
+                                    ? '下载并自动更新'
+                                    : '下载并安装')),
+                        leadingIcon: AetherIcons.download,
+                        variant: AetherButtonVariant.filled,
+                        size: AetherControlSize.small,
+                        onPressed: updater.isInstalling
+                            ? null
+                            : () async {
+                                final res = await updater.downloadAndInstall(
+                                  beforeInstall: widget.controller.flushSave,
+                                );
+                                if (!dialogCtx.mounted) return;
+                                if (!res.started) {
+                                  AetherToastManager.of(dialogCtx).show(
+                                    res.message,
+                                    tone: AetherFeedbackTone.warning,
+                                  );
+                                }
+                              },
+                      ),
+                  ],
+                ],
+              ),
+            ],
+          );
+        },
+      ),
     );
   }
 
@@ -2394,7 +2600,9 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   Future<void> _showAboutExMindDialog() async {
     if (_hasModalAbove) return;
     final info = AppVersionInfo.current;
-    final updater = WebUpdateService.instance;
+    final webUpdater = WebUpdateService.instance;
+    final nativeUpdater = AppReleaseUpdateService.instance;
+    final combined = Listenable.merge(<Listenable>[webUpdater, nativeUpdater]);
     await showAetherDialog<void>(
       context: context,
       width: 420,
@@ -2406,10 +2614,21 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         ],
       ),
       builder: (dialogCtx) => ListenableBuilder(
-        listenable: updater,
+        listenable: combined,
         builder: (_, _) {
           final colors = AetherTheme.colorsOf(dialogCtx);
-          final available = updater.availableUpdate;
+          final webAvailable = webUpdater.availableUpdate;
+          final nativeAvailable = nativeUpdater.availableRelease;
+          final hasAnyUpdate = webAvailable != null || nativeAvailable != null;
+          final anySupported =
+              webUpdater.isSupported || nativeUpdater.isSupported;
+          final anyChecking = webUpdater.isChecking || nativeUpdater.isChecking;
+          final anyBusy = webUpdater.isApplying ||
+              nativeUpdater.isDownloading ||
+              nativeUpdater.isInstalling;
+          final platformText = kIsWeb
+              ? '网页版 (Web)'
+              : nativeUpdater.platformLabel;
           return Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2447,7 +2666,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                       ),
                     ),
                     Text(
-                      '运行平台：${kIsWeb ? '网页版 (Web)' : '桌面版 (Desktop)'}',
+                      '运行平台：$platformText',
                       style: TextStyle(
                         fontSize: 12,
                         color: colors.onSurfaceVariant,
@@ -2461,9 +2680,18 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                           color: colors.onSurfaceVariant,
                         ),
                       ),
-                    if (available != null)
+                    if (webAvailable != null)
                       Text(
-                        '可更新版本：${available.displayLabel}',
+                        '可更新版本：${webAvailable.displayLabel}',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: colors.primary,
+                        ),
+                      )
+                    else if (nativeAvailable != null)
+                      Text(
+                        '可更新版本：${nativeAvailable.displayLabel}',
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
@@ -2477,26 +2705,26 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                 mainAxisAlignment: MainAxisAlignment.end,
                 spacing: 8,
                 children: [
-                  if (available != null)
+                  if (hasAnyUpdate)
                     AetherButton(
-                      label: updater.isApplying ? '更新中...' : '立即更新',
+                      label: anyBusy ? '更新中...' : '立即更新',
                       leadingIcon: AetherIcons.refresh,
                       variant: AetherButtonVariant.filled,
                       size: AetherControlSize.small,
-                      onPressed: updater.isApplying
+                      onPressed: anyBusy
                           ? null
                           : () {
                               Navigator.of(dialogCtx).pop();
                               unawaited(_handleApplyWebUpdate());
                             },
                     )
-                  else if (updater.isSupported)
+                  else if (anySupported)
                     AetherButton(
-                      label: updater.isChecking ? '检查中...' : '检查更新',
+                      label: anyChecking ? '检查中...' : '检查更新',
                       variant: AetherButtonVariant.outlined,
                       tone: AetherTone.neutral,
                       size: AetherControlSize.small,
-                      onPressed: updater.isChecking
+                      onPressed: anyChecking
                           ? null
                           : () => unawaited(_handleCheckForUpdate()),
                     ),
@@ -2884,127 +3112,176 @@ class _WorkbenchPageState extends State<WorkbenchPage>
           );
         }
 
-        final leftSidebarContent = Column(
-          children: [
-            if (window != null)
-              SizedBox(
-                height: 40,
-                child: WorkbenchWindowDragStrip(window: window),
+        final safePad = MediaQuery.paddingOf(context);
+        final leftSidebarContent = SafeArea(
+          top: window == null,
+          bottom: window == null,
+          left: window == null,
+          right: false,
+          child: Column(
+            children: [
+              if (window != null)
+                SizedBox(
+                  height: 40,
+                  child: WorkbenchWindowDragStrip(window: window),
+                ),
+              Expanded(
+                child: LeftGlobalSidebar(
+                  controller: ctrl,
+                  tabIndex: _leftTabIndex,
+                  onTabChanged: (index) => setState(() => _leftTabIndex = index),
+                  onClose: () => _setLeftSidebarVisible(false),
+                  onFocusNode: _focusAndRevealNode,
+                  onStartEditNode: (nodeId) {
+                    _focusAndRevealNode(nodeId);
+                    ctrl.startEditing(nodeId);
+                  },
+                  onOpenNodeDetails: (nodeId) {
+                    _focusAndRevealNode(nodeId);
+                    _openInspectorFor(nodeId, tabIndex: 2);
+                  },
+                  onJumpBackHarness: (nodeId) =>
+                      unawaited(_handleTapHarnessChip(nodeId)),
+                  onOpenMcpSettings: () => _openSettings(focusMcpSection: true),
+                  onOpenDeliverablesHub: _openDeliverablesHub,
+                ),
               ),
-            Expanded(
-              child: LeftGlobalSidebar(
-                controller: ctrl,
-                tabIndex: _leftTabIndex,
-                onTabChanged: (index) => setState(() => _leftTabIndex = index),
-                onClose: () => _setLeftSidebarVisible(false),
-                onFocusNode: _focusAndRevealNode,
-                onStartEditNode: (nodeId) {
-                  _focusAndRevealNode(nodeId);
-                  ctrl.startEditing(nodeId);
-                },
-                onOpenNodeDetails: (nodeId) {
-                  _focusAndRevealNode(nodeId);
-                  _openInspectorFor(nodeId, tabIndex: 2);
-                },
-                onJumpBackHarness: (nodeId) =>
-                    unawaited(_handleTapHarnessChip(nodeId)),
-                onOpenMcpSettings: () => _openSettings(focusMcpSection: true),
-                onOpenDeliverablesHub: _openDeliverablesHub,
-              ),
-            ),
-          ],
+            ],
+          ),
         );
 
-        final rightPanelContent = Column(
-          children: [
-            if (window != null)
-              SizedBox(
-                height: 40,
-                child: WorkbenchWindowDragStrip(window: window),
+        final rightPanelContent = SafeArea(
+          top: window == null,
+          bottom: window == null,
+          left: false,
+          right: window == null,
+          child: Column(
+            children: [
+              if (window != null)
+                SizedBox(
+                  height: 40,
+                  child: WorkbenchWindowDragStrip(window: window),
+                ),
+              Expanded(
+                child: NodeInspector(
+                  controller: ctrl,
+                  tabIndex: _inspectorTabIndex,
+                  onTabChanged: (index) =>
+                      setState(() => _inspectorTabIndex = index),
+                  onClose: () => _setInspectorVisible(false),
+                  onOpenAiSettings: () => _openSettings(focusAiSection: true),
+                  onOpenMcpSettings: () => _openSettings(focusMcpSection: true),
+                ),
               ),
-            Expanded(
-              child: NodeInspector(
-                controller: ctrl,
-                tabIndex: _inspectorTabIndex,
-                onTabChanged: (index) =>
-                    setState(() => _inspectorTabIndex = index),
-                onClose: () => _setInspectorVisible(false),
-                onOpenAiSettings: () => _openSettings(focusAiSection: true),
-                onOpenMcpSettings: () => _openSettings(focusMcpSection: true),
-              ),
-            ),
-          ],
+            ],
+          ),
         );
 
-        return AetherCommandPalette(
-          controller: _paletteController,
-          model: _buildCommandModel(ctrl),
-          enableShortcut: true,
-          child: Focus(
-            focusNode: _shortcutFocusNode,
-            autofocus: true,
-            child: Scaffold(
-              body: AetherWindowHitScope(
-                enabled: window != null && !ctrl.isLoading,
-                titleBarHeight: 48.0,
-                repaints: _hitRegionNotifier,
-                onHitRegionsChanged: (titleBarHeight, maxRect, rects, dpr) {
-                  if (window == null) return;
-                  unawaited(
-                    window.setHitRegions(
-                      AetherWindowHitGeometry(
-                        titleBarHeight: titleBarHeight,
-                        maximizeButtonRect: maxRect,
-                        interactiveRects: rects,
-                        dpr: dpr,
+        final canPopNow = _activeCenterOverlay == null &&
+            !_showFindBar &&
+            !_showInspector &&
+            !_showLeftSidebar &&
+            !ctrl.isDrilledDown;
+
+        return PopScope(
+          canPop: canPopNow,
+          onPopInvokedWithResult: (didPop, _) {
+            if (didPop) return;
+            if (_activeCenterOverlay != null) {
+              _closeCenterOverlay();
+            } else if (_showFindBar) {
+              setState(() => _showFindBar = false);
+              ctrl.clearSearchHighlights();
+            } else if (_showInspector) {
+              _setInspectorVisible(false);
+            } else if (_showLeftSidebar) {
+              _setLeftSidebarVisible(false);
+            } else if (ctrl.isDrilledDown) {
+              ctrl.exitDrillDown();
+            }
+          },
+          child: AetherCommandPalette(
+            controller: _paletteController,
+            model: _buildCommandModel(ctrl),
+            enableShortcut: true,
+            child: Focus(
+              focusNode: _shortcutFocusNode,
+              autofocus: true,
+              child: Scaffold(
+                body: AetherWindowHitScope(
+                  enabled: window != null && !ctrl.isLoading,
+                  titleBarHeight: 48.0,
+                  repaints: _hitRegionNotifier,
+                  onHitRegionsChanged: (titleBarHeight, maxRect, rects, dpr) {
+                    if (window == null) return;
+                    unawaited(
+                      window.setHitRegions(
+                        AetherWindowHitGeometry(
+                          titleBarHeight: titleBarHeight,
+                          maximizeButtonRect: maxRect,
+                          interactiveRects: rects,
+                          dpr: dpr,
+                        ),
                       ),
-                    ),
-                  );
-                },
-                child: ctrl.isLoading
-                    ? const Center(child: AetherBusyIndicator(size: 28))
-                    : Stack(
-                        children: [
-                          // 1–5. 随左右侧栏平移让位的无限画布与全部浮岛（仅这一层订阅侧栏进度，AetherSidePanel 自身独立 GPU 合成）
-                          Positioned.fill(
-                            child: LayoutBuilder(
-                              builder: (context, viewportBox) =>
-                                  ListenableBuilder(
-                                listenable: _sidebarsListenable,
-                                builder: (context, _) {
-                                  final rt = _rightPanelController.value
-                                      .clamp(0.0, 1.0);
-                                  final lt = _leftPanelController.value
-                                      .clamp(0.0, 1.0);
-                                  final rightOffset =
-                                      _rightPanelController.width * rt;
-                                  final leftOffset =
-                                      _leftPanelController.width * lt;
-                                  final minTopRight =
-                                      window != null ? 148.0 : 16.0;
-                                  final topRightInset =
-                                      rightOffset + 16.0 > minTopRight
-                                          ? rightOffset + 16.0
-                                          : minTopRight;
-                                  final availTopW = (viewportBox.maxWidth -
-                                          (leftOffset + 16.0) -
-                                          topRightInset)
-                                      .clamp(0.0, double.infinity);
-                                  final availBottomW = (viewportBox.maxWidth -
-                                          (leftOffset + 16.0) -
-                                          (rightOffset + 16.0))
-                                      .clamp(0.0, double.infinity);
-                                  final isTopSingleRow = availTopW >= 780.0;
-                                  final isTopUltraNarrow = availTopW < 460.0;
-                                  final topOverlaysY =
-                                      (!_immersiveMode && !isTopSingleRow)
-                                          ? 96.0
-                                          : 56.0;
-                                  final isBottomStacked = availBottomW < 450.0;
-                                  final isBottomCompactRight =
-                                      availBottomW < 640.0;
-                                  final bottomReserveForTodo =
-                                      isBottomStacked ? 108.0 : 64.0;
+                    );
+                  },
+                  child: ctrl.isLoading
+                      ? const Center(child: AetherBusyIndicator(size: 28))
+                      : Stack(
+                          children: [
+                            // 1–5. 随左右侧栏平移让位的无限画布与全部浮岛（窄屏移动端侧栏改为覆盖式抽屉，不挤压画布）
+                            Positioned.fill(
+                              child: LayoutBuilder(
+                                builder: (context, viewportBox) =>
+                                    ListenableBuilder(
+                                  listenable: _sidebarsListenable,
+                                  builder: (context, _) {
+                                    final isOverlayDrawerMode =
+                                        viewportBox.maxWidth < 680.0;
+                                    final rt = isOverlayDrawerMode
+                                        ? 0.0
+                                        : _rightPanelController.value
+                                            .clamp(0.0, 1.0);
+                                    final lt = isOverlayDrawerMode
+                                        ? 0.0
+                                        : _leftPanelController.value
+                                            .clamp(0.0, 1.0);
+                                    final rightOffset =
+                                        _rightPanelController.width * rt;
+                                    final leftOffset =
+                                        _leftPanelController.width * lt;
+                                    final topSafe = safePad.top;
+                                    final bottomSafe = safePad.bottom;
+                                    final leftSafe = safePad.left;
+                                    final rightSafe = safePad.right;
+                                    final minTopRight = window != null
+                                        ? 148.0
+                                        : (rightSafe + 16.0);
+                                    final topRightInset =
+                                        rightOffset + rightSafe + 16.0 >
+                                                minTopRight
+                                            ? rightOffset + rightSafe + 16.0
+                                            : minTopRight;
+                                    final availTopW = (viewportBox.maxWidth -
+                                            (leftOffset + leftSafe + 16.0) -
+                                            topRightInset)
+                                        .clamp(0.0, double.infinity);
+                                    final availBottomW = (viewportBox.maxWidth -
+                                            (leftOffset + leftSafe + 16.0) -
+                                            (rightOffset + rightSafe + 16.0))
+                                        .clamp(0.0, double.infinity);
+                                    final isTopSingleRow = availTopW >= 780.0;
+                                    final isTopUltraNarrow = availTopW < 460.0;
+                                    final topOverlaysY = topSafe +
+                                        ((!_immersiveMode && !isTopSingleRow)
+                                            ? 96.0
+                                            : 56.0);
+                                    final isBottomStacked =
+                                        availBottomW < 450.0;
+                                    final isBottomCompactRight =
+                                        availBottomW < 640.0;
+                                    final bottomReserveForTodo = bottomSafe +
+                                        (isBottomStacked ? 108.0 : 64.0);
 
                                   return Stack(
                                   children: [
@@ -3120,11 +3397,11 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                           window: window,
                                         ),
                                       ),
-                                    // 3. 画布顶部三组浮岛（三档响应式：宽窗单行、中窄窗自动分两行、极窄窗精简非核心文字，彻底防裁剪与撞击窗口控制键）
+                                    // 3. 画布顶部三组浮岛（自动避让 Android 状态栏/挖孔安全区 + 三档响应式防裁剪）
                                     if (!_immersiveMode && isTopSingleRow)
                                       Positioned(
-                                        top: 8,
-                                        left: leftOffset + 16,
+                                        top: topSafe + 8,
+                                        left: leftOffset + leftSafe + 16,
                                         right: topRightInset,
                                         height: 36,
                                         child: Row(
@@ -3158,8 +3435,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                       )
                                     else if (!_immersiveMode) ...[
                                       Positioned(
-                                        top: 8,
-                                        left: leftOffset + 16,
+                                        top: topSafe + 8,
+                                        left: leftOffset + leftSafe + 16,
                                         right: topRightInset,
                                         height: 36,
                                         child: Row(
@@ -3193,9 +3470,9 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                         ),
                                       ),
                                       Positioned(
-                                        top: 50,
-                                        left: leftOffset + 16,
-                                        right: rightOffset + 16,
+                                        top: topSafe + 50,
+                                        left: leftOffset + leftSafe + 16,
+                                        right: rightOffset + rightSafe + 16,
                                         height: 36,
                                         child: Center(
                                           child: SingleChildScrollView(
@@ -3207,9 +3484,11 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                     ]
                                     else
                                       Positioned(
-                                        top: 10,
-                                        left: 16,
-                                        right: window != null ? 148.0 : 16.0,
+                                        top: topSafe + 10,
+                                        left: leftSafe + 16,
+                                        right: window != null
+                                            ? 148.0
+                                            : rightSafe + 16.0,
                                         child: Center(
                                           child: AetherWindowInteractive(
                                             enabled:
@@ -3260,12 +3539,12 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                           ),
                                         ),
                                       ),
-                                    // 4. 画布底栏统一响应式布局（宽窗单行左右分布，窄窗精简计数，极窄窗优雅双行零重叠）
+                                    // 4. 画布底栏统一响应式布局（自动避让 Android 底部导航手势条 + 窄窗双行零重叠）
                                     if (!_immersiveMode)
                                       Positioned(
-                                        left: leftOffset + 16,
-                                        right: rightOffset + 16,
-                                        bottom: 16,
+                                        left: leftOffset + leftSafe + 16,
+                                        right: rightOffset + rightSafe + 16,
+                                        bottom: bottomSafe + 16,
                                         child: isBottomStacked
                                             ? Column(
                                                 mainAxisSize: MainAxisSize.min,
@@ -3614,6 +3893,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
               ),
             ),
           ),
+        ),
         );
       },
     );

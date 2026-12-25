@@ -2,13 +2,14 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'android_platform_bridge.dart';
 import 'export_file_service.dart';
 
 final ExportFileService exportFileService = _IoExportFileService();
 
 class _IoExportFileService implements ExportFileService {
   @override
-  bool get supportsLocalDialogs => Platform.isWindows;
+  bool get supportsLocalDialogs => Platform.isWindows || Platform.isAndroid;
 
   String _sanitizeName(String raw) {
     final cleaned = raw.replaceAll(RegExp(r'[\\/:*?"<>|\r\n]'), '_').trim();
@@ -49,6 +50,45 @@ if (\$dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     return path.isEmpty ? null : path;
   }
 
+  String _inferExportMime(String extension) {
+    final ext = extension.replaceFirst(RegExp(r'^\.'), '').toLowerCase();
+    return switch (ext) {
+      'json' => 'application/json',
+      'md' || 'markdown' => 'text/markdown',
+      'png' => 'image/png',
+      'jpg' || 'jpeg' => 'image/jpeg',
+      'xmind' => 'application/octet-stream',
+      _ => 'application/octet-stream',
+    };
+  }
+
+  Future<String?> _saveViaAndroidSaf({
+    required String suggestedFileName,
+    required String extension,
+    required Uint8List bytes,
+  }) async {
+    final safeName = _sanitizeName(suggestedFileName);
+    final ext = extension.replaceFirst(RegExp(r'^\.'), '');
+    final fileName = safeName.toLowerCase().endsWith('.$ext')
+        ? safeName
+        : '$safeName.$ext';
+    final tmp = File(
+      '${Directory.systemTemp.path}${Platform.pathSeparator}exmind_exp_${DateTime.now().microsecondsSinceEpoch}_$fileName',
+    );
+    try {
+      await tmp.writeAsBytes(bytes, flush: true);
+      return await AndroidPlatformBridge.saveFile(
+        suggestedName: fileName,
+        mimeType: _inferExportMime(ext),
+        sourcePath: tmp.path,
+      );
+    } finally {
+      try {
+        if (await tmp.exists()) await tmp.delete();
+      } catch (_) {}
+    }
+  }
+
   @override
   Future<String?> saveTextFile({
     required String suggestedFileName,
@@ -56,6 +96,13 @@ if (\$dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     required String filterLabel,
     required String extension,
   }) async {
+    if (Platform.isAndroid) {
+      return _saveViaAndroidSaf(
+        suggestedFileName: suggestedFileName,
+        extension: extension,
+        bytes: Uint8List.fromList(utf8.encode(content)),
+      );
+    }
     final path = await _runSaveDialog(
       suggestedFileName: suggestedFileName,
       filterLabel: filterLabel,
@@ -73,6 +120,13 @@ if (\$dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     required String filterLabel,
     required String extension,
   }) async {
+    if (Platform.isAndroid) {
+      return _saveViaAndroidSaf(
+        suggestedFileName: suggestedFileName,
+        extension: extension,
+        bytes: bytes,
+      );
+    }
     final path = await _runSaveDialog(
       suggestedFileName: suggestedFileName,
       filterLabel: filterLabel,
@@ -115,6 +169,19 @@ try {
 
   @override
   Future<PickedImportFile?> pickImportFile() async {
+    if (Platform.isAndroid) {
+      final picked = await AndroidPlatformBridge.pickFiles(
+        mimeTypes: const <String>['*/*'],
+        allowMultiple: false,
+        targetSubdir: 'imports',
+      );
+      if (picked.isEmpty) return null;
+      final item = picked.first;
+      final file = File(item.path);
+      if (!await file.exists()) return null;
+      final bytes = await file.readAsBytes();
+      return PickedImportFile(name: item.name, bytes: bytes, path: item.path);
+    }
     if (!Platform.isWindows) return null;
     const script = r'''
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8

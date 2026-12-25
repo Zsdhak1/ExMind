@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:pdfrx/pdfrx.dart';
 import 'package:uuid/uuid.dart';
 
+import 'android_platform_bridge.dart';
 import 'attachment_service_io.dart';
 import 'media_preview_service.dart';
 
@@ -67,6 +68,28 @@ class IoMediaPreviewService implements MediaPreviewService {
 
   @override
   Future<List<PickedImageFile>> pickImageFiles() async {
+    if (Platform.isAndroid) {
+      final picked = await AndroidPlatformBridge.pickFiles(
+        mimeTypes: const <String>['image/*'],
+        allowMultiple: true,
+        targetSubdir: 'media',
+      );
+      final out = <PickedImageFile>[];
+      for (final item in picked) {
+        final stat = await statLocalFile(item.path);
+        final dims = await probeImageFileDimensions(item.path);
+        out.add(
+          PickedImageFile(
+            name: item.name,
+            localPath: item.path,
+            naturalWidth: dims?.width,
+            naturalHeight: dims?.height,
+            sizeBytes: stat.sizeBytes,
+          ),
+        );
+      }
+      return out;
+    }
     if (!Platform.isWindows) return const <PickedImageFile>[];
     const script = r'''
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8

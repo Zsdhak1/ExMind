@@ -24,10 +24,10 @@ class IoHarnessBridgeService implements HarnessBridgeService {
   String? _lastError;
 
   @override
-  bool get supportsLocalServer => true;
+  bool get supportsLocalServer => !Platform.isAndroid && !Platform.isIOS;
 
   @override
-  bool get supportsJumpBack => true;
+  bool get supportsJumpBack => !Platform.isAndroid && !Platform.isIOS;
 
   @override
   HarnessServerState get state => _state;

@@ -21,6 +21,10 @@ version: 1.0.0+1
 environment:
   sdk: ^3.14.3
 
+workspace:
+  - packages/aether_ui
+  - packages/aether_window
+
 # Dependencies specify other packages that your package needs in order to work.
 # To automatically upgrade your package dependencies to the latest versions
 # consider running `flutter pub upgrade --major-versions`. Alternatively,
@@ -32,13 +36,14 @@ dependencies:
     sdk: flutter
   material_ui: ^1.1.0
   aether_ui:
-    path: ../../CodexProjects/Scompetition/AetherUI-Flutter/packages/aether_ui
+    path: packages/aether_ui
   aether_window:
-    path: ../../CodexProjects/Scompetition/AetherUI-Flutter/packages/aether_window
+    path: packages/aether_window
   path_provider: ^2.1.5
   shared_preferences: ^2.5.3
   uuid: ^4.5.1
   http: ^1.7.0
+  crypto: ^3.0.6
   archive: ^4.8.0
   pdfrx: ^3.8.2
   desktop_drop: ^0.9.2

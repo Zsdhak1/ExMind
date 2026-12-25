@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/ai_config.dart';
 import '../models/mind_node.dart';
+import '../services/app_release_update_service.dart';
 import '../services/github_oauth_helper.dart';
 import '../services/github_sync_service.dart';
 import '../services/harness_bridge_service.dart';
@@ -1095,92 +1096,193 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
         const SizedBox(height: 16),
         ListenableBuilder(
-          listenable: WebUpdateService.instance,
+          listenable: Listenable.merge(<Listenable>[
+            WebUpdateService.instance,
+            AppReleaseUpdateService.instance,
+          ]),
           builder: (ctx, _) {
-            final updater = WebUpdateService.instance;
-            final current = updater.currentVersion;
-            final available = updater.availableUpdate;
-            final subtitle = available != null
-                ? '发现新版本 ${available.displayLabel}，点击更新前会自动保存本地更改'
-                : (kIsWeb
-                    ? '当前 ${current.displayLabel} · 自动检测远端版本并无打扰提示'
-                    : '当前 ${current.displayLabel}（桌面端）');
-            return AetherSettingGroup(
+            final webUpdater = WebUpdateService.instance;
+            final nativeUpdater = AppReleaseUpdateService.instance;
+            final current = webUpdater.currentVersion;
+            final webAvailable = webUpdater.availableUpdate;
+            final nativeAvailable = nativeUpdater.availableRelease;
+
+            final isNative = !kIsWeb && nativeUpdater.isSupported;
+            final pct = (nativeUpdater.downloadProgress * 100).round();
+            final subtitle = webAvailable != null
+                ? '发现新版本 ${webAvailable.displayLabel}，点击更新前会自动保存本地更改'
+                : (nativeAvailable != null
+                    ? (nativeUpdater.isDownloading
+                        ? '正在下载 ${nativeAvailable.displayLabel}（$pct%）'
+                        : '发现新版本 ${nativeAvailable.displayLabel}，支持一键下载并自动更新')
+                    : (kIsWeb
+                        ? '当前 ${current.displayLabel} · 自动检测远端版本并无打扰提示'
+                        : '当前 ${current.displayLabel}（${nativeUpdater.platformLabel}）· 自动检测 GitHub Releases'));
+
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                AetherSettingRow(
-                  key: const ValueKey('settings_version_update_row'),
-                  title: '应用版本与更新',
-                  subtitle: subtitle,
-                  icon: AetherIcons.info,
-                  trailing: Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      if (available != null)
-                        AetherButton(
-                          key: const ValueKey('settings_apply_update_btn'),
-                          label: updater.isApplying ? '更新中...' : '立即更新',
-                          leadingIcon: AetherIcons.refresh,
-                          variant: AetherButtonVariant.filled,
-                          size: AetherControlSize.small,
-                          onPressed: updater.isApplying
-                              ? null
-                              : () => unawaited(
-                                    updater.applyUpdate(
-                                      beforeReload: ctrl.flushSave,
-                                    ),
-                                  ),
-                        ),
-                      if (updater.isSupported)
-                        Builder(
-                          builder: (toastCtx) => AetherButton(
-                            key: const ValueKey('settings_check_update_btn'),
-                            label: updater.isChecking ? '检查中...' : '检查更新',
-                            variant: AetherButtonVariant.outlined,
-                            tone: AetherTone.neutral,
-                            size: AetherControlSize.small,
-                            onPressed: updater.isChecking
-                                ? null
-                                : () async {
-                                    final found = await updater.checkForUpdate(
-                                      forceCheckDev: true,
-                                    );
-                                    if (!toastCtx.mounted) return;
-                                    final toast =
-                                        AetherToastManager.of(toastCtx);
-                                    if (found &&
-                                        updater.availableUpdate != null) {
-                                      toast.show(
-                                        '发现新版本 ${updater.availableUpdate!.displayLabel}',
-                                        tone: AetherFeedbackTone.info,
-                                      );
-                                    } else if (updater.lastError != null) {
-                                      toast.show(
-                                        updater.lastError!,
-                                        tone: AetherFeedbackTone.warning,
-                                      );
-                                    } else {
-                                      toast.show(
-                                        '已是最新版本（${AppVersionInfo.current.displayLabel}）',
-                                        tone: AetherFeedbackTone.success,
-                                      );
-                                    }
-                                  },
-                          ),
-                        )
-                      else
-                        Text(
-                          current.displayLabel,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: colors.onSurfaceVariant,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                    ],
-                  ),
+                AetherSettingGroup(
+                  children: [
+                    AetherSettingRow(
+                      key: const ValueKey('settings_version_update_row'),
+                      title: '应用版本与更新',
+                      subtitle: subtitle,
+                      icon: AetherIcons.info,
+                      trailing: Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          if (webAvailable != null)
+                            AetherButton(
+                              key: const ValueKey('settings_apply_update_btn'),
+                              label: webUpdater.isApplying ? '更新中...' : '立即更新',
+                              leadingIcon: AetherIcons.refresh,
+                              variant: AetherButtonVariant.filled,
+                              size: AetherControlSize.small,
+                              onPressed: webUpdater.isApplying
+                                  ? null
+                                  : () => unawaited(
+                                        webUpdater.applyUpdate(
+                                          beforeReload: ctrl.flushSave,
+                                        ),
+                                      ),
+                            )
+                          else if (nativeAvailable != null)
+                            Builder(
+                              builder: (toastCtx) => AetherButton(
+                                key:
+                                    const ValueKey('settings_apply_update_btn'),
+                                label: nativeUpdater.isDownloading
+                                    ? '下载 $pct%'
+                                    : (nativeUpdater.isInstalling
+                                        ? '安装中...'
+                                        : (nativeUpdater.isReadyToInstall
+                                            ? (nativeUpdater.isWindows
+                                                ? '重启安装'
+                                                : '安装 APK')
+                                            : '下载更新')),
+                                leadingIcon: AetherIcons.download,
+                                variant: AetherButtonVariant.filled,
+                                size: AetherControlSize.small,
+                                onPressed: (nativeUpdater.isDownloading ||
+                                        nativeUpdater.isInstalling)
+                                    ? null
+                                    : () async {
+                                        final res = await nativeUpdater
+                                            .downloadAndInstall(
+                                          beforeInstall: ctrl.flushSave,
+                                        );
+                                        if (!toastCtx.mounted) return;
+                                        if (!res.started) {
+                                          AetherToastManager.of(toastCtx).show(
+                                            res.message,
+                                            tone: AetherFeedbackTone.warning,
+                                          );
+                                        }
+                                      },
+                              ),
+                            ),
+                          if (webUpdater.isSupported || isNative)
+                            Builder(
+                              builder: (toastCtx) => AetherButton(
+                                key:
+                                    const ValueKey('settings_check_update_btn'),
+                                label: (webUpdater.isChecking ||
+                                        nativeUpdater.isChecking)
+                                    ? '检查中...'
+                                    : '检查更新',
+                                variant: AetherButtonVariant.outlined,
+                                tone: AetherTone.neutral,
+                                size: AetherControlSize.small,
+                                onPressed: (webUpdater.isChecking ||
+                                        nativeUpdater.isChecking ||
+                                        nativeUpdater.isDownloading)
+                                    ? null
+                                    : () async {
+                                        if (webUpdater.isSupported) {
+                                          final found =
+                                              await webUpdater.checkForUpdate(
+                                            forceCheckDev: true,
+                                          );
+                                          if (!toastCtx.mounted) return;
+                                          final toast =
+                                              AetherToastManager.of(toastCtx);
+                                          if (found &&
+                                              webUpdater.availableUpdate !=
+                                                  null) {
+                                            toast.show(
+                                              '发现新版本 ${webUpdater.availableUpdate!.displayLabel}',
+                                              tone: AetherFeedbackTone.info,
+                                            );
+                                          } else if (webUpdater.lastError !=
+                                              null) {
+                                            toast.show(
+                                              webUpdater.lastError!,
+                                              tone: AetherFeedbackTone.warning,
+                                            );
+                                          } else {
+                                            toast.show(
+                                              '已是最新版本（${AppVersionInfo.current.displayLabel}）',
+                                              tone: AetherFeedbackTone.success,
+                                            );
+                                          }
+                                        } else {
+                                          final found = await nativeUpdater
+                                              .checkForUpdate(silent: false);
+                                          if (!toastCtx.mounted) return;
+                                          final toast =
+                                              AetherToastManager.of(toastCtx);
+                                          if (found &&
+                                              nativeUpdater.availableRelease !=
+                                                  null) {
+                                            toast.show(
+                                              '发现新版本 ${nativeUpdater.availableRelease!.displayLabel}',
+                                              tone: AetherFeedbackTone.info,
+                                            );
+                                          } else if (nativeUpdater.lastError !=
+                                              null) {
+                                            toast.show(
+                                              nativeUpdater.lastError!,
+                                              tone: AetherFeedbackTone.warning,
+                                            );
+                                          } else {
+                                            toast.show(
+                                              nativeUpdater.statusMessage ??
+                                                  '已是最新版本（${AppVersionInfo.current.displayLabel}）',
+                                              tone: AetherFeedbackTone.success,
+                                            );
+                                          }
+                                        }
+                                      },
+                              ),
+                            )
+                          else
+                            Text(
+                              current.displayLabel,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: colors.onSurfaceVariant,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
+                if (nativeUpdater.isDownloading)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: AetherProgressBar(
+                      value: nativeUpdater.totalBytes > 0
+                          ? nativeUpdater.downloadProgress
+                          : null,
+                    ),
+                  ),
               ],
             );
           },
