@@ -47,6 +47,9 @@ class ProjectHomePage extends StatefulWidget {
     required this.onOpenGitHubAuth,
     required this.onCheckForUpdate,
     required this.onOpenAbout,
+    this.onStartTutorialProject,
+    this.returnToCanvasButtonKey,
+    this.projectGridKey,
     this.hasCustomWindowControls = false,
     this.interactiveWindowChrome = true,
   });
@@ -65,6 +68,9 @@ class ProjectHomePage extends StatefulWidget {
   final VoidCallback onOpenGitHubAuth;
   final VoidCallback onCheckForUpdate;
   final VoidCallback onOpenAbout;
+  final VoidCallback? onStartTutorialProject;
+  final GlobalKey? returnToCanvasButtonKey;
+  final GlobalKey? projectGridKey;
   final bool hasCustomWindowControls;
   final bool interactiveWindowChrome;
 
@@ -353,7 +359,9 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
                           ),
                         AetherMenuItem(
                           isDarkMode ? '切换为浅色外观' : '切换为深色外观',
-                          icon: AetherIcons.palette,
+                          icon: isDarkMode
+                              ? AetherIcons.lightMode
+                              : AetherIcons.darkMode,
                           onPressed: () => ctrl.setThemeMode(
                             isDarkMode ? ThemeMode.light : ThemeMode.dark,
                           ),
@@ -444,7 +452,7 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
                   const SizedBox(height: 2),
                   _HomeNavTile(
                     key: const ValueKey('home_nav_import'),
-                    icon: AetherIcons.upload,
+                    icon: AetherIcons.fileOpen,
                     label: '导入本地文件',
                     selected: false,
                     onPressed: () {
@@ -501,9 +509,22 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
                     padding: EdgeInsets.symmetric(vertical: 10, horizontal: 4),
                     child: AetherDivider(thickness: 0.7),
                   ),
+                  if (widget.onStartTutorialProject != null) ...[
+                    _HomeNavTile(
+                      key: const ValueKey('home_nav_tutorial'),
+                      icon: AetherIcons.lightbulb,
+                      label: '实例教学示例',
+                      selected: false,
+                      onPressed: () {
+                        if (isDrawer) setState(() => _mobileDrawerOpen = false);
+                        widget.onStartTutorialProject!();
+                      },
+                    ),
+                    const SizedBox(height: 2),
+                  ],
                   _HomeNavTile(
                     key: const ValueKey('home_nav_deliverables'),
-                    icon: AetherIcons.checkCircle,
+                    icon: AetherIcons.workspacePremium,
                     label: '核心交付',
                     selected: false,
                     onPressed: () {
@@ -630,7 +651,7 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
                   AetherButton(
                     key: const ValueKey('home_empty_trash_btn'),
                     label: '清空回收站',
-                    leadingIcon: AetherIcons.delete,
+                    leadingIcon: AetherIcons.deleteForever,
                     variant: AetherButtonVariant.tonal,
                     tone: AetherTone.danger,
                     size: AetherControlSize.small,
@@ -722,15 +743,18 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
                 ],
                 if (ctrl.activeProject != null && !isNarrow) ...[
                   const SizedBox(width: 8),
-                  AetherButton(
-                    key: const ValueKey('home_return_canvas_btn'),
-                    label: '返回画布',
-                    leadingIcon: AetherIcons.arrowBack,
-                    variant: AetherButtonVariant.tonal,
-                    tone: AetherTone.neutral,
-                    size: AetherControlSize.small,
-                    pill: false,
-                    onPressed: widget.onReturnToCanvas,
+                  KeyedSubtree(
+                    key: widget.returnToCanvasButtonKey,
+                    child: AetherButton(
+                      key: const ValueKey('home_return_canvas_btn'),
+                      label: '返回画布',
+                      leadingIcon: AetherIcons.arrowBack,
+                      variant: AetherButtonVariant.tonal,
+                      tone: AetherTone.neutral,
+                      size: AetherControlSize.small,
+                      pill: false,
+                      onPressed: widget.onReturnToCanvas,
+                    ),
                   ),
                 ],
               ],
@@ -920,11 +944,14 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
                           ),
                           if (isNarrow) _buildMobileQuickBar(context, ctrl),
                           Expanded(
-                            child: _buildProjectGrid(
-                              context,
-                              ctrl,
-                              visibleItems,
-                              isNarrow: isNarrow,
+                            child: KeyedSubtree(
+                              key: widget.projectGridKey,
+                              child: _buildProjectGrid(
+                                context,
+                                ctrl,
+                                visibleItems,
+                                isNarrow: isNarrow,
+                              ),
                             ),
                           ),
                         ],
@@ -1001,7 +1028,7 @@ class _HomeAccountTile extends StatelessWidget {
                 ),
               )
             : AetherIcon(
-                AetherIcons.cloudOff,
+                AetherIcons.accountCircle,
                 size: 16,
                 color: colors.onSurfaceVariant,
               ),
@@ -1214,13 +1241,13 @@ class _ProjectGridCardState extends State<_ProjectGridCard> {
       return <AetherMenuEntry>[
         AetherMenuItem(
           '恢复项目',
-          icon: AetherIcons.undo,
+          icon: AetherIcons.restoreFromTrash,
           onPressed: widget.onRestore,
         ),
         const AetherMenuSeparator(),
         AetherMenuItem(
           '彻底删除',
-          icon: AetherIcons.delete,
+          icon: AetherIcons.deleteForever,
           destructive: true,
           onPressed: widget.onPermanentDelete,
         ),
@@ -1377,7 +1404,7 @@ class _ProjectGridCardState extends State<_ProjectGridCard> {
                                           key: ValueKey(
                                             'home_restore_${widget.summary.id}',
                                           ),
-                                          icon: AetherIcons.undo,
+                                          icon: AetherIcons.restoreFromTrash,
                                           semanticLabel: '恢复项目',
                                           size: AetherControlSize.small,
                                           variant:
@@ -1391,7 +1418,7 @@ class _ProjectGridCardState extends State<_ProjectGridCard> {
                                           key: ValueKey(
                                             'home_perm_delete_${widget.summary.id}',
                                           ),
-                                          icon: AetherIcons.delete,
+                                          icon: AetherIcons.deleteForever,
                                           semanticLabel: '彻底删除',
                                           size: AetherControlSize.small,
                                           tone: AetherTone.danger,
@@ -1457,7 +1484,7 @@ class _ProjectGridCardState extends State<_ProjectGridCard> {
                 AetherIcon(
                   widget.isCloudSynced
                       ? AetherIcons.cloudDone
-                      : AetherIcons.description,
+                      : AetherIcons.computer,
                   size: 14,
                   color: widget.isCloudSynced
                       ? colors.primary

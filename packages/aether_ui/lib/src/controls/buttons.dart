@@ -46,6 +46,7 @@ class AetherButton extends StatelessWidget {
     this.tone = AetherTone.primary,
     this.size = AetherControlSize.standard,
     this.leadingIcon,
+    this.iconWidget,
     this.trailingIcon,
     this.loading = false,
     this.badge,
@@ -59,6 +60,7 @@ class AetherButton extends StatelessWidget {
   final AetherTone tone;
   final AetherControlSize size;
   final AetherIconName? leadingIcon, trailingIcon;
+  final Widget? iconWidget;
   final bool loading, pill, magneticHover;
   final Widget? badge;
   final FocusNode? focusNode;
@@ -70,6 +72,7 @@ class AetherButton extends StatelessWidget {
     tone: tone,
     size: size,
     leading: leadingIcon,
+    leadingWidget: iconWidget,
     trailing: trailingIcon,
     loading: loading,
     badge: badge,
@@ -103,7 +106,8 @@ class AetherToolbarButtonScope extends InheritedWidget {
 class AetherIconButton extends StatelessWidget {
   const AetherIconButton({
     super.key,
-    required this.icon,
+    this.icon,
+    this.iconWidget,
     required this.semanticLabel,
     this.onPressed,
     this.selectedIcon,
@@ -119,8 +123,12 @@ class AetherIconButton extends StatelessWidget {
     this.shortcut,
     this.badge,
     this.focusNode,
-  });
-  final AetherIconName icon;
+  }) : assert(
+         icon != null || iconWidget != null,
+         'Provide either icon or iconWidget',
+       );
+  final AetherIconName? icon;
+  final Widget? iconWidget;
   final AetherIconName? selectedIcon;
   final String semanticLabel;
   final String? tooltip, shortcut;
@@ -153,6 +161,7 @@ class AetherIconButton extends StatelessWidget {
         tone: tone,
         size: size,
         leading: selected == true ? selectedIcon ?? icon : icon,
+        leadingWidget: iconWidget,
         icon: true,
         flat: useFlat,
         pill: circular,
@@ -176,6 +185,7 @@ class _ButtonSurface extends StatefulWidget {
     required this.tone,
     required this.size,
     this.leading,
+    this.leadingWidget,
     this.trailing,
     this.icon = false,
     this.flat = false,
@@ -192,12 +202,33 @@ class _ButtonSurface extends StatefulWidget {
   final AetherTone tone;
   final AetherControlSize size;
   final AetherIconName? leading, trailing;
+  final Widget? leadingWidget;
   final bool icon, flat, loading, pill, magnetic;
   final bool? selected;
   final Widget? badge;
   final FocusNode? focusNode;
   @override
   State<_ButtonSurface> createState() => _ButtonState();
+}
+
+Widget _buildCustomIcon(
+  Widget child, {
+  required double size,
+  required Color color,
+  required bool disabled,
+}) {
+  final resolvedColor = disabled && color.a < 1.0
+      ? color.withValues(alpha: 1.0)
+      : color;
+  final disabledAlpha = color.a < 1.0 ? color.a : 0.38;
+  final themed = IconTheme.merge(
+    data: IconThemeData(size: size, color: resolvedColor, opacity: 1.0),
+    child: SizedBox.square(
+      dimension: size,
+      child: Center(child: child),
+    ),
+  );
+  return disabled ? Opacity(opacity: disabledAlpha, child: themed) : themed;
 }
 
 void _scale(
@@ -361,7 +392,9 @@ class _ButtonState extends State<_ButtonSurface> with _Springs<_ButtonSurface> {
             w.icon
                 ? AetherMotionTokens.iconRadius
                 : AetherMotionTokens.buttonRadius,
-            flatToolbar ? false : (w.icon ? down : (down || w.selected == true)),
+            flatToolbar
+                ? false
+                : (w.icon ? down : (down || w.selected == true)),
           );
           final rawInk = _ink(
             c,
@@ -370,18 +403,20 @@ class _ButtonState extends State<_ButtonSurface> with _Springs<_ButtonSurface> {
             w.onPressed != null || w.loading,
             hover || down,
           );
+          final disabled = w.onPressed == null && !w.loading;
           final _Ink ink;
           if (flatToolbar) {
             final effectiveTone = w.tone == AetherTone.neutral
                 ? AetherTone.primary
                 : w.tone;
             final toneColors = effectiveTone.resolve(c);
+            final disabledFg = c.onSurfaceVariant.withValues(alpha: .38);
             ink = w.selected == true
                 ? (
                     bg: enabled
                         ? toneColors.base.withValues(alpha: dark ? .22 : .14)
-                        : c.surfaceContainerHighest,
-                    fg: enabled ? toneColors.base : c.onSurfaceVariant,
+                        : c.surfaceContainerHighest.withValues(alpha: .5),
+                    fg: enabled ? toneColors.base : disabledFg,
                     border: null,
                   )
                 : (
@@ -390,7 +425,7 @@ class _ButtonState extends State<_ButtonSurface> with _Springs<_ButtonSurface> {
                         ? (w.tone == AetherTone.neutral
                               ? c.onSurfaceVariant
                               : toneColors.base)
-                        : c.onSurfaceVariant,
+                        : disabledFg,
                     border: outlined ? c.outlineVariant : null,
                   );
           } else {
@@ -418,16 +453,12 @@ class _ButtonState extends State<_ButtonSurface> with _Springs<_ButtonSurface> {
                         ? .08
                         : 0)
                   : 0,
-              duration: Duration(
-                milliseconds: down ? (w.icon ? 45 : 50) : 140,
-              ),
+              duration: Duration(milliseconds: down ? (w.icon ? 45 : 50) : 140),
             );
             _textPillScale.animateTo(
               hover || down || checked ? 1.0 : (w.icon ? .84 : .90),
               duration: Duration(
-                milliseconds: down
-                    ? (w.icon ? 55 : 60)
-                    : (w.icon ? 150 : 160),
+                milliseconds: down ? (w.icon ? 55 : 60) : (w.icon ? 150 : 160),
               ),
             );
             _hoverLift.animateTo(
@@ -484,7 +515,9 @@ class _ButtonState extends State<_ButtonSurface> with _Springs<_ButtonSurface> {
           final r = BorderRadius.circular(
             flatToolbar
                 ? 8.0
-                : (w.icon ? (down ? compressed : base) : (down || checked ? compressed : base)),
+                : (w.icon
+                      ? (down ? compressed : base)
+                      : (down || checked ? compressed : base)),
           );
           final level = flatToolbar || !enabled || down
               ? 0
@@ -494,12 +527,19 @@ class _ButtonState extends State<_ButtonSurface> with _Springs<_ButtonSurface> {
               ? 1
               : 0;
           final content = w.icon
-              ? AetherIcon(
-                  w.leading!,
-                  size: glyph,
-                  color: ink.fg,
-                  filled: checked,
-                )
+              ? (w.leadingWidget != null
+                    ? _buildCustomIcon(
+                        w.leadingWidget!,
+                        size: glyph,
+                        color: ink.fg,
+                        disabled: disabled,
+                      )
+                    : AetherIcon(
+                        w.leading!,
+                        size: glyph,
+                        color: ink.fg,
+                        filled: checked,
+                      ))
               : Padding(
                   padding: EdgeInsets.symmetric(horizontal: pad),
                   child: Row(
@@ -507,7 +547,14 @@ class _ButtonState extends State<_ButtonSurface> with _Springs<_ButtonSurface> {
                     mainAxisAlignment: MainAxisAlignment.center,
                     spacing: 6,
                     children: [
-                      if (w.leading != null)
+                      if (w.leadingWidget != null)
+                        _buildCustomIcon(
+                          w.leadingWidget!,
+                          size: glyph,
+                          color: ink.fg,
+                          disabled: disabled,
+                        )
+                      else if (w.leading != null)
                         AetherIcon(w.leading, size: glyph, color: ink.fg),
                       Flexible(
                         child: Text(

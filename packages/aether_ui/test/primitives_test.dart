@@ -117,9 +117,9 @@ void main() {
   );
 
   testWidgets(
-    '166 symbol pairs preserve base 150 checksum and use exact subset metadata',
+    '193 symbol pairs preserve base 150 checksum and use exact subset metadata',
     (tester) async {
-      expect(AetherIconName.values.length, 166);
+      expect(AetherIconName.values.length, 193);
       // Stable checksum over the original 150 reference symbol names and uint32 codepoints.
       var hash = 0x811c9dc5;
       for (final icon in AetherIconName.values.take(150)) {

@@ -53,7 +53,7 @@ void main() {
       600,
       700,
     ]);
-    expect(AetherIcons.values.length, 166);
+    expect(AetherIcons.values.length, 193);
     for (final icon in AetherIcons.values) {
       expect(icon.filled.codePoint, icon.outline.codePoint);
       expect(icon.filled.fontFamily, isNot(icon.outline.fontFamily));
@@ -75,6 +75,33 @@ void main() {
       AetherIcons.addBox: 0xe146,
       AetherIcons.unfoldMore: 0xe5d7,
       AetherIcons.unfoldLess: 0xe5d6,
+      AetherIcons.image: 0xe3f4,
+      AetherIcons.linkOff: 0xe16f,
+      AetherIcons.alignHorizontalLeft: 0xe00d,
+      AetherIcons.alignHorizontalCenter: 0xe00f,
+      AetherIcons.alignHorizontalRight: 0xe010,
+      AetherIcons.alignVerticalTop: 0xe00c,
+      AetherIcons.alignVerticalCenter: 0xe011,
+      AetherIcons.alignVerticalBottom: 0xe015,
+      AetherIcons.horizontalDistribute: 0xe014,
+      AetherIcons.verticalDistribute: 0xe076,
+      AetherIcons.workspacePremium: 0xe7af,
+      AetherIcons.lightbulb: 0xe90f,
+      AetherIcons.cloudSync: 0xeb5a,
+      AetherIcons.importExport: 0xe8d5,
+      AetherIcons.selectAll: 0xe162,
+      AetherIcons.dashboardCustomize: 0xe99b,
+      AetherIcons.send: 0xe163,
+      AetherIcons.chatBubble: 0xe0cb,
+      AetherIcons.smartToy: 0xf06c,
+      AetherIcons.formatPaint: 0xe243,
+      AetherIcons.restoreFromTrash: 0xe938,
+      AetherIcons.deleteForever: 0xe92b,
+      AetherIcons.login: 0xea77,
+      AetherIcons.myLocation: 0xe55c,
+      AetherIcons.monitoring: 0xf190,
+      AetherIcons.densityMedium: 0xeb9e,
+      AetherIcons.findReplace: 0xe881,
     };
     for (final MapEntry(:key, :value) in added.entries) {
       expect(key.outline.codePoint, value);

@@ -13,6 +13,8 @@ import '../canvas/mind_map_canvas.dart';
 import '../canvas/rich_node_body.dart';
 import '../models/mind_map_project.dart';
 import '../models/mind_node.dart';
+import '../models/onboarding_state.dart';
+import '../models/tutorial_project_factory.dart';
 import '../services/ai_service.dart';
 import '../services/app_release_update_service.dart';
 import '../services/attachment_service.dart';
@@ -23,12 +25,14 @@ import '../services/thumbnail_service.dart';
 import '../services/web_boot_signal.dart';
 import '../services/web_update_service.dart';
 import '../state/mind_map_controller.dart';
+import '../state/onboarding_controller.dart';
 import '../theme/node_palette.dart';
 import 'ai_assistant_widgets.dart';
 import 'canvas_find_bar.dart';
 import 'deliverables_hub_page.dart';
 import 'exmind_brand_mark.dart';
 import 'exmind_dialog.dart';
+import 'exmind_glyphs.dart';
 import 'github_auth_dialog.dart';
 import 'harness_widgets.dart';
 import 'import_export_dialog.dart';
@@ -36,6 +40,7 @@ import 'left_global_sidebar.dart';
 import 'node_inspector.dart';
 import 'node_template_dialogs.dart';
 import 'onboarding_guide_sheet.dart';
+import 'onboarding_overlay_layer.dart';
 import 'project_home_page.dart';
 import 'project_todo_floating_sidebar.dart';
 import 'settings_page.dart';
@@ -57,10 +62,16 @@ class WorkbenchPage extends StatefulWidget {
     super.key,
     required this.controller,
     this.windowController,
+    this.enableAutoOnboarding,
+    this.persistOnboarding,
+    this.onboardingController,
   });
 
   final MindMapController controller;
   final AetherWindowController? windowController;
+  final bool? enableAutoOnboarding;
+  final bool? persistOnboarding;
+  final OnboardingController? onboardingController;
 
   @override
   State<WorkbenchPage> createState() => _WorkbenchPageState();
@@ -77,6 +88,39 @@ class _WorkbenchPageState extends State<WorkbenchPage>
 
   final CanvasViewportController _viewportController =
       CanvasViewportController();
+  late final OnboardingController _onboardingController;
+  late final bool _ownsOnboardingController;
+  late final Listenable _onboardingRepaintListenable;
+
+  // 五模式新手引导真实 UI 控件锚点 GlobalKey
+  final GlobalKey _anchorCanvasKey = GlobalKey();
+  final GlobalKey _anchorTopLeftHomeKey = GlobalKey();
+  final GlobalKey _anchorTopCenterToolbarKey = GlobalKey();
+  final GlobalKey _anchorTopCenterAddChildKey = GlobalKey();
+  final GlobalKey _anchorTopRightInspectorKey = GlobalKey();
+  final GlobalKey _anchorTopRightDeliverablesKey = GlobalKey();
+  final GlobalKey _anchorTopRightThemeKey = GlobalKey();
+  final GlobalKey _anchorTodoPillKey = GlobalKey();
+  final GlobalKey _anchorBottomLeftLayoutKey = GlobalKey();
+  final GlobalKey _anchorBottomSheetTabsKey = GlobalKey();
+  final GlobalKey _anchorBottomRightZoomKey = GlobalKey();
+  final GlobalKey _anchorRightInspectorKey = GlobalKey();
+  final GlobalKey _anchorHomeReturnCanvasKey = GlobalKey();
+  final GlobalKey _anchorHomeProjectGridKey = GlobalKey();
+  final GlobalKey _anchorCenterOverlayKey = GlobalKey();
+
+  String? _lastOnboardingFocusNodeId;
+  int _lastOnboardingToastRevision = 0;
+  bool _deferredDialogOpen = false;
+  OnboardingMode _lastOnboardingMode = OnboardingMode.none;
+  String? _trackedAnnotationProjectId;
+  String? _trackedAnnotationSheetId;
+  int _trackedRelCount = 0;
+  int _trackedBoundaryCount = 0;
+  int _trackedSummaryCount = 0;
+
+  bool get _allowAutoOnboarding =>
+      widget.enableAutoOnboarding ?? widget.controller.persistAppearance;
   final AetherOverlayController _paletteController = AetherOverlayController();
   final FocusNode _shortcutFocusNode = FocusNode(debugLabel: 'workbench');
   final AetherSidePanelController _rightPanelController =
@@ -260,6 +304,27 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         },
       ),
     );
+    if (widget.onboardingController != null) {
+      _onboardingController = widget.onboardingController!;
+      _ownsOnboardingController = false;
+    } else {
+      _onboardingController = OnboardingController(
+        mindMapController: widget.controller,
+        persist:
+            widget.persistOnboarding ?? widget.controller.persistAppearance,
+      );
+      _ownsOnboardingController = true;
+    }
+    _onboardingRepaintListenable = Listenable.merge(<Listenable>[
+      widget.controller,
+      _viewportController.cameraListenable,
+      _sidebarsListenable,
+    ]);
+    _onboardingController.addListener(_onOnboardingChanged);
+    widget.controller.addListener(_onControllerChangedForDeferred);
+    if (!_onboardingController.isInitialized) {
+      unawaited(_onboardingController.initialize());
+    }
     HardwareKeyboard.instance.addHandler(_handleGlobalKeyEvent);
     _rightPanelController.addListener(_onRightPanelTick);
     _leftPanelController.addListener(_onLeftPanelTick);
@@ -279,6 +344,11 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   @override
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_handleGlobalKeyEvent);
+    _onboardingController.removeListener(_onOnboardingChanged);
+    widget.controller.removeListener(_onControllerChangedForDeferred);
+    if (_ownsOnboardingController) {
+      _onboardingController.dispose();
+    }
     widget.controller.uiScaleListenable.removeListener(_onUiScaleChanged);
     widget.windowController?.removeListener(_onWindowStateChanged);
     _resizeHitReportTimer?.cancel();
@@ -352,6 +422,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
       direction: 1.0,
       action: widget.controller.addSheet,
     );
+    _maybePromptDeferredFeature(DeferredFeatureKind.multiSheetTabs);
   }
 
   void _handleDeleteSheet(String sheetId) {
@@ -432,6 +503,10 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         _homeTransitionAnim.forward();
       }
       _scheduleHitRegionsReport();
+      _maybePromptDeferredFeature(DeferredFeatureKind.projectHome);
+      _onboardingController.markChecklistCompleted(
+        OnboardingChecklistIds.projectHome,
+      );
     } else {
       setState(() => _showHomePage = false);
       if (_reduceMotion) {
@@ -475,6 +550,9 @@ class _WorkbenchPageState extends State<WorkbenchPage>
       if (tabIndex != null) _leftTabIndex = tabIndex;
     });
     _scheduleHitRegionsReport();
+    if (visible && (tabIndex ?? _leftTabIndex) == 1) {
+      _maybePromptDeferredFeature(DeferredFeatureKind.localMcpHarness);
+    }
   }
 
   void _scheduleHitRegionsReport() {
@@ -495,6 +573,21 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   bool _handleGlobalKeyEvent(KeyEvent event) {
     if (!mounted || event is! KeyDownEvent) return false;
     if (_hasModalAbove) return false;
+
+    if (event.logicalKey == LogicalKeyboardKey.escape) {
+      if (_onboardingController.activeMode == OnboardingMode.featureSpotlight) {
+        _onboardingController.dismissSpotlight();
+        return true;
+      }
+      if (_onboardingController.activeMode == OnboardingMode.productTour) {
+        _onboardingController.skipProductTour(enterWalkthrough: false);
+        return true;
+      }
+      if (_onboardingController.activeMode == OnboardingMode.coachMark) {
+        _onboardingController.dismissCoachMark();
+        return true;
+      }
+    }
 
     if (_activeCenterOverlay != null) {
       if (event.logicalKey == LogicalKeyboardKey.escape) {
@@ -712,7 +805,14 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         return true;
       }
       if (isShift && key == LogicalKeyboardKey.keyR && ctrl.selectedNodeId != null) {
-        return _viewportController.startAddRelationship(ctrl.selectedNodeId!);
+        final started =
+            _viewportController.startAddRelationship(ctrl.selectedNodeId!);
+        if (started) {
+          _maybePromptDeferredFeature(
+            DeferredFeatureKind.relationshipAndAnnotations,
+          );
+        }
+        return started;
       }
       if (isShift && key == LogicalKeyboardKey.keyB && ctrl.selectedCount > 0) {
         final id = ctrl.addBoundaryForNodes(ctrl.selectedNodeIds);
@@ -720,6 +820,9 @@ class _WorkbenchPageState extends State<WorkbenchPage>
           AetherToastManager.of(context).show(
             '已添加外框分组（点击标题可编辑或删除）',
             tone: AetherFeedbackTone.success,
+          );
+          _maybePromptDeferredFeature(
+            DeferredFeatureKind.relationshipAndAnnotations,
           );
           return true;
         }
@@ -730,6 +833,9 @@ class _WorkbenchPageState extends State<WorkbenchPage>
           AetherToastManager.of(context).show(
             '已添加分支概要（点击概要卡片可编辑或删除）',
             tone: AetherFeedbackTone.success,
+          );
+          _maybePromptDeferredFeature(
+            DeferredFeatureKind.relationshipAndAnnotations,
           );
           return true;
         }
@@ -1316,6 +1422,9 @@ class _WorkbenchPageState extends State<WorkbenchPage>
       _centerOverlayAnim.forward();
     }
     _scheduleHitRegionsReport();
+    if (focusMcpSection) {
+      _maybePromptDeferredFeature(DeferredFeatureKind.localMcpHarness);
+    }
   }
 
   void _openDeliverablesHub() {
@@ -1334,6 +1443,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
       _centerOverlayAnim.forward();
     }
     _scheduleHitRegionsReport();
+    _maybePromptDeferredFeature(DeferredFeatureKind.deliverablesHub);
   }
 
   void _openMediaLightbox(String nodeId) {
@@ -1400,6 +1510,254 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     } else {
       _viewportController.centerOnNode(nodeId);
     }
+  }
+
+  void _maybeAutoStartFirstRunOnboarding() {
+    if (!mounted ||
+        !_allowAutoOnboarding ||
+        _autoOnboardingTriggered ||
+        widget.controller.isLoading ||
+        !_onboardingController.isInitialized ||
+        widget.controller.hasCompletedOnboarding ||
+        _onboardingController.hasStartedFirstRun ||
+        _activeCenterOverlay != null ||
+        _showHomePage ||
+        _hasModalAbove) {
+      return;
+    }
+    _autoOnboardingTriggered = true;
+    unawaited(
+      _startInteractiveTutorial(
+        resetProject: false,
+        startWithTour: true,
+      ),
+    );
+  }
+
+  void _onOnboardingChanged() {
+    if (!mounted) return;
+    _maybeAutoStartFirstRunOnboarding();
+
+    if (_onboardingController.activeMode != _lastOnboardingMode) {
+      _lastOnboardingMode = _onboardingController.activeMode;
+      _scheduleHitRegionsReport();
+    }
+
+    if (_onboardingController.completionToastRevision !=
+        _lastOnboardingToastRevision) {
+      _lastOnboardingToastRevision =
+          _onboardingController.completionToastRevision;
+      final msg = _onboardingController.lastCompletionToast;
+      if (msg != null && msg.isNotEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          try {
+            AetherToastManager.of(context).show(
+              msg,
+              tone: AetherFeedbackTone.success,
+            );
+          } catch (_) {
+            // 允许在无 overlay host 环境下安全跳过 toast。
+          }
+        });
+      }
+    }
+
+    final focusId = _onboardingController.activeFocusNodeId;
+    if (focusId != _lastOnboardingFocusNodeId) {
+      _lastOnboardingFocusNodeId = focusId;
+      if (focusId != null && widget.controller.isActiveProjectTutorial) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          if (_onboardingController.activeFocusNodeId == focusId) {
+            _focusAndRevealNode(focusId);
+          }
+        });
+      }
+    }
+
+    if (_onboardingController.pendingDeferredPrompt != null &&
+        !_deferredDialogOpen) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        unawaited(_presentPendingDeferredDialog());
+      });
+    }
+  }
+
+  Future<void> _presentPendingDeferredDialog() async {
+    if (!mounted || _deferredDialogOpen || _hasModalAbove) return;
+    final kind = _onboardingController.pendingDeferredPrompt;
+    final lesson = _onboardingController.pendingDeferredLesson;
+    if (kind == null || lesson == null) return;
+    _deferredDialogOpen = true;
+    try {
+      await showDeferredFeatureTeachingDialog(
+        context,
+        lesson: lesson,
+        onAccept: () => _onboardingController.acceptDeferredPrompt(kind),
+        onDecline: ({required bool neverAskAgain}) => _onboardingController
+            .declineDeferredPrompt(kind, neverAskAgain: neverAskAgain),
+      );
+    } finally {
+      _deferredDialogOpen = false;
+      if (mounted) _scheduleHitRegionsReport();
+    }
+  }
+
+  void _onControllerChangedForDeferred() {
+    final project = widget.controller.activeProject;
+    if (project == null) return;
+    final relCount = project.relationships.length;
+    final boundaryCount = project.boundaries.length;
+    final summaryCount = project.summaries.length;
+
+    final sameContext = _trackedAnnotationProjectId == project.id &&
+        _trackedAnnotationSheetId == project.activeSheetId;
+    final increased = sameContext &&
+        (relCount > _trackedRelCount ||
+            boundaryCount > _trackedBoundaryCount ||
+            summaryCount > _trackedSummaryCount);
+
+    _trackedAnnotationProjectId = project.id;
+    _trackedAnnotationSheetId = project.activeSheetId;
+    _trackedRelCount = relCount;
+    _trackedBoundaryCount = boundaryCount;
+    _trackedSummaryCount = summaryCount;
+
+    if (increased) {
+      _maybePromptDeferredFeature(
+        DeferredFeatureKind.relationshipAndAnnotations,
+      );
+    }
+  }
+
+  void _maybePromptDeferredFeature(DeferredFeatureKind kind) {
+    if (!_allowAutoOnboarding) return;
+    _onboardingController.maybePromptDeferredFeature(kind);
+  }
+
+  Future<void> _startInteractiveTutorial({
+    bool resetProject = false,
+    bool startWithTour = true,
+    bool resetProgress = false,
+  }) async {
+    if (_showHomePage) _setHomePageVisible(false);
+    if (_activeCenterOverlay != null) {
+      _closeCenterOverlay(forceDismissAll: true);
+    }
+    if (_immersiveMode) _toggleImmersiveMode(forceValue: false);
+
+    await _onboardingController.startTutorialExperience(
+      resetProject: resetProject,
+      startWithTour: startWithTour,
+      resetProgress: resetProgress,
+    );
+    if (!mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final focusId = _onboardingController.activeFocusNodeId ??
+          TutorialProjectFactory.rootNodeId;
+      _focusAndRevealNode(focusId);
+      _scheduleHitRegionsReport();
+    });
+  }
+
+  Future<void> _handleJumpToChecklistItem(String itemId) async {
+    final item = OnboardingCatalog.checklistItemById(itemId);
+    if (item == null) return;
+    if (item.isWalkthroughTask && !widget.controller.isActiveProjectTutorial) {
+      await widget.controller.openOrResetTutorialProject(reset: false);
+      if (!mounted) return;
+    }
+    _onboardingController.jumpToChecklistItem(itemId);
+    final focusId = _onboardingController.activeFocusNodeId;
+    if (focusId != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focusAndRevealNode(focusId);
+      });
+    }
+  }
+
+  void _handleSpotlightPrimaryAction(SpotlightLesson lesson) {
+    final actionId = lesson.primaryActionId;
+    _onboardingController.nextSpotlightStep();
+    if (actionId == 'open_project_home') {
+      _setHomePageVisible(true);
+    } else if (actionId == 'open_ai_harness_setup') {
+      _openSettings(focusMcpSection: true);
+    }
+  }
+
+  Rect? _rectOfGlobalKey(GlobalKey key) {
+    final renderObj = key.currentContext?.findRenderObject();
+    if (renderObj is! RenderBox || !renderObj.hasSize) return null;
+    final size = renderObj.size;
+    if (size.isEmpty) return null;
+    final topLeft = renderObj.localToGlobal(Offset.zero);
+    final bottomRight = renderObj.localToGlobal(
+      size.bottomRight(Offset.zero),
+    );
+    return Rect.fromPoints(topLeft, bottomRight);
+  }
+
+  Rect? _resolveOnboardingAnchorGlobalRect(
+    OnboardingAnchorId anchor,
+    String? focusNodeId,
+  ) {
+    if (_showHomePage) {
+      return switch (anchor) {
+        OnboardingAnchorId.topLeftHomeButton =>
+          _rectOfGlobalKey(_anchorHomeReturnCanvasKey) ??
+              _rectOfGlobalKey(_anchorHomeProjectGridKey),
+        _ => _rectOfGlobalKey(_anchorHomeProjectGridKey) ??
+            _rectOfGlobalKey(_anchorHomeReturnCanvasKey),
+      };
+    }
+
+    if (_renderedCenterOverlay != null) {
+      return _rectOfGlobalKey(_anchorCenterOverlayKey);
+    }
+
+    return switch (anchor) {
+      OnboardingAnchorId.canvasWorkspace => (focusNodeId != null
+              ? _viewportController.getNodeGlobalRect(focusNodeId)
+              : null) ??
+          _rectOfGlobalKey(_anchorCanvasKey),
+      OnboardingAnchorId.nodeQuickBar =>
+        _viewportController.getQuickBarGlobalRect() ??
+            (focusNodeId != null
+                ? _viewportController.getNodeGlobalRect(focusNodeId)
+                : null) ??
+            _rectOfGlobalKey(_anchorTopCenterToolbarKey),
+      OnboardingAnchorId.topLeftHomeButton =>
+        _rectOfGlobalKey(_anchorTopLeftHomeKey),
+      OnboardingAnchorId.topCenterToolbar =>
+        _rectOfGlobalKey(_anchorTopCenterToolbarKey),
+      OnboardingAnchorId.topCenterAddChild =>
+        _rectOfGlobalKey(_anchorTopCenterAddChildKey) ??
+            _rectOfGlobalKey(_anchorTopCenterToolbarKey),
+      OnboardingAnchorId.topRightInspectorToggle =>
+        _rectOfGlobalKey(_anchorTopRightInspectorKey),
+      OnboardingAnchorId.topRightDeliverablesButton =>
+        _rectOfGlobalKey(_anchorTopRightDeliverablesKey) ??
+            _rectOfGlobalKey(_anchorTopRightInspectorKey),
+      OnboardingAnchorId.topRightThemeToggle =>
+        _rectOfGlobalKey(_anchorTopRightThemeKey) ??
+            _rectOfGlobalKey(_anchorTopRightInspectorKey),
+      OnboardingAnchorId.todoFloatingPill =>
+        _rectOfGlobalKey(_anchorTodoPillKey),
+      OnboardingAnchorId.bottomLeftLayoutToggle =>
+        _rectOfGlobalKey(_anchorBottomLeftLayoutKey),
+      OnboardingAnchorId.bottomSheetTabs =>
+        _rectOfGlobalKey(_anchorBottomSheetTabsKey) ??
+            _rectOfGlobalKey(_anchorBottomLeftLayoutKey),
+      OnboardingAnchorId.bottomRightZoomPill =>
+        _rectOfGlobalKey(_anchorBottomRightZoomKey),
+      OnboardingAnchorId.rightInspectorPanel => _showInspector
+          ? (_rectOfGlobalKey(_anchorRightInspectorKey) ??
+              _rectOfGlobalKey(_anchorTopRightInspectorKey))
+          : _rectOfGlobalKey(_anchorTopRightInspectorKey),
+    };
   }
 
   Future<void> _attachThumbnailInBackground(
@@ -2129,7 +2487,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         group: 'AI 助手',
         subtitle: '汇总所有项目的核心交付物与自定义属性，生成 STAR 复盘或离线 Markdown',
         keywords: 'deliverables star summary portfolio 交付物 成果 汇总 总结 简历',
-        icon: AetherIcons.star,
+        icon: AetherIcons.workspacePremium,
         onPressed: _openDeliverablesHub,
       ),
       AetherCommandItem(
@@ -2154,7 +2512,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
           group: 'AI 助手',
           subtitle: '在右侧 AI 页围绕节点上下文讨论，并一键转为子节点',
           keywords: 'ai chat assistant 对话 问答 助手',
-          icon: AetherIcons.autoAwesome,
+          icon: AetherIcons.chatBubble,
           onPressed: () =>
               _openInspectorFor(ctrl.selectedNodeId!, tabIndex: 3),
         ),
@@ -2164,7 +2522,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         group: 'AI 助手',
         subtitle: '配置 DeepSeek / OpenAI / 硅基流动 / 本地 Ollama 接口与密钥',
         keywords: 'ai config api key model deepseek openai ollama 模型 密钥',
-        icon: AetherIcons.key,
+        icon: AetherIcons.smartToy,
         onPressed: () => _openSettings(focusAiSection: true),
       ),
       AetherCommandItem(
@@ -2216,19 +2574,23 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         group: '快捷操作',
         keywords: 'layout auto free 排版 自由 自动',
         icon: ctrl.layoutMode == LayoutMode.auto
-            ? AetherIcons.dragIndicator
-            : AetherIcons.lan,
-        onPressed: () => ctrl.setLayoutMode(
-          ctrl.layoutMode == LayoutMode.auto
+            ? AetherIcons.openWith
+            : AetherIcons.accountTree,
+        onPressed: () {
+          final nextMode = ctrl.layoutMode == LayoutMode.auto
               ? LayoutMode.free
-              : LayoutMode.auto,
-        ),
+              : LayoutMode.auto;
+          ctrl.setLayoutMode(nextMode);
+          if (nextMode == LayoutMode.free) {
+            _maybePromptDeferredFeature(DeferredFeatureKind.freeLayoutMode);
+          }
+        },
       ),
       AetherCommandItem(
         '适应屏幕居中',
         group: '快捷操作',
         keywords: 'fit zoom center 居中 适应 缩放',
-        icon: AetherIcons.fullscreen,
+        icon: AetherIcons.fitScreen,
         shortcut: 'Ctrl+0',
         onPressed: _viewportController.fitToScreen,
       ),
@@ -2259,7 +2621,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         '回到核心节点',
         group: '快捷操作',
         keywords: 'center root home 回到 核心 居中 根',
-        icon: AetherIcons.centerFocusStrong,
+        icon: AetherIcons.myLocation,
         shortcut: 'Ctrl+R',
         onPressed: _centerOnRootNode,
       ),
@@ -2295,7 +2657,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
           '仅移除当前节点（子分支自动上提）',
           group: '快捷操作',
           keywords: 'remove node keep children promote 移除 节点 保留 子节点 上提',
-          icon: AetherIcons.delete,
+          icon: AetherIcons.backspace,
           shortcut: 'Ctrl+Backspace',
           onPressed: () {
             if (ctrl.removeNodeKeepingChildren(ctrl.selectedNodeId!)) {
@@ -2311,7 +2673,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
           group: '快捷操作',
           subtitle: '提取所选分支及其子层级到同项目新画布标签页',
           keywords: 'split branch sheet submap 拆分 独立 子图 新画布',
-          icon: AetherIcons.dashboard,
+          icon: AetherIcons.splitscreen,
           onPressed: () {
             final newSheetId = ctrl.splitBranchToNewSheet(ctrl.selectedNodeId!);
             if (newSheetId != null) {
@@ -2319,6 +2681,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                 '已将当前分支拆分为独立子图（Ctrl+Z 可撤销）',
                 tone: AetherFeedbackTone.success,
               );
+              _maybePromptDeferredFeature(DeferredFeatureKind.multiSheetTabs);
             }
           },
         ),
@@ -2343,6 +2706,39 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         ),
       ),
       AetherCommandItem(
+        '开始交互式实例教学（示例导图）',
+        group: '快捷操作',
+        subtitle: '打开内置示例导图，按分区导览、箭头提示、实战演练与清单由浅入深上手',
+        keywords: 'tutorial walkthrough tour spotlight checklist 示例 教学 实战 导览 清单',
+        icon: AetherIcons.lightbulb,
+        onPressed: () =>
+            unawaited(_startInteractiveTutorial(startWithTour: true)),
+      ),
+      AetherCommandItem(
+        '重置示例导图并重新练习',
+        group: '快捷操作',
+        subtitle: '还原交互式示例项目到初始状态并重新开始 5 步实战演练',
+        keywords: 'reset tutorial practice 重置 示例 导图 重新 练习',
+        icon: AetherIcons.restartAlt,
+        onPressed: () => unawaited(
+          _startInteractiveTutorial(
+            resetProject: true,
+            startWithTour: false,
+            resetProgress: true,
+          ),
+        ),
+      ),
+      AetherCommandItem(
+        '打开 / 隐藏上手清单',
+        group: '快捷操作',
+        subtitle: '切换画布右下角的新手引导渐进任务清单',
+        keywords: 'checklist onboarding progress 清单 进度 新手',
+        icon: AetherIcons.taskAlt,
+        onPressed: () => _onboardingController.setChecklistVisible(
+          !_onboardingController.checklistVisible,
+        ),
+      ),
+      AetherCommandItem(
         '新手引导与本地 Harness 接入',
         group: '快捷操作',
         subtitle: '30 秒上手画布操作、AI 预设配置与一键复制本地 Agent 自接入提示词',
@@ -2363,7 +2759,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         group: 'AI 助手',
         subtitle: '集中查看当前项目全部外部 AI Harness 会话状态与 TodoList',
         keywords: 'ai monitor harness watch 监视 外部 会话',
-        icon: AetherIcons.hub,
+        icon: AetherIcons.monitorHeart,
         onPressed: () => _setLeftSidebarVisible(true, tabIndex: 1),
       ),
       AetherCommandItem(
@@ -2378,7 +2774,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         '全选当前可见节点',
         group: '快捷操作',
         keywords: 'select all 全选 节点',
-        icon: AetherIcons.checkCircle,
+        icon: AetherIcons.selectAll,
         shortcut: 'Ctrl+A',
         onPressed: ctrl.selectAllVisibleNodes,
       ),
@@ -2387,7 +2783,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         group: '节点内容',
         subtitle: '选择单节点形态（清单 / 代码 / 书签 / 指标 / 标注）或常用子树结构模板',
         keywords: 'template insert checklist code link metric callout 模板 插入 清单 代码 书签 指标 决策',
-        icon: AetherIcons.dashboard,
+        icon: AetherIcons.dashboardCustomize,
         shortcut: 'Ctrl+Shift+N',
         onPressed: () => unawaited(
           _handleInsertFromTemplate(
@@ -2412,7 +2808,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         group: '节点内容',
         subtitle: '从本地选取图片作为独立节点插入当前选中节点或画布',
         keywords: 'image photo picture 图片 插入 媒体',
-        icon: AetherIcons.gridView,
+        icon: AetherIcons.image,
         onPressed: () => unawaited(
           _handleInsertImageNode(
             targetParentId: ctrl.selectedNodeId,
@@ -2965,13 +3361,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (!mounted) return;
             notifyWebFirstFrameReady();
-            if (!_autoOnboardingTriggered &&
-                !ctrl.hasCompletedOnboarding &&
-                _activeCenterOverlay == null &&
-                !_hasModalAbove) {
-              _autoOnboardingTriggered = true;
-              _openOnboarding();
-            }
+            _maybeAutoStartFirstRunOnboarding();
           });
         }
 
@@ -3002,6 +3392,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                 '已将当前分支拆分为独立子图（Ctrl+Z 可撤销）',
                 tone: AetherFeedbackTone.success,
               );
+              _maybePromptDeferredFeature(DeferredFeatureKind.multiSheetTabs);
             }
           },
           onCut: () => unawaited(_handleCutNodes()),
@@ -3114,16 +3505,26 @@ class _WorkbenchPageState extends State<WorkbenchPage>
           ),
           onAddRelationship: () {
             final id = ctrl.selectedNodeId;
-            if (id != null) _viewportController.startAddRelationship(id);
+            if (id != null && _viewportController.startAddRelationship(id)) {
+              _maybePromptDeferredFeature(
+                DeferredFeatureKind.relationshipAndAnnotations,
+              );
+            }
           },
           onAddBoundary: () {
-            if (ctrl.selectedCount > 0) {
-              ctrl.addBoundaryForNodes(ctrl.selectedNodeIds);
+            if (ctrl.selectedCount > 0 &&
+                ctrl.addBoundaryForNodes(ctrl.selectedNodeIds) != null) {
+              _maybePromptDeferredFeature(
+                DeferredFeatureKind.relationshipAndAnnotations,
+              );
             }
           },
           onAddSummary: () {
-            if (ctrl.selectedCount > 0) {
-              ctrl.addSummaryForNodes(ctrl.selectedNodeIds);
+            if (ctrl.selectedCount > 0 &&
+                ctrl.addSummaryForNodes(ctrl.selectedNodeIds) != null) {
+              _maybePromptDeferredFeature(
+                DeferredFeatureKind.relationshipAndAnnotations,
+              );
             }
           },
           onZoomIn: _viewportController.zoomIn,
@@ -3151,6 +3552,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
           onOpenAbout: () => unawaited(_showAboutExMindDialog()),
           onOpenHome: () => _setHomePageVisible(true),
           onOpenOnboarding: _openOnboarding,
+          onStartTutorialProject: () =>
+              unawaited(_startInteractiveTutorial(startWithTour: true)),
         );
         Widget buildLeftPill({
           bool compact = false,
@@ -3175,6 +3578,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                 onOpenCloudSyncSettings: () =>
                     _openSettings(focusCloudSyncSection: true),
                 onOpenHome: () => _setHomePageVisible(true),
+                homeButtonKey: _anchorTopLeftHomeKey,
                 mainMenu: mainMenuCallbacks,
                 compact: compact,
                 ultraCompact: ultraCompact,
@@ -3185,18 +3589,22 @@ class _WorkbenchPageState extends State<WorkbenchPage>
 
         final centerPill = AetherWindowInteractive(
           enabled: topPillsInteractive,
-          child: RepaintBoundary(
-            child: WorkbenchCenterToolbarPill(
-              controller: ctrl,
-              onSearch: _openQuickSearch,
-              onOpenDetails: () {
-                final id = ctrl.selectedNodeId;
-                if (id != null) _openInspectorFor(id, tabIndex: 2);
-              },
-              onOpenAi: () {
-                final id = ctrl.selectedNodeId;
-                if (id != null) _openInspectorFor(id, tabIndex: 3);
-              },
+          child: KeyedSubtree(
+            key: _anchorTopCenterToolbarKey,
+            child: RepaintBoundary(
+              child: WorkbenchCenterToolbarPill(
+                controller: ctrl,
+                addChildButtonKey: _anchorTopCenterAddChildKey,
+                onSearch: _openQuickSearch,
+                onOpenDetails: () {
+                  final id = ctrl.selectedNodeId;
+                  if (id != null) _openInspectorFor(id, tabIndex: 2);
+                },
+                onOpenAi: () {
+                  final id = ctrl.selectedNodeId;
+                  if (id != null) _openInspectorFor(id, tabIndex: 3);
+                },
+              ),
             ),
           ),
         );
@@ -3213,64 +3621,78 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                 onOpenSettings: _openSettings,
                 onApplyWebUpdate: () => unawaited(_handleApplyWebUpdate()),
                 compact: compact,
+                deliverablesButtonKey: _anchorTopRightDeliverablesKey,
+                themeButtonKey: _anchorTopRightThemeKey,
+                inspectorButtonKey: _anchorTopRightInspectorKey,
               ),
             ),
           );
         }
 
-        final bottomLeftPill = RepaintBoundary(
-          child: AetherFloatingBar(
-            pill: false,
-            height: 36,
-            elevation: 1,
-            spacing: 2,
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            children: [
-              WorkbenchToolbarIconButton(
-                key: const ValueKey('layout_auto_btn'),
-                icon: AetherIcons.accountTree,
-                semanticLabel: '自动排版',
-                tooltip: '自动排版：节点按树形结构整齐排布，自动避让已固定的自由节点',
-                selected: ctrl.layoutMode == LayoutMode.auto,
-                onPressed: () => ctrl.setLayoutMode(LayoutMode.auto),
-              ),
-              WorkbenchToolbarIconButton(
-                key: const ValueKey('layout_free_btn'),
-                icon: AetherIcons.openWith,
-                semanticLabel: '自由拖动',
-                tooltip: '自由拖动：按住卡片可拖到任意位置固定（切回自动排版也不弹回）',
-                selected: ctrl.layoutMode == LayoutMode.free,
-                onPressed: () => ctrl.setLayoutMode(LayoutMode.free),
-              ),
-              if (ctrl.hasAnyFreePositionedNodes) ...[
-                const WorkbenchToolbarDivider(),
+        final bottomLeftPill = KeyedSubtree(
+          key: _anchorBottomLeftLayoutKey,
+          child: RepaintBoundary(
+            child: AetherFloatingBar(
+              pill: false,
+              height: 36,
+              elevation: 1,
+              spacing: 2,
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              children: [
                 WorkbenchToolbarIconButton(
-                  icon: AetherIcons.restartAlt,
-                  semanticLabel: '全部归位',
-                  tooltip: '全部归位：清除所有自由定位图钉，恢复自动树排',
+                  key: const ValueKey('layout_auto_btn'),
+                  iconWidget: const ExMindGlyphIcon(ExMindGlyph.layoutAuto),
+                  semanticLabel: '自动排版',
+                  tooltip: '自动排版：节点按树形结构整齐排布，自动避让已固定的自由节点',
+                  selected: ctrl.layoutMode == LayoutMode.auto,
+                  onPressed: () => ctrl.setLayoutMode(LayoutMode.auto),
+                ),
+                WorkbenchToolbarIconButton(
+                  key: const ValueKey('layout_free_btn'),
+                  iconWidget: const ExMindGlyphIcon(ExMindGlyph.layoutFree),
+                  semanticLabel: '自由拖动',
+                  tooltip: '自由拖动：按住卡片可拖到任意位置固定（切回自动排版也不弹回）',
+                  selected: ctrl.layoutMode == LayoutMode.free,
                   onPressed: () {
-                    ctrl.resetFreePositions();
-                    AetherToastManager.of(context).show(
-                      '已将所有自由定位节点恢复自动排版',
-                      tone: AetherFeedbackTone.info,
+                    ctrl.setLayoutMode(LayoutMode.free);
+                    _maybePromptDeferredFeature(
+                      DeferredFeatureKind.freeLayoutMode,
                     );
                   },
                 ),
+                if (ctrl.hasAnyFreePositionedNodes) ...[
+                  const WorkbenchToolbarDivider(),
+                  WorkbenchToolbarIconButton(
+                    icon: AetherIcons.restartAlt,
+                    semanticLabel: '全部归位',
+                    tooltip: '全部归位：清除所有自由定位图钉，恢复自动树排',
+                    onPressed: () {
+                      ctrl.resetFreePositions();
+                      AetherToastManager.of(context).show(
+                        '已将所有自由定位节点恢复自动排版',
+                        tone: AetherFeedbackTone.info,
+                      );
+                    },
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         );
 
         Widget buildBottomRightPill({bool compact = false}) {
-          return RepaintBoundary(
-            child: WorkbenchBottomStatusPill(
-              totalCount: totalCount,
-              selectedIndex: selectedIndex,
-              selectedCount: ctrl.selectedCount,
-              viewportController: _viewportController,
-              showMinimap: _showMinimap,
-              onToggleMinimap: _toggleMinimap,
-              compact: compact,
+          return KeyedSubtree(
+            key: _anchorBottomRightZoomKey,
+            child: RepaintBoundary(
+              child: WorkbenchBottomStatusPill(
+                totalCount: totalCount,
+                selectedIndex: selectedIndex,
+                selectedCount: ctrl.selectedCount,
+                viewportController: _viewportController,
+                showMinimap: _showMinimap,
+                onToggleMinimap: _toggleMinimap,
+                compact: compact,
+              ),
             ),
           );
         }
@@ -3292,7 +3714,14 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                 child: LeftGlobalSidebar(
                   controller: ctrl,
                   tabIndex: _leftTabIndex,
-                  onTabChanged: (index) => setState(() => _leftTabIndex = index),
+                  onTabChanged: (index) {
+                    setState(() => _leftTabIndex = index);
+                    if (index == 1) {
+                      _maybePromptDeferredFeature(
+                        DeferredFeatureKind.localMcpHarness,
+                      );
+                    }
+                  },
                   onClose: () => _setLeftSidebarVisible(false),
                   onFocusNode: _focusAndRevealNode,
                   onStartEditNode: (nodeId) {
@@ -3345,13 +3774,21 @@ class _WorkbenchPageState extends State<WorkbenchPage>
             !_showFindBar &&
             !_showInspector &&
             !_showLeftSidebar &&
-            !ctrl.isDrilledDown;
+            !ctrl.isDrilledDown &&
+            _onboardingController.activeMode != OnboardingMode.productTour &&
+            _onboardingController.activeMode != OnboardingMode.featureSpotlight;
 
         return PopScope(
           canPop: canPopNow,
           onPopInvokedWithResult: (didPop, _) {
             if (didPop) return;
-            if (_activeCenterOverlay != null) {
+            if (_onboardingController.activeMode ==
+                OnboardingMode.featureSpotlight) {
+              _onboardingController.dismissSpotlight();
+            } else if (_onboardingController.activeMode ==
+                OnboardingMode.productTour) {
+              _onboardingController.skipProductTour(enterWalkthrough: false);
+            } else if (_activeCenterOverlay != null) {
               _closeCenterOverlay();
             } else if (_showHomePage) {
               _setHomePageVisible(false);
@@ -3453,7 +3890,9 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                   children: [
                                     // 1. 无限画布层：保持固定子树结构（永不触发 GlobalKey 重挂），切画布时执行方向感知左右滑动 + 光学横向高斯模糊
                                     Positioned.fill(
-                                      child: Transform.translate(
+                                      child: KeyedSubtree(
+                                        key: _anchorCanvasKey,
+                                        child: Transform.translate(
                                         offset: Offset(
                                           (leftOffset - rightOffset) * 0.5,
                                           0,
@@ -3550,6 +3989,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                             );
                                           },
                                         ),
+                                      ),
                                       ),
                                     ),
                                     // 2. Windows 顶部 52px 透明拖拽/双击最大化带（位于浮岛下方、画布上方）
@@ -3728,32 +4168,36 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                                       if (project != null) ...[
                                                         const SizedBox(width: 8),
                                                         Flexible(
-                                                          child:
-                                                              WorkbenchSheetTabsPill(
-                                                            sheets: project
-                                                                .resolvedSheets,
-                                                            activeSheetId:
-                                                                project
-                                                                    .activeSheetId,
-                                                            onSelectSheet:
-                                                                _handleSelectSheet,
-                                                            onAddSheet:
-                                                                _handleAddSheet,
-                                                            onRenameSheet:
-                                                                (sheet) =>
-                                                                    unawaited(
-                                                              _promptRenameSheet(
-                                                                sheet,
+                                                          child: KeyedSubtree(
+                                                            key:
+                                                                _anchorBottomSheetTabsKey,
+                                                            child:
+                                                                WorkbenchSheetTabsPill(
+                                                              sheets: project
+                                                                  .resolvedSheets,
+                                                              activeSheetId:
+                                                                  project
+                                                                      .activeSheetId,
+                                                              onSelectSheet:
+                                                                  _handleSelectSheet,
+                                                              onAddSheet:
+                                                                  _handleAddSheet,
+                                                              onRenameSheet:
+                                                                  (sheet) =>
+                                                                      unawaited(
+                                                                _promptRenameSheet(
+                                                                  sheet,
+                                                                ),
                                                               ),
-                                                            ),
-                                                            onDeleteSheet:
-                                                                _handleDeleteSheet,
-                                                            maxTabBarWidth:
-                                                                (availBottomW -
-                                                                        150.0)
-                                                                    .clamp(
-                                                              80.0,
-                                                              260.0,
+                                                              onDeleteSheet:
+                                                                  _handleDeleteSheet,
+                                                              maxTabBarWidth:
+                                                                  (availBottomW -
+                                                                          150.0)
+                                                                      .clamp(
+                                                                80.0,
+                                                                260.0,
+                                                              ),
                                                             ),
                                                           ),
                                                         ),
@@ -3786,35 +4230,39 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                                             width: 8,
                                                           ),
                                                           Flexible(
-                                                            child:
-                                                                WorkbenchSheetTabsPill(
-                                                              sheets: project
-                                                                  .resolvedSheets,
-                                                              activeSheetId:
-                                                                  project
-                                                                      .activeSheetId,
-                                                              onSelectSheet:
-                                                                  _handleSelectSheet,
-                                                              onAddSheet:
-                                                                  _handleAddSheet,
-                                                              onRenameSheet:
-                                                                  (sheet) =>
-                                                                      unawaited(
-                                                                _promptRenameSheet(
-                                                                  sheet,
+                                                            child: KeyedSubtree(
+                                                              key:
+                                                                  _anchorBottomSheetTabsKey,
+                                                              child:
+                                                                  WorkbenchSheetTabsPill(
+                                                                sheets: project
+                                                                    .resolvedSheets,
+                                                                activeSheetId:
+                                                                    project
+                                                                        .activeSheetId,
+                                                                onSelectSheet:
+                                                                    _handleSelectSheet,
+                                                                onAddSheet:
+                                                                    _handleAddSheet,
+                                                                onRenameSheet:
+                                                                    (sheet) =>
+                                                                        unawaited(
+                                                                  _promptRenameSheet(
+                                                                    sheet,
+                                                                  ),
                                                                 ),
+                                                                onDeleteSheet:
+                                                                    _handleDeleteSheet,
+                                                                maxTabBarWidth:
+                                                                    isBottomCompactRight
+                                                                        ? (availBottomW -
+                                                                                320.0)
+                                                                            .clamp(
+                                                                            90.0,
+                                                                            240.0,
+                                                                          )
+                                                                        : 440.0,
                                                               ),
-                                                              onDeleteSheet:
-                                                                  _handleDeleteSheet,
-                                                              maxTabBarWidth:
-                                                                  isBottomCompactRight
-                                                                      ? (availBottomW -
-                                                                              320.0)
-                                                                          .clamp(
-                                                                          90.0,
-                                                                          240.0,
-                                                                        )
-                                                                      : 440.0,
                                                             ),
                                                           ),
                                                         ],
@@ -3834,19 +4282,25 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                       Positioned(
                                         left: leftOffset + 16,
                                         top: topOverlaysY,
-                                        child: ProjectTodoFloatingSidebar(
-                                          controller: ctrl,
-                                          expanded: _showFloatingTodoSidebar,
-                                          maxExpandedHeight:
-                                              (viewportBox.maxHeight -
-                                                      topOverlaysY -
-                                                      bottomReserveForTodo)
-                                                  .clamp(220.0, double.infinity),
-                                          onToggleExpanded: () => setState(
-                                            () => _showFloatingTodoSidebar =
-                                                !_showFloatingTodoSidebar,
+                                        child: KeyedSubtree(
+                                          key: _anchorTodoPillKey,
+                                          child: ProjectTodoFloatingSidebar(
+                                            controller: ctrl,
+                                            expanded: _showFloatingTodoSidebar,
+                                            maxExpandedHeight:
+                                                (viewportBox.maxHeight -
+                                                        topOverlaysY -
+                                                        bottomReserveForTodo)
+                                                    .clamp(
+                                              220.0,
+                                              double.infinity,
+                                            ),
+                                            onToggleExpanded: () => setState(
+                                              () => _showFloatingTodoSidebar =
+                                                  !_showFloatingTodoSidebar,
+                                            ),
+                                            onFocusNode: _focusAndRevealNode,
                                           ),
-                                          onFocusNode: _focusAndRevealNode,
                                         ),
                                       ),
                                     // 4.6 专注当前分支（Drill Down）顶部居中面包屑导航条
@@ -3933,7 +4387,10 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                 _syncMinimapState();
                                 _scheduleDebouncedHitRegionsReport();
                               },
-                              child: rightPanelContent,
+                              child: KeyedSubtree(
+                                key: _anchorRightInspectorKey,
+                                child: rightPanelContent,
+                              ),
                             ),
                           ),
                           // 7.5 项目统一管理主页层（保留底层画布状态不卸载，切回零重置）
@@ -3998,6 +4455,14 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                           unawaited(_handleCheckForUpdate()),
                                       onOpenAbout: () =>
                                           unawaited(_showAboutExMindDialog()),
+                                      onStartTutorialProject: () => unawaited(
+                                        _startInteractiveTutorial(
+                                          startWithTour: true,
+                                        ),
+                                      ),
+                                      returnToCanvasButtonKey:
+                                          _anchorHomeReturnCanvasKey,
+                                      projectGridKey: _anchorHomeProjectGridKey,
                                     ),
                                   ),
                                 ),
@@ -4027,7 +4492,9 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                 onDismiss: () => _closeCenterOverlay(
                                   forceDismissAll: true,
                                 ),
-                                child: AnimatedSwitcher(
+                                child: KeyedSubtree(
+                                  key: _anchorCenterOverlayKey,
+                                  child: AnimatedSwitcher(
                                   duration: _reduceMotion
                                       ? Duration.zero
                                       : const Duration(milliseconds: 160),
@@ -4109,6 +4576,12 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                         onOpenMcpSettings: () => _openSettings(
                                           focusMcpSection: true,
                                         ),
+                                        onStartInteractiveTutorial: () =>
+                                            unawaited(
+                                          _startInteractiveTutorial(
+                                            startWithTour: true,
+                                          ),
+                                        ),
                                       ),
                                     _CenterOverlayKind.settings => SettingsPage(
                                         key: ValueKey(
@@ -4123,8 +4596,91 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                       ),
                                   },
                                 ),
+                                ),
                               ),
                             ),
+                          // 8.5 五模式交互式新手引导浮层（Product Tour / Walkthrough / Coach Marks / Feature Spotlight / Checklist）
+                          Positioned.fill(
+                            child: LayoutBuilder(
+                              builder: (context, overlayBox) =>
+                                  ListenableBuilder(
+                                listenable: _sidebarsListenable,
+                                builder: (context, _) {
+                                  final isOverlayDrawerMode =
+                                      overlayBox.maxWidth < 680.0;
+                                  final rt = isOverlayDrawerMode
+                                      ? 0.0
+                                      : _rightPanelController.value
+                                          .clamp(0.0, 1.0);
+                                  final lt = isOverlayDrawerMode
+                                      ? 0.0
+                                      : _leftPanelController.value
+                                          .clamp(0.0, 1.0);
+                                  final rightOffset =
+                                      _rightPanelController.width * rt;
+                                  final leftOffset =
+                                      _leftPanelController.width * lt;
+                                  final minTopRight = window != null
+                                      ? 148.0
+                                      : (safePad.right + 16.0);
+                                  final topRightInset =
+                                      rightOffset + safePad.right + 16.0 >
+                                              minTopRight
+                                          ? rightOffset + safePad.right + 16.0
+                                          : minTopRight;
+                                  final availTopW = (overlayBox.maxWidth -
+                                          (leftOffset + safePad.left + 16.0) -
+                                          topRightInset)
+                                      .clamp(0.0, double.infinity);
+                                  final availBottomW = (overlayBox.maxWidth -
+                                          (leftOffset + safePad.left + 16.0) -
+                                          (rightOffset + safePad.right + 16.0))
+                                      .clamp(0.0, double.infinity);
+                                  final isTopSingleRow = availTopW >= 780.0;
+                                  final isBottomStacked = availBottomW < 450.0;
+
+                                  return OnboardingOverlayLayer(
+                                    controller: _onboardingController,
+                                    resolveAnchorGlobalRect:
+                                        _resolveOnboardingAnchorGlobalRect,
+                                    repaintListenable:
+                                        _onboardingRepaintListenable,
+                                    onFocusNode: _focusAndRevealNode,
+                                    onJumpToChecklistItem: (itemId) =>
+                                        unawaited(
+                                      _handleJumpToChecklistItem(itemId),
+                                    ),
+                                    onResetTutorialProject: () => unawaited(
+                                      _startInteractiveTutorial(
+                                        resetProject: true,
+                                        startWithTour: false,
+                                        resetProgress: true,
+                                      ),
+                                    ),
+                                    onSpotlightPrimaryAction:
+                                        _handleSpotlightPrimaryAction,
+                                    onOpenGuideSheet: _openOnboarding,
+                                    onOpenProjectHome: () =>
+                                        _setHomePageVisible(true),
+                                    topSafe: safePad.top,
+                                    bottomSafe: safePad.bottom,
+                                    leftSafe: safePad.left,
+                                    rightSafe: safePad.right,
+                                    topToolbarReserve:
+                                        (!_immersiveMode && !isTopSingleRow)
+                                            ? 96.0
+                                            : 56.0,
+                                    leftReserve: leftOffset,
+                                    rightReserve: rightOffset,
+                                    bottomRightPillReserve:
+                                        isBottomStacked ? 104.0 : 56.0,
+                                    suppressOverlays: _showHomePage ||
+                                        _renderedCenterOverlay != null,
+                                  );
+                                },
+                              ),
+                            ),
+                          ),
                           // 9. 浮层开启时保留 Windows 顶部窗口拖拽带，方便直接移动或最大化窗口
                           if (window != null && _renderedCenterOverlay != null)
                             Positioned(

@@ -112,7 +112,7 @@ class LeftGlobalSidebar extends StatelessWidget {
               width: double.infinity,
               child: AetherButton(
                 label: '跨项目交付物汇总',
-                leadingIcon: AetherIcons.star,
+                leadingIcon: AetherIcons.workspacePremium,
                 variant: AetherButtonVariant.tonal,
                 size: AetherControlSize.small,
                 onPressed: onOpenDeliverablesHub,
@@ -500,7 +500,7 @@ class _OutlineNodeTileState extends State<_OutlineNodeTile> {
                     Padding(
                       padding: const EdgeInsets.only(right: 4),
                       child: AetherIcon(
-                        AetherIcons.star,
+                        AetherIcons.workspacePremium,
                         size: 12.5,
                         color: scheme.primary,
                       ),
@@ -786,7 +786,7 @@ class _AiMonitorTabState extends State<_AiMonitorTab> {
                     padding: const EdgeInsets.all(20),
                     child: AetherEmptyState(
                       illustration: AetherIcon(
-                        AetherIcons.hub,
+                        AetherIcons.smartToy,
                         size: 30,
                         color: scheme.onSurfaceVariant.withValues(alpha: 0.6),
                       ),
@@ -1311,7 +1311,7 @@ class _MaterialsTabState extends State<_MaterialsTab> {
                           ExMindTooltip(
                             message: '定位所属节点：$sourceLabel',
                             child: AetherIconButton(
-                              icon: AetherIcons.accountTree,
+                              icon: AetherIcons.myLocation,
                               semanticLabel: '定位所属节点',
                               size: AetherControlSize.small,
                               onPressed: () =>

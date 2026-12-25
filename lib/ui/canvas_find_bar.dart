@@ -264,7 +264,7 @@ class _CanvasFindBarState extends State<CanvasFindBar> {
                         message: _showReplace ? '收起替换' : '展开替换',
                         child: AetherIconButton(
                           key: const ValueKey('canvas_toggle_replace_btn'),
-                          icon: AetherIcons.swapHoriz,
+                          icon: AetherIcons.findReplace,
                           semanticLabel: _showReplace ? '收起替换' : '展开替换',
                           size: AetherControlSize.small,
                           flat: true,

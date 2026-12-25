@@ -1410,4 +1410,85 @@ void main() {
       },
     );
   });
+
+  testWidgets(
+    'AetherMenuItem iconWidget overrides icon and inherits size, color and disabled opacity',
+    (t) async {
+      IconThemeData? normalTheme;
+      IconThemeData? destructiveTheme;
+      IconThemeData? disabledTheme;
+
+      Widget probe(void Function(IconThemeData) capture, Key key) => Builder(
+        key: key,
+        builder: (ctx) {
+          capture(IconTheme.of(ctx));
+          return const SizedBox.expand();
+        },
+      );
+
+      await t.pumpWidget(
+        app(
+          AetherMenu(
+            items: [
+              AetherMenuItem(
+                'Custom',
+                icon: AetherIcons.add,
+                iconWidget: probe(
+                  (d) => normalTheme = d,
+                  const ValueKey('mi-normal'),
+                ),
+                onPressed: () {},
+              ),
+              AetherMenuItem(
+                'Danger',
+                destructive: true,
+                iconWidget: probe(
+                  (d) => destructiveTheme = d,
+                  const ValueKey('mi-danger'),
+                ),
+                onPressed: () {},
+              ),
+              AetherMenuItem(
+                'Disabled',
+                enabled: false,
+                iconWidget: probe(
+                  (d) => disabledTheme = d,
+                  const ValueKey('mi-disabled'),
+                ),
+                onPressed: () {},
+              ),
+            ],
+            trigger: (_, open) => AetherButton(label: 'Open', onPressed: open),
+          ),
+        ),
+      );
+
+      await t.tap(find.text('Open'));
+      await t.pumpAndSettle();
+
+      final colors = AetherTheme.colorsOf(
+        t.element(find.byKey(const ValueKey('mi-normal'))),
+      );
+      expect(find.byType(AetherIcon), findsNothing);
+      expect(normalTheme?.size, 17);
+      expect(normalTheme?.color, colors.onSurface);
+      expect(destructiveTheme?.size, 17);
+      expect(destructiveTheme?.color, colors.danger);
+      expect(disabledTheme?.size, 17);
+      expect(disabledTheme?.color, colors.outline);
+      expect(
+        t
+            .widget<Opacity>(
+              find
+                  .ancestor(
+                    of: find.byKey(const ValueKey('mi-disabled')),
+                    matching: find.byType(Opacity),
+                  )
+                  .first,
+            )
+            .opacity,
+        closeTo(0.38, 0.01),
+      );
+    },
+  );
 }

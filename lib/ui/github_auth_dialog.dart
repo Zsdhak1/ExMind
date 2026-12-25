@@ -568,7 +568,7 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
                       AetherButton(
                         key: const ValueKey('gh_web_oauth_login_btn'),
                         label: _waitingWebPopup ? '等待弹窗授权...' : '用 GitHub 账号登录',
-                        leadingIcon: AetherIcons.openInNew,
+                        leadingIcon: AetherIcons.login,
                         variant: AetherButtonVariant.filled,
                         size: AetherControlSize.small,
                         loading: _waitingWebPopup,
@@ -662,7 +662,7 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
                           label: _ghCliLoggedIn
                               ? '切换账号（弹出浏览器登录）'
                               : '弹出浏览器登录 GitHub',
-                          leadingIcon: AetherIcons.openInNew,
+                          leadingIcon: AetherIcons.login,
                           variant: _ghCliLoggedIn
                               ? AetherButtonVariant.outlined
                               : AetherButtonVariant.filled,
@@ -698,7 +698,7 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody> {
                 AetherButton(
                   key: const ValueKey('gh_device_flow_btn'),
                   label: 'OAuth 浏览器登录',
-                  leadingIcon: AetherIcons.openInNew,
+                  leadingIcon: AetherIcons.login,
                   variant: hasCustomClientId
                       ? AetherButtonVariant.filled
                       : AetherButtonVariant.tonal,

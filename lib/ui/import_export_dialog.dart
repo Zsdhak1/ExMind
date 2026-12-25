@@ -105,7 +105,7 @@ Future<ImportExportAction?> showImportExportDialog(
               children: [
                 actionItem(
                   key: const ValueKey('action_export_png'),
-                  icon: AetherIcons.gridView,
+                  icon: AetherIcons.image,
                   title: '导出高清 PNG 图片',
                   subtitle: '2x 清晰度完整渲染全图（含外框、概要与联系线）',
                   action: ImportExportAction.exportPng,
@@ -129,7 +129,7 @@ Future<ImportExportAction?> showImportExportDialog(
                 const AetherDivider(insetStart: 12, insetEnd: 12),
                 actionItem(
                   key: const ValueKey('action_export_json'),
-                  icon: AetherIcons.download,
+                  icon: AetherIcons.dataObject,
                   title: '导出完整 JSON 备份 (.json)',
                   subtitle: '完整保留样式、自由坐标、标注与配置，支持无损迁移',
                   action: ImportExportAction.exportJson,
@@ -154,7 +154,7 @@ Future<ImportExportAction?> showImportExportDialog(
             elevateOnHover: false,
             child: actionItem(
               key: const ValueKey('action_import_file'),
-              icon: AetherIcons.folderOpen,
+              icon: AetherIcons.fileOpen,
               title: '导入 .xmind / Markdown / JSON',
               subtitle: '支持常见导图文件 (.xmind)、标准 .md 大纲与 ExMind 备份',
               action: ImportExportAction.importFile,

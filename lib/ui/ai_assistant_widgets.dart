@@ -171,7 +171,7 @@ class _NodeAiChatTabState extends State<NodeAiChatTab> {
               Row(
                 children: [
                   AetherIcon(
-                    AetherIcons.autoAwesome,
+                    AetherIcons.smartToy,
                     size: 14,
                     color: colors.primary,
                   ),
@@ -345,7 +345,7 @@ class _NodeAiChatTabState extends State<NodeAiChatTab> {
               ExMindTooltip(
                 message: '发送消息',
                 child: AetherIconButton(
-                  icon: AetherIcons.arrowUpward,
+                  icon: AetherIcons.send,
                   semanticLabel: '发送 AI 对话消息',
                   variant: AetherIconButtonVariant.filled,
                   size: AetherControlSize.small,

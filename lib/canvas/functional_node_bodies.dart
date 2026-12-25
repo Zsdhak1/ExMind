@@ -25,7 +25,7 @@ import 'rich_node_body.dart';
     'idea' => (
         label: '灵感',
         color: isDark ? const Color(0xFF34D399) : const Color(0xFF047857),
-        icon: AetherIcons.autoAwesome,
+        icon: AetherIcons.lightbulb,
       ),
     _ => (
         label: '决策',
@@ -483,7 +483,7 @@ class MetricNodeBody extends StatelessWidget {
           height: 22,
           child: Row(
             children: [
-              AetherIcon(AetherIcons.speed, size: 13.5, color: barAccent),
+              AetherIcon(AetherIcons.monitoring, size: 13.5, color: barAccent),
               const SizedBox(width: 5),
               Expanded(
                 child: Text(

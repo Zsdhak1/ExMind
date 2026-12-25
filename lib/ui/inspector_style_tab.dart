@@ -7,6 +7,7 @@ import '../models/mind_node.dart';
 import '../state/mind_map_controller.dart';
 import '../theme/node_palette.dart';
 import 'color_picker_popover.dart';
+import 'exmind_glyphs.dart';
 import 'inspector_previews.dart';
 import 'inspector_shared.dart';
 
@@ -737,7 +738,7 @@ class _InspectorStyleTabState extends State<InspectorStyleTab> {
           width: double.infinity,
           child: AetherButton(
             label: '同步样式到子分支',
-            leadingIcon: AetherIcons.lan,
+            iconWidget: const ExMindGlyphIcon(ExMindGlyph.syncStyleToChildren),
             variant: AetherButtonVariant.tonal,
             tone: AetherTone.primary,
             size: AetherControlSize.small,

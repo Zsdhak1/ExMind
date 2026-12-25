@@ -12,6 +12,7 @@ import '../services/github_sync_service.dart';
 import '../services/web_update_service.dart';
 import '../state/mind_map_controller.dart';
 import 'exmind_brand_mark.dart';
+import 'exmind_glyphs.dart';
 import 'exmind_tooltip.dart';
 
 /// 左上角主应用级联菜单的操作回调与当前视图状态快照。
@@ -68,6 +69,7 @@ class WorkbenchMainMenuCallbacks {
     required this.onOpenAbout,
     this.onOpenHome,
     this.onOpenOnboarding,
+    this.onStartTutorialProject,
   });
 
   final bool immersiveMode;
@@ -122,6 +124,7 @@ class WorkbenchMainMenuCallbacks {
   final VoidCallback onOpenAbout;
   final VoidCallback? onOpenHome;
   final VoidCallback? onOpenOnboarding;
+  final VoidCallback? onStartTutorialProject;
 }
 
 /// 顶部左侧主菜单、全局导航开关、项目切换与本地保存状态胶囊。
@@ -141,6 +144,7 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
     required this.onOpenGitHubAuth,
     required this.onOpenCloudSyncSettings,
     this.onOpenHome,
+    this.homeButtonKey,
     this.mainMenu,
     this.compact = false,
     this.ultraCompact = false,
@@ -159,6 +163,7 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
   final VoidCallback onOpenGitHubAuth;
   final VoidCallback onOpenCloudSyncSettings;
   final VoidCallback? onOpenHome;
+  final GlobalKey? homeButtonKey;
   final WorkbenchMainMenuCallbacks? mainMenu;
   final bool compact;
   final bool ultraCompact;
@@ -205,7 +210,7 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
       ),
       AetherMenuItem(
         '导入与导出...',
-        icon: AetherIcons.download,
+        icon: AetherIcons.importExport,
         shortcut: 'Ctrl+Shift+E',
         onPressed: onImportExport,
       ),
@@ -246,7 +251,7 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
           const AetherMenuSeparator(),
           AetherMenuItem(
             '最近打开',
-            icon: AetherIcons.folderOpen,
+            icon: AetherIcons.history,
             submenu: <AetherMenuEntry>[
               for (final p in controller.projects)
                 AetherMenuItem(
@@ -259,7 +264,7 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
           const AetherMenuSeparator(),
           AetherMenuItem(
             '导入导出...',
-            icon: AetherIcons.download,
+            icon: AetherIcons.importExport,
             shortcut: 'Ctrl+Shift+E',
             onPressed: onImportExport,
           ),
@@ -319,7 +324,7 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
           ),
           AetherMenuItem(
             '仅移除当前节点',
-            icon: AetherIcons.delete,
+            iconWidget: const ExMindGlyphIcon(ExMindGlyph.removeKeepChildren),
             shortcut: 'Ctrl+Backspace',
             destructive: true,
             onPressed: isNonRoot ? menu.onRemoveKeepingChildren : null,
@@ -334,7 +339,7 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
           const AetherMenuSeparator(),
           AetherMenuItem(
             '复制样式',
-            icon: AetherIcons.palette,
+            icon: AetherIcons.formatPaint,
             shortcut: 'Ctrl+Alt+C',
             onPressed: hasSelection ? menu.onCopyStyle : null,
           ),
@@ -354,13 +359,13 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
           const AetherMenuSeparator(),
           AetherMenuItem(
             '回到核心节点',
-            icon: AetherIcons.centerFocusStrong,
+            icon: AetherIcons.myLocation,
             shortcut: 'Ctrl+R',
             onPressed: activeProject != null ? menu.onCenterRoot : null,
           ),
           AetherMenuItem(
             '全选可见节点',
-            icon: AetherIcons.taskAlt,
+            icon: AetherIcons.selectAll,
             shortcut: 'Ctrl+A',
             onPressed: activeProject != null ? menu.onSelectAll : null,
           ),
@@ -378,22 +383,25 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
           const AetherMenuSeparator(),
           AetherMenuItem(
             '对齐与分布',
-            icon: AetherIcons.viewList,
+            icon: AetherIcons.alignHorizontalLeft,
             submenu: <AetherMenuEntry>[
               AetherMenuItem(
                 '左对齐',
+                icon: AetherIcons.alignHorizontalLeft,
                 onPressed: canAlign
                     ? () => menu.onAlignSelected(NodeAlignment.left)
                     : null,
               ),
               AetherMenuItem(
                 '水平居中',
+                icon: AetherIcons.alignHorizontalCenter,
                 onPressed: canAlign
                     ? () => menu.onAlignSelected(NodeAlignment.centerX)
                     : null,
               ),
               AetherMenuItem(
                 '右对齐',
+                icon: AetherIcons.alignHorizontalRight,
                 onPressed: canAlign
                     ? () => menu.onAlignSelected(NodeAlignment.right)
                     : null,
@@ -401,18 +409,21 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
               const AetherMenuSeparator(),
               AetherMenuItem(
                 '顶对齐',
+                icon: AetherIcons.alignVerticalTop,
                 onPressed: canAlign
                     ? () => menu.onAlignSelected(NodeAlignment.top)
                     : null,
               ),
               AetherMenuItem(
                 '垂直居中',
+                icon: AetherIcons.alignVerticalCenter,
                 onPressed: canAlign
                     ? () => menu.onAlignSelected(NodeAlignment.centerY)
                     : null,
               ),
               AetherMenuItem(
                 '底对齐',
+                icon: AetherIcons.alignVerticalBottom,
                 onPressed: canAlign
                     ? () => menu.onAlignSelected(NodeAlignment.bottom)
                     : null,
@@ -420,6 +431,7 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
               const AetherMenuSeparator(),
               AetherMenuItem(
                 '水平等距分布',
+                icon: AetherIcons.horizontalDistribute,
                 onPressed: canDistribute
                     ? () =>
                         menu.onAlignSelected(NodeAlignment.distributeHorizontal)
@@ -427,6 +439,7 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
               ),
               AetherMenuItem(
                 '垂直等距分布',
+                icon: AetherIcons.verticalDistribute,
                 onPressed: canDistribute
                     ? () =>
                         menu.onAlignSelected(NodeAlignment.distributeVertical)
@@ -436,7 +449,7 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
           ),
           AetherMenuItem(
             '查找与替换',
-            icon: AetherIcons.search,
+            icon: AetherIcons.findReplace,
             shortcut: 'Ctrl+F',
             onPressed: menu.onOpenFind,
           ),
@@ -448,37 +461,37 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
         submenu: <AetherMenuEntry>[
           AetherMenuItem(
             '新增子节点',
-            icon: AetherIcons.subdirectoryArrowRight,
+            iconWidget: const ExMindGlyphIcon(ExMindGlyph.addChildNode),
             shortcut: 'Tab',
             onPressed: hasSelection ? menu.onInsertChild : null,
           ),
           AetherMenuItem(
             '下方新增同级节点',
-            icon: AetherIcons.addBox,
+            iconWidget: const ExMindGlyphIcon(ExMindGlyph.addSiblingBelow),
             shortcut: 'Enter',
             onPressed: isNonRoot ? menu.onInsertSiblingBelow : null,
           ),
           AetherMenuItem(
             '上方新增同级节点',
-            icon: AetherIcons.arrowUpward,
+            iconWidget: const ExMindGlyphIcon(ExMindGlyph.addSiblingAbove),
             shortcut: 'Shift+Enter',
             onPressed: isNonRoot ? menu.onInsertSiblingAbove : null,
           ),
           AetherMenuItem(
             '包裹父节点',
-            icon: AetherIcons.accountTree,
+            iconWidget: const ExMindGlyphIcon(ExMindGlyph.insertParentNode),
             shortcut: 'Shift+Tab',
             onPressed: isNonRoot ? menu.onInsertParent : null,
           ),
           AetherMenuItem(
             '新建自由节点',
-            icon: AetherIcons.openWith,
+            iconWidget: const ExMindGlyphIcon(ExMindGlyph.addFloatingNode),
             onPressed: activeProject != null ? menu.onInsertFloating : null,
           ),
           const AetherMenuSeparator(),
           AetherMenuItem(
             '插入图片节点...',
-            icon: AetherIcons.gridView,
+            icon: AetherIcons.image,
             onPressed: activeProject != null ? menu.onInsertImage : null,
           ),
           AetherMenuItem(
@@ -488,26 +501,26 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
           ),
           AetherMenuItem(
             '从模板插入...',
-            icon: AetherIcons.dashboard,
+            icon: AetherIcons.dashboardCustomize,
             shortcut: 'Ctrl+Shift+N',
             onPressed: activeProject != null ? menu.onInsertFromTemplate : null,
           ),
           const AetherMenuSeparator(),
           AetherMenuItem(
             '添加跨分支联系',
-            icon: AetherIcons.link,
+            iconWidget: const ExMindGlyphIcon(ExMindGlyph.nodeRelationship),
             shortcut: 'Ctrl+Shift+R',
             onPressed: hasSelection ? menu.onAddRelationship : null,
           ),
           AetherMenuItem(
             '添加外框分组',
-            icon: AetherIcons.dashboard,
+            iconWidget: const ExMindGlyphIcon(ExMindGlyph.nodeBoundary),
             shortcut: 'Ctrl+Shift+B',
             onPressed: hasSelection ? menu.onAddBoundary : null,
           ),
           AetherMenuItem(
             '添加分支概要',
-            icon: AetherIcons.accountTree,
+            iconWidget: const ExMindGlyphIcon(ExMindGlyph.branchSummary),
             shortcut: 'Ctrl+Shift+S',
             onPressed: isNonRoot ? menu.onAddSummary : null,
           ),
@@ -519,7 +532,7 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
           ),
           AetherMenuItem(
             '拆分为独立子图',
-            icon: AetherIcons.dashboard,
+            iconWidget: const ExMindGlyphIcon(ExMindGlyph.splitBranchSheet),
             onPressed: isNonRoot ? menu.onSplitBranchToNewSheet : null,
           ),
         ],
@@ -562,13 +575,13 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
           ),
           AetherMenuItem(
             '分支专注模式',
-            icon: AetherIcons.centerFocusStrong,
+            iconWidget: const ExMindGlyphIcon(ExMindGlyph.focusBranch),
             checked: controller.isFocusBranchMode,
             onPressed: menu.onToggleFocusBranchMode,
           ),
           AetherMenuItem(
             menu.isDrilledDown ? '退出分支聚焦' : '仅聚焦当前分支',
-            icon: AetherIcons.fullscreen,
+            iconWidget: const ExMindGlyphIcon(ExMindGlyph.drillDownBranch),
             shortcut: 'Ctrl+Shift+F',
             checked: menu.isDrilledDown,
             onPressed: (menu.isDrilledDown || isNonRoot)
@@ -592,13 +605,13 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
           ),
           AetherMenuItem(
             '右侧检视面板',
-            icon: AetherIcons.tune,
+            icon: AetherIcons.dockToRight,
             checked: menu.showInspector,
             onPressed: menu.onToggleInspector,
           ),
           AetherMenuItem(
             '画布小地图',
-            icon: AetherIcons.gridView,
+            iconWidget: const ExMindGlyphIcon(ExMindGlyph.canvasMinimap),
             shortcut: 'Ctrl+M',
             checked: menu.showMinimap,
             onPressed: menu.onToggleMinimap,
@@ -607,13 +620,13 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
       ),
       AetherMenuItem(
         '帮助',
-        icon: AetherIcons.info,
+        icon: AetherIcons.help,
         submenu: <AetherMenuEntry>[
           if (cloudConnected) ...[
             AetherMenuSectionHeader('云账号 · ${gh.repoFullName}'),
             AetherMenuItem(
               '云端同步设置...',
-              icon: AetherIcons.cloudDone,
+              icon: AetherIcons.cloudSync,
               onPressed: onOpenCloudSyncSettings,
             ),
             AetherMenuItem(
@@ -625,7 +638,7 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
           ] else
             AetherMenuItem(
               '登录 GitHub 云同步...',
-              icon: AetherIcons.cloudOff,
+              icon: AetherIcons.login,
               onPressed: onOpenGitHubAuth,
             ),
           const AetherMenuSeparator(),
@@ -634,6 +647,12 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
             icon: AetherIcons.refresh,
             onPressed: menu.onCheckForUpdate,
           ),
+          if (menu.onStartTutorialProject != null)
+            AetherMenuItem(
+              '进入实例教学示例项目',
+              icon: AetherIcons.autoAwesome,
+              onPressed: menu.onStartTutorialProject,
+            ),
           if (menu.onOpenOnboarding != null)
             AetherMenuItem(
               '新手引导与 AI 接入',
@@ -684,12 +703,15 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
           const SizedBox(width: 2),
         ],
         if (onOpenHome != null) ...[
-          WorkbenchToolbarIconButton(
-            key: const ValueKey('open_home_page_btn'),
-            icon: AetherIcons.home,
-            semanticLabel: '项目主页',
-            tooltip: '打开项目主页 (Ctrl+H)',
-            onPressed: onOpenHome!,
+          KeyedSubtree(
+            key: homeButtonKey,
+            child: WorkbenchToolbarIconButton(
+              key: const ValueKey('open_home_page_btn'),
+              icon: AetherIcons.home,
+              semanticLabel: '项目主页',
+              tooltip: '打开项目主页 (Ctrl+H)',
+              onPressed: onOpenHome!,
+            ),
           ),
           const SizedBox(width: 2),
         ],
@@ -773,7 +795,7 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
                 ),
                 AetherMenuItem(
                   '导入 / 导出...',
-                  icon: AetherIcons.download,
+                  icon: AetherIcons.importExport,
                   shortcut: 'Ctrl+Shift+E',
                   onPressed: onImportExport,
                 ),
@@ -1070,12 +1092,14 @@ class WorkbenchCenterToolbarPill extends StatelessWidget {
     required this.onSearch,
     required this.onOpenDetails,
     required this.onOpenAi,
+    this.addChildButtonKey,
   });
 
   final MindMapController controller;
   final VoidCallback onSearch;
   final VoidCallback onOpenDetails;
   final VoidCallback onOpenAi;
+  final GlobalKey? addChildButtonKey;
 
   @override
   Widget build(BuildContext context) {
@@ -1108,17 +1132,20 @@ class WorkbenchCenterToolbarPill extends StatelessWidget {
           onPressed: controller.canRedo ? controller.redo : null,
         ),
         const WorkbenchToolbarDivider(),
-        WorkbenchToolbarIconButton(
-          icon: AetherIcons.subdirectoryArrowRight,
-          semanticLabel: '新建子节点 (Tab)',
-          tooltip: '新建子节点 (Tab)',
-          disabledTooltip: '新建子节点 (Tab) · 请先选中一个节点',
-          onPressed: hasSelection
-              ? () => controller.addChildNode(selectedNode.id)
-              : null,
+        KeyedSubtree(
+          key: addChildButtonKey,
+          child: WorkbenchToolbarIconButton(
+            iconWidget: const ExMindGlyphIcon(ExMindGlyph.addChildNode),
+            semanticLabel: '新建子节点 (Tab)',
+            tooltip: '新建子节点 (Tab)',
+            disabledTooltip: '新建子节点 (Tab) · 请先选中一个节点',
+            onPressed: hasSelection
+                ? () => controller.addChildNode(selectedNode.id)
+                : null,
+          ),
         ),
         WorkbenchToolbarIconButton(
-          icon: AetherIcons.addBox,
+          iconWidget: const ExMindGlyphIcon(ExMindGlyph.addSiblingBelow),
           semanticLabel: '新建同级主题 (Enter)',
           tooltip: '新建同级主题 (Enter)',
           disabledTooltip: hasSelection
@@ -1181,6 +1208,9 @@ class WorkbenchRightHeaderPill extends StatelessWidget {
     this.updateService,
     this.onApplyWebUpdate,
     this.compact = false,
+    this.deliverablesButtonKey,
+    this.themeButtonKey,
+    this.inspectorButtonKey,
   });
 
   final MindMapController controller;
@@ -1191,6 +1221,9 @@ class WorkbenchRightHeaderPill extends StatelessWidget {
   final WebUpdateService? updateService;
   final VoidCallback? onApplyWebUpdate;
   final bool compact;
+  final GlobalKey? deliverablesButtonKey;
+  final GlobalKey? themeButtonKey;
+  final GlobalKey? inspectorButtonKey;
 
   @override
   Widget build(BuildContext context) {
@@ -1263,27 +1296,33 @@ class WorkbenchRightHeaderPill extends StatelessWidget {
           },
         ),
         if (!compact) ...[
-          _WorkbenchCircularHeaderButton(
-            key: const ValueKey('open_deliverables_hub_btn'),
-            icon: AetherIcons.star,
-            semanticLabel: '跨项目成果汇总与 AI STAR 总结',
-            tooltip: '跨项目核心交付物汇总与 STAR 总结',
-            onPressed: onOpenDeliverablesHub,
+          KeyedSubtree(
+            key: deliverablesButtonKey,
+            child: _WorkbenchCircularHeaderButton(
+              key: const ValueKey('open_deliverables_hub_btn'),
+              icon: AetherIcons.workspacePremium,
+              semanticLabel: '跨项目成果汇总与 AI STAR 总结',
+              tooltip: '跨项目核心交付物汇总与 STAR 总结',
+              onPressed: onOpenDeliverablesHub,
+            ),
           ),
           const SizedBox(width: 6),
           _WorkbenchCircularHeaderButton(
-            icon: AetherIcons.centerFocusStrong,
+            iconWidget: const ExMindGlyphIcon(ExMindGlyph.focusBranch),
             semanticLabel: '分支专注模式',
             tooltip: '分支专注：高亮选中节点所在链路，淡化无关分支',
             selected: controller.isFocusBranchMode,
             onPressed: controller.toggleFocusBranchMode,
           ),
           const SizedBox(width: 6),
-          _WorkbenchCircularHeaderButton(
-            icon: isDark ? AetherIcons.lightMode : AetherIcons.darkMode,
-            semanticLabel: isDark ? '切换为浅色主题' : '切换为深色主题',
-            tooltip: isDark ? '切换为浅色主题' : '切换为深色主题',
-            onPressed: controller.toggleThemeMode,
+          KeyedSubtree(
+            key: themeButtonKey,
+            child: _WorkbenchCircularHeaderButton(
+              icon: isDark ? AetherIcons.lightMode : AetherIcons.darkMode,
+              semanticLabel: isDark ? '切换为浅色主题' : '切换为深色主题',
+              tooltip: isDark ? '切换为浅色主题' : '切换为深色主题',
+              onPressed: controller.toggleThemeMode,
+            ),
           ),
           const SizedBox(width: 6),
         ],
@@ -1294,12 +1333,15 @@ class WorkbenchRightHeaderPill extends StatelessWidget {
           onPressed: onOpenSettings,
         ),
         const SizedBox(width: 6),
-        _WorkbenchCircularHeaderButton(
-          icon: AetherIcons.tune,
-          semanticLabel: showInspector ? '收起右侧样式与详情面板' : '展开右侧样式与详情面板',
-          tooltip: showInspector ? '收起右侧样式与详情面板' : '展开右侧样式与详情面板',
-          selected: showInspector,
-          onPressed: onToggleInspector,
+        KeyedSubtree(
+          key: inspectorButtonKey,
+          child: _WorkbenchCircularHeaderButton(
+            icon: AetherIcons.dockToRight,
+            semanticLabel: showInspector ? '收起右侧样式与详情面板' : '展开右侧样式与详情面板',
+            tooltip: showInspector ? '收起右侧样式与详情面板' : '展开右侧样式与详情面板',
+            selected: showInspector,
+            onPressed: onToggleInspector,
+          ),
         ),
       ],
     );
@@ -1310,14 +1352,16 @@ class WorkbenchRightHeaderPill extends StatelessWidget {
 class _WorkbenchCircularHeaderButton extends StatelessWidget {
   const _WorkbenchCircularHeaderButton({
     super.key,
-    required this.icon,
+    this.icon,
+    this.iconWidget,
     required this.semanticLabel,
     required this.tooltip,
     this.selected = false,
     this.onPressed,
-  });
+  }) : assert(icon != null || iconWidget != null);
 
-  final AetherIconName icon;
+  final AetherIconName? icon;
+  final Widget? iconWidget;
   final String semanticLabel;
   final String tooltip;
   final bool selected;
@@ -1328,6 +1372,7 @@ class _WorkbenchCircularHeaderButton extends StatelessWidget {
     final disabled = onPressed == null;
     final btn = AetherIconButton(
       icon: icon,
+      iconWidget: iconWidget,
       semanticLabel: semanticLabel,
       size: AetherControlSize.standard,
       variant: selected
@@ -1439,7 +1484,7 @@ class WorkbenchBottomStatusPill extends StatelessWidget {
         ),
         WorkbenchToolbarIconButton(
           key: const ValueKey('toggle_minimap_btn'),
-          icon: AetherIcons.gridView,
+          iconWidget: const ExMindGlyphIcon(ExMindGlyph.canvasMinimap),
           semanticLabel: showMinimap ? '隐藏小地图' : '显示画布小地图',
           tooltip: showMinimap ? '隐藏画布小地图 (Ctrl+M)' : '显示画布小地图 (Ctrl+M)',
           selected: showMinimap,
@@ -1530,15 +1575,17 @@ class WorkbenchSheetTabsPill extends StatelessWidget {
 class WorkbenchToolbarIconButton extends StatelessWidget {
   const WorkbenchToolbarIconButton({
     super.key,
-    required this.icon,
+    this.icon,
+    this.iconWidget,
     required this.semanticLabel,
     required this.tooltip,
     this.disabledTooltip,
     this.selected = false,
     this.onPressed,
-  });
+  }) : assert(icon != null || iconWidget != null);
 
-  final AetherIconName icon;
+  final AetherIconName? icon;
+  final Widget? iconWidget;
   final String semanticLabel;
   final String tooltip;
   final String? disabledTooltip;
@@ -1550,6 +1597,7 @@ class WorkbenchToolbarIconButton extends StatelessWidget {
     final disabled = onPressed == null;
     final button = AetherIconButton(
       icon: icon,
+      iconWidget: iconWidget,
       semanticLabel: semanticLabel,
       size: AetherControlSize.small,
       flat: true,

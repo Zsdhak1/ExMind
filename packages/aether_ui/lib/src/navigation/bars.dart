@@ -101,11 +101,8 @@ class AetherTopAppBar extends StatelessWidget {
       duration: const Duration(milliseconds: 140),
       curve: Curves.easeOutCubic,
       reduceMotion: reduced,
-      builder: (_, bgColor, child) => Container(
-        color: bgColor,
-        height: totalHeight,
-        child: child,
-      ),
+      builder: (_, bgColor, child) =>
+          Container(color: bgColor, height: totalHeight, child: child),
       child: Stack(
         fit: StackFit.expand,
         children: [
@@ -133,7 +130,10 @@ class AetherTopAppBar extends StatelessWidget {
                 if (inlineOpacity > 0.005)
                   LayoutId(
                     id: 2,
-                    child: Opacity(opacity: inlineOpacity, child: inlineHeadline),
+                    child: Opacity(
+                      opacity: inlineOpacity,
+                      child: inlineHeadline,
+                    ),
                   ),
               ],
             ),
@@ -224,7 +224,10 @@ class _TitleLayout extends MultiChildLayoutDelegate {
     if (!hasChild(2)) return;
     final title = layoutChild(
       2,
-      BoxConstraints(maxWidth: math.max(0, size.width - left - right), maxHeight: h),
+      BoxConstraints(
+        maxWidth: math.max(0, size.width - left - right),
+        maxHeight: h,
+      ),
     );
     positionChild(
       2,
@@ -305,12 +308,19 @@ class _BreadcrumbBarState extends State<AetherBreadcrumbBar> {
             children.add(
               _overflow([
                 for (var i = 0; i < first; i++)
-                  AetherMenuItem(items[i], onPressed: () => widget.onChanged(i)),
+                  AetherMenuItem(
+                    items[i],
+                    onPressed: () => widget.onChanged(i),
+                  ),
               ]),
             );
             x += gap;
           }
-          for (var i = first; i < items.length && x < constraints.maxWidth; i++) {
+          for (
+            var i = first;
+            i < items.length && x < constraints.maxWidth;
+            i++
+          ) {
             final isLast = i == items.length - 1;
             final segIndex = rects.length;
             final interactive = widget.enabled && !isLast;
@@ -406,9 +416,7 @@ class _BreadcrumbSegmentState extends State<_BreadcrumbSegment> {
 
   @override
   Widget build(BuildContext context) => MouseRegion(
-    cursor: widget.interactive
-        ? SystemMouseCursors.click
-        : MouseCursor.defer,
+    cursor: widget.interactive ? SystemMouseCursors.click : MouseCursor.defer,
     child: GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: widget.onPressed,
@@ -537,7 +545,9 @@ class AetherToolBar extends StatelessWidget {
       for (final a in actions)
         _measure(context, a.label, style) +
             2 * (floating ? 8.0 : m.formPaddingH + 2) +
-            (a.icon == null && a.checked != true ? 0 : buttonSize.icon(m) + 6) +
+            (a.icon == null && a.iconWidget == null && a.checked != true
+                ? 0
+                : buttonSize.icon(m) + 6) +
             2,
     ];
     Widget buildRow(double maxWidth, double overflowReserve) {
@@ -560,6 +570,7 @@ class AetherToolBar extends StatelessWidget {
                 leadingIcon:
                     actions[i].icon ??
                     (actions[i].checked == true ? AetherIcons.check : null),
+                iconWidget: actions[i].iconWidget,
                 size: buttonSize,
                 onPressed: actions[i].enabled ? actions[i].onPressed : null,
                 variant: actions[i].checked == true

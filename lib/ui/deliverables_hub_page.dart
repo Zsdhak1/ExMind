@@ -242,7 +242,7 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
               child: Row(
                 children: [
                   AetherIcon(
-                    AetherIcons.star,
+                    AetherIcons.workspacePremium,
                     size: 18,
                     color: scheme.primary,
                   ),
@@ -523,7 +523,7 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
                       padding: const EdgeInsets.all(24),
                       child: AetherEmptyState(
                         illustration: AetherIcon(
-                          AetherIcons.star,
+                          AetherIcons.workspacePremium,
                           size: 32,
                           color:
                               scheme.onSurfaceVariant.withValues(alpha: 0.45),
@@ -823,7 +823,7 @@ class _DeliverableCard extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(top: 2),
                 child: AetherIcon(
-                  AetherIcons.star,
+                  AetherIcons.workspacePremium,
                   size: 14,
                   color: scheme.primary,
                 ),
@@ -855,7 +855,7 @@ class _DeliverableCard extends StatelessWidget {
               ),
               AetherButton(
                 label: '定位',
-                leadingIcon: AetherIcons.openInNew,
+                leadingIcon: AetherIcons.myLocation,
                 variant: AetherButtonVariant.text,
                 tone: AetherTone.neutral,
                 size: AetherControlSize.small,

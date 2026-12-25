@@ -44,6 +44,8 @@ class ExMindApp extends StatefulWidget {
     this.aiService,
     this.initialAiConfig,
     this.windowController,
+    this.enableAutoOnboarding,
+    this.persistOnboarding,
   });
 
   /// 允许测试时注入内存存档，避免读写本机真实目录。
@@ -57,6 +59,12 @@ class ExMindApp extends StatefulWidget {
 
   /// Windows 原生自定义窗口控制器（Web 与测试下为 null）。
   final AetherWindowController? windowController;
+
+  /// 是否启用首次自动教学与高阶功能延迟按需教学（默认正式环境开启，测试注入 storage 时关闭）。
+  final bool? enableAutoOnboarding;
+
+  /// 是否持久化新版 5 模式引导状态到 SharedPreferences（默认跟随 storage == null）。
+  final bool? persistOnboarding;
 
   @override
   State<ExMindApp> createState() => _ExMindAppState();
@@ -100,6 +108,9 @@ class _ExMindAppState extends State<ExMindApp> {
       child: WorkbenchPage(
         controller: _controller,
         windowController: widget.windowController,
+        enableAutoOnboarding:
+            widget.enableAutoOnboarding ?? (widget.storage == null),
+        persistOnboarding: widget.persistOnboarding ?? (widget.storage == null),
       ),
     );
 

@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/mind_map_project.dart';
 import '../models/mind_node.dart';
 import '../theme/node_palette.dart';
+import '../ui/exmind_glyphs.dart';
 import '../ui/exmind_tooltip.dart';
 import 'functional_node_bodies.dart';
 import 'markdown_node_content.dart';
@@ -319,14 +320,14 @@ class _NodeCardState extends State<NodeCard> {
       if (widget.node.isFloating) ...[
         AetherMenuItem(
           '连接到上一级...',
-          icon: AetherIcons.link,
+          iconWidget: const ExMindGlyphIcon(ExMindGlyph.connectParent),
           shortcut: 'Alt+L',
           onPressed: () =>
               widget.onContextAction(NodeContextAction.connectToParent),
         ),
         AetherMenuItem(
           '快速连接到中心主题',
-          icon: AetherIcons.accountTree,
+          iconWidget: const ExMindGlyphIcon(ExMindGlyph.connectParent),
           onPressed: () =>
               widget.onContextAction(NodeContextAction.connectToRoot),
         ),
@@ -334,20 +335,20 @@ class _NodeCardState extends State<NodeCard> {
       ],
       AetherMenuItem(
         '新建子节点',
-        icon: AetherIcons.subdirectoryArrowRight,
+        iconWidget: const ExMindGlyphIcon(ExMindGlyph.addChildNode),
         shortcut: 'Tab',
         onPressed: () => widget.onContextAction(NodeContextAction.addChild),
       ),
       AetherMenuItem(
         '从模板插入子节点...',
-        icon: AetherIcons.dashboard,
+        icon: AetherIcons.dashboardCustomize,
         shortcut: 'Ctrl+Shift+N',
         onPressed: () =>
             widget.onContextAction(NodeContextAction.insertFromTemplate),
       ),
       AetherMenuItem(
         '插入图片子节点',
-        icon: AetherIcons.gridView,
+        icon: AetherIcons.image,
         onPressed: () =>
             widget.onContextAction(NodeContextAction.insertImageChild),
       ),
@@ -366,7 +367,7 @@ class _NodeCardState extends State<NodeCard> {
             widget.node.kind == NodeKind.callout)
           AetherMenuItem(
             '编辑${widget.node.kind.label}内容',
-            icon: AetherIcons.tune,
+            icon: AetherIcons.edit,
             onPressed: () =>
                 widget.onContextAction(NodeContextAction.editRichContent),
           ),
@@ -386,7 +387,11 @@ class _NodeCardState extends State<NodeCard> {
                     FileNodeDisplayMode.inlinePreview
                 ? '切换为文件卡片形态'
                 : '切换为文件内容预览',
-            icon: AetherIcons.visibility,
+            icon: (widget.node.payload?.fileDisplayMode ??
+                        FileNodeDisplayMode.badgeCard) ==
+                    FileNodeDisplayMode.inlinePreview
+                ? AetherIcons.visibilityOff
+                : AetherIcons.visibility,
             shortcut: 'Alt+P',
             onPressed: () =>
                 widget.onContextAction(NodeContextAction.toggleFileDisplayMode),
@@ -416,20 +421,20 @@ class _NodeCardState extends State<NodeCard> {
       if (!isRoot) ...[
         AetherMenuItem(
           '下方插入同级节点',
-          icon: AetherIcons.addBox,
+          iconWidget: const ExMindGlyphIcon(ExMindGlyph.addSiblingBelow),
           shortcut: 'Enter',
           onPressed: () => widget.onContextAction(NodeContextAction.addSibling),
         ),
         AetherMenuItem(
           '上方插入同级节点',
-          icon: AetherIcons.arrowUpward,
+          iconWidget: const ExMindGlyphIcon(ExMindGlyph.addSiblingAbove),
           shortcut: 'Shift+Enter',
           onPressed: () =>
               widget.onContextAction(NodeContextAction.addSiblingAbove),
         ),
         AetherMenuItem(
           '插入父节点',
-          icon: AetherIcons.accountTree,
+          iconWidget: const ExMindGlyphIcon(ExMindGlyph.insertParentNode),
           shortcut: 'Shift+Tab',
           onPressed: () =>
               widget.onContextAction(NodeContextAction.insertParent),
@@ -437,7 +442,7 @@ class _NodeCardState extends State<NodeCard> {
         if (!widget.node.isFloating)
           AetherMenuItem(
             '断开与上一级连接',
-            icon: AetherIcons.openWith,
+            iconWidget: const ExMindGlyphIcon(ExMindGlyph.detachParent),
             shortcut: 'Alt+Shift+L',
             onPressed: () =>
                 widget.onContextAction(NodeContextAction.detachFromParent),
@@ -477,14 +482,14 @@ class _NodeCardState extends State<NodeCard> {
       ),
       AetherMenuItem(
         '复制样式',
-        icon: AetherIcons.contentCopy,
+        icon: AetherIcons.formatPaint,
         shortcut: 'Ctrl+Alt+C',
         onPressed: () => widget.onContextAction(NodeContextAction.copyStyle),
       ),
       if (widget.hasCopiedStyle)
         AetherMenuItem(
           '粘贴样式',
-          icon: AetherIcons.contentPaste,
+          icon: AetherIcons.formatPaint,
           shortcut: 'Ctrl+Alt+V',
           onPressed: () => widget.onContextAction(NodeContextAction.pasteStyle),
         ),
@@ -497,7 +502,7 @@ class _NodeCardState extends State<NodeCard> {
       ),
       AetherMenuItem(
         widget.node.isDeliverable ? '取消核心交付物' : '标记为核心交付物',
-        icon: AetherIcons.star,
+        icon: AetherIcons.workspacePremium,
         onPressed: () =>
             widget.onContextAction(NodeContextAction.toggleDeliverable),
       ),
@@ -509,49 +514,49 @@ class _NodeCardState extends State<NodeCard> {
       const AetherMenuSeparator(),
       AetherMenuItem(
         '添加跨分支联系线...',
-        icon: AetherIcons.link,
+        iconWidget: const ExMindGlyphIcon(ExMindGlyph.nodeRelationship),
         shortcut: 'Ctrl+Shift+R',
         onPressed: () =>
             widget.onContextAction(NodeContextAction.addRelationship),
       ),
       AetherMenuItem(
         '添加节点外框',
-        icon: AetherIcons.dashboard,
+        iconWidget: const ExMindGlyphIcon(ExMindGlyph.nodeBoundary),
         shortcut: 'Ctrl+Shift+B',
         onPressed: () => widget.onContextAction(NodeContextAction.addBoundary),
       ),
       if (!isRoot)
         AetherMenuItem(
           '添加分支概要',
-          icon: AetherIcons.accountTree,
+          iconWidget: const ExMindGlyphIcon(ExMindGlyph.branchSummary),
           shortcut: 'Ctrl+Shift+S',
           onPressed: () => widget.onContextAction(NodeContextAction.addSummary),
         ),
       const AetherMenuSeparator(),
       AetherMenuItem(
         'AI 拆解为子任务',
-        icon: AetherIcons.accountTree,
+        iconWidget: const ExMindGlyphIcon(ExMindGlyph.aiDecompose),
         onPressed: () => widget.onContextAction(NodeContextAction.aiDecompose),
       ),
       AetherMenuItem(
         '围绕节点 AI 对话',
-        icon: AetherIcons.autoAwesome,
+        icon: AetherIcons.chatBubble,
         onPressed: () => widget.onContextAction(NodeContextAction.aiChat),
       ),
       AetherMenuItem(
         widget.node.harness != null ? '查看 Harness 执行进度' : '关联外部 AI Harness',
-        icon: AetherIcons.hub,
+        iconWidget: const ExMindGlyphIcon(ExMindGlyph.mcpHarnessLink),
         onPressed: () => widget.onContextAction(NodeContextAction.harnessLink),
       ),
       AetherMenuItem(
         '复制节点 ID (MCP 联动)',
-        icon: AetherIcons.link,
+        icon: AetherIcons.contentCopy,
         onPressed: () => widget.onContextAction(NodeContextAction.copyNodeId),
       ),
       if (!isRoot)
         AetherMenuItem(
           '专注当前分支',
-          icon: AetherIcons.fullscreen,
+          iconWidget: const ExMindGlyphIcon(ExMindGlyph.drillDownBranch),
           shortcut: 'Ctrl+Shift+F',
           onPressed: () =>
               widget.onContextAction(NodeContextAction.drillDownBranch),
@@ -583,43 +588,49 @@ class _NodeCardState extends State<NodeCard> {
         ),
         AetherMenuItem(
           '拆分为独立子图',
-          icon: AetherIcons.dashboard,
+          iconWidget: const ExMindGlyphIcon(ExMindGlyph.splitBranchSheet),
           onPressed: () =>
               widget.onContextAction(NodeContextAction.splitBranchToNewSheet),
         ),
         if (widget.isSelected && widget.selectedCount >= 2)
           AetherMenuItem(
             '对齐与分布',
-            icon: AetherIcons.viewList,
+            icon: AetherIcons.alignHorizontalLeft,
             submenu: <AetherMenuEntry>[
               AetherMenuItem(
                 '左对齐',
+                icon: AetherIcons.alignHorizontalLeft,
                 onPressed: () =>
                     widget.onContextAction(NodeContextAction.alignLeft),
               ),
               AetherMenuItem(
                 '水平居中',
+                icon: AetherIcons.alignHorizontalCenter,
                 onPressed: () =>
                     widget.onContextAction(NodeContextAction.alignCenterX),
               ),
               AetherMenuItem(
                 '右对齐',
+                icon: AetherIcons.alignHorizontalRight,
                 onPressed: () =>
                     widget.onContextAction(NodeContextAction.alignRight),
               ),
               const AetherMenuSeparator(),
               AetherMenuItem(
                 '顶对齐',
+                icon: AetherIcons.alignVerticalTop,
                 onPressed: () =>
                     widget.onContextAction(NodeContextAction.alignTop),
               ),
               AetherMenuItem(
                 '垂直居中',
+                icon: AetherIcons.alignVerticalCenter,
                 onPressed: () =>
                     widget.onContextAction(NodeContextAction.alignCenterY),
               ),
               AetherMenuItem(
                 '底对齐',
+                icon: AetherIcons.alignVerticalBottom,
                 onPressed: () =>
                     widget.onContextAction(NodeContextAction.alignBottom),
               ),
@@ -627,11 +638,13 @@ class _NodeCardState extends State<NodeCard> {
                 const AetherMenuSeparator(),
                 AetherMenuItem(
                   '水平等距分布',
+                  icon: AetherIcons.horizontalDistribute,
                   onPressed: () => widget
                       .onContextAction(NodeContextAction.distributeHorizontal),
                 ),
                 AetherMenuItem(
                   '垂直等距分布',
+                  icon: AetherIcons.verticalDistribute,
                   onPressed: () => widget
                       .onContextAction(NodeContextAction.distributeVertical),
                 ),
@@ -640,7 +653,7 @@ class _NodeCardState extends State<NodeCard> {
           ),
         AetherMenuItem(
           '仅移除当前节点',
-          icon: AetherIcons.delete,
+          iconWidget: const ExMindGlyphIcon(ExMindGlyph.removeKeepChildren),
           shortcut: 'Ctrl+Backspace',
           destructive: true,
           onPressed: () =>
@@ -765,7 +778,7 @@ class _NodeCardState extends State<NodeCard> {
           Padding(
             padding: const EdgeInsets.only(top: 2.0),
             child: AetherIcon(
-              AetherIcons.star,
+              AetherIcons.workspacePremium,
               size: 13.5,
               color: isSolid && fillColor.computeLuminance() > 0.55
                   ? const Color(0xFFB45309)
@@ -1485,7 +1498,7 @@ class _NodeMetaRow extends StatelessWidget {
         ],
         if (dueDate != null) ...[
           const SizedBox(width: 5),
-          AetherIcon(AetherIcons.timer, size: 11.5, color: fg),
+          AetherIcon(AetherIcons.calendarToday, size: 11.5, color: fg),
           const SizedBox(width: 2),
           Text(
             dueDate!.length >= 10 ? dueDate!.substring(5, 10) : dueDate!,

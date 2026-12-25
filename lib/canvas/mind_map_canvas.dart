@@ -13,6 +13,7 @@ import '../models/mind_map_project.dart';
 import '../models/mind_node.dart';
 import '../state/mind_map_controller.dart';
 import '../theme/node_palette.dart';
+import '../ui/exmind_glyphs.dart';
 import '../ui/exmind_tooltip.dart';
 import 'annotations_painter.dart';
 import 'canvas_quick_bars.dart';
@@ -43,6 +44,17 @@ class CanvasViewportController extends ChangeNotifier {
   bool Function()? _onClearEdgeSelection;
   bool Function()? _onDetachSelectedEdge;
   Future<Uint8List?> Function({double pixelRatio})? _onCaptureScenePng;
+  Rect? Function(String nodeId)? _onGetNodeGlobalRect;
+  Rect? Function()? _onGetQuickBarGlobalRect;
+
+  final ValueNotifier<int> _cameraMoveRevision = ValueNotifier<int>(0);
+
+  /// 供外部引导浮层监听画布平移/缩放变化，使锚点高亮与箭头提示实时紧贴目标节点。
+  Listenable get cameraListenable => _cameraMoveRevision;
+
+  void _notifyCameraMoved() {
+    _cameraMoveRevision.value++;
+  }
 
   void _attach({
     required VoidCallback onFitToScreen,
@@ -65,6 +77,8 @@ class CanvasViewportController extends ChangeNotifier {
     required bool Function() onDetachSelectedEdge,
     required Future<Uint8List?> Function({double pixelRatio})
         onCaptureScenePng,
+    required Rect? Function(String nodeId) onGetNodeGlobalRect,
+    required Rect? Function() onGetQuickBarGlobalRect,
   }) {
     _onFitToScreen = onFitToScreen;
     _onResetZoom = onResetZoom;
@@ -84,6 +98,8 @@ class CanvasViewportController extends ChangeNotifier {
     _onClearEdgeSelection = onClearEdgeSelection;
     _onDetachSelectedEdge = onDetachSelectedEdge;
     _onCaptureScenePng = onCaptureScenePng;
+    _onGetNodeGlobalRect = onGetNodeGlobalRect;
+    _onGetQuickBarGlobalRect = onGetQuickBarGlobalRect;
   }
 
   void _detach() {
@@ -105,6 +121,8 @@ class CanvasViewportController extends ChangeNotifier {
     _onClearEdgeSelection = null;
     _onDetachSelectedEdge = null;
     _onCaptureScenePng = null;
+    _onGetNodeGlobalRect = null;
+    _onGetQuickBarGlobalRect = null;
   }
 
   void _updateScale(double value) {
@@ -139,6 +157,18 @@ class CanvasViewportController extends ChangeNotifier {
   Future<Uint8List?> captureScenePngBytes({double pixelRatio = 2.0}) =>
       _onCaptureScenePng?.call(pixelRatio: pixelRatio) ??
       Future<Uint8List?>.value(null);
+
+  /// 获取指定节点卡片当前的全局屏幕矩形（用于精准对齐引导浮层、聚光灯与箭头提示）。
+  Rect? getNodeGlobalRect(String nodeId) => _onGetNodeGlobalRect?.call(nodeId);
+
+  /// 获取当前展示中的节点悬浮快捷编辑栏全局屏幕矩形。
+  Rect? getQuickBarGlobalRect() => _onGetQuickBarGlobalRect?.call();
+
+  @override
+  void dispose() {
+    _cameraMoveRevision.dispose();
+    super.dispose();
+  }
 }
 
 class _LayoutCacheEntry {
@@ -251,6 +281,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
 
   final GlobalKey _stackKey = GlobalKey();
   final GlobalKey _worldSceneBoundaryKey = GlobalKey();
+  final GlobalKey _quickBarKey = GlobalKey();
   final CanvasCameraNotifier _camera = CanvasCameraNotifier();
   Color _lastCanvasBg = Colors.white;
 
@@ -487,9 +518,42 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     return _detachFromParent(cid);
   }
 
+  void _handleCameraMoved() {
+    widget.viewportController._notifyCameraMoved();
+  }
+
+  Rect? _getNodeGlobalRect(String nodeId) {
+    final renderObj = _stackKey.currentContext?.findRenderObject();
+    if (renderObj is! RenderBox || !renderObj.hasSize) return null;
+    final worldRect = _latestLayout.nodeRects[nodeId];
+    if (worldRect == null) return null;
+    final localTopLeft = Offset(
+      worldRect.left * _scale + _panOffset.dx,
+      worldRect.top * _scale + _panOffset.dy,
+    );
+    final localBottomRight = Offset(
+      worldRect.right * _scale + _panOffset.dx,
+      worldRect.bottom * _scale + _panOffset.dy,
+    );
+    final globalTopLeft = renderObj.localToGlobal(localTopLeft);
+    final globalBottomRight = renderObj.localToGlobal(localBottomRight);
+    return Rect.fromPoints(globalTopLeft, globalBottomRight);
+  }
+
+  Rect? _getQuickBarGlobalRect() {
+    final renderObj = _quickBarKey.currentContext?.findRenderObject();
+    if (renderObj is! RenderBox || !renderObj.hasSize) return null;
+    final topLeft = renderObj.localToGlobal(Offset.zero);
+    final bottomRight = renderObj.localToGlobal(
+      renderObj.size.bottomRight(Offset.zero),
+    );
+    return Rect.fromPoints(topLeft, bottomRight);
+  }
+
   @override
   void initState() {
     super.initState();
+    _camera.addListener(_handleCameraMoved);
     widget.viewportController._attach(
       onFitToScreen: _fitToScreen,
       onResetZoom: _resetZoom,
@@ -509,6 +573,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       onClearEdgeSelection: _clearEdgeSelection,
       onDetachSelectedEdge: _detachSelectedEdge,
       onCaptureScenePng: _captureScenePngBytes,
+      onGetNodeGlobalRect: _getNodeGlobalRect,
+      onGetQuickBarGlobalRect: _getQuickBarGlobalRect,
     );
   }
 
@@ -536,12 +602,15 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         onClearEdgeSelection: _clearEdgeSelection,
         onDetachSelectedEdge: _detachSelectedEdge,
         onCaptureScenePng: _captureScenePngBytes,
+        onGetNodeGlobalRect: _getNodeGlobalRect,
+        onGetQuickBarGlobalRect: _getQuickBarGlobalRect,
       );
     }
   }
 
   @override
   void dispose() {
+    _camera.removeListener(_handleCameraMoved);
     widget.viewportController._detach();
     _camera.dispose();
     _isCanvasPanning.dispose();
@@ -1642,7 +1711,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     return <AetherMenuEntry>[
       AetherMenuItem(
         '在此添加自由主题',
-        icon: AetherIcons.addBox,
+        iconWidget: const ExMindGlyphIcon(ExMindGlyph.addFloatingNode),
         shortcut: '双击空白',
         onPressed: () {
           final pos =
@@ -1653,7 +1722,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       if (widget.onInsertFromTemplate != null)
         AetherMenuItem(
           '在此从模板插入...',
-          icon: AetherIcons.dashboard,
+          icon: AetherIcons.dashboardCustomize,
           shortcut: 'Ctrl+Shift+N',
           onPressed: () {
             final pos =
@@ -1664,7 +1733,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       if (widget.onInsertImageNode != null)
         AetherMenuItem(
           '在此插入图片节点',
-          icon: AetherIcons.gridView,
+          icon: AetherIcons.image,
           onPressed: () {
             final pos =
                 _blankMenuRelativeToRoot ?? _viewportCenterRelativeToRoot();
@@ -1694,7 +1763,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       const AetherMenuSeparator(),
       AetherMenuItem(
         '适应屏幕居中',
-        icon: AetherIcons.fullscreen,
+        icon: AetherIcons.fitScreen,
         shortcut: 'Ctrl+0',
         onPressed: _fitToScreen,
       ),
@@ -3430,9 +3499,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          AetherIcon(
-                            AetherIcons.link,
-                            size: 14,
+                          ExMindGlyphIcon(
+                            ExMindGlyph.nodeRelationship,
+                            size: 15,
                             color: scheme.primary,
                           ),
                           const SizedBox(width: 7),
@@ -3507,9 +3576,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          AetherIcon(
-                            AetherIcons.link,
-                            size: 14,
+                          ExMindGlyphIcon(
+                            ExMindGlyph.connectParent,
+                            size: 15,
                             color: scheme.primary,
                           ),
                           const SizedBox(width: 7),
@@ -3722,7 +3791,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                                     _viewportSize.width - 24.0,
                                   ),
                                 ),
-                                child: CanvasNodeQuickBar(
+                                child: KeyedSubtree(
+                                  key: _quickBarKey,
+                                  child: CanvasNodeQuickBar(
                                 node: selectedNode,
                                 selectedCount: widget.controller.selectedCount,
                                 onAddChild: () =>
@@ -3769,6 +3840,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                               onOpenStylePanel: () =>
                                   widget.onEditStyle(selectedNode.id),
                             ),
+                                ),
                               ),
                             ),
                           ),
@@ -3924,15 +3996,20 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            AetherIcon(
-                              _dropTarget == null
-                                  ? AetherIcons.dragIndicator
-                                  : (_dropTarget!.zone == DropZone.inside
-                                      ? AetherIcons.subdirectoryArrowRight
-                                      : AetherIcons.swapVert),
-                              size: 16,
-                              color: scheme.onPrimaryContainer,
-                            ),
+                            if (_dropTarget?.zone == DropZone.inside)
+                              ExMindGlyphIcon(
+                                ExMindGlyph.addChildNode,
+                                size: 16,
+                                color: scheme.onPrimaryContainer,
+                              )
+                            else
+                              AetherIcon(
+                                _dropTarget == null
+                                    ? AetherIcons.dragIndicator
+                                    : AetherIcons.swapVert,
+                                size: 16,
+                                color: scheme.onPrimaryContainer,
+                              ),
                             const SizedBox(width: 6),
                             ConstrainedBox(
                               constraints: const BoxConstraints(maxWidth: 180),
@@ -4950,10 +5027,12 @@ class _QuickConnectParentButtonState extends State<_QuickConnectParentButton> {
                   ),
                 ],
               ),
-              child: AetherIcon(
-                AetherIcons.link,
-                size: 12,
-                color: widget.accentColor,
+              child: Center(
+                child: ExMindGlyphIcon(
+                  ExMindGlyph.connectParent,
+                  size: 12,
+                  color: widget.accentColor,
+                ),
               ),
             ),
           ),

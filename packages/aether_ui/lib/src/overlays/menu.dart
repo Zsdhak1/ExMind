@@ -17,6 +17,7 @@ class AetherMenuItem extends AetherMenuEntry {
   const AetherMenuItem(
     this.label, {
     this.icon,
+    this.iconWidget,
     this.shortcut,
     this.enabled = true,
     this.destructive = false,
@@ -28,6 +29,7 @@ class AetherMenuItem extends AetherMenuEntry {
   final String label;
   final String? shortcut;
   final AetherIconName? icon;
+  final Widget? iconWidget;
   final bool enabled, destructive, keepOpen;
   final bool? checked;
   final VoidCallback? onPressed;
@@ -520,7 +522,14 @@ class _MenuRowState extends State<_MenuRow> {
               width: 26,
               child: Align(
                 alignment: Alignment.centerLeft,
-                child: r.icon == null
+                child: r.iconWidget != null
+                    ? _buildMenuIconWidget(
+                        r.iconWidget!,
+                        size: 17,
+                        color: fg,
+                        disabled: !r.enabled,
+                      )
+                    : r.icon == null
                     ? null
                     : AetherIcon(r.icon!, size: 17, color: fg),
               ),
@@ -603,6 +612,22 @@ class _MenuRowState extends State<_MenuRow> {
       ),
     );
   }
+}
+
+Widget _buildMenuIconWidget(
+  Widget child, {
+  required double size,
+  required Color color,
+  required bool disabled,
+}) {
+  final themed = IconTheme.merge(
+    data: IconThemeData(size: size, color: color, opacity: 1.0),
+    child: SizedBox.square(
+      dimension: size,
+      child: Center(child: child),
+    ),
+  );
+  return disabled ? Opacity(opacity: 0.38, child: themed) : themed;
 }
 
 class _Check extends StatefulWidget {

@@ -14,12 +14,12 @@ import 'local_image_provider.dart';
 AetherIconName iconForNodeKind(NodeKind kind) {
   return switch (kind) {
     NodeKind.topic => AetherIcons.article,
-    NodeKind.image => AetherIcons.gridView,
+    NodeKind.image => AetherIcons.image,
     NodeKind.file => AetherIcons.attachFile,
     NodeKind.checklist => AetherIcons.taskAlt,
     NodeKind.code => AetherIcons.code,
     NodeKind.link => AetherIcons.link,
-    NodeKind.metric => AetherIcons.speed,
+    NodeKind.metric => AetherIcons.monitoring,
     NodeKind.callout => AetherIcons.info,
   };
 }
@@ -196,7 +196,7 @@ class ImageNodeBody extends StatelessWidget {
           child: Row(
             children: [
               AetherIcon(
-                AetherIcons.gridView,
+                AetherIcons.image,
                 size: 13.5,
                 color: isInverted ? textColor : accentColor,
               ),
@@ -270,7 +270,7 @@ class ImageNodeBody extends StatelessWidget {
                               }
                               return Center(
                                 child: AetherIcon(
-                                  AetherIcons.gridView,
+                                  AetherIcons.image,
                                   size: 20,
                                   color: mutedFg.withValues(alpha: 0.45),
                                 ),
@@ -726,7 +726,7 @@ class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
               _MiniNodeActionBtn(
                 key: ValueKey('toggle_file_mode_${widget.node.id}'),
                 tooltip: '切换为文件卡片 (Alt+P)',
-                icon: AetherIcons.viewList,
+                icon: AetherIcons.visibilityOff,
                 color: mutedFg,
                 onTap: widget.onSwitchToBadge,
               ),

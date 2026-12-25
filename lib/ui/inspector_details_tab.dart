@@ -324,7 +324,7 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
           child: Row(
             children: [
               AetherIcon(
-                AetherIcons.star,
+                AetherIcons.workspacePremium,
                 size: 15,
                 color: node.isDeliverable
                     ? scheme.primary

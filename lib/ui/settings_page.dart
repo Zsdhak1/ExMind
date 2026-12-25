@@ -98,7 +98,7 @@ class _SettingsPageState extends State<SettingsPage> {
       group: 'AI 与联动',
       label: 'AI 模型',
       subtitle: 'OpenAI 兼容接口地址、本机密钥与采样参数',
-      icon: AetherIcons.key,
+      icon: AetherIcons.smartToy,
       keyName: 'settings_nav_ai',
     ),
     _SettingsNavItem(
@@ -114,7 +114,7 @@ class _SettingsPageState extends State<SettingsPage> {
       group: '数据与同步',
       label: '云端同步',
       subtitle: 'GitHub 私有库直连备份、自动防抖提交与 SHA 冲突检测',
-      icon: AetherIcons.upload,
+      icon: AetherIcons.cloudSync,
       keyName: 'settings_nav_cloud_sync',
     ),
   ];
@@ -1046,7 +1046,7 @@ class _SettingsPageState extends State<SettingsPage> {
         AetherSettingRow(
           title: '界面密度',
           subtitle: '调节控件高度与留白紧凑度',
-          icon: AetherIcons.formatSize,
+          icon: AetherIcons.densityMedium,
           trailing: SizedBox(
             width: densityWidth,
             child: AetherSegmentedControl<AetherDensity>(
@@ -1518,7 +1518,7 @@ class _SettingsPageState extends State<SettingsPage> {
               AetherTextField(
                 controller: _aiModelField,
                 hintText: 'deepseek-chat / gpt-4o-mini',
-                leadingIcon: AetherIcons.tune,
+                leadingIcon: AetherIcons.smartToy,
                 onChanged: (_) => _syncAiConfig(),
               ),
             ],
@@ -1972,7 +1972,7 @@ class _SettingsPageState extends State<SettingsPage> {
                       label: gh.hasAccount
                           ? '重新登录 / 自动配置仓库'
                           : '使用 GitHub 账号登录',
-                      leadingIcon: AetherIcons.openInNew,
+                      leadingIcon: AetherIcons.login,
                       variant: gh.hasAccount
                           ? AetherButtonVariant.outlined
                           : AetherButtonVariant.filled,
@@ -2026,7 +2026,7 @@ class _SettingsPageState extends State<SettingsPage> {
               AetherSettingRow(
                 title: '启用 GitHub 私有库同步',
                 subtitle: '所有导图以明文 JSON 同步到你自己的私有仓库，支持多台电脑无缝接力',
-                icon: AetherIcons.upload,
+                icon: AetherIcons.cloudSync,
                 trailing: AetherSwitch(
                   key: const ValueKey('github_sync_enabled_switch'),
                   value: gh.enabled,
@@ -2041,7 +2041,7 @@ class _SettingsPageState extends State<SettingsPage> {
               AetherSettingRow(
                 title: '保存后自动防抖推送',
                 subtitle: '每次编辑落盘 6 秒后静默合并提交；若检测到远端冲突则暂停并提示',
-                icon: AetherIcons.restartAlt,
+                icon: AetherIcons.cloudSync,
                 trailing: AetherSwitch(
                   value: gh.autoSyncOnSave,
                   onChanged: (v) {
@@ -2175,7 +2175,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     AetherButton(
                       key: const ValueKey('gh_test_btn'),
                       label: _testingGitHub ? '测试中...' : '测试仓库连接',
-                      leadingIcon: AetherIcons.link,
+                      leadingIcon: AetherIcons.sync,
                       variant: AetherButtonVariant.outlined,
                       tone: AetherTone.neutral,
                       size: AetherControlSize.small,
@@ -2186,7 +2186,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     AetherButton(
                       key: const ValueKey('gh_push_btn'),
                       label: ctrl.isSyncingGitHub ? '同步中...' : '立即推送当前项目',
-                      leadingIcon: AetherIcons.upload,
+                      leadingIcon: AetherIcons.cloudUpload,
                       variant: AetherButtonVariant.tonal,
                       size: AetherControlSize.small,
                       onPressed: ctrl.isSyncingGitHub
@@ -2212,7 +2212,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     AetherButton(
                       key: const ValueKey('gh_pull_btn'),
                       label: '从 GitHub 拉取全部',
-                      leadingIcon: AetherIcons.download,
+                      leadingIcon: AetherIcons.cloudDownload,
                       variant: AetherButtonVariant.outlined,
                       tone: AetherTone.neutral,
                       size: AetherControlSize.small,

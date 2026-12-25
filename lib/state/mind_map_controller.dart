@@ -15,6 +15,7 @@ import '../models/mind_node.dart';
 import '../models/node_chat.dart';
 import '../models/node_template.dart';
 import '../models/project_index.dart';
+import '../models/tutorial_project_factory.dart';
 import '../services/ai_service.dart';
 import '../services/attachment_service.dart';
 import '../services/github_sync_service.dart';
@@ -249,6 +250,8 @@ class MindMapController extends ChangeNotifier {
   }
 
   MindMapProject? get activeProject => _activeProject;
+  bool get isActiveProjectTutorial =>
+      _activeProject?.id == TutorialProjectFactory.tutorialProjectId;
   bool get isEditing => editingNodeId != null;
   bool get canUndo => _undoStack.isNotEmpty;
   bool get canRedo => _redoStack.isNotEmpty;
@@ -460,6 +463,46 @@ class MindMapController extends ChangeNotifier {
     if (MediaPreviewService.instance.supportsLocalMedia) {
       unawaited(backfillMissingThumbnailsForActiveProject());
     }
+  }
+
+  /// 打开内置「ExMind 交互式上手指南」教学项目；若 [reset] 为 true 或本地尚无有效副本，
+  /// 则重新生成一份干净的示例导图并切换过去（已在回收站中的教学项目会自动恢复）。
+  Future<void> openOrResetTutorialProject({bool reset = false}) async {
+    await flushSave();
+    const tutorialId = TutorialProjectFactory.tutorialProjectId;
+    final existingSummary = _index.projects
+        .where((p) => p.id == tutorialId)
+        .cast<ProjectSummary?>()
+        .firstWhere((_) => true, orElse: () => null);
+
+    if (!reset && existingSummary != null) {
+      if (_activeProject?.id == tutorialId) {
+        if (existingSummary.isTrashed) {
+          final restored = _index.projects.map((p) {
+            if (p.id == tutorialId) return p.copyWith(trashedAt: null);
+            return p;
+          }).toList();
+          _index = _index.copyWith(projects: restored);
+          await _storage.saveIndex(_index);
+          notifyListeners();
+        }
+        return;
+      }
+      final loaded = await _storage.loadProject(tutorialId);
+      if (loaded != null) {
+        await switchProject(tutorialId);
+        return;
+      }
+    }
+
+    final tutorial = TutorialProjectFactory.create();
+    _drillDownRootId = null;
+    await _persistNewProject(
+      tutorial,
+      switchToIt: true,
+      isStarred: existingSummary?.isStarred ?? false,
+    );
+    notifyListeners();
   }
 
   Future<void> createProject(String rawName) async {

@@ -209,7 +209,7 @@ class NodeHarnessSection extends StatelessWidget {
             ExMindTooltip(
               message: '复制节点 ID（告诉 Antigravity / Codex 绑定到本节点）',
               child: AetherIconButton(
-                icon: AetherIcons.link,
+                icon: AetherIcons.contentCopy,
                 semanticLabel: '复制节点 ID',
                 size: AetherControlSize.small,
                 onPressed: () => unawaited(_copyNodeId(context)),
@@ -408,7 +408,7 @@ class NodeHarnessSection extends StatelessWidget {
                                   todo.isDone || todo.status == 'done'
                                       ? AetherIcons.checkCircle
                                       : (todo.status == 'in_progress'
-                                          ? AetherIcons.bolt
+                                          ? AetherIcons.playArrow
                                           : AetherIcons.radioButtonUnchecked),
                                   size: 13,
                                   color: todo.isDone || todo.status == 'done'

@@ -1498,6 +1498,249 @@ enum AetherIcons {
       fontFamily: 'AetherRoundedFilled',
       fontPackage: 'aether_ui',
     ),
+  ),
+  image(
+    'image',
+    IconData(0xe3f4, fontFamily: 'AetherRounded', fontPackage: 'aether_ui'),
+    IconData(
+      0xe3f4,
+      fontFamily: 'AetherRoundedFilled',
+      fontPackage: 'aether_ui',
+    ),
+  ),
+  linkOff(
+    'link_off',
+    IconData(0xe16f, fontFamily: 'AetherRounded', fontPackage: 'aether_ui'),
+    IconData(
+      0xe16f,
+      fontFamily: 'AetherRoundedFilled',
+      fontPackage: 'aether_ui',
+    ),
+  ),
+  alignHorizontalLeft(
+    'align_horizontal_left',
+    IconData(0xe00d, fontFamily: 'AetherRounded', fontPackage: 'aether_ui'),
+    IconData(
+      0xe00d,
+      fontFamily: 'AetherRoundedFilled',
+      fontPackage: 'aether_ui',
+    ),
+  ),
+  alignHorizontalCenter(
+    'align_horizontal_center',
+    IconData(0xe00f, fontFamily: 'AetherRounded', fontPackage: 'aether_ui'),
+    IconData(
+      0xe00f,
+      fontFamily: 'AetherRoundedFilled',
+      fontPackage: 'aether_ui',
+    ),
+  ),
+  alignHorizontalRight(
+    'align_horizontal_right',
+    IconData(0xe010, fontFamily: 'AetherRounded', fontPackage: 'aether_ui'),
+    IconData(
+      0xe010,
+      fontFamily: 'AetherRoundedFilled',
+      fontPackage: 'aether_ui',
+    ),
+  ),
+  alignVerticalTop(
+    'align_vertical_top',
+    IconData(0xe00c, fontFamily: 'AetherRounded', fontPackage: 'aether_ui'),
+    IconData(
+      0xe00c,
+      fontFamily: 'AetherRoundedFilled',
+      fontPackage: 'aether_ui',
+    ),
+  ),
+  alignVerticalCenter(
+    'align_vertical_center',
+    IconData(0xe011, fontFamily: 'AetherRounded', fontPackage: 'aether_ui'),
+    IconData(
+      0xe011,
+      fontFamily: 'AetherRoundedFilled',
+      fontPackage: 'aether_ui',
+    ),
+  ),
+  alignVerticalBottom(
+    'align_vertical_bottom',
+    IconData(0xe015, fontFamily: 'AetherRounded', fontPackage: 'aether_ui'),
+    IconData(
+      0xe015,
+      fontFamily: 'AetherRoundedFilled',
+      fontPackage: 'aether_ui',
+    ),
+  ),
+  horizontalDistribute(
+    'horizontal_distribute',
+    IconData(0xe014, fontFamily: 'AetherRounded', fontPackage: 'aether_ui'),
+    IconData(
+      0xe014,
+      fontFamily: 'AetherRoundedFilled',
+      fontPackage: 'aether_ui',
+    ),
+  ),
+  verticalDistribute(
+    'vertical_distribute',
+    IconData(0xe076, fontFamily: 'AetherRounded', fontPackage: 'aether_ui'),
+    IconData(
+      0xe076,
+      fontFamily: 'AetherRoundedFilled',
+      fontPackage: 'aether_ui',
+    ),
+  ),
+  workspacePremium(
+    'workspace_premium',
+    IconData(0xe7af, fontFamily: 'AetherRounded', fontPackage: 'aether_ui'),
+    IconData(
+      0xe7af,
+      fontFamily: 'AetherRoundedFilled',
+      fontPackage: 'aether_ui',
+    ),
+  ),
+  lightbulb(
+    'lightbulb',
+    IconData(0xe90f, fontFamily: 'AetherRounded', fontPackage: 'aether_ui'),
+    IconData(
+      0xe90f,
+      fontFamily: 'AetherRoundedFilled',
+      fontPackage: 'aether_ui',
+    ),
+  ),
+  cloudSync(
+    'cloud_sync',
+    IconData(0xeb5a, fontFamily: 'AetherRounded', fontPackage: 'aether_ui'),
+    IconData(
+      0xeb5a,
+      fontFamily: 'AetherRoundedFilled',
+      fontPackage: 'aether_ui',
+    ),
+  ),
+  importExport(
+    'import_export',
+    IconData(0xe8d5, fontFamily: 'AetherRounded', fontPackage: 'aether_ui'),
+    IconData(
+      0xe8d5,
+      fontFamily: 'AetherRoundedFilled',
+      fontPackage: 'aether_ui',
+    ),
+  ),
+  selectAll(
+    'select_all',
+    IconData(0xe162, fontFamily: 'AetherRounded', fontPackage: 'aether_ui'),
+    IconData(
+      0xe162,
+      fontFamily: 'AetherRoundedFilled',
+      fontPackage: 'aether_ui',
+    ),
+  ),
+  dashboardCustomize(
+    'dashboard_customize',
+    IconData(0xe99b, fontFamily: 'AetherRounded', fontPackage: 'aether_ui'),
+    IconData(
+      0xe99b,
+      fontFamily: 'AetherRoundedFilled',
+      fontPackage: 'aether_ui',
+    ),
+  ),
+  send(
+    'send',
+    IconData(0xe163, fontFamily: 'AetherRounded', fontPackage: 'aether_ui'),
+    IconData(
+      0xe163,
+      fontFamily: 'AetherRoundedFilled',
+      fontPackage: 'aether_ui',
+    ),
+  ),
+  chatBubble(
+    'chat_bubble',
+    IconData(0xe0cb, fontFamily: 'AetherRounded', fontPackage: 'aether_ui'),
+    IconData(
+      0xe0cb,
+      fontFamily: 'AetherRoundedFilled',
+      fontPackage: 'aether_ui',
+    ),
+  ),
+  smartToy(
+    'smart_toy',
+    IconData(0xf06c, fontFamily: 'AetherRounded', fontPackage: 'aether_ui'),
+    IconData(
+      0xf06c,
+      fontFamily: 'AetherRoundedFilled',
+      fontPackage: 'aether_ui',
+    ),
+  ),
+  formatPaint(
+    'format_paint',
+    IconData(0xe243, fontFamily: 'AetherRounded', fontPackage: 'aether_ui'),
+    IconData(
+      0xe243,
+      fontFamily: 'AetherRoundedFilled',
+      fontPackage: 'aether_ui',
+    ),
+  ),
+  restoreFromTrash(
+    'restore_from_trash',
+    IconData(0xe938, fontFamily: 'AetherRounded', fontPackage: 'aether_ui'),
+    IconData(
+      0xe938,
+      fontFamily: 'AetherRoundedFilled',
+      fontPackage: 'aether_ui',
+    ),
+  ),
+  deleteForever(
+    'delete_forever',
+    IconData(0xe92b, fontFamily: 'AetherRounded', fontPackage: 'aether_ui'),
+    IconData(
+      0xe92b,
+      fontFamily: 'AetherRoundedFilled',
+      fontPackage: 'aether_ui',
+    ),
+  ),
+  login(
+    'login',
+    IconData(0xea77, fontFamily: 'AetherRounded', fontPackage: 'aether_ui'),
+    IconData(
+      0xea77,
+      fontFamily: 'AetherRoundedFilled',
+      fontPackage: 'aether_ui',
+    ),
+  ),
+  myLocation(
+    'my_location',
+    IconData(0xe55c, fontFamily: 'AetherRounded', fontPackage: 'aether_ui'),
+    IconData(
+      0xe55c,
+      fontFamily: 'AetherRoundedFilled',
+      fontPackage: 'aether_ui',
+    ),
+  ),
+  monitoring(
+    'monitoring',
+    IconData(0xf190, fontFamily: 'AetherRounded', fontPackage: 'aether_ui'),
+    IconData(
+      0xf190,
+      fontFamily: 'AetherRoundedFilled',
+      fontPackage: 'aether_ui',
+    ),
+  ),
+  densityMedium(
+    'density_medium',
+    IconData(0xeb9e, fontFamily: 'AetherRounded', fontPackage: 'aether_ui'),
+    IconData(
+      0xeb9e,
+      fontFamily: 'AetherRoundedFilled',
+      fontPackage: 'aether_ui',
+    ),
+  ),
+  findReplace(
+    'find_replace',
+    IconData(0xe881, fontFamily: 'AetherRounded', fontPackage: 'aether_ui'),
+    IconData(
+      0xe881,
+      fontFamily: 'AetherRoundedFilled',
+      fontPackage: 'aether_ui',
+    ),
   );
 
   const AetherIcons(this.symbol, this.outline, this.filled);

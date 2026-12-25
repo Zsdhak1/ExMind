@@ -728,6 +728,7 @@ void otherControls() {
           if (op.evaluate().isEmpty) return 0;
           return t.widget<Opacity>(op.first).opacity;
         }
+
         expect(progress(), 0);
         await t.tap(find.text('Tag'));
         await advance(t, 35);
@@ -1185,4 +1186,134 @@ void otherControls() {
     await advance(t);
     expect(value, lessThan(5));
   });
+
+  testWidgets(
+    'AetherIconButton & AetherButton iconWidget inherits size, IconTheme color and disabled opacity',
+    (t) async {
+      IconThemeData? iconBtnEnabledTheme;
+      IconThemeData? iconBtnDisabledTheme;
+      IconThemeData? btnTheme;
+
+      Widget probe(void Function(IconThemeData) capture, Key key) => Builder(
+        key: key,
+        builder: (ctx) {
+          final theme = IconTheme.of(ctx);
+          capture(theme);
+          return const SizedBox.expand();
+        },
+      );
+
+      await mount(
+        t,
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 8,
+          children: [
+            AetherIconButton(
+              size: AetherControlSize.small,
+              semanticLabel: 'Custom active',
+              icon: AetherIcons.add,
+              iconWidget: probe(
+                (d) => iconBtnEnabledTheme = d,
+                const ValueKey('ib-en'),
+              ),
+              flat: true,
+              onPressed: () {},
+            ),
+            AetherIconButton(
+              size: AetherControlSize.large,
+              semanticLabel: 'Custom disabled',
+              iconWidget: probe(
+                (d) => iconBtnDisabledTheme = d,
+                const ValueKey('ib-dis'),
+              ),
+              flat: true,
+              onPressed: null,
+            ),
+            AetherButton(
+              label: 'Insert',
+              size: AetherControlSize.standard,
+              leadingIcon: AetherIcons.add,
+              iconWidget: probe((d) => btnTheme = d, const ValueKey('btn-en')),
+              onPressed: () {},
+            ),
+          ],
+        ),
+      );
+
+      // iconWidget takes priority over icon / leadingIcon.
+      expect(find.byType(AetherIcon), findsNothing);
+      final colors = AetherTheme.colorsOf(
+        t.element(find.byKey(const ValueKey('ib-en'))),
+      );
+      expect(iconBtnEnabledTheme?.size, 16);
+      expect(iconBtnEnabledTheme?.color, colors.onSurfaceVariant);
+      expect(iconBtnDisabledTheme?.size, 20);
+      expect(iconBtnDisabledTheme?.color, colors.onSurfaceVariant);
+      expect(btnTheme?.size, 18);
+      expect(btnTheme?.color, colors.onPrimary);
+
+      // Disabled custom iconWidget is dimmed via Opacity(0.38) without double-dimming.
+      final disabledOpacity = t.widget<Opacity>(
+        find
+            .ancestor(
+              of: find.byKey(const ValueKey('ib-dis')),
+              matching: find.byType(Opacity),
+            )
+            .first,
+      );
+      expect(disabledOpacity.opacity, closeTo(0.38, 0.01));
+      expect(
+        t.getSize(find.byKey(const ValueKey('ib-en'))),
+        const Size(16, 16),
+      );
+      expect(
+        t.getSize(find.byKey(const ValueKey('ib-dis'))),
+        const Size(20, 20),
+      );
+    },
+  );
+
+  testWidgets(
+    'AetherIconButton flat disabled foreground is visibly dimmer than enabled neutral flat',
+    (t) async {
+      await mount(
+        t,
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AetherIconButton(
+              key: const ValueKey('flat-enabled'),
+              icon: AetherIcons.formatBold,
+              semanticLabel: 'Enabled',
+              flat: true,
+              onPressed: () {},
+            ),
+            const AetherIconButton(
+              key: ValueKey('flat-disabled'),
+              icon: AetherIcons.formatBold,
+              semanticLabel: 'Disabled',
+              flat: true,
+              onPressed: null,
+            ),
+          ],
+        ),
+      );
+      final enabledIcon = t.widget<AetherIcon>(
+        find.descendant(
+          of: find.byKey(const ValueKey('flat-enabled')),
+          matching: find.byType(AetherIcon),
+        ),
+      );
+      final disabledIcon = t.widget<AetherIcon>(
+        find.descendant(
+          of: find.byKey(const ValueKey('flat-disabled')),
+          matching: find.byType(AetherIcon),
+        ),
+      );
+      expect(disabledIcon.color, isNot(enabledIcon.color));
+      expect(disabledIcon.color!.a, lessThan(enabledIcon.color!.a));
+      expect(disabledIcon.color!.a, closeTo(0.38, 0.01));
+    },
+  );
 }
