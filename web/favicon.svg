@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <defs>
+    <mask id="g" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="100">
+      <rect width="100" height="100" fill="#fff"/>
+      <path stroke="#000" fill="none" stroke-width="40.12" stroke-linecap="butt" d="M6 75.5 H20 C52 75.5 48 24.5 80 24.5 H94"/>
+    </mask>
+    <linearGradient id="b0" gradientUnits="userSpaceOnUse" x1="6" y1="14" x2="94" y2="86"><stop offset="0" stop-color="#FF7F4A"/><stop offset="0.33" stop-color="#E23C66"/><stop offset="0.66" stop-color="#4731B9"/><stop offset="1" stop-color="#5F78FF"/></linearGradient>
+    <linearGradient id="b1" gradientUnits="userSpaceOnUse" x1="6" y1="14" x2="94" y2="86"><stop offset="0" stop-color="#FD5759"/><stop offset="0.33" stop-color="#C62B70"/><stop offset="0.66" stop-color="#4632CE"/><stop offset="1" stop-color="#6963FC"/></linearGradient>
+    <linearGradient id="b2" gradientUnits="userSpaceOnUse" x1="6" y1="14" x2="94" y2="86"><stop offset="0" stop-color="#E13482"/><stop offset="0.33" stop-color="#A51E83"/><stop offset="0.66" stop-color="#5125BA"/><stop offset="1" stop-color="#8056F9"/></linearGradient>
+    <linearGradient id="b3" gradientUnits="userSpaceOnUse" x1="6" y1="14" x2="94" y2="86"><stop offset="0" stop-color="#AF2BAD"/><stop offset="0.33" stop-color="#731A80"/><stop offset="0.66" stop-color="#712DC4"/><stop offset="1" stop-color="#B365FB"/></linearGradient>
+    <linearGradient id="f0" gradientUnits="userSpaceOnUse" x1="6" y1="38" x2="94" y2="62"><stop offset="0" stop-color="#6237E8"/><stop offset="0.33" stop-color="#C625AE"/><stop offset="0.66" stop-color="#FF5044"/><stop offset="1" stop-color="#FF8837"/></linearGradient>
+    <linearGradient id="f1" gradientUnits="userSpaceOnUse" x1="6" y1="38" x2="94" y2="62"><stop offset="0" stop-color="#9B31D3"/><stop offset="0.33" stop-color="#EC3084"/><stop offset="0.66" stop-color="#FF6026"/><stop offset="1" stop-color="#FFB234"/></linearGradient>
+    <linearGradient id="f2" gradientUnits="userSpaceOnUse" x1="6" y1="38" x2="94" y2="62"><stop offset="0" stop-color="#D9339C"/><stop offset="0.33" stop-color="#FC424E"/><stop offset="0.66" stop-color="#FF8823"/><stop offset="1" stop-color="#FFD568"/></linearGradient>
+    <linearGradient id="f3" gradientUnits="userSpaceOnUse" x1="6" y1="38" x2="94" y2="62"><stop offset="0" stop-color="#F44476"/><stop offset="0.33" stop-color="#FF6047"/><stop offset="0.66" stop-color="#FFAC37"/><stop offset="1" stop-color="#FFE18B"/></linearGradient>
+  </defs>
+  <g mask="url(#g)" fill="none" stroke-width="6.12" stroke-linecap="butt">
+    <path stroke="url(#b0)" d="M6 11 H20 C52 11 48 62 80 62 H94"/>
+    <path stroke="url(#b1)" d="M6 20 H20 C52 20 48 71 80 71 H94"/>
+    <path stroke="url(#b2)" d="M6 29 H20 C52 29 48 80 80 80 H94"/>
+    <path stroke="url(#b3)" d="M6 38 H20 C52 38 48 89 80 89 H94"/>
+  </g>
+  <g transform="translate(0 100) scale(1 -1)" fill="none" stroke-width="6.12" stroke-linecap="butt">
+    <path stroke="url(#f0)" d="M6 11 H20 C52 11 48 62 80 62 H94"/>
+    <path stroke="url(#f1)" d="M6 20 H20 C52 20 48 71 80 71 H94"/>
+    <path stroke="url(#f2)" d="M6 29 H20 C52 29 48 80 80 80 H94"/>
+    <path stroke="url(#f3)" d="M6 38 H20 C52 38 48 89 80 89 H94"/>
+  </g>
+</svg>

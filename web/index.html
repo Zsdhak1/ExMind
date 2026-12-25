@@ -12,10 +12,12 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta name="apple-mobile-web-app-title" content="ExMind">
-  <link rel="apple-touch-icon" href="icons/Icon-192.png">
+  <link rel="apple-touch-icon" href="icons/Icon-192.png?v=d8">
 
-  <!-- Favicon -->
-  <link rel="icon" type="image/png" href="favicon.png"/>
+  <!-- Favicon (cache-busted URLs ensure browsers immediately refresh from default icon) -->
+  <link rel="icon" type="image/svg+xml" href="favicon.svg?v=d8"/>
+  <link rel="icon" type="image/png" sizes="64x64" href="favicon.png?v=d8"/>
+  <link rel="shortcut icon" href="favicon.ico?v=d8"/>
 
   <title>ExMind</title>
   <link rel="manifest" href="manifest.json">

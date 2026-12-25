@@ -55,7 +55,7 @@ exmind.hljup.cn {
 		header @version_manifest Cache-Control "no-store, no-cache, must-revalidate"
 
 		@mutable {
-			path / /index.html /flutter_bootstrap.js /main.dart.js /flutter_service_worker.js /manifest.json
+			path / /index.html /flutter_bootstrap.js /main.dart.js /flutter_service_worker.js /manifest.json /favicon.ico /favicon.png /favicon.svg
 		}
 		header @mutable Cache-Control "no-cache"
 

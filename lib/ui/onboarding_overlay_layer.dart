@@ -378,6 +378,17 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
     return local;
   }
 
+  bool _shouldOffsetBannerRightForTopAnchor(
+    WalkthroughStep? step,
+    Size viewport,
+  ) {
+    if (step == null) return false;
+    final isTopCenterAnchor =
+        step.anchor == OnboardingAnchorId.topCenterAddChild ||
+        step.anchor == OnboardingAnchorId.topCenterToolbar;
+    return isTopCenterAnchor && viewport.width >= 980.0;
+  }
+
   Rect? _measureWalkthroughBannerRect(Size viewport) {
     final renderObject = _walkthroughBannerKey.currentContext
         ?.findRenderObject();
@@ -400,10 +411,18 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
       }
     }
     final bounds = _topCenterHorizontalBounds(viewport);
+    final top = widget.topSafe + widget.topToolbarReserve + 8;
+    if (_shouldOffsetBannerRightForTopAnchor(
+      widget.controller.currentWalkthroughStep,
+      viewport,
+    )) {
+      final width = math.min(430.0, bounds.width * 0.42);
+      final left = bounds.left + bounds.width - width;
+      return Rect.fromLTWH(left, top, width, 108);
+    }
     final width = math.min(620.0, bounds.width);
     final left = bounds.left + (bounds.width - width) * 0.5;
-    final top = widget.topSafe + widget.topToolbarReserve + 4;
-    return Rect.fromLTWH(left, top, width, 118);
+    return Rect.fromLTWH(left, top, width, 108);
   }
 
   ({double left, double width}) _topCenterHorizontalBounds(Size viewport) {
@@ -698,7 +717,10 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
             }
 
             // 2. Mode 5 — Checklist floating pill / expanded card (bottom-right, non-blocking).
-            if (!suppress && c.checklistVisible) {
+            // Product Tour 暗幕导览期间先隐藏清单，避免暗幕后方出现无关浮层与卡片边缘碰撞。
+            if (!suppress &&
+                c.checklistVisible &&
+                c.activeMode != OnboardingMode.productTour) {
               children.add(
                 _buildChecklistOverlay(
                   controller: c,
@@ -1186,15 +1208,18 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
   }) {
     final total = controller.walkthroughSteps.length;
     final hBounds = _topCenterHorizontalBounds(viewport);
-    final maxBannerWidth = math.min(620.0, hBounds.width);
-    final top = widget.topSafe + widget.topToolbarReserve + 6.0;
+    final offsetRight = _shouldOffsetBannerRightForTopAnchor(step, viewport);
+    final maxBannerWidth = offsetRight
+        ? math.min(430.0, hBounds.width * 0.42)
+        : math.min(620.0, hBounds.width);
+    final top = widget.topSafe + widget.topToolbarReserve + 8.0;
 
     return Positioned(
       top: top,
       left: hBounds.left,
       width: hBounds.width,
       child: Align(
-        alignment: Alignment.topCenter,
+        alignment: offsetRight ? Alignment.topRight : Alignment.topCenter,
         child: AetherWindowInteractive(
           child: ConstrainedBox(
             constraints: BoxConstraints(maxWidth: maxBannerWidth),
