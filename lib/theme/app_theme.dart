@@ -1,5 +1,4 @@
 import 'package:aether_ui/aether_ui.dart';
-import 'package:aether_ui/surface_lab.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// ExMind 浅色与深色主题配置（由 AetherTheme 与 AetherSurfaceLab 驱动）。
@@ -17,23 +16,6 @@ class AppTheme {
     (name: '翡翠', color: Color(0xFF059669)),
     (name: '黛青', color: Color(0xFF0F766E)),
   ];
-
-  /// AetherSurfaceLab 官方克制浅光影预设（兼顾边缘高光、柔和投影与画布主次平衡）。
-  static final AetherSurfaceProfile defaultSurfaceProfile =
-      AetherSurfaceLab.profileOf(AetherSurfacePreset.subtle);
-
-  static AetherLighting get defaultLighting => defaultSurfaceProfile.lighting;
-
-  static AetherDepth createDefaultDepth() =>
-      defaultSurfaceProfile.depth ??
-      AetherDepth(
-        thickness: 0.75,
-        gap: 0.0,
-        rise: 10.0,
-        pull: 0.25,
-        detent: 0.45,
-        rebound: 0.35,
-      );
 
   static AetherThemeData aetherData({
     required Brightness brightness,

@@ -19,6 +19,7 @@ import '../state/mind_map_controller.dart';
 import '../theme/app_theme.dart';
 import 'exmind_tooltip.dart';
 import 'github_auth_dialog.dart';
+import 'surface_tuning_panel.dart';
 
 /// 设置页左侧分类导航枚举。
 enum SettingsCategory {
@@ -152,6 +153,7 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _showHarnessPromptPreview = false;
   bool _copiedHarnessPrompt = false;
   bool _previewSwitch = true;
+  double _previewSlider = .4;
   bool _testingAi = false;
   String? _aiTestResult;
   bool _aiTestSuccess = false;
@@ -2102,7 +2104,8 @@ class _SettingsPageState extends State<SettingsPage> {
                 trailing: SizedBox(width: finishWidth, child: finishControl),
                 mobileControl: finishControl,
               ),
-            if (ctrl.surfaceLightingEnabled)
+            if (ctrl.surfaceLightingEnabled &&
+                ctrl.surfaceFinish == AetherFinish.dynamic)
               _ResponsiveSettingItem(
                 title: '阻尼与弹性手感',
                 subtitle: '拖动开关和分段滑块时启用档位吸附回弹',
@@ -2171,6 +2174,11 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                 ],
               ),
+              AetherSlider(
+                semanticLabel: '试玩滑块',
+                value: _previewSlider,
+                onChanged: (value) => setState(() => _previewSlider = value),
+              ),
               AetherTextField(
                 controller: _previewField,
                 leadingIcon: AetherIcons.edit,
@@ -2182,6 +2190,11 @@ class _SettingsPageState extends State<SettingsPage> {
             ],
           ),
         ),
+        if (ctrl.surfaceLightingEnabled &&
+            ctrl.surfaceFinish != AetherFinish.flat) ...[
+          const SizedBox(height: 16),
+          SurfaceTuningPanel(controller: ctrl),
+        ],
       ],
     );
   }

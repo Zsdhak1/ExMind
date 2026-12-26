@@ -22,6 +22,7 @@ extension MindMapControllerAppearance on MindMapController {
       }
       _tactileMotionEnabled =
           prefs.getBool(MindMapController._prefTactileMotion) ?? true;
+      _surfaceTuning.value = SurfaceTuning.decode(prefs.get(SurfaceTuning.key));
       final densityIdx = prefs.getInt(MindMapController._prefDensity);
       if (densityIdx != null &&
           densityIdx >= 0 &&
@@ -182,6 +183,26 @@ extension MindMapControllerAppearance on MindMapController {
     setThemeMode(
       themeMode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark,
     );
+  }
+
+  void setSurfaceTuning(SurfaceTuning value) {
+    _surfaceTuning.value = value;
+    if (!persistAppearance) return;
+    // 连续拖动只合并写入光影配置，不重写其余偏好。
+    _surfaceSaveTimer?.cancel();
+    _surfaceSaveTimer = Timer(const Duration(milliseconds: 260), () {
+      unawaited(_saveSurfaceTuning());
+    });
+  }
+
+  Future<void> _saveSurfaceTuning() async {
+    final snapshot = _surfaceTuning.value.encode();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(SurfaceTuning.key, snapshot);
+    } catch (_) {
+      // 与其他外观偏好一致，写入失败仍保留本次会话的设置。
+    }
   }
 
   void setSurfaceLightingEnabled(bool enabled) {

@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:aether_ui/aether_ui.dart';
 import 'package:aether_ui/surface_lab.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
@@ -27,6 +28,7 @@ import '../services/media_preview_service.dart';
 import '../services/thumbnail_service.dart';
 import '../storage/storage_repository.dart';
 import '../theme/node_palette.dart';
+import '../theme/surface_tuning.dart';
 
 part 'mind_map_controller_appearance.dart';
 part 'mind_map_controller_ai.dart';
@@ -285,11 +287,14 @@ class MindMapController extends ChangeNotifier {
 
   /// 仅供根部主题与光影监听，避免选中节点/拖拽画布时触发 MaterialApp 整棵重建。
   final ValueNotifier<int> appearanceRevision = ValueNotifier<int>(0);
+  final _surfaceTuning = ValueNotifier(SurfaceTuning.defaults);
+  ValueListenable<SurfaceTuning> get surfaceTuning => _surfaceTuning;
 
   /// 仅供整体界面缩放监听，拖动缩放滑块时只做轻量矩阵变换，零主题重建。
   final ValueNotifier<double> uiScaleListenable = ValueNotifier<double>(1.0);
 
   Timer? _appearanceSaveTimer;
+  Timer? _surfaceSaveTimer;
 
   MindMapProject? _freeDragStartSnapshot;
   String? _freeDragNodeId;
@@ -1508,6 +1513,10 @@ class MindMapController extends ChangeNotifier {
     _disposed = true;
     _saveTimer?.cancel();
     _appearanceSaveTimer?.cancel();
+    if (_surfaceSaveTimer?.isActive ?? false) {
+      _surfaceSaveTimer!.cancel();
+      unawaited(_saveSurfaceTuning());
+    }
     _autoSyncTimer?.cancel();
     for (final token in _aiCancelTokens.values) {
       token.cancel();
@@ -1519,6 +1528,7 @@ class MindMapController extends ChangeNotifier {
     _githubSyncService.close();
     unawaited(_harnessBridge.stop());
     appearanceRevision.dispose();
+    _surfaceTuning.dispose();
     uiScaleListenable.dispose();
     super.dispose();
   }

@@ -18,6 +18,7 @@ import 'state/mind_map_controller.dart';
 import 'storage/local_storage_factory.dart';
 import 'storage/storage_repository.dart';
 import 'theme/app_theme.dart';
+import 'theme/surface_tuning.dart';
 import 'ui/theme_transition_shell.dart';
 import 'ui/workbench_page.dart';
 
@@ -73,7 +74,6 @@ class ExMindApp extends StatefulWidget {
 class _ExMindAppState extends State<ExMindApp> {
   late final MindMapController _controller;
   late final AppLifecycleListener _lifecycleListener;
-  final AetherDepth _surfaceDepth = AppTheme.createDefaultDepth();
   late final Widget _homeWidget;
 
   // 缓存计算开销大的色板与 ThemeData，避免窗口拖动调尺寸时每帧重建全应用主题
@@ -226,14 +226,20 @@ class _ExMindAppState extends State<ExMindApp> {
                 density: effectiveDensity,
               );
 
-              return AetherSurfaceLab(
-                enabled: _controller.surfaceLightingEnabled,
-                finish: _controller.surfaceFinish,
-                lighting: AppTheme.defaultLighting,
-                depth: _controller.surfaceFinish == AetherFinish.dynamic
-                    ? _surfaceDepth
-                    : null,
-                tactile: _controller.tactileMotionEnabled,
+              final tactile = _controller.tactileMotionEnabled;
+              final finish = _controller.surfaceFinish;
+              return ValueListenableBuilder<SurfaceTuning>(
+                valueListenable: _controller.surfaceTuning,
+                builder: (_, tuning, themedChild) => AetherSurfaceLab(
+                  enabled: _controller.surfaceLightingEnabled,
+                  finish: finish,
+                  lighting: tuning.lighting,
+                  depth: finish == AetherFinish.dynamic && tuning.usesDepth(tactile)
+                      ? tuning.depth
+                      : null,
+                  tactile: tactile,
+                  child: themedChild!,
+                ),
                 child: ThemeTransitionShell(
                   aetherData: resolved.aether,
                   materialTheme: resolved.material,
