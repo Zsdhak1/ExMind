@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:url_launcher/url_launcher.dart';
+
 import '../models/mind_node.dart';
 import 'harness_bridge_service.dart';
 
@@ -15,6 +17,14 @@ class _PayloadTooLargeException implements Exception {
 
 /// 桌面端（Windows / macOS / Linux）本地回环 MCP (Streamable HTTP) + 轻量 Hook 服务。
 class IoHarnessBridgeService implements HarnessBridgeService {
+  IoHarnessBridgeService({Future<bool> Function(Uri)? openThread})
+      : _openThread = openThread ?? _launchThread;
+
+  final Future<bool> Function(Uri) _openThread;
+
+  static Future<bool> _launchThread(Uri uri) =>
+      launchUrl(uri, mode: LaunchMode.externalApplication);
+
   static const int _maxRequestBodyBytes = 2 * 1024 * 1024;
 
   HttpServer? _server;
@@ -552,6 +562,23 @@ class IoHarnessBridgeService implements HarnessBridgeService {
 
   @override
   Future<HarnessJumpResult> jumpBackToSession(HarnessBinding binding) async {
+    final thread = HarnessBridgeService.codexThreadUri(binding);
+    if (thread != null) {
+      try {
+        if (await _openThread(thread)) {
+          return const HarnessJumpResult(
+            success: true,
+            message: '已请求 Codex 打开对应对话',
+          );
+        }
+      } catch (_) {
+        // A missing protocol handler must not run a stored shell command.
+      }
+      return const HarnessJumpResult(
+        success: false,
+        message: '无法打开对话，请检查 Codex 桌面端是否已安装并注册了 codex 链接。',
+      );
+    }
     final workspace = binding.workspacePath?.trim();
     final hasValidWorkspace = workspace != null &&
         workspace.isNotEmpty &&

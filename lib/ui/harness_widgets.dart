@@ -9,6 +9,32 @@ import '../services/harness_bridge_service.dart';
 import '../state/mind_map_controller.dart';
 import 'exmind_tooltip.dart';
 
+class CodexThreadLink extends StatelessWidget {
+  const CodexThreadLink({
+    super.key,
+    required this.binding,
+    required this.onPressed,
+  });
+
+  final HarnessBinding binding;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final title = binding.displaySessionLabel;
+    return ExMindTooltip(
+      message: '在 Codex 中打开「$title」\n${binding.sessionId}',
+      child: AetherButton(
+        label: title,
+        trailingIcon: AetherIcons.openInNew,
+        size: AetherControlSize.small,
+        variant: AetherButtonVariant.text,
+        onPressed: onPressed,
+      ),
+    );
+  }
+}
+
 /// 执行本机终端恢复命令前的二次确认弹窗。
 /// 非终端命令（URI 深链、Antigravity 窗口唤起、目录打开等）直接返回 `true`。
 Future<bool> confirmHarnessTerminalCommand(
@@ -318,7 +344,13 @@ class NodeHarnessSection extends StatelessWidget {
                   ],
                 ),
                 // 对话标题 + 会话标识与快照时间
-                if ((binding.sessionTitle ?? '').trim().isNotEmpty)
+                if (controller.supportsHarnessJumpBack &&
+                    HarnessBridgeService.codexThreadUri(binding) != null)
+                  CodexThreadLink(
+                    binding: binding,
+                    onPressed: () => unawaited(_jumpBack(context)),
+                  )
+                else if ((binding.sessionTitle ?? '').trim().isNotEmpty)
                   Text(
                     binding.sessionTitle!.trim(),
                     maxLines: 2,
@@ -653,7 +685,7 @@ class _HarnessBindDialogState extends State<HarnessBindDialog> {
         ),
         AetherTextField(
           controller: _resumeCtrl,
-          hintText: '反向跳转命令或链接（可选，如 codex resume <id>）',
+          hintText: '恢复命令或链接（Codex 桌面对话只需填写会话 ID）',
           size: AetherControlSize.small,
           textInputAction: TextInputAction.next,
         ),

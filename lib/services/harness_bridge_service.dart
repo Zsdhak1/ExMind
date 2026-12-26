@@ -93,6 +93,20 @@ abstract class HarnessBridgeService {
   };
 
   static final RegExp _codexSessionIdPattern = RegExp(r'^[a-zA-Z0-9._:-]+$');
+  static final RegExp _threadId = RegExp(
+    r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+    caseSensitive: false,
+  );
+
+  /// Only route local thread IDs. Never launch a URI supplied by the map.
+  static Uri? codexThreadUri(HarnessBinding binding) {
+    final id = binding.sessionId.trim();
+    if (!binding.harnessName.toLowerCase().contains('codex') ||
+        !_threadId.hasMatch(id)) {
+      return null;
+    }
+    return Uri(scheme: 'codex', host: 'threads', path: '/${id.toLowerCase()}');
+  }
 
   static bool isValidCodexSessionId(String sessionId) {
     final trimmed = sessionId.trim();
@@ -100,6 +114,7 @@ abstract class HarnessBridgeService {
   }
 
   static String? resolveTerminalCommandForConfirm(HarnessBinding binding) {
+    if (codexThreadUri(binding) != null) return null;
     var command = binding.resumeCommand?.trim();
     if (command == null || command.isEmpty) {
       if (binding.harnessName.toLowerCase().contains('codex') &&
