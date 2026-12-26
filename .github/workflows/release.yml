@@ -270,11 +270,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)"
-          expected="$(tr -d '[:space:]' < android/release-cert.sha256)"
+          signer="$(find "$ANDROID_HOME/build-tools" \( -type f -o -type l \) -name apksigner | sort -V | tail -1)"
+          echo "Using apksigner: ${signer}"
+          expected="$(tr -d '[:space:]' < android/release-cert.sha256 | tr '[:upper:]' '[:lower:]')"
           for apk in dist/android/*.apk; do
-            actual="$("$signer" verify --print-certs "$apk" | sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p')"
-            [[ "$actual" == "$expected" ]] || { echo "::error::Unexpected signer for $apk"; exit 1; }
+            cert_out="$("$signer" verify --print-certs "$apk")"
+            actual="$(printf '%s\n' "$cert_out" | sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' | tr '[:upper:]' '[:lower:]' | tr -d '[:blank:]\r' | sort -u)"
+            if [[ -z "$actual" || "$actual" != "$expected" ]]; then
+              echo "=== apksigner output for $apk ==="
+              printf '%s\n' "$cert_out"
+              echo "Expected: '${expected}'"
+              echo "Actual:   '${actual}'"
+              echo "::error::Unexpected signer for $apk"
+              exit 1
+            fi
           done
 
       - name: Upload Android artifacts
