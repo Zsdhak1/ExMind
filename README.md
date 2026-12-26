@@ -120,6 +120,26 @@
 ### 环境要求
 - Flutter / Dart SDK（`Dart ^3.14.3`）
 
+### 用 MCP 整理已有节点
+
+内置 MCP 服务 1.3.0 起支持 `update_nodes`。先用 `get_node_context` 确认画布、节点和项目版本，再将返回的 `projectRevision` 填入 `expectedRevision`。以下示例将任务移到指定分组的第一位，同时改名并展开分组。
+
+```json
+{
+  "projectId": "proj_example",
+  "sheetId": "sheet_1",
+  "expectedRevision": 12,
+  "updates": [
+    {"nodeId": "task_a", "title": "验证移动端布局", "parentId": "group_b", "index": 0},
+    {"nodeId": "group_b", "isCollapsed": false}
+  ]
+}
+```
+
+同一画布的操作按数组顺序执行。`index` 从 0 开始，按移出原位置后的列表计算。只传 `index` 可在同级排序，换父节点时省略它则追加到末尾。移动会保留子树、备注、附件和会话。改动当前画布根标题也会更新项目名称。
+
+任一操作校验失败，整批不写入，`updateIndex` 指出失败项。收到 `VERSION_CONFLICT` 时请重新读取项目并核对差异。当前项目可一次撤销整批修改，后台项目直接保存，操作时无需切换项目。
+
 ### 常用开发命令
 ```bash
 # 获取依赖

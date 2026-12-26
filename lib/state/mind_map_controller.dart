@@ -33,6 +33,7 @@ import '../theme/surface_tuning.dart';
 part 'mind_map_controller_appearance.dart';
 part 'mind_map_controller_ai.dart';
 part 'mind_map_controller_harness.dart';
+part 'mind_map_controller_harness_edits.dart';
 part 'mind_map_controller_nodes.dart';
 part 'mind_map_controller_sync.dart';
 
@@ -659,10 +660,19 @@ class MindMapController extends ChangeNotifier {
 
   Future<void> switchProject(String projectId) async {
     if (_activeProject?.id == projectId) return;
-    await flushSave();
-    await _awaitPendingProjectWriteLock(projectId);
+    // Cover the entire load, not just writes queued before it began.
+    await _withProjectWriteLock(projectId, () => _openStoredProject(projectId));
+  }
+
+  Future<void> _openStoredProject(String projectId) async {
+    if (_activeProject?.id == projectId) return;
     final loaded = await _storage.loadProject(projectId);
     if (loaded == null) return;
+    // The outgoing canvas can still receive edits while storage is loading.
+    await flushSave();
+    if (_hasDirtyChanges && !isViewingSharedProject) {
+      throw StateError(lastSaveError ?? '当前项目尚未保存，无法切换');
+    }
     _activeProject = loaded;
     _projectPreviewCache[projectId] = (
       updatedAt: loaded.updatedAt,
@@ -676,8 +686,13 @@ class MindMapController extends ChangeNotifier {
     _redoStack.clear();
     _clearInMemoryChatCache();
     final updatedProjects = _index.projects.map((p) {
-      if (p.id == projectId && p.isTrashed) {
-        return p.copyWith(trashedAt: null);
+      if (p.id == projectId) {
+        return p.copyWith(
+          name: loaded.name,
+          updatedAt: loaded.updatedAt,
+          nodeCount: loaded.nodes.length,
+          trashedAt: null,
+        );
       }
       return p;
     }).toList();
@@ -1232,6 +1247,7 @@ class MindMapController extends ChangeNotifier {
     }
     _updateIndexSummaryFor(previous);
     _scheduleSave();
+    _bumpRevisionAndPublish('project_updated');
     notifyListeners();
   }
 
@@ -1250,6 +1266,7 @@ class MindMapController extends ChangeNotifier {
     }
     _updateIndexSummaryFor(next);
     _scheduleSave();
+    _bumpRevisionAndPublish('project_updated');
     notifyListeners();
   }
 
@@ -1397,7 +1414,12 @@ class MindMapController extends ChangeNotifier {
     });
   }
 
-  void _commitMutation(MindMapProject nextProject) {
+  void _commitMutation(
+    MindMapProject nextProject, {
+    String eventType = 'project_updated',
+    String? changedSheetId,
+    String? changedNodeId,
+  }) {
     final previous = _activeProject;
     if (previous != null) {
       _pushUndo(previous);
@@ -1407,9 +1429,10 @@ class MindMapController extends ChangeNotifier {
     _updateIndexSummaryFor(nextProject);
     _scheduleSave();
     _bumpRevisionAndPublish(
-      'project_updated',
+      eventType,
       projectId: nextProject.id,
-      sheetId: nextProject.activeSheetId,
+      sheetId: changedSheetId ?? nextProject.activeSheetId,
+      nodeId: changedNodeId,
     );
     notifyListeners();
   }

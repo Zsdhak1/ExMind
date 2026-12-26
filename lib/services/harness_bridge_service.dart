@@ -24,6 +24,7 @@ class HarnessBridgeCallbacks {
     required this.updateTodos,
     required this.reportResult,
     required this.addChildNodes,
+    this.updateNodes,
     this.getNodeContextWithArgs,
     this.getMapSnapshot,
     this.findBindings,
@@ -44,6 +45,8 @@ class HarnessBridgeCallbacks {
       reportResult;
   final FutureOr<Map<String, dynamic>> Function(Map<String, dynamic> args)
       addChildNodes;
+  final FutureOr<Map<String, dynamic>> Function(Map<String, dynamic> args)?
+      updateNodes;
 
   final FutureOr<Map<String, dynamic>> Function(Map<String, dynamic> args)?
       getNodeContextWithArgs;
@@ -147,7 +150,7 @@ class ExMindMcpProtocol {
 
   static const String protocolVersion = '2025-03-26';
   static const String serverName = 'exmind-local-mcp';
-  static const String serverVersion = '1.2.0';
+  static const String serverVersion = '1.3.0';
   static const List<String> serverCapabilities = <String>[
     'multi_project',
     'multi_sheet',
@@ -156,6 +159,7 @@ class ExMindMcpProtocol {
     'find_bindings',
     'focus_node',
     'node_toggle_done',
+    'update_nodes',
   ];
 
   /// 注入给连接本 MCP 的 Agent 的核心自举协作指引（随 initialize.instructions 返回）。
@@ -516,6 +520,47 @@ class ExMindMcpProtocol {
         },
       },
       <String, dynamic>{
+        'name': 'update_nodes',
+        'description': '在同一画布按顺序批量改名、移动子树、调整同级顺序或折叠。'
+            '先读取 get_node_context 的 projectRevision。任一项无效则整批不生效。',
+        'inputSchema': {
+          'type': 'object',
+          'required': ['projectId', 'sheetId', 'expectedRevision', 'updates'],
+          'properties': {
+            'projectId': {'type': 'string', 'minLength': 1},
+            'sheetId': {'type': 'string', 'minLength': 1},
+            'expectedRevision': {
+              'type': 'integer',
+              'description': '目标项目的 projectRevision，非全局 revision',
+            },
+            'updates': {
+              'type': 'array',
+              'minItems': 1,
+              'items': {
+                'type': 'object',
+                'required': ['nodeId'],
+                'minProperties': 2,
+                'additionalProperties': false,
+                'properties': {
+                  'nodeId': {'type': 'string', 'minLength': 1},
+                  'title': {'type': 'string', 'minLength': 1},
+                  'parentId': {
+                    'type': 'string',
+                    'description': '新父节点。换父级且未指定 index 时追加到末尾。',
+                  },
+                  'index': {
+                    'type': 'integer',
+                    'minimum': 0,
+                    'description': '移出原位置后的从零开始的插入位置，省略 parentId 时在同级排序。',
+                  },
+                  'isCollapsed': {'type': 'boolean'},
+                },
+              },
+            },
+          },
+        },
+      },
+      <String, dynamic>{
         'name': 'unbind_harness_session',
         'description': '[任务彻底结束或切换节点归属时调用] 解除指定节点上绑定的外部 AI Harness 会话胶囊。',
         'inputSchema': <String, dynamic>{
@@ -603,7 +648,9 @@ class ExMindMcpProtocol {
         return _rpcResult(id, const <String, dynamic>{});
       case 'tools/list':
         return _rpcResult(id, <String, dynamic>{
-          'tools': toolDefinitions(),
+          'tools': toolDefinitions()
+              .where((t) => t['name'] != 'update_nodes' || callbacks.updateNodes != null)
+              .toList(),
         });
       case 'prompts/list':
         return _rpcResult(id, <String, dynamic>{
@@ -701,6 +748,9 @@ class ExMindMcpProtocol {
         'update_harness_todos' => await callbacks.updateTodos(args),
         'report_harness_result' => await callbacks.reportResult(args),
         'add_child_nodes' => await callbacks.addChildNodes(args),
+        'update_nodes' => callbacks.updateNodes != null
+            ? await callbacks.updateNodes!(args)
+            : {'ok': false, 'code': 'UNSUPPORTED', 'error': '当前服务不支持节点重排'},
         'find_binding_by_session' => callbacks.findBindings != null
             ? await callbacks.findBindings!(args)
             : <String, dynamic>{

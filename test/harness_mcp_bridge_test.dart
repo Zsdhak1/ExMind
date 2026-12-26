@@ -52,7 +52,7 @@ class _MemStorage implements ProjectStorageRepository {
 
 void main() {
   group('本地 MCP (Streamable HTTP) 与轻量 Hook 端到端集成测试', () {
-    test('完整跑通 MCP 握手、5 工具调用、Hook 上报与跨源拦截', () async {
+    test('完整跑通 MCP 握手、工具调用、Hook 上报与跨源拦截', () async {
       final storage = _MemStorage();
       final controller = MindMapController(
         storage: storage,
@@ -183,6 +183,7 @@ void main() {
         containsAll(<String>[
           'list_projects',
           'get_node_context',
+          'update_nodes',
           'bind_harness_session',
           'update_harness_todos',
           'report_harness_result',
@@ -411,11 +412,11 @@ void main() {
         return jsonDecode(content['text'] as String) as Map<String, dynamic>;
       }
 
-      // 1. /health 返回 v1.2.0 与 capabilities + bootId
+      // 1. /health 返回版本、capabilities 与 bootId
       final healthJson =
           jsonDecode((await client.get(Uri.parse('$base/health'))).body)
               as Map<String, dynamic>;
-      expect(healthJson['version'], '1.2.0');
+      expect(healthJson['version'], '1.3.0');
       expect(healthJson['bootId'], isA<String>());
       expect((healthJson['bootId'] as String).isNotEmpty, true);
       expect(
@@ -428,6 +429,7 @@ void main() {
           'find_bindings',
           'focus_node',
           'node_toggle_done',
+          'update_nodes',
         ]),
       );
 

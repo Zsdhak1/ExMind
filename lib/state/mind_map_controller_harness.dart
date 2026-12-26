@@ -12,6 +12,7 @@ extension MindMapControllerHarness on MindMapController {
       updateTodos: _handleBridgeUpdateTodos,
       reportResult: _handleBridgeReportResult,
       addChildNodes: _handleBridgeAddChildNodes,
+      updateNodes: _handleBridgeUpdateNodes,
       getMapSnapshot: getMapSnapshotPayload,
       findBindings: findBindingsPayload,
       focusNode: _handleBridgeFocusNode,
@@ -33,14 +34,16 @@ extension MindMapControllerHarness on MindMapController {
   ) async {
     final previous = _projectWriteLocks[projectId] ?? Future<void>.value();
     final completer = Completer<void>();
-    _projectWriteLocks[projectId] = previous.whenComplete(
-      () => completer.future,
-    );
+    final pending = completer.future;
+    _projectWriteLocks[projectId] = pending;
     await previous;
     try {
       return await action();
     } finally {
       completer.complete();
+      if (identical(_projectWriteLocks[projectId], pending)) {
+        _projectWriteLocks.remove(projectId);
+      }
     }
   }
 
@@ -115,7 +118,6 @@ extension MindMapControllerHarness on MindMapController {
 
   int? _parseExpectedRevision(Object? raw) {
     if (raw is int) return raw;
-    if (raw is num) return raw.toInt();
     if (raw is String) return int.tryParse(raw.trim());
     return null;
   }
@@ -164,35 +166,17 @@ extension MindMapControllerHarness on MindMapController {
     final isActiveProject = _activeProject?.id == project.id;
     final isActiveSheet = targetSheet.id == project.activeSheetId;
 
-    if (isActiveProject && isActiveSheet) {
-      final currentActive = _activeProject!;
-      final nextProject = currentActive.copyWith(
-        nodes: updatedNodes,
-        updatedAt: now,
-      );
-      if (recordUndo) {
-        _commitMutation(nextProject);
-      } else {
-        _activeProject = nextProject;
-        _updateIndexSummaryFor(nextProject);
-        _scheduleSave();
-        _bumpRevisionAndPublish(
-          eventType,
-          projectId: nextProject.id,
-          sheetId: nextProject.activeSheetId,
-          nodeId: changedNodeId,
-        );
-        _safeNotify();
-      }
-      return;
-    }
-
     final nextSheets = project.resolvedSheets.map((s) {
       if (s.id != targetSheet.id) return s;
       return s.copyWith(nodes: updatedNodes);
     }).toList();
 
+    final root = updatedNodes[targetSheet.rootNodeId];
+    final renamed = isActiveSheet &&
+        root != null &&
+        root.title != project.nodes[project.rootNodeId]?.title;
     final nextProject = project.copyWith(
+      name: renamed ? extractPlainFirstLine(root.title) : project.name,
       nodes: isActiveSheet ? updatedNodes : project.nodes,
       sheets: nextSheets,
       updatedAt: now,
@@ -200,7 +184,12 @@ extension MindMapControllerHarness on MindMapController {
 
     if (isActiveProject) {
       if (recordUndo) {
-        _commitMutation(nextProject);
+        _commitMutation(
+          nextProject,
+          eventType: eventType,
+          changedSheetId: targetSheet.id,
+          changedNodeId: changedNodeId,
+        );
       } else {
         _activeProject = nextProject;
         _updateIndexSummaryFor(nextProject);
@@ -449,6 +438,8 @@ extension MindMapControllerHarness on MindMapController {
       'revision': _bridgeRevision,
       'projectRevision': projectRevisionOf(project.id),
       'nodeId': node.id,
+      'parentId': node.parentId,
+      'isCollapsed': node.isCollapsed,
       'title': node.title,
       'isTask': node.isTask,
       'isDone': node.isDone,
@@ -923,7 +914,9 @@ extension MindMapControllerHarness on MindMapController {
     }
 
     return _withProjectWriteLock(lockKey, () async {
-      final loaded = await _loadTargetProject(requestedProjectId);
+      final loaded = _activeProject?.id == lockKey
+          ? (project: _activeProject, code: null, error: null)
+          : await _loadTargetProject(lockKey);
       final project = loaded.project;
       if (project == null) {
         return <String, dynamic>{
@@ -933,6 +926,16 @@ extension MindMapControllerHarness on MindMapController {
         };
       }
       final expectedRev = _parseExpectedRevision(args['expectedRevision']);
+      if (args.containsKey('expectedRevision') && expectedRev == null) {
+        return {
+          'ok': false,
+          'code': 'INVALID_ARGUMENT',
+          'error': 'expectedRevision 必须为整数',
+        };
+      }
+      if (isViewingSharedProject && project.id == _activeProject?.id) {
+        return {'ok': false, 'code': 'READ_ONLY', 'error': '不能写入分享预览'};
+      }
       if (expectedRev != null) {
         final currentProjectRev = projectRevisionOf(project.id);
         if (expectedRev != currentProjectRev) {
