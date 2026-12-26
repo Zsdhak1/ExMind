@@ -1,4 +1,5 @@
 import 'package:aether_ui/aether_ui.dart';
+import 'package:aether_ui/surface_lab.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -561,4 +562,109 @@ void main() {
       );
     },
   );
+
+  testWidgets(
+    'AetherToastManager avoids keyboard viewInsets, honors extraMargin, and centers top on compact',
+    (t) async {
+      t.view.physicalSize = const Size(380, 720);
+      t.view.devicePixelRatio = 1;
+      t.view.viewInsets = const FakeViewPadding(bottom: 260);
+      addTearDown(t.view.reset);
+      late BuildContext ctx;
+      await t.pumpWidget(
+        MaterialApp(
+          home: AetherTheme(
+            data: AetherThemeData(),
+            child: AetherOverlayHost(
+              toastAdaptToMobile: true,
+              toastExtraMargin: const EdgeInsets.only(top: 12),
+              child: Scaffold(
+                body: Builder(
+                  builder: (c) {
+                    ctx = c;
+                    return const Text('Base');
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      AetherToastManager.of(ctx).show('Saved', duration: Duration.zero);
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 350));
+      final toastRect = t.getRect(
+        find
+            .ancestor(
+              of: find.text('Saved'),
+              matching: find.byType(AetherSurfaceBox),
+            )
+            .first,
+      );
+      // On compact adaptToMobile -> topCenter (margin 16 + extra top 12).
+      expect(toastRect.center.dx, closeTo(190, 2));
+      expect(toastRect.top, lessThan(100));
+
+      // Verify bottom toast lifts above 260px soft keyboard + extraMargin.
+      t.view.viewInsets = const FakeViewPadding(bottom: 260);
+      await t.pumpWidget(
+        MaterialApp(
+          home: AetherTheme(
+            data: AetherThemeData(),
+            child: AetherOverlayHost(
+              key: const ValueKey('bottom-host'),
+              toastExtraMargin: const EdgeInsets.only(bottom: 40),
+              child: Scaffold(
+                body: Builder(
+                  builder: (c) {
+                    ctx = c;
+                    return const Text('Base2');
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      AetherToastManager.of(ctx).show('AboveKeyboard', duration: Duration.zero);
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 350));
+      expect(t.getRect(find.text('AboveKeyboard')).bottom, lessThan(720 - 300));
+    },
+  );
+
+  testWidgets('AetherTextField and AetherTextArea forward IME attributes', (
+    t,
+  ) async {
+    await t.pumpWidget(
+      app(
+        const Column(
+          children: [
+            AetherTextField(
+              textInputAction: TextInputAction.search,
+              textCapitalization: TextCapitalization.words,
+              autofillHints: [AutofillHints.email],
+              scrollPadding: EdgeInsets.all(42),
+            ),
+            AetherTextArea(
+              textInputAction: TextInputAction.send,
+              textCapitalization: TextCapitalization.sentences,
+              autofillHints: [AutofillHints.name],
+              scrollPadding: EdgeInsets.all(30),
+            ),
+          ],
+        ),
+      ),
+    );
+    final fields = t.widgetList<TextField>(find.byType(TextField)).toList();
+    expect(fields, hasLength(2));
+    expect(fields[0].textInputAction, TextInputAction.search);
+    expect(fields[0].textCapitalization, TextCapitalization.words);
+    expect(fields[0].autofillHints, [AutofillHints.email]);
+    expect(fields[0].scrollPadding, const EdgeInsets.all(42));
+    expect(fields[1].textInputAction, TextInputAction.send);
+    expect(fields[1].textCapitalization, TextCapitalization.sentences);
+    expect(fields[1].autofillHints, [AutofillHints.name]);
+    expect(fields[1].scrollPadding, const EdgeInsets.all(30));
+  });
 }

@@ -80,27 +80,41 @@ class AetherWindowState {
   const AetherWindowState({
     this.maximized = false,
     this.minimized = false,
+    this.fullscreen = false,
+    this.alwaysOnTop = false,
     this.active = false,
     this.maximizeHovered = false,
     this.maximizePressed = false,
     this.dpi = 96,
   });
-  final bool maximized, minimized, active, maximizeHovered, maximizePressed;
+  final bool maximized,
+      minimized,
+      fullscreen,
+      alwaysOnTop,
+      active,
+      maximizeHovered,
+      maximizePressed;
   final int dpi;
 }
 
 /// One owner per engine. Inject a channel to exercise the native protocol in tests.
 class AetherWindowController extends ChangeNotifier {
-  AetherWindowController({MethodChannel? channel})
-    : _channel =
-          channel ??
-          (!kIsWeb &&
-                  defaultTargetPlatform == TargetPlatform.windows &&
-                  WidgetsFlutterBinding.ensureInitialized()
-                      is WidgetsFlutterBinding
-              ? const MethodChannel('aether_window')
-              : null);
+  AetherWindowController({
+    MethodChannel? channel,
+    this.onActiveChanged,
+    this.onFocusLost,
+  }) : _channel =
+           channel ??
+           (!kIsWeb &&
+                   (defaultTargetPlatform == TargetPlatform.windows ||
+                       defaultTargetPlatform == TargetPlatform.linux) &&
+                   WidgetsFlutterBinding.ensureInitialized()
+                       is WidgetsFlutterBinding
+               ? const MethodChannel('aether_window')
+               : null);
   final MethodChannel? _channel;
+  ValueChanged<bool>? onActiveChanged;
+  VoidCallback? onFocusLost;
   AetherWindowState _state = const AetherWindowState();
   AetherWindowState get state => _state;
   bool _attached = false, _disposed = false;
@@ -112,15 +126,22 @@ class AetherWindowController extends ChangeNotifier {
     channel.setMethodCallHandler((call) async {
       if (call.method == 'stateChanged' && !_disposed) {
         final m = call.arguments as Map<Object?, Object?>;
+        final wasActive = _state.active;
         _state = AetherWindowState(
           maximized: m['maximized'] == true,
           minimized: m['minimized'] == true,
+          fullscreen: m['fullscreen'] == true,
+          alwaysOnTop: m['alwaysOnTop'] == true,
           active: m['active'] == true,
           maximizeHovered: m['maximizeHovered'] == true,
           maximizePressed: m['maximizePressed'] == true,
-          dpi: m['dpi'] as int,
+          dpi: (m['dpi'] as int?) ?? 96,
         );
         notifyListeners();
+        if (wasActive != _state.active) {
+          onActiveChanged?.call(_state.active);
+          if (wasActive && !_state.active) onFocusLost?.call();
+        }
       }
     });
     try {
@@ -163,6 +184,9 @@ class AetherWindowController extends ChangeNotifier {
       _send('setHitRegions', geometry.toMap());
   Future<void> minimize() => _send('minimize');
   Future<void> toggleMaximize() => _send('toggleMaximize');
+  Future<void> setFullScreen(bool enabled) => _send('setFullScreen', enabled);
+  Future<void> toggleFullScreen() => _send('toggleFullScreen');
+  Future<void> setAlwaysOnTop(bool enabled) => _send('setAlwaysOnTop', enabled);
   Future<void> close() => _send('close');
   Future<void> startDrag() => _send('startDrag');
   @override

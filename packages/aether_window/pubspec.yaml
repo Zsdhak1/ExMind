@@ -13,6 +13,8 @@ flutter:
     platforms:
       windows:
         pluginClass: AetherWindowPluginCApi
+      linux:
+        pluginClass: AetherWindowPlugin
 dev_dependencies:
   flutter_test:
     sdk: flutter

@@ -1316,4 +1316,190 @@ void otherControls() {
       expect(disabledIcon.color!.a, closeTo(0.38, 0.01));
     },
   );
+
+  testWidgets(
+    'buttons respect canRequestFocus and external FocusNode.canRequestFocus without stealing text focus',
+    (t) async {
+      final textFocus = FocusNode();
+      final noFocusBtnNode = FocusNode(canRequestFocus: false);
+      final noFocusIconNode = FocusNode(canRequestFocus: false);
+      final toggledBtnNode = FocusNode();
+      addTearDown(textFocus.dispose);
+      addTearDown(noFocusBtnNode.dispose);
+      addTearDown(noFocusIconNode.dispose);
+      addTearDown(toggledBtnNode.dispose);
+
+      var btnClicks = 0;
+      var iconClicks = 0;
+      var extBtnClicks = 0;
+      var extIconClicks = 0;
+      var defaultBtnClicks = 0;
+      var toggleEnabled = false;
+      late StateSetter update;
+
+      await mount(
+        t,
+        StatefulBuilder(
+          builder: (_, setState) {
+            update = setState;
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 8,
+              children: [
+                AetherTextField(focusNode: textFocus, initialValue: 'hello'),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 8,
+                  children: [
+                    AetherButton(
+                      key: const ValueKey('btn-no-focus'),
+                      label: 'Bold',
+                      canRequestFocus: false,
+                      onPressed: () => btnClicks++,
+                    ),
+                    AetherIconButton(
+                      key: const ValueKey('icon-no-focus'),
+                      icon: AetherIcons.formatBold,
+                      semanticLabel: 'Bold icon',
+                      canRequestFocus: false,
+                      onPressed: () => iconClicks++,
+                    ),
+                    AetherButton(
+                      key: const ValueKey('btn-ext-no-focus'),
+                      label: 'Italic',
+                      focusNode: noFocusBtnNode,
+                      onPressed: () => extBtnClicks++,
+                    ),
+                    AetherIconButton(
+                      key: const ValueKey('icon-ext-no-focus'),
+                      icon: AetherIcons.formatItalic,
+                      semanticLabel: 'Italic icon',
+                      focusNode: noFocusIconNode,
+                      onPressed: () => extIconClicks++,
+                    ),
+                    AetherButton(
+                      key: const ValueKey('btn-toggle-enabled'),
+                      label: 'Toggle',
+                      focusNode: toggledBtnNode,
+                      onPressed: toggleEnabled
+                          ? () => defaultBtnClicks++
+                          : null,
+                    ),
+                  ],
+                ),
+              ],
+            );
+          },
+        ),
+      );
+
+      textFocus.requestFocus();
+      await t.pump();
+      expect(textFocus.hasFocus, isTrue);
+
+      for (final key in [
+        'btn-no-focus',
+        'icon-no-focus',
+        'btn-ext-no-focus',
+        'icon-ext-no-focus',
+      ]) {
+        await t.tap(find.byKey(ValueKey(key)));
+        await t.pump();
+        expect(textFocus.hasFocus, isTrue, reason: '$key stole focus');
+      }
+      expect(btnClicks, 1);
+      expect(iconClicks, 1);
+      expect(extBtnClicks, 1);
+      expect(extIconClicks, 1);
+      expect(noFocusBtnNode.canRequestFocus, isFalse);
+      expect(noFocusIconNode.canRequestFocus, isFalse);
+
+      // Enabling a button with an external FocusNode preserves default focusability.
+      expect(toggledBtnNode.canRequestFocus, isFalse);
+      update(() => toggleEnabled = true);
+      await t.pump();
+      expect(toggledBtnNode.canRequestFocus, isTrue);
+      await t.tap(find.byKey(const ValueKey('btn-toggle-enabled')));
+      await t.pump();
+      expect(defaultBtnClicks, 1);
+      expect(toggledBtnNode.hasFocus, isTrue);
+      expect(textFocus.hasFocus, isFalse);
+    },
+  );
+
+  testWidgets(
+    'AetherCheckBox keeps square indicator bounds and >=8px label spacing across states',
+    (t) async {
+      await mount(
+        t,
+        Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            AetherCheckBox(
+              key: const ValueKey('cb-small-false'),
+              value: false,
+              label: '已完成',
+              size: AetherControlSize.small,
+              onChanged: (_) {},
+            ),
+            AetherCheckBox(
+              key: const ValueKey('cb-small-true'),
+              value: true,
+              label: '已启用',
+              size: AetherControlSize.small,
+              onChanged: (_) {},
+            ),
+            AetherCheckBox(
+              key: const ValueKey('cb-small-mixed'),
+              value: null,
+              tristate: true,
+              label: '部分完成',
+              size: AetherControlSize.small,
+              onChanged: (_) {},
+            ),
+            AetherCheckBox(
+              key: const ValueKey('cb-std-false'),
+              value: false,
+              label: '标准未选',
+              onChanged: (_) {},
+            ),
+            AetherCheckBox(
+              key: const ValueKey('cb-std-true'),
+              value: true,
+              label: '标准已选',
+              onChanged: (_) {},
+            ),
+          ],
+        ),
+      );
+      await t.pumpAndSettle();
+
+      for (final (key, label, side) in [
+        ('cb-small-false', '已完成', 16.0),
+        ('cb-small-true', '已启用', 16.0),
+        ('cb-small-mixed', '部分完成', 16.0),
+        ('cb-std-false', '标准未选', 18.0),
+        ('cb-std-true', '标准已选', 18.0),
+      ]) {
+        final box = find.byKey(ValueKey(key));
+        final ring = find.descendant(
+          of: box,
+          matching: find.byType(AetherFocusRing),
+        );
+        final indicator = find.descendant(
+          of: ring,
+          matching: find.byType(CustomPaint),
+        );
+        final paintRect = t.getRect(indicator.first);
+        expect(paintRect.size, Size.square(side), reason: key);
+        final labelRect = t.getRect(find.text(label));
+        expect(
+          labelRect.left - paintRect.right,
+          greaterThanOrEqualTo(8.0),
+          reason: '$key indicator-to-label gap',
+        );
+      }
+    },
+  );
 }

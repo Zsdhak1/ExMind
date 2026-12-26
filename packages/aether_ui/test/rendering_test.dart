@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:aether_ui/aether_ui.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -363,6 +364,77 @@ void main() {
       expect(state.isTicking, isTrue);
       await show(pause: false, reduce: true);
       expect(state.isTicking, isFalse);
+    },
+  );
+
+  testWidgets(
+    'lowOverhead HUD theme disables shaders, spinning, dynamic lift, and magnetic hover',
+    (tester) async {
+      final shapeKey = GlobalKey<AetherExpressiveShapeState>();
+      final mag = AetherMagneticController();
+      addTearDown(mag.dispose);
+      var seg = 0;
+
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: AetherTheme(
+            data: AetherThemeData.hud(),
+            child: Column(
+              children: [
+                const SizedBox(
+                  width: 80,
+                  height: 40,
+                  child: AetherElevationShadow(elevation: 2),
+                ),
+                AetherExpressiveShape(key: shapeKey, spinning: true),
+                StatefulBuilder(
+                  builder: (_, setState) => AetherSegmentedControl<int>(
+                    segments: const [
+                      AetherSegment(value: 0, label: 'A'),
+                      AetherSegment(value: 1, label: 'B'),
+                    ],
+                    value: seg,
+                    onChanged: (v) => setState(() => seg = v),
+                  ),
+                ),
+                AetherThemeScope(
+                  reduceMotion: false,
+                  performance: AetherPerformanceProfile.lowOverhead,
+                  child: AetherMagneticRegion(
+                    controller: mag,
+                    child: const SizedBox(width: 100, height: 40),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      final shadowPainter = tester
+          .widget<CustomPaint>(
+            find.descendant(
+              of: find.byType(AetherElevationShadow),
+              matching: find.byType(CustomPaint),
+            ),
+          )
+          .painter;
+      expect(shadowPainter.runtimeType, AetherShadowFallbackPainter);
+      expect(shapeKey.currentState!.isTicking, isFalse);
+
+      final segmented = tester.widget<AetherSegmentedControl<int>>(
+        find.byType(AetherSegmentedControl<int>),
+      );
+      expect(segmented.dynamicLift, isNull);
+
+      final magRect = tester.getRect(find.byType(AetherMagneticRegion));
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: magRect.topLeft);
+      await mouse.moveTo(magRect.bottomRight - const Offset(4, 4));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(mag.offset, Offset.zero);
+      await mouse.removePointer();
     },
   );
 }

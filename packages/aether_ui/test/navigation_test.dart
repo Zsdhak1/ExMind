@@ -989,4 +989,31 @@ void main() {
       expect(renamed, [1]);
     },
   );
+
+  testWidgets(
+    'AetherTopAppBar includeTopSafeArea absorbs status bar height and background',
+    (t) async {
+      await t.pumpWidget(
+        app(
+          const MediaQuery(
+            data: MediaQueryData(
+              size: Size(400, 800),
+              padding: EdgeInsets.only(top: 32),
+            ),
+            child: AetherTopAppBar(
+              title: 'EdgeToEdge',
+              scrolledUnder: true,
+              includeTopSafeArea: true,
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(t.getSize(find.byType(AetherTopAppBar)).height, 52 + 32);
+      expect(
+        t.getTopLeft(find.text('EdgeToEdge')).dy,
+        greaterThanOrEqualTo(32),
+      );
+    },
+  );
 }

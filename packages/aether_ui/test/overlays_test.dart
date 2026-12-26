@@ -1491,4 +1491,164 @@ void main() {
       );
     },
   );
+
+  testWidgets(
+    'showAetherDialog and showAetherConfirmDialog adapt to bottom sheet on compact screens',
+    (t) async {
+      t.view.physicalSize = const Size(375, 760);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      late BuildContext ctx;
+      await t.pumpWidget(
+        app(
+          Builder(
+            builder: (c) {
+              ctx = c;
+              return const Text('Root');
+            },
+          ),
+        ),
+      );
+      final sheetFuture = showAetherDialog<bool>(
+        context: ctx,
+        adaptToBottomSheet: true,
+        header: const Text('Compact sheet'),
+        body: const Text('Sheet body'),
+      );
+      await t.pumpAndSettle();
+      final sheetBox = t.getRect(
+        find
+            .ancestor(
+              of: find.text('Compact sheet'),
+              matching: find.byType(AetherSurfaceBox),
+            )
+            .first,
+      );
+      expect(sheetBox.width, closeTo(375, 0.5));
+      expect(sheetBox.bottom, closeTo(760, 0.5));
+      await t.sendKeyEvent(LogicalKeyboardKey.escape);
+      await t.pumpAndSettle();
+      await sheetFuture;
+
+      final centeredFuture = showAetherConfirmDialog(
+        context: ctx,
+        title: 'Centered compact',
+        message: 'Check compact margins',
+        width: 420,
+      );
+      await t.pumpAndSettle();
+      final centeredBox = t.getRect(
+        find
+            .ancestor(
+              of: find.text('Centered compact'),
+              matching: find.byType(AetherSurfaceBox),
+            )
+            .first,
+      );
+      // 375 - 12 * 2 = 351
+      expect(centeredBox.width, closeTo(351, 0.5));
+      await t.tap(find.text('Confirm'));
+      await t.pumpAndSettle();
+      expect(await centeredFuture, isTrue);
+    },
+  );
+
+  testWidgets(
+    'AetherMenu mobileSheet drills into submenu in place and hides shortcuts on touch',
+    (t) async {
+      t.view.physicalSize = const Size(380, 720);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      var exported = 0;
+      await t.pumpWidget(
+        MaterialApp(
+          home: AetherTheme(
+            data: AetherThemeData(modality: AetherInputModality.touch),
+            child: AetherOverlayHost(
+              child: Scaffold(
+                body: Center(
+                  child: AetherMenu(
+                    adaptToMobileSheet: true,
+                    items: [
+                      AetherMenuItem(
+                        'Save',
+                        shortcut: 'Ctrl+S',
+                        onPressed: () {},
+                      ),
+                      AetherMenuItem(
+                        'Export',
+                        submenu: [
+                          AetherMenuItem(
+                            'Export SVG',
+                            shortcut: 'Ctrl+E',
+                            onPressed: () => exported++,
+                          ),
+                        ],
+                      ),
+                    ],
+                    trigger: (_, open) =>
+                        AetherButton(label: 'OpenMenu', onPressed: open),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.tap(find.text('OpenMenu'));
+      await t.pumpAndSettle();
+      expect(find.text('Ctrl+S'), findsNothing);
+      await t.tap(find.text('Export'));
+      await t.pumpAndSettle();
+      // Submenu drilled in-place instead of side overlay; back header shows parent label.
+      expect(find.text('Save'), findsNothing);
+      expect(find.text('Export'), findsOneWidget);
+      expect(find.text('Export SVG'), findsOneWidget);
+      expect(find.text('Ctrl+E'), findsNothing);
+      // Tapping back returns to root menu items.
+      await t.tap(find.text('Export'));
+      await t.pumpAndSettle();
+      expect(find.text('Save'), findsOneWidget);
+      // Drill in again and activate leaf item.
+      await t.tap(find.text('Export'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Export SVG'));
+      await t.pumpAndSettle();
+      expect(exported, 1);
+    },
+  );
+
+  testWidgets(
+    'AetherComboBox supports mobile sheet mode and localized searchHintText',
+    (t) async {
+      t.view.physicalSize = const Size(380, 720);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      String? picked = 'Alpha';
+      await t.pumpWidget(
+        app(
+          StatefulBuilder(
+            builder: (_, setState) => AetherComboBox<String>(
+              items: const ['Alpha', 'Beta', 'Gamma'],
+              value: picked,
+              searchable: true,
+              adaptToMobileSheet: true,
+              searchHintText: '搜索选项…',
+              onChanged: (v) => setState(() => picked = v),
+            ),
+          ),
+        ),
+      );
+      await t.tap(find.text('Alpha'));
+      await t.pumpAndSettle();
+      expect(find.text('搜索选项…'), findsOneWidget);
+      expect(
+        t.widget<TextField>(find.byType(TextField)).textInputAction,
+        TextInputAction.search,
+      );
+      await t.tap(find.text('Gamma'));
+      await t.pumpAndSettle();
+      expect(picked, 'Gamma');
+    },
+  );
 }

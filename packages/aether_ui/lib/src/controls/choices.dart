@@ -282,114 +282,116 @@ class _ChoiceState extends State<_Choice> with _Springs<_Choice> {
               focused: focus,
               invalid: w.invalid,
               borderRadius: BorderRadius.circular(radius),
-              child: CustomPaint(
-                size: Size.square(side),
-                painter: _Paint(
-                  [
-                    box,
-                    glyph,
-                    _haloOpacity,
-                    _fillColor,
-                    _borderColor,
-                    ?lab?.pageLight?.scroll,
-                  ],
-                  (canvas, size) {
-                    final mid = size.center(Offset.zero);
-                    final haloAlpha = _haloOpacity.value;
-                    if (haloAlpha > .001) {
-                      canvas.drawCircle(
-                        mid,
-                        side / 2 + 5,
-                        Paint()
-                          ..color = haloColor.withValues(
-                            alpha: haloColor.a * haloAlpha,
-                          ),
+              child: SizedBox.square(
+                dimension: side,
+                child: CustomPaint(
+                  painter: _Paint(
+                    [
+                      box,
+                      glyph,
+                      _haloOpacity,
+                      _fillColor,
+                      _borderColor,
+                      ?lab?.pageLight?.scroll,
+                    ],
+                    (canvas, size) {
+                      final mid = size.center(Offset.zero);
+                      final haloAlpha = _haloOpacity.value;
+                      if (haloAlpha > .001) {
+                        canvas.drawCircle(
+                          mid,
+                          side / 2 + 5,
+                          Paint()
+                            ..color = haloColor.withValues(
+                              alpha: haloColor.a * haloAlpha,
+                            ),
+                        );
+                      }
+                      canvas.save();
+                      canvas.translate(mid.dx, mid.dy);
+                      canvas.scale(1 - .12 * box.value);
+                      final rect = RRect.fromRectAndRadius(
+                        Rect.fromCenter(
+                          center: Offset.zero,
+                          width: side,
+                          height: side,
+                        ),
+                        Radius.circular(radius),
                       );
-                    }
-                    canvas.save();
-                    canvas.translate(mid.dx, mid.dy);
-                    canvas.scale(1 - .12 * box.value);
-                    final rect = RRect.fromRectAndRadius(
-                      Rect.fromCenter(
-                        center: Offset.zero,
-                        width: side,
-                        height: side,
-                      ),
-                      Radius.circular(radius),
-                    );
-                    final currentFill = _fillColor.value;
-                    final currentBorder = _borderColor.value;
-                    if (lab != null) {
-                      final shape = Path()..addRRect(rect);
-                      if (active) {
-                        lab.cast(
-                          canvas,
-                          shape,
-                          fill: currentFill,
-                          height: .65,
-                          travel: -box.value,
-                          anchor: context,
-                        );
-                        canvas.drawRRect(rect, Paint()..color = currentFill);
-                        lab.rim(
-                          canvas,
-                          shape,
-                          travel: -box.value,
-                          anchor: context,
-                        );
+                      final currentFill = _fillColor.value;
+                      final currentBorder = _borderColor.value;
+                      if (lab != null) {
+                        final shape = Path()..addRRect(rect);
+                        if (active) {
+                          lab.cast(
+                            canvas,
+                            shape,
+                            fill: currentFill,
+                            height: .65,
+                            travel: -box.value,
+                            anchor: context,
+                          );
+                          canvas.drawRRect(rect, Paint()..color = currentFill);
+                          lab.rim(
+                            canvas,
+                            shape,
+                            travel: -box.value,
+                            anchor: context,
+                          );
+                        } else {
+                          canvas.drawRRect(rect, Paint()..color = currentFill);
+                          lab.rim(canvas, shape, inset: true, anchor: context);
+                          _stroke(canvas, rect, currentBorder, 1.5);
+                        }
                       } else {
                         canvas.drawRRect(rect, Paint()..color = currentFill);
-                        lab.rim(canvas, shape, inset: true, anchor: context);
-                        _stroke(canvas, rect, currentBorder, 1.5);
+                        if (!active) _stroke(canvas, rect, currentBorder, 1.5);
                       }
-                    } else {
-                      canvas.drawRRect(rect, Paint()..color = currentFill);
-                      if (!active) _stroke(canvas, rect, currentBorder, 1.5);
-                    }
-                    if (w.radio) {
-                      final progress = math.max(0.0, glyph.value);
-                      if (progress > .005) {
-                        canvas.drawCircle(
-                          Offset.zero,
-                          (side == 16 ? 3.0 : 4.0) * progress,
-                          Paint()..color = fg,
-                        );
+                      if (w.radio) {
+                        final progress = math.max(0.0, glyph.value);
+                        if (progress > .005) {
+                          canvas.drawCircle(
+                            Offset.zero,
+                            (side == 16 ? 3.0 : 4.0) * progress,
+                            Paint()..color = fg,
+                          );
+                        }
                       }
-                    }
-                    canvas.restore();
-                  },
-                ),
-                child: w.radio
-                    ? null
-                    : MotionTransform(
-                        motion: box,
-                        matrix: (s) => centeredMatrix(s, 1 - .12 * box.value),
-                        child: ListenableBuilder(
-                          listenable: glyph,
-                          builder: (_, _) {
-                            final progress = math.max(0.0, glyph.value);
-                            final opacity = progress.clamp(0.0, 1.0);
-                            if (opacity <= .005) {
-                              return const SizedBox.shrink();
-                            }
-                            return Opacity(
-                              opacity: opacity,
-                              child: Transform.scale(
-                                scale: .45 + .55 * progress,
-                                child: Center(
-                                  child: AetherIcon(
-                                    _lastMixed
-                                        ? AetherIcons.remove
-                                        : AetherIcons.check,
-                                    size: side - 4,
-                                    color: fg,
+                      canvas.restore();
+                    },
+                  ),
+                  child: w.radio
+                      ? null
+                      : MotionTransform(
+                          motion: box,
+                          matrix: (s) => centeredMatrix(s, 1 - .12 * box.value),
+                          child: ListenableBuilder(
+                            listenable: glyph,
+                            builder: (_, _) {
+                              final progress = math.max(0.0, glyph.value);
+                              final opacity = progress.clamp(0.0, 1.0);
+                              if (opacity <= .005) {
+                                return const SizedBox.shrink();
+                              }
+                              return Opacity(
+                                opacity: opacity,
+                                child: Transform.scale(
+                                  scale: .45 + .55 * progress,
+                                  child: Center(
+                                    child: AetherIcon(
+                                      _lastMixed
+                                          ? AetherIcons.remove
+                                          : AetherIcons.check,
+                                      size: side - 4,
+                                      color: fg,
+                                    ),
                                   ),
                                 ),
-                              ),
-                            );
-                          },
+                              );
+                            },
+                          ),
                         ),
-                      ),
+                ),
               ),
             );
             return Padding(

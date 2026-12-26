@@ -216,4 +216,96 @@ void main() {
       expect(inside?.brightness, Brightness.light);
     },
   );
+
+  testWidgets('HUD preset and scoped performance overrides', (tester) async {
+    final hud = AetherThemeData.hud();
+    expect(hud.brightness, Brightness.dark);
+    expect(hud.density, AetherDensity.compact);
+    expect(hud.motion.reduceMotion, isTrue);
+    expect(hud.accessibility.reduceTransparency, isTrue);
+    expect(hud.performance, AetherPerformanceProfile.lowOverhead);
+    expect(hud.performance.isLowOverhead, isTrue);
+    expect(hud.performance.forceShaderFallback, isTrue);
+    expect(hud.performance.dynamicLiftEnabled, isFalse);
+    expect(hud.performance.decorativeMotionEnabled, isFalse);
+
+    final std = AetherThemeData();
+    expect(
+      std
+          .copyWith(performance: AetherPerformanceProfile.lowOverhead)
+          .toThemeData(),
+      same(std.toThemeData()),
+    );
+
+    var colorsBuilds = 0, perfBuilds = 0;
+    late AetherPerformanceProfile scopedPerf;
+    late bool scopedReduceMotion, scopedReduceTransparency;
+    final subscribers = Row(
+      textDirection: TextDirection.ltr,
+      children: [
+        Builder(
+          builder: (ctx) {
+            AetherTheme.colorsOf(ctx);
+            colorsBuilds++;
+            return const SizedBox.shrink();
+          },
+        ),
+        Builder(
+          builder: (ctx) {
+            AetherTheme.performanceOf(ctx);
+            perfBuilds++;
+            return const SizedBox.shrink();
+          },
+        ),
+      ],
+    );
+    Widget buildTree(
+      AetherPerformanceProfile rootPerf, {
+      bool override = false,
+    }) => AetherTheme(
+      data: AetherThemeData(performance: rootPerf),
+      child: Row(
+        textDirection: TextDirection.ltr,
+        children: [
+          subscribers,
+          AetherThemeScope(
+            performance: override ? AetherPerformanceProfile.lowOverhead : null,
+            reduceMotion: override ? true : null,
+            reduceTransparency: override ? true : null,
+            child: Builder(
+              builder: (ctx) {
+                scopedPerf = AetherTheme.performanceOf(ctx);
+                scopedReduceMotion = AetherTheme.motionOf(ctx).reduceMotion;
+                scopedReduceTransparency = AetherTheme.accessibilityOf(ctx)
+                    .reduceTransparency;
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+
+    await tester.pumpWidget(buildTree(AetherPerformanceProfile.standard));
+    expect((colorsBuilds, perfBuilds), (1, 1));
+    expect(scopedPerf, AetherPerformanceProfile.standard);
+    expect(scopedReduceMotion, isFalse);
+    expect(scopedReduceTransparency, isFalse);
+
+    await tester.pumpWidget(buildTree(AetherPerformanceProfile.lowOverhead));
+    expect((colorsBuilds, perfBuilds), (1, 2));
+    expect(scopedPerf, AetherPerformanceProfile.lowOverhead);
+
+    await tester.pumpWidget(
+      buildTree(AetherPerformanceProfile.standard, override: true),
+    );
+    expect(scopedPerf, AetherPerformanceProfile.lowOverhead);
+    expect(scopedReduceMotion, isTrue);
+    expect(scopedReduceTransparency, isTrue);
+
+    await tester.pumpWidget(buildTree(AetherPerformanceProfile.standard));
+    expect(scopedPerf, AetherPerformanceProfile.standard);
+    expect(scopedReduceMotion, isFalse);
+    expect(scopedReduceTransparency, isFalse);
+  });
 }

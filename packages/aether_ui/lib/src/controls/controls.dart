@@ -228,6 +228,7 @@ class _Action extends StatefulWidget {
     this.excludeFromSemantics = false,
     this.onDelete,
     this.focusNode,
+    this.canRequestFocus = true,
     this.haptic = AetherHapticStyle.light,
     this.dragStart,
     this.dragUpdate,
@@ -238,7 +239,7 @@ class _Action extends StatefulWidget {
   final GestureDragStartCallback? dragStart;
   final GestureDragUpdateCallback? dragUpdate;
   final GestureDragEndCallback? dragEnd;
-  final bool shapeHit, excludeFromSemantics;
+  final bool shapeHit, excludeFromSemantics, canRequestFocus;
   final FocusNode? focusNode;
   final AetherHapticStyle haptic;
   final Widget Function(bool hover, bool pressed, bool focused) builder;
@@ -248,6 +249,8 @@ class _Action extends StatefulWidget {
 
 class _ActionState extends State<_Action> {
   bool _hover = false, _pressed = false, _focus = false;
+  bool _externalCanRequestFocus = true;
+  bool? _lastWrittenCanRequestFocus;
   final _owned = FocusNode();
   FocusNode get node => widget.focusNode ?? _owned;
   void _press(bool down) {
@@ -258,6 +261,21 @@ class _ActionState extends State<_Action> {
     if (widget.activate != null) {
       _feedback(widget.haptic);
       widget.activate!();
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _externalCanRequestFocus = widget.focusNode?.canRequestFocus ?? true;
+  }
+
+  @override
+  void didUpdateWidget(_Action oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.focusNode != oldWidget.focusNode) {
+      _externalCanRequestFocus = widget.focusNode?.canRequestFocus ?? true;
+      _lastWrittenCanRequestFocus = null;
     }
   }
 
@@ -273,12 +291,22 @@ class _ActionState extends State<_Action> {
     final suppressed = AetherTheme.modalityOf(context).hoverSuppressed;
     if (suppressed) _hover = false;
     if (!enabled) _pressed = false;
+    if (widget.focusNode != null &&
+        _lastWrittenCanRequestFocus != null &&
+        widget.focusNode!.canRequestFocus != _lastWrittenCanRequestFocus) {
+      _externalCanRequestFocus = widget.focusNode!.canRequestFocus;
+    }
+    final allowFocus =
+        widget.canRequestFocus &&
+        _externalCanRequestFocus &&
+        (enabled || widget.onDelete != null);
+    _lastWrittenCanRequestFocus = allowFocus;
     final behavior = widget.shapeHit
         ? HitTestBehavior.deferToChild
         : HitTestBehavior.opaque;
     return Focus(
       focusNode: node,
-      canRequestFocus: enabled || widget.onDelete != null,
+      canRequestFocus: allowFocus,
       onFocusChange: (v) {
         if (mounted) {
           setState(() {
@@ -327,7 +355,7 @@ class _ActionState extends State<_Action> {
           onPointerDown: enabled
               ? (e) {
                   if (e.buttons == kPrimaryButton) {
-                    node.requestFocus();
+                    if (allowFocus) node.requestFocus();
                     _press(true);
                   }
                 }

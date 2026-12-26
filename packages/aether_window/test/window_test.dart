@@ -73,36 +73,64 @@ void main() {
       calls.add(call);
       return call.method == 'attach' ? true : null;
     });
-    final controller = AetherWindowController(channel: channel);
+    final activeEvents = <bool>[];
+    var focusLosses = 0;
+    final controller = AetherWindowController(
+      channel: channel,
+      onActiveChanged: activeEvents.add,
+      onFocusLost: () => focusLosses++,
+    );
     var changes = 0;
     controller.addListener(() => changes++);
     expect(await controller.attach(), isTrue);
-    await messenger.handlePlatformMessage(
-      channel.name,
-      channel.codec.encodeMethodCall(
-        const MethodCall('stateChanged', {
-          'maximized': true,
-          'minimized': false,
-          'active': true,
-          'maximizeHovered': true,
-          'maximizePressed': true,
-          'dpi': 144,
-        }),
-      ),
-      (_) {},
-    );
+    Future<void> pushState(Map<String, Object?> payload) =>
+        messenger.handlePlatformMessage(
+          channel.name,
+          channel.codec.encodeMethodCall(MethodCall('stateChanged', payload)),
+          (_) {},
+        );
+    await pushState(const {
+      'maximized': true,
+      'minimized': false,
+      'fullscreen': true,
+      'alwaysOnTop': true,
+      'active': true,
+      'maximizeHovered': true,
+      'maximizePressed': true,
+      'dpi': 144,
+    });
     expect(changes, 1);
     expect(controller.state.maximized, isTrue);
+    expect(controller.state.fullscreen, isTrue);
+    expect(controller.state.alwaysOnTop, isTrue);
     expect(controller.state.active, isTrue);
     expect(controller.state.maximizeHovered, isTrue);
     expect(controller.state.maximizePressed, isTrue);
     expect(controller.state.dpi, 144);
+    expect(activeEvents, [true]);
+    expect(focusLosses, 0);
+    await pushState(const {
+      'maximized': false,
+      'minimized': false,
+      'fullscreen': false,
+      'alwaysOnTop': false,
+      'active': false,
+      'dpi': 96,
+    });
+    await pushState(const {'active': false, 'dpi': 96});
+    expect(controller.state.fullscreen, isFalse);
+    expect(controller.state.alwaysOnTop, isFalse);
+    expect(activeEvents, [true, false]);
+    expect(focusLosses, 1);
     await controller.setDarkMode(true);
     await controller.setCornerPreference(AetherCornerPreference.roundSmall);
     await controller.setBackdrop(AetherBackdrop.tabbed);
     await controller.setHitRegions(g);
     await controller.minimize();
     await controller.toggleMaximize();
+    await controller.setFullScreen(true);
+    await controller.toggleFullScreen();
+    await controller.setAlwaysOnTop(true);
     await controller.startDrag();
     await controller.close();
     await controller.detach();
@@ -116,6 +144,9 @@ void main() {
       'setHitRegions',
       'minimize',
       'toggleMaximize',
+      'setFullScreen',
+      'toggleFullScreen',
+      'setAlwaysOnTop',
       'startDrag',
       'close',
       'detach',
@@ -123,8 +154,14 @@ void main() {
     expect(calls[2].arguments, 3);
     expect(calls[3].arguments, 4);
     expect(calls[4].arguments, g.toMap());
+    expect(calls[7].arguments, isTrue);
+    expect(calls[9].arguments, isTrue);
   });
-  for (final platform in [TargetPlatform.android, TargetPlatform.windows]) {
+  for (final platform in [
+    TargetPlatform.android,
+    TargetPlatform.windows,
+    TargetPlatform.linux,
+  ]) {
     testWidgets('no plugin on $platform', (tester) async {
       debugDefaultTargetPlatformOverride = platform;
       try {

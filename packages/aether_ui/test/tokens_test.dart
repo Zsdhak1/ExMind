@@ -166,6 +166,36 @@ void main() {
       'tnum',
     );
   });
+  test('platform font fallbacks avoid Roboto on Linux', () {
+    const linux = AetherTypography(TargetPlatform.linux);
+    final regular = linux.style(AetherTypeRole.bodyMedium);
+    expect(regular.fontFamily, 'Noto Sans CJK SC');
+    expect(regular.fontFamilyFallback, ['Ubuntu', 'DejaVu Sans', 'sans-serif']);
+    expect([
+      regular.fontFamily,
+      ...?regular.fontFamilyFallback,
+    ], isNot(contains('Roboto')));
+    final mono = linux.monoBody;
+    expect(mono.fontFamily, 'DejaVu Sans Mono');
+    expect(mono.fontFamilyFallback, [
+      'Noto Sans Mono',
+      'monospace',
+      'Noto Sans CJK SC',
+    ]);
+    expect([
+      mono.fontFamily,
+      ...?mono.fontFamilyFallback,
+    ], isNot(anyOf(contains('Roboto'), contains('Cascadia Mono'))));
+    const windows = AetherTypography(TargetPlatform.windows);
+    expect(
+      windows.style(AetherTypeRole.bodyMedium).fontFamily,
+      'Segoe UI Variable Text',
+    );
+    expect(windows.monoBody.fontFamily, 'Cascadia Mono');
+    const android = AetherTypography(TargetPlatform.android);
+    expect(android.style(AetherTypeRole.bodyMedium).fontFamily, 'Roboto');
+    expect(android.monoBody.fontFamily, 'monospace');
+  });
   test('dual shadow snapshots', () {
     for (final b in Brightness.values) {
       final e = AetherElevationTokens(b);

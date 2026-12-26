@@ -52,6 +52,7 @@ class AetherButton extends StatelessWidget {
     this.badge,
     this.pill = true,
     this.magneticHover = true,
+    this.canRequestFocus = true,
     this.focusNode,
   });
   final String label;
@@ -61,7 +62,7 @@ class AetherButton extends StatelessWidget {
   final AetherControlSize size;
   final AetherIconName? leadingIcon, trailingIcon;
   final Widget? iconWidget;
-  final bool loading, pill, magneticHover;
+  final bool loading, pill, magneticHover, canRequestFocus;
   final Widget? badge;
   final FocusNode? focusNode;
   @override
@@ -78,6 +79,7 @@ class AetherButton extends StatelessWidget {
     badge: badge,
     pill: pill,
     magnetic: magneticHover,
+    canRequestFocus: canRequestFocus,
     focusNode: focusNode,
   );
 }
@@ -122,6 +124,7 @@ class AetherIconButton extends StatelessWidget {
     this.tooltip,
     this.shortcut,
     this.badge,
+    this.canRequestFocus = true,
     this.focusNode,
   }) : assert(
          icon != null || iconWidget != null,
@@ -133,7 +136,7 @@ class AetherIconButton extends StatelessWidget {
   final String semanticLabel;
   final String? tooltip, shortcut;
   final bool? selected, flat;
-  final bool circular;
+  final bool circular, canRequestFocus;
   final ValueChanged<bool>? onChanged;
   final VoidCallback? onPressed;
   final AetherIconButtonVariant variant;
@@ -168,6 +171,7 @@ class AetherIconButton extends StatelessWidget {
         selected: selected,
         badge: badge,
         magnetic: magneticHover,
+        canRequestFocus: canRequestFocus,
         focusNode: focusNode,
       ),
     );
@@ -194,6 +198,7 @@ class _ButtonSurface extends StatefulWidget {
     this.badge,
     this.pill = true,
     required this.magnetic,
+    this.canRequestFocus = true,
     this.focusNode,
   });
   final String label;
@@ -203,7 +208,7 @@ class _ButtonSurface extends StatefulWidget {
   final AetherControlSize size;
   final AetherIconName? leading, trailing;
   final Widget? leadingWidget;
-  final bool icon, flat, loading, pill, magnetic;
+  final bool icon, flat, loading, pill, magnetic, canRequestFocus;
   final bool? selected;
   final Widget? badge;
   final FocusNode? focusNode;
@@ -380,6 +385,7 @@ class _ButtonState extends State<_ButtonSurface> with _Springs<_ButtonSurface> {
       value: w.loading ? 'Loading' : null,
       child: _Action(
         activate: enabled ? w.onPressed : null,
+        canRequestFocus: w.canRequestFocus,
         focusNode: w.focusNode,
         builder: (hover, down, focused) {
           _scale(

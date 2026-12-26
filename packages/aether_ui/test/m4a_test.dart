@@ -714,4 +714,46 @@ void main() {
       expect(find.text('2026-06-20'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'showAetherDatePicker dateTime mode uses compact Date/Time tabs on narrow screens',
+    (t) async {
+      t.view.physicalSize = const Size(360, 740);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      late BuildContext hostCtx;
+      await t.pumpWidget(
+        MaterialApp(
+          home: AetherTheme(
+            data: AetherThemeData(),
+            child: AetherOverlayHost(
+              child: Scaffold(
+                body: Builder(
+                  builder: (ctx) {
+                    hostCtx = ctx;
+                    return const Text('Host');
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final picked = showAetherDatePicker(
+        context: hostCtx,
+        mode: AetherDateTimeMode.dateTime,
+        initialValue: DateTime(2026, 6, 10, 9, 15),
+        dateTabLabel: '日期',
+        timeTabLabel: '时间',
+      );
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+      expect(find.text('日期'), findsOneWidget);
+      expect(find.text('时间'), findsOneWidget);
+      await tap(t, find.text('15'));
+      await tap(t, find.text('时间'));
+      await tap(t, find.text('OK'));
+      expect(await picked, DateTime(2026, 6, 15, 9, 15));
+    },
+  );
 }

@@ -456,9 +456,8 @@ void main() {
     await t.drag(find.byType(ListView), const Offset(0, 150));
     await t.pump();
     await t.pump(const Duration(milliseconds: 200));
-    bool spins() => t
-        .widget<AetherBusyIndicator>(find.byType(AetherBusyIndicator))
-        .running;
+    bool spins() =>
+        t.widget<AetherBusyIndicator>(find.byType(AetherBusyIndicator)).running;
     expect(spins(), isTrue);
     scroll.jumpTo(700);
     await t.pump();
@@ -647,4 +646,274 @@ void main() {
     await t.pumpAndSettle();
     expect(bounds(t).left, closeTo(250, .1));
   });
+
+  testWidgets('imperative showAetherBottomSheet and system back', (t) async {
+    late BuildContext ctx;
+    await t.pumpWidget(
+      app(
+        Builder(
+          builder: (c) {
+            ctx = c;
+            return const Text('Host');
+          },
+        ),
+      ),
+    );
+    final future = showAetherBottomSheet<String>(
+      context: ctx,
+      header: const Text('Node style'),
+      initialDetent: AetherSheetDetent.peek,
+      detentRatios: (peek: 0.25, half: 0.5, full: 0.85),
+      builder: (c) => Center(
+        child: AetherButton(
+          label: 'Done',
+          onPressed: () => Navigator.of(c).pop('applied'),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(find.text('Node style'), findsOneWidget);
+    // 600 * 0.25 = 150 -> sheet top at 450.
+    expect(t.getTopLeft(find.text('Node style')).dy - 28, closeTo(450, 0.5));
+    await t.tap(find.text('Done'));
+    await t.pumpAndSettle();
+    expect(await future, 'applied');
+
+    final backFuture = showAetherBottomSheet<String>(
+      context: ctx,
+      header: const Text('Back test'),
+      builder: (_) => const SizedBox.shrink(),
+    );
+    await t.pumpAndSettle();
+    expect(await t.binding.handlePopRoute(), isTrue);
+    await t.pumpAndSettle();
+    expect(await backFuture, isNull);
+    expect(find.text('Back test'), findsNothing);
+  });
+
+  testWidgets('imperative showAetherActionSheet header and typed value', (
+    t,
+  ) async {
+    late BuildContext ctx;
+    await t.pumpWidget(
+      app(
+        Builder(
+          builder: (c) {
+            ctx = c;
+            return const Text('Host');
+          },
+        ),
+      ),
+    );
+    final future = showAetherActionSheet<String>(
+      context: ctx,
+      title: 'Export options',
+      message: 'Select output format',
+      items: const [
+        AetherActionSheetItem('PNG', value: 'png'),
+        AetherActionSheetItem('PDF', value: 'pdf'),
+      ],
+    );
+    await t.pumpAndSettle();
+    expect(find.text('Export options'), findsOneWidget);
+    expect(find.text('Select output format'), findsOneWidget);
+    await t.tap(find.text('PDF'));
+    await t.pumpAndSettle();
+    expect(await future, 'pdf');
+
+    final cancelFuture = showAetherActionSheet<String>(
+      context: ctx,
+      title: 'Cancel test',
+      items: const [AetherActionSheetItem('Only', value: 'only')],
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.text('Cancel'));
+    await t.pumpAndSettle();
+    expect(await cancelFuture, isNull);
+  });
+
+  testWidgets(
+    'non-modal bottom sheet passes background taps through and controller drives detents',
+    (t) async {
+      var bgTaps = 0;
+      final sheetCtrl = AetherSheetController(
+        initialDetent: AetherSheetDetent.peek,
+      );
+      addTearDown(sheetCtrl.dispose);
+      final observed = <AetherSheetDetent>[];
+      await t.pumpWidget(
+        app(
+          SizedBox.expand(
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: GestureDetector(
+                    key: const ValueKey('canvas'),
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => bgTaps++,
+                  ),
+                ),
+                AetherBottomSheet(
+                  modal: false,
+                  sheetController: sheetCtrl,
+                  onDetentChanged: observed.add,
+                  trigger: trigger,
+                  header: const Text('Inspector'),
+                  child: const SizedBox.expand(),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await t.tap(find.text('Open'));
+      await t.pumpAndSettle();
+      double inspectorTop() => t.getTopLeft(find.text('Inspector')).dy - 28;
+      expect(inspectorTop(), 408);
+      // Tap upper canvas area outside non-modal sheet -> must pass through.
+      await t.tapAt(const Offset(400, 120));
+      await t.pump();
+      expect(bgTaps, 1);
+
+      sheetCtrl.animateTo(AetherSheetDetent.half);
+      await t.pumpAndSettle();
+      expect(sheetCtrl.currentDetent, AetherSheetDetent.half);
+      expect(inspectorTop(), closeTo(264, 0.1));
+      sheetCtrl.jumpTo(AetherSheetDetent.full);
+      await t.pump();
+      expect(inspectorTop(), closeTo(60, 0.1));
+      expect(observed, [AetherSheetDetent.half, AetherSheetDetent.full]);
+      sheetCtrl.close();
+      await t.pumpAndSettle();
+      expect(find.text('Inspector'), findsNothing);
+    },
+  );
+
+  testWidgets('AetherPersistentBottomSheet works inline without OverlayHost', (
+    t,
+  ) async {
+    var bgTaps = 0;
+    var visible = true;
+    final ctrl = AetherSheetController(initialDetent: AetherSheetDetent.peek);
+    addTearDown(ctrl.dispose);
+    await t.pumpWidget(
+      MaterialApp(
+        home: AetherTheme(
+          data: AetherThemeData(),
+          child: Scaffold(
+            body: StatefulBuilder(
+              builder: (_, setState) => Stack(
+                children: [
+                  Positioned.fill(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => bgTaps++,
+                    ),
+                  ),
+                  AetherPersistentBottomSheet(
+                    visible: visible,
+                    controller: ctrl,
+                    onDismissed: () => setState(() => visible = false),
+                    header: const Text('Palette'),
+                    child: const SizedBox.expand(),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(find.text('Palette'), findsOneWidget);
+    await t.tapAt(const Offset(400, 100));
+    await t.pump();
+    expect(bgTaps, 1);
+    ctrl.animateTo(AetherSheetDetent.half);
+    await t.pumpAndSettle();
+    expect(t.getTopLeft(find.text('Palette')).dy - 28, closeTo(264, 0.5));
+    ctrl.close();
+    await t.pumpAndSettle();
+    expect(visible, isFalse);
+    expect(find.text('Palette'), findsNothing);
+  });
+
+  testWidgets(
+    'bottom sheets with custom detentRatios survive extreme short heights (48 and 0) and resize to 800',
+    (t) async {
+      t.view.physicalSize = const Size(390, 840);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      const ratios = (peek: 0.28, half: 0.52, full: 0.88);
+      double hostHeight = 48;
+      late StateSetter update;
+      await t.pumpWidget(
+        MaterialApp(
+          home: AetherTheme(
+            data: AetherThemeData(),
+            child: AetherOverlayHost(
+              child: Scaffold(
+                body: StatefulBuilder(
+                  builder: (_, setState) {
+                    update = setState;
+                    return Align(
+                      alignment: Alignment.topLeft,
+                      child: SizedBox(
+                        width: 390,
+                        height: hostHeight,
+                        child: Stack(
+                          children: [
+                            AetherPersistentBottomSheet(
+                              visible: true,
+                              initialDetent: AetherSheetDetent.half,
+                              detentRatios: ratios,
+                              header: const Text('Persistent'),
+                              child: const SizedBox.expand(),
+                            ),
+                            AetherBottomSheet(
+                              modal: false,
+                              initialDetent: AetherSheetDetent.peek,
+                              detentRatios: ratios,
+                              trigger: trigger,
+                              header: const Text('Overlay'),
+                              child: const SizedBox.expand(),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+
+      // Resize down to height: 0.
+      update(() => hostHeight = 0);
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+
+      // Resize up to height: 800 and verify both persistent and overlay sheets.
+      update(() => hostHeight = 800);
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+      expect(
+        t.getTopLeft(find.text('Persistent')).dy - 28,
+        closeTo(800 * (1 - ratios.half), 0.5),
+      );
+
+      await t.tap(find.text('Open'));
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+      // OverlayPortal renders in viewport coordinates (840 tall), not the 800 host SizedBox.
+      expect(
+        t.getTopLeft(find.text('Overlay')).dy - 28,
+        closeTo(840 * (1 - ratios.peek), 0.5),
+      );
+    },
+  );
 }

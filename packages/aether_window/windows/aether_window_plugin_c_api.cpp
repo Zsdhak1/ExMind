@@ -110,8 +110,20 @@ class Chrome final : public flutter::Plugin {
       } else if (name == "minimize") {
         PostMessage(root_, WM_SYSCOMMAND, SC_MINIMIZE, 0);
       } else if (name == "toggleMaximize") {
-        PostMessage(root_, WM_SYSCOMMAND,
-                    IsZoomed(root_) ? SC_RESTORE : SC_MAXIMIZE, 0);
+        if (fullscreen_) {
+          SetFullScreen(false);
+        } else {
+          PostMessage(root_, WM_SYSCOMMAND,
+                      IsZoomed(root_) ? SC_RESTORE : SC_MAXIMIZE, 0);
+        }
+      } else if (name == "setFullScreen") {
+        auto enabled = std::get_if<bool>(arg);
+        if (enabled) SetFullScreen(*enabled);
+      } else if (name == "toggleFullScreen") {
+        SetFullScreen(!fullscreen_);
+      } else if (name == "setAlwaysOnTop") {
+        auto enabled = std::get_if<bool>(arg);
+        if (enabled) SetAlwaysOnTop(*enabled);
       } else if (name == "close") {
         PostMessage(root_, WM_CLOSE, 0, 0);
       } else if (name == "startDrag") {
@@ -145,6 +157,46 @@ class Chrome final : public flutter::Plugin {
     const MARGINS margins =
         value < 0 ? MARGINS{-1, -1, -1, -1} : MARGINS{0, 0, value, 0};
     DwmExtendFrameIntoClientArea(root_, &margins);
+  }
+
+  void SetFullScreen(bool enabled) {
+    if (!root_ || fullscreen_ == enabled) return;
+    if (enabled) {
+      saved_fs_style_ = GetWindowLongPtr(root_, GWL_STYLE);
+      saved_placement_ = {sizeof(WINDOWPLACEMENT)};
+      GetWindowPlacement(root_, &saved_placement_);
+      MONITORINFO mi{sizeof(mi)};
+      if (!GetMonitorInfo(MonitorFromWindow(root_, MONITOR_DEFAULTTOPRIMARY),
+                          &mi)) {
+        return;
+      }
+      fullscreen_ = true;
+      SetWindowLongPtr(root_, GWL_STYLE,
+                       saved_fs_style_ & ~(WS_CAPTION | WS_THICKFRAME));
+      SetWindowPos(root_, always_on_top_ ? HWND_TOPMOST : HWND_TOP,
+                   mi.rcMonitor.left, mi.rcMonitor.top,
+                   mi.rcMonitor.right - mi.rcMonitor.left,
+                   mi.rcMonitor.bottom - mi.rcMonitor.top,
+                   SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+    } else {
+      fullscreen_ = false;
+      SetWindowLongPtr(root_, GWL_STYLE, saved_fs_style_);
+      SetWindowPlacement(root_, &saved_placement_);
+      SetWindowPos(root_, always_on_top_ ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0,
+                   0, 0,
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER |
+                       SWP_FRAMECHANGED | SWP_NOACTIVATE);
+    }
+    SyncViewSize();
+    Publish();
+  }
+
+  void SetAlwaysOnTop(bool enabled) {
+    if (!root_) return;
+    always_on_top_ = enabled;
+    SetWindowPos(root_, enabled ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    Publish();
   }
 
   void SyncViewSize() {
@@ -191,6 +243,15 @@ class Chrome final : public flutter::Plugin {
     const auto id = reinterpret_cast<UINT_PTR>(this);
     if (view_ && view_ != root_) RemoveWindowSubclass(view_, Proc, id);
     RemoveWindowSubclass(root_, Proc, id);
+    if (fullscreen_) {
+      fullscreen_ = false;
+      SetWindowPlacement(root_, &saved_placement_);
+    }
+    if (always_on_top_) {
+      always_on_top_ = false;
+      SetWindowPos(root_, HWND_NOTOPMOST, 0, 0, 0, 0,
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
     SetWindowLongPtr(root_, GWL_STYLE, style_);
     Attribute(33, 0);
     Attribute(38, 0);
@@ -209,6 +270,8 @@ class Chrome final : public flutter::Plugin {
     Map state{
         {Value("maximized"), Value(IsZoomed(root_) != FALSE)},
         {Value("minimized"), Value(IsIconic(root_) != FALSE)},
+        {Value("fullscreen"), Value(fullscreen_)},
+        {Value("alwaysOnTop"), Value(always_on_top_)},
         {Value("active"), Value(GetActiveWindow() == root_)},
         {Value("maximizeHovered"), Value(max_hovered_)},
         {Value("maximizePressed"), Value(max_pressed_)},
@@ -228,13 +291,15 @@ class Chrome final : public flutter::Plugin {
         self->root_ = nullptr;
       }
     } else if (msg == WM_NCHITTEST) {
-      const int hit = self->regions_.Hit(self->root_, lp);
+      const int hit = self->fullscreen_
+                          ? HTCLIENT
+                          : self->regions_.Hit(self->root_, lp);
       // The embedded Flutter child otherwise consumes the entire client rect.
       if (hwnd == self->root_) return hit;
       if (hit != HTCLIENT) return HTTRANSPARENT;
     } else if (hwnd == self->root_) {
       if (msg == WM_NCCALCSIZE) {
-        if (wp && IsZoomed(hwnd)) {
+        if (wp && !self->fullscreen_ && IsZoomed(hwnd)) {
           auto& rect = reinterpret_cast<NCCALCSIZE_PARAMS*>(lp)->rgrc[0];
           const UINT dpi = GetDpiForWindow(hwnd);
           const int pad = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
@@ -289,7 +354,11 @@ class Chrome final : public flutter::Plugin {
 
   HWND view_, root_;
   LONG_PTR style_ = 0;
+  LONG_PTR saved_fs_style_ = 0;
+  WINDOWPLACEMENT saved_placement_{sizeof(WINDOWPLACEMENT)};
   bool attached_ = false;
+  bool fullscreen_ = false;
+  bool always_on_top_ = false;
   bool max_hovered_ = false;
   bool max_pressed_ = false;
   bool nc_tracking_ = false;

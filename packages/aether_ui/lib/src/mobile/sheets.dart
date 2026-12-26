@@ -814,25 +814,23 @@ class _SheetState extends State<_Sheet> {
   }
 
   void resize(double h) {
-    _maxH = h;
+    final safeH = math.max(0.0, h);
+    _maxH = safeH;
     final ratios = widget.bottomConfig?.detentRatios;
     final List<double> next;
     if (ratios == null) {
-      final peek = math.max(160.0, h * .32),
-          half = math.max(peek + 40, h * .56);
-      next = [peek, half, math.max(half + 40, h * .9)];
+      final peek = math.min(safeH, math.max(160.0, safeH * .32));
+      final half = math.min(safeH, math.max(peek + 40, safeH * .56));
+      final full = math.min(safeH, math.max(half + 40, safeH * .9));
+      next = [peek, half, full];
     } else {
-      final peek = (h * ratios.peek)
-          .clamp(72.0, math.max(72.0, h - 80.0))
-          .toDouble();
-      final half = math.max(
-        peek + 24.0,
-        (h * ratios.half).clamp(72.0, h).toDouble(),
-      );
-      final full = math.max(
-        half + 24.0,
-        (h * ratios.full).clamp(72.0, h).toDouble(),
-      );
+      final minStop = math.min(72.0, safeH);
+      final peekUpper = math.max(minStop, safeH - 80.0);
+      final peek = (safeH * ratios.peek).clamp(minStop, peekUpper).toDouble();
+      final halfRaw = (safeH * ratios.half).clamp(minStop, safeH).toDouble();
+      final half = math.min(safeH, math.max(peek + 24.0, halfRaw));
+      final fullRaw = (safeH * ratios.full).clamp(minStop, safeH).toDouble();
+      final full = math.min(safeH, math.max(half + 24.0, fullRaw));
       next = [peek, half, full];
     }
     final changed =
@@ -865,7 +863,7 @@ class _SheetState extends State<_Sheet> {
     position.snapTo(
       excess > 0
           ? math.min(
-              _maxH - 12,
+              math.max(stops.last, _maxH - 12),
               stops.last + 28 * (1 - math.exp(-excess / 140)),
             )
           : h < stops.first && !widget.bottomConfig!.dismissible
@@ -1489,6 +1487,9 @@ class _SheetState extends State<_Sheet> {
             );
           }
           resize(limits.maxHeight);
+          if (limits.maxHeight <= 0 || stops.last <= 0) {
+            return const SizedBox.shrink();
+          }
           Widget content = Column(
             children: [
               ?b!.header,
@@ -1568,7 +1569,16 @@ class _SheetState extends State<_Sheet> {
                     borderRadius: sheetRadius,
                     child: Material(
                       type: MaterialType.transparency,
-                      child: inner,
+                      child: LayoutBuilder(
+                        builder: (_, box) => box.maxHeight < 72
+                            ? OverflowBox(
+                                alignment: Alignment.topCenter,
+                                minHeight: 72,
+                                maxHeight: 72,
+                                child: inner,
+                              )
+                            : inner,
+                      ),
                     ),
                   ),
                 );
