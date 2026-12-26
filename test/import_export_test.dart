@@ -6,6 +6,7 @@ import 'package:exmind/main.dart';
 import 'package:exmind/models/mind_map_project.dart';
 import 'package:exmind/models/node_chat.dart';
 import 'package:exmind/models/project_index.dart';
+import 'package:exmind/services/bounded_zip_reader.dart';
 import 'package:exmind/services/mind_map_io_codec.dart';
 import 'package:exmind/state/mind_map_controller.dart';
 import 'package:exmind/storage/storage_repository.dart';
@@ -189,6 +190,78 @@ void main() {
       final importedXml = MindMapIoCodec.importProjectFromXmindBytes(xmlBytes);
       expect(importedXml.name, '旧版导图');
       expect(importedXml.nodes.length, 3);
+    });
+
+    test('XMind 8 自闭合 topic、boundary 标题隔离与 &amp;lt; 实体反转义正确', () {
+      const xml = '''
+<xmap-content>
+  <sheet id="s1">
+    <topic id="t0">
+      <title>A &amp;lt;B&amp;gt;</title>
+      <boundaries>
+        <boundary id="b1"><title>Group</title></boundary>
+      </boundaries>
+      <children>
+        <topics type="attached">
+          <topic id="t1"/>
+          <topic id="t2"><title>兄弟节点</title></topic>
+        </topics>
+      </children>
+    </topic>
+  </sheet>
+</xmap-content>
+''';
+      final archive = Archive()..addFile(ArchiveFile.string('content.xml', xml));
+      final bytes = Uint8List.fromList(ZipEncoder().encode(archive));
+      final imported = MindMapIoCodec.importProjectFromXmindBytes(bytes);
+
+      expect(imported.name, 'A &lt;B&gt;');
+      final root = imported.rootNode!;
+      expect(root.title, 'A &lt;B&gt;');
+      expect(root.childrenIds.length, 2);
+      final sibling = imported.nodes.values
+          .firstWhere((n) => n.title == '兄弟节点');
+      expect(sibling.parentId, root.id);
+      expect(
+        imported.nodes.values.any((n) => n.title == 'Group'),
+        false,
+      );
+    });
+
+    test('有界 ZIP 拒绝超限条目，且 XMind JSON 超过 128 层嵌套抛出 FormatException', () {
+      final largePayload = 'Z' * 4096;
+      final zipArchive = Archive()
+        ..addFile(ArchiveFile.string('big.txt', largePayload));
+      final zipBytes = Uint8List.fromList(ZipEncoder().encode(zipArchive));
+      final decoded = decodeZipArchiveBounded(zipBytes);
+      expect(
+        () => readZipEntryBytesBounded(decoded.files.single, maxBytes: 1024),
+        throwsFormatException,
+      );
+
+      Map<String, dynamic> node = <String, dynamic>{
+        'id': 'leaf',
+        'title': 'Leaf',
+      };
+      for (var i = 0; i < 130; i++) {
+        node = <String, dynamic>{
+          'id': 'n_$i',
+          'title': 'Level $i',
+          'children': <String, dynamic>{
+            'attached': <Map<String, dynamic>>[node],
+          },
+        };
+      }
+      final deepJson = jsonEncode(<Map<String, dynamic>>[
+        <String, dynamic>{'id': 'sheet_1', 'title': '深层', 'rootTopic': node},
+      ]);
+      final deepArchive = Archive()
+        ..addFile(ArchiveFile.string('content.json', deepJson));
+      final deepBytes = Uint8List.fromList(ZipEncoder().encode(deepArchive));
+      expect(
+        () => MindMapIoCodec.importProjectFromXmindBytes(deepBytes),
+        throwsFormatException,
+      );
     });
   });
 

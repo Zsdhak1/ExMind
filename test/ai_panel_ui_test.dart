@@ -146,6 +146,7 @@ class _FakeEnhancedAiService implements EnhancedAiService {
     required List<ChatMessage> history,
     required String userMessage,
     List<AiImageAttachment> images = const <AiImageAttachment>[],
+    bool requestStructuredProposal = false,
   }) async =>
       '多模态回复：$userMessage';
 

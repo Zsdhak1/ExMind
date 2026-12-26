@@ -214,6 +214,9 @@ abstract class AppReleasePlatformDelegate {
     required String versionTag,
   });
 
+  /// 安全删除已下载的临时更新包（如校验失败或下载后被取消时调用）。
+  Future<void> deleteTempFile(String path) async {}
+
   /// 用系统浏览器打开 Release 页面（用于降级手动下载）。
   Future<bool> openReleasePage(Uri uri);
 }
@@ -280,7 +283,8 @@ class AppReleaseUpdateService extends ChangeNotifier {
   bool _disposed = false;
   bool _cancelRequested = false;
   bool _includeBetaUpdates;
-  bool _prefsLoaded = false;
+  Future<void>? _prefsLoadFuture;
+  bool _channelManuallySet = false;
   int _channelEpoch = 0;
 
   AppUpdatePhase _phase = AppUpdatePhase.idle;
@@ -331,14 +335,24 @@ class AppReleaseUpdateService extends ChangeNotifier {
   String? get lastError => _lastError;
 
   /// 从本机读取用户保存的更新通道偏好（默认关闭测试版，仅接收正式版）。
-  Future<void> loadPreferences() async {
-    if (_prefsLoaded || _disposed) return;
-    _prefsLoaded = true;
+  Future<void> loadPreferences() {
+    if (_disposed) return Future<void>.value();
+    final existing = _prefsLoadFuture;
+    if (existing != null) return existing;
+    final future = _loadPreferencesImpl();
+    _prefsLoadFuture = future;
+    return future;
+  }
+
+  Future<void> _loadPreferencesImpl() async {
     if (!_persistPreferences) return;
     try {
       final prefs = await SharedPreferences.getInstance();
       final saved = prefs.getBool(betaChannelPrefsKey);
-      if (saved != null && saved != _includeBetaUpdates && !_disposed) {
+      if (saved != null &&
+          saved != _includeBetaUpdates &&
+          !_disposed &&
+          !_channelManuallySet) {
         _includeBetaUpdates = saved;
         _safeNotify();
       }
@@ -353,7 +367,8 @@ class AppReleaseUpdateService extends ChangeNotifier {
     bool recheck = true,
   }) async {
     if (_disposed || isInstalling) return;
-    _prefsLoaded = true;
+    _channelManuallySet = true;
+    _prefsLoadFuture ??= Future<void>.value();
     if (_includeBetaUpdates == enabled) return;
 
     if (isDownloading) {
@@ -367,23 +382,18 @@ class AppReleaseUpdateService extends ChangeNotifier {
     _totalBytes = 0;
     _lastError = null;
 
-    if (!enabled) {
+    if (!enabled && _availableRelease?.isPrerelease == true) {
       // 关闭测试版通道时立刻清除已缓存的预发布更新，杜绝通道串扰
-      if (_availableRelease?.isPrerelease == true) {
-        _availableRelease = null;
-      }
-      _phase = _availableRelease != null
-          ? AppUpdatePhase.available
-          : AppUpdatePhase.idle;
-      _statusMessage = _currentVersion.isPrerelease
-          ? '已切回正式版通道；不支持自动降级，将在发布不低于当前测试版的正式版后自动更新'
-          : '已切回正式版（Stable）更新通道';
-    } else {
-      if (_phase == AppUpdatePhase.upToDate || _phase == AppUpdatePhase.error) {
-        _phase = AppUpdatePhase.idle;
-      }
-      _statusMessage = '已开启测试版（Beta）更新通道';
+      _availableRelease = null;
     }
+    _phase = _availableRelease != null
+        ? AppUpdatePhase.available
+        : AppUpdatePhase.idle;
+    _statusMessage = !enabled
+        ? (_currentVersion.isPrerelease
+            ? '已切回正式版通道；不支持自动降级，将在发布不低于当前测试版的正式版后自动更新'
+            : '已切回正式版（Stable）更新通道')
+        : '已开启测试版（Beta）更新通道';
 
     _safeNotify();
 
@@ -797,11 +807,21 @@ class AppReleaseUpdateService extends ChangeNotifier {
         return false;
       }
 
+      final keepDownloaded = _availableRelease?.tagName == release.tagName &&
+          _downloadedFilePath != null;
       _availableRelease = release.copyWith(matchedAsset: matched);
-      _phase = AppUpdatePhase.available;
-      _statusMessage = release.isPrerelease
-          ? '发现测试版更新 ${release.displayLabel}'
-          : '发现正式版更新 ${release.displayLabel}';
+      if (keepDownloaded) {
+        _phase = AppUpdatePhase.readyToInstall;
+        _statusMessage = _platform.isWindows
+            ? '更新包已就绪，点击即可自动替换并重启'
+            : 'APK 安装包已就绪，点击即可调起系统安装';
+      } else {
+        _downloadedFilePath = null;
+        _phase = AppUpdatePhase.available;
+        _statusMessage = release.isPrerelease
+            ? '发现测试版更新 ${release.displayLabel}'
+            : '发现正式版更新 ${release.displayLabel}';
+      }
       _lastError = null;
       return true;
     } catch (e) {
@@ -813,7 +833,9 @@ class AppReleaseUpdateService extends ChangeNotifier {
       _phase = hasUpdate ? AppUpdatePhase.available : AppUpdatePhase.error;
       return hasUpdate;
     } finally {
-      _safeNotify();
+      if (!_disposed && _channelEpoch == requestEpoch) {
+        _safeNotify();
+      }
     }
   }
 
@@ -823,6 +845,15 @@ class AppReleaseUpdateService extends ChangeNotifier {
     _cancelRequested = true;
     _statusMessage = '正在取消下载...';
     _safeNotify();
+  }
+
+  Future<void> _deleteTempFileSafely(String path) async {
+    if (path.isEmpty) return;
+    try {
+      await _platform.deleteTempFile(path);
+    } catch (_) {
+      // 忽略清理异常，不影响取消或错误提示
+    }
   }
 
   /// 流式下载当前已发现的更新包并做 SHA-256 校验。
@@ -837,6 +868,7 @@ class AppReleaseUpdateService extends ChangeNotifier {
     }
     if (isDownloading || isInstalling) return false;
 
+    final requestEpoch = _channelEpoch;
     _cancelRequested = false;
     _downloadedBytes = 0;
     _totalBytes = asset.sizeBytes;
@@ -846,6 +878,7 @@ class AppReleaseUpdateService extends ChangeNotifier {
     _statusMessage = '正在下载 ${asset.name}...';
     _safeNotify();
 
+    String? downloadedPath;
     try {
       final path = await _platform.downloadToTempFile(
         client: _httpClient,
@@ -853,33 +886,123 @@ class AppReleaseUpdateService extends ChangeNotifier {
         versionTag: release.tagName,
         fileName: asset.name,
         onProgress: (received, total) {
+          if (_disposed || _channelEpoch != requestEpoch) return;
           _downloadedBytes = received;
           if (total > 0) _totalBytes = total;
           _safeNotify();
         },
-        isCancelled: () => _cancelRequested || _disposed,
+        isCancelled: () =>
+            _cancelRequested || _disposed || _channelEpoch != requestEpoch,
       );
+      downloadedPath = path;
 
-      if (_cancelRequested || _disposed) {
-        _phase = AppUpdatePhase.available;
+      if (_disposed || _channelEpoch != requestEpoch) {
+        await _deleteTempFileSafely(path);
+        return false;
+      }
+      if (_cancelRequested) {
+        await _deleteTempFileSafely(path);
+        _phase = _availableRelease != null
+            ? AppUpdatePhase.available
+            : AppUpdatePhase.idle;
         _statusMessage = '已取消下载';
         _safeNotify();
         return false;
       }
 
-      final expectedSha = asset.sha256?.trim().toLowerCase();
-      if (expectedSha != null && expectedSha.isNotEmpty) {
+      var expectedSha = asset.sha256?.trim().toLowerCase() ?? '';
+      final checksumAsset = release.assets.cast<ReleaseAssetInfo?>().firstWhere(
+            (a) => a != null && a.name.toUpperCase() == 'SHA256SUMS.TXT',
+            orElse: () => null,
+          );
+      if (expectedSha.isEmpty && checksumAsset != null) {
+        if (checksumAsset.downloadUrl.isNotEmpty) {
+          try {
+            final sumRes = await _httpClient
+                .get(Uri.parse(checksumAsset.downloadUrl))
+                .timeout(const Duration(seconds: 10));
+            if (_disposed || _channelEpoch != requestEpoch) {
+              await _deleteTempFileSafely(path);
+              return false;
+            }
+            if (_cancelRequested) {
+              await _deleteTempFileSafely(path);
+              _phase = _availableRelease != null
+                  ? AppUpdatePhase.available
+                  : AppUpdatePhase.idle;
+              _statusMessage = '已取消下载';
+              _safeNotify();
+              return false;
+            }
+            if (sumRes.statusCode == 200) {
+              final map = parseSha256Sums(utf8.decode(sumRes.bodyBytes));
+              expectedSha = (map[asset.name] ?? '').trim().toLowerCase();
+            }
+          } catch (_) {
+            if (_disposed || _channelEpoch != requestEpoch) {
+              await _deleteTempFileSafely(path);
+              return false;
+            }
+            if (_cancelRequested) {
+              await _deleteTempFileSafely(path);
+              _phase = _availableRelease != null
+                  ? AppUpdatePhase.available
+                  : AppUpdatePhase.idle;
+              _statusMessage = '已取消下载';
+              _safeNotify();
+              return false;
+            }
+          }
+        }
+        if (expectedSha.isEmpty) {
+          await _deleteTempFileSafely(path);
+          _lastError = '未能获取安装包 SHA-256 校验值，已拒绝安装以保障安全';
+          _phase = AppUpdatePhase.error;
+          _safeNotify();
+          return false;
+        }
+      }
+
+      if (expectedSha.isNotEmpty) {
         _phase = AppUpdatePhase.verifying;
         _statusMessage = '正在校验安装包完整性 (SHA-256)...';
         _safeNotify();
         final actualSha =
             (await _platform.computeFileSha256(path)).trim().toLowerCase();
+        if (_disposed || _channelEpoch != requestEpoch) {
+          await _deleteTempFileSafely(path);
+          return false;
+        }
+        if (_cancelRequested) {
+          await _deleteTempFileSafely(path);
+          _phase = _availableRelease != null
+              ? AppUpdatePhase.available
+              : AppUpdatePhase.idle;
+          _statusMessage = '已取消下载';
+          _safeNotify();
+          return false;
+        }
         if (actualSha != expectedSha) {
+          await _deleteTempFileSafely(path);
           _lastError = '安装包 SHA-256 校验失败，请重试下载';
           _phase = AppUpdatePhase.error;
           _safeNotify();
           return false;
         }
+      }
+
+      if (_disposed || _channelEpoch != requestEpoch) {
+        await _deleteTempFileSafely(path);
+        return false;
+      }
+      if (_cancelRequested) {
+        await _deleteTempFileSafely(path);
+        _phase = _availableRelease != null
+            ? AppUpdatePhase.available
+            : AppUpdatePhase.idle;
+        _statusMessage = '已取消下载';
+        _safeNotify();
+        return false;
       }
 
       _downloadedFilePath = path;
@@ -890,8 +1013,16 @@ class AppReleaseUpdateService extends ChangeNotifier {
       _safeNotify();
       return true;
     } catch (e) {
+      if (downloadedPath != null) {
+        await _deleteTempFileSafely(downloadedPath);
+      }
+      if (_disposed || _channelEpoch != requestEpoch) {
+        return false;
+      }
       if (_cancelRequested) {
-        _phase = AppUpdatePhase.available;
+        _phase = _availableRelease != null
+            ? AppUpdatePhase.available
+            : AppUpdatePhase.idle;
         _statusMessage = '已取消下载';
       } else {
         _lastError = '下载更新失败：$e';
@@ -963,12 +1094,15 @@ class AppReleaseUpdateService extends ChangeNotifier {
     return installDownloadedUpdate(beforeInstall: beforeInstall);
   }
 
+  static bool isAllowedExternalHttpUri(Uri uri) =>
+      (uri.scheme == 'http' || uri.scheme == 'https') && uri.host.isNotEmpty;
+
   Future<bool> openReleasePage() async {
     final raw = _availableRelease?.htmlUrl.trim() ?? '';
     final uri = raw.isNotEmpty
         ? Uri.tryParse(raw)
         : Uri.parse('https://github.com/$_repository/releases');
-    if (uri == null) return false;
+    if (uri == null || !isAllowedExternalHttpUri(uri)) return false;
     return _platform.openReleasePage(uri);
   }
 

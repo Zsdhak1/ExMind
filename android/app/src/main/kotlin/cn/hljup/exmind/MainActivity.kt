@@ -15,6 +15,7 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
+import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
     companion object {
@@ -23,12 +24,18 @@ class MainActivity : FlutterActivity() {
         private const val REQ_SAVE_FILE = 48102
     }
 
+    private val ioExecutor = Executors.newSingleThreadExecutor()
     private var platformChannel: MethodChannel? = null
     private var pendingOAuthCallbackUri: String? = null
     private var pendingPickResult: MethodChannel.Result? = null
     private var pendingPickSubdir: String = "attachments"
     private var pendingSaveResult: MethodChannel.Result? = null
     private var pendingSaveSourcePath: String? = null
+
+    override fun onDestroy() {
+        ioExecutor.shutdown()
+        super.onDestroy()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -77,8 +84,14 @@ class MainActivity : FlutterActivity() {
                             result.success(false)
                             return@setMethodCallHandler
                         }
+                        val parsed = Uri.parse(url)
+                        val scheme = parsed.scheme?.lowercase()
+                        if ((scheme != "http" && scheme != "https") || parsed.host.isNullOrBlank()) {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
                         try {
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                            val intent = Intent(Intent.ACTION_VIEW, parsed).apply {
                                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             }
                             startActivity(intent)
@@ -258,12 +271,16 @@ class MainActivity : FlutterActivity() {
             } else {
                 data.data?.let { uris.add(it) }
             }
-            val out = mutableListOf<Map<String, String>>()
-            val targetDir = File(filesDir, pendingPickSubdir).apply { mkdirs() }
-            for (uri in uris) {
-                copyUriToPrivateFile(uri, targetDir)?.let { out.add(it) }
+            val subdir = pendingPickSubdir
+            val targetDir = File(filesDir, subdir)
+            ioExecutor.execute {
+                targetDir.mkdirs()
+                val out = mutableListOf<Map<String, String>>()
+                for (uri in uris) {
+                    copyUriToPrivateFile(uri, targetDir)?.let { out.add(it) }
+                }
+                runOnUiThread { cb.success(out) }
             }
-            cb.success(out)
             return
         }
 
@@ -277,13 +294,21 @@ class MainActivity : FlutterActivity() {
                 cb.success(null)
                 return
             }
-            try {
-                contentResolver.openOutputStream(targetUri)?.use { os ->
-                    File(srcPath).inputStream().use { it.copyTo(os) }
+            ioExecutor.execute {
+                try {
+                    val os = contentResolver.openOutputStream(targetUri)
+                    if (os == null) {
+                        runOnUiThread { cb.success(null) }
+                        return@execute
+                    }
+                    os.use { outStream ->
+                        File(srcPath).inputStream().use { it.copyTo(outStream) }
+                    }
+                    val displayName = queryDisplayName(targetUri) ?: targetUri.toString()
+                    runOnUiThread { cb.success(displayName) }
+                } catch (_: Exception) {
+                    runOnUiThread { cb.success(null) }
                 }
-                cb.success(queryDisplayName(targetUri) ?: targetUri.toString())
-            } catch (_: Exception) {
-                cb.success(null)
             }
         }
     }

@@ -494,6 +494,56 @@ void main() {
       expect(skippedClose, 1);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('Step 2 逐字输入 gpt-4o 不会向 activeProvider.models 写入前缀碎片',
+        (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 820));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final controller = MindMapController(
+        storage: _MemStorage(),
+        harnessBridge: _StubHarnessBridge(port: 47831),
+        persistAppearance: false,
+      );
+      await controller.initialize();
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(
+        _wrapWithAether(
+          OnboardingGuideSheet(
+            controller: controller,
+            onClose: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 进入 Step 2：AI 助手快速启用
+      await tester.tap(find.byKey(const ValueKey('onboarding_next_btn')));
+      await tester.pumpAndSettle();
+
+      final modelEditable = find.descendant(
+        of: find.byKey(const ValueKey('onboarding_ai_model_input')),
+        matching: find.byType(EditableText),
+      );
+
+      for (final prefix in <String>['g', 'gp', 'gpt', 'gpt-', 'gpt-4', 'gpt-4o']) {
+        await tester.enterText(modelEditable, prefix);
+        await tester.pump();
+      }
+      // 触发提交（失焦/下一步同样走 commitModel）
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+
+      final modelIds =
+          controller.aiConfig.activeProvider.models.map((m) => m.id).toList();
+      expect(modelIds, contains('gpt-4o'));
+      for (final polluted in <String>['g', 'gp', 'gpt', 'gpt-', 'gpt-4']) {
+        expect(modelIds, isNot(contains(polluted)));
+      }
+      expect(controller.aiConfig.activeModel.id, 'gpt-4o');
+      expect(tester.takeException(), isNull);
+    });
   });
 
   group('SettingsPage AI 预设与本地 Harness 零配置卡片测试', () {

@@ -85,13 +85,23 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
     return base64Encode(bytes);
   }
 
+  /// 转义 PowerShell 5.1 单引号字符串中的所有单引号字符（含 Unicode 弯引号）。
+  static String _escapePowerShellSingleQuoted(String value) {
+    return value
+        .replaceAll("'", "''")
+        .replaceAll('\u2018', '\u2018\u2018')
+        .replaceAll('\u2019', '\u2019\u2019')
+        .replaceAll('\u201A', '\u201A\u201A')
+        .replaceAll('\u201B', '\u201B\u201B');
+  }
+
   static String buildWindowsOpenFileScript(String localPath) {
-    final escaped = localPath.replaceAll("'", "''");
+    final escaped = _escapePowerShellSingleQuoted(localPath);
     return "Start-Process -LiteralPath '$escaped'";
   }
 
   static String buildWindowsOpenUrlScript(Uri uri) {
-    final escaped = uri.toString().replaceAll("'", "''");
+    final escaped = _escapePowerShellSingleQuoted(uri.toString());
     return "Start-Process -FilePath '$escaped'";
   }
 
@@ -115,17 +125,15 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
               ? AttachmentActionResult.ok('已打开 ${attachment.name}')
               : const AttachmentActionResult.fail('未找到可打开该文件类型的系统应用');
         } else if (Platform.isWindows) {
-          final encoded = encodePowerShellUtf16Base64(
-            buildWindowsOpenFileScript(localPath),
-          );
           final res = await Process.run(
             'powershell',
-            <String>[
+            const <String>[
               '-NoProfile',
               '-NonInteractive',
-              '-EncodedCommand',
-              encoded,
+              '-Command',
+              r'Start-Process -LiteralPath $env:EXMIND_TARGET',
             ],
+            environment: <String, String>{'EXMIND_TARGET': localPath},
           );
           if (res.exitCode != 0) {
             return AttachmentActionResult.fail('打开文件失败：${res.stderr}');
@@ -159,17 +167,15 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
             return const AttachmentActionResult.fail('无法调起系统浏览器打开链接');
           }
         } else if (Platform.isWindows) {
-          final encoded = encodePowerShellUtf16Base64(
-            buildWindowsOpenUrlScript(uri),
-          );
           final res = await Process.run(
             'powershell',
-            <String>[
+            const <String>[
               '-NoProfile',
               '-NonInteractive',
-              '-EncodedCommand',
-              encoded,
+              '-Command',
+              r'Start-Process -FilePath $env:EXMIND_TARGET',
             ],
+            environment: <String, String>{'EXMIND_TARGET': uri.toString()},
           );
           if (res.exitCode != 0) {
             return AttachmentActionResult.fail('打开链接失败：${res.stderr}');

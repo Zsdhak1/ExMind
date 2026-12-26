@@ -349,4 +349,47 @@ void main() {
     );
     _expectNoOverlaps(logicMovedLeft);
   });
+
+  test('存在环引用 (A -> B -> A) 与重复 childrenIds 时布局稳定无死循环、无 NaN 且无重复连线', () {
+    final cyclicProject = MindMapProject(
+      id: 'proj_cyclic',
+      name: '环引用测试',
+      rootNodeId: 'A',
+      nodes: <String, MindNode>{
+        'A': MindNode(
+          id: 'A',
+          parentId: null,
+          title: '节点 A',
+          childrenIds: const <String>['B', 'B', 'missing'],
+        ),
+        'B': MindNode(
+          id: 'B',
+          parentId: 'A',
+          title: '节点 B',
+          childrenIds: const <String>['A', 'C', 'C'],
+        ),
+        'C': MindNode(
+          id: 'C',
+          parentId: 'B',
+          title: '节点 C',
+          childrenIds: const <String>['B', 'A'],
+        ),
+      },
+    );
+
+    final layout = engine.compute(cyclicProject);
+    expect(layout.nodeRects.keys.toSet(), <String>{'A', 'B', 'C'});
+    for (final rect in layout.nodeRects.values) {
+      expect(rect.left.isFinite, isTrue);
+      expect(rect.top.isFinite, isTrue);
+      expect(rect.width.isFinite, isTrue);
+      expect(rect.height.isFinite, isTrue);
+    }
+    expect(layout.edges.length, 2);
+    expect(
+      layout.edges.map((e) => '${e.parentId}->${e.childId}').toSet(),
+      <String>{'A->B', 'B->C'},
+    );
+    _expectNoOverlaps(layout);
+  });
 }

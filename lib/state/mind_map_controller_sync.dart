@@ -255,6 +255,18 @@ extension MindMapControllerGitHubSync on MindMapController {
     return patchedCount;
   }
 
+  bool _projectsHaveContentDivergence(
+    MindMapProject local,
+    MindMapProject remote,
+  ) {
+    if (local.updatedAt != remote.updatedAt ||
+        local.name != remote.name ||
+        local.nodes.length != remote.nodes.length) {
+      return true;
+    }
+    return jsonEncode(local.toJson()) != jsonEncode(remote.toJson());
+  }
+
   /// 将当前活动项目推送到 GitHub（支持 SHA 冲突检测与强制覆盖）。
   Future<GitHubPushResult> pushActiveProjectToGitHub({
     bool forceOverwrite = false,
@@ -267,9 +279,19 @@ extension MindMapControllerGitHubSync on MindMapController {
         message: '当前无活动项目',
       );
     }
-    if (_isSyncingGitHub) {
-      return const GitHubPushResult(
+    if (forceOverwrite &&
+        _pendingSyncConflict?.projectId != null &&
+        _pendingSyncConflict!.projectId != initialProject.id) {
+      return GitHubPushResult(
         outcome: GitHubPushOutcome.failed,
+        projectId: initialProject.id,
+        message: '当前存在其他项目的同步冲突，请先切换回冲突项目再强制覆盖',
+      );
+    }
+    if (_isSyncingGitHub) {
+      return GitHubPushResult(
+        outcome: GitHubPushOutcome.failed,
+        projectId: initialProject.id,
         message: '正在同步中，请稍候',
       );
     }
@@ -278,12 +300,21 @@ extension MindMapControllerGitHubSync on MindMapController {
     _safeNotify();
     try {
       await backfillMissingThumbnailsForActiveProject();
-      await flushSave();
+      await flushSave(scheduleAutoSync: false);
       final project = _activeProject;
       if (project == null) {
         return const GitHubPushResult(
           outcome: GitHubPushOutcome.failed,
           message: '当前无活动项目',
+        );
+      }
+      if (forceOverwrite &&
+          _pendingSyncConflict?.projectId != null &&
+          _pendingSyncConflict!.projectId != project.id) {
+        return GitHubPushResult(
+          outcome: GitHubPushOutcome.failed,
+          projectId: project.id,
+          message: '当前存在其他项目的同步冲突，请先切换回冲突项目再强制覆盖',
         );
       }
       final knownSha = _githubSyncConfig.remoteShas[project.id];
@@ -325,7 +356,11 @@ extension MindMapControllerGitHubSync on MindMapController {
         _githubSyncConfig = _githubSyncConfig.copyWith(lastSyncMessage: msg);
         _scheduleAppearanceSave();
       }
-      return GitHubPushResult(outcome: GitHubPushOutcome.failed, message: msg);
+      return GitHubPushResult(
+        outcome: GitHubPushOutcome.failed,
+        projectId: _activeProject?.id,
+        message: msg,
+      );
     } finally {
       _isSyncingGitHub = false;
       _safeNotify();
@@ -338,18 +373,30 @@ extension MindMapControllerGitHubSync on MindMapController {
     final remoteProject = conflict?.remoteProject;
     if (conflict == null || remoteProject == null) return false;
 
+    if (_activeProject?.id != remoteProject.id && _hasDirtyChanges) {
+      await flushSave();
+    }
+
     final nextShas = Map<String, String>.from(_githubSyncConfig.remoteShas);
     if (conflict.remoteSha != null && conflict.remoteSha!.isNotEmpty) {
       nextShas[remoteProject.id] = conflict.remoteSha!;
     }
     _pendingSyncConflict = null;
-    await _storage.saveProject(remoteProject);
-    _activeProject = remoteProject;
-    _updateIndexSummaryFor(remoteProject);
-    await _storage.saveIndex(_index);
-    _setSingleSelectionInternal(remoteProject.rootNodeId);
-    _undoStack.clear();
-    _redoStack.clear();
+    await _withProjectWriteLock(remoteProject.id, () async {
+      await _storage.saveProject(remoteProject);
+      _saveTimer?.cancel();
+      _saveTimer = null;
+      _hasDirtyChanges = false;
+      _activeProject = remoteProject;
+      _clearUndoAndSheetStacks();
+      editingNodeId = null;
+      editingReplaceInitialText = null;
+      _drillDownRootId = null;
+      _pendingAiReview = null;
+      _updateIndexSummaryFor(remoteProject);
+      await _saveIndexSerialized(_index);
+      _setSingleSelectionInternal(remoteProject.rootNodeId);
+    });
     _githubSyncConfig = _githubSyncConfig.copyWith(
       lastSyncedAt: DateTime.now().toUtc(),
       lastSyncMessage: '已以云端版本更新「${remoteProject.name}」',
@@ -366,41 +413,119 @@ extension MindMapControllerGitHubSync on MindMapController {
     _isSyncingGitHub = true;
     _safeNotify();
     try {
-      await flushSave();
-      final pulled = await _githubSyncService.pullAllProjects(_githubSyncConfig);
+      await flushSave(scheduleAutoSync: false);
+      final activeBeforeId = _activeProject?.id;
+      final activeBeforeUpdatedAt = _activeProject?.updatedAt;
+      final previousConflict = _pendingSyncConflict;
+      final warnings = <String>[];
+      final pulled = await _githubSyncService.pullAllProjects(
+        _githubSyncConfig,
+        onWarning: warnings.add,
+      );
       final nextShas = Map<String, String>.from(_githubSyncConfig.remoteShas);
       final summaryMap = <String, ProjectSummary>{
         for (final s in _index.projects) s.id: s,
       };
+      GitHubPushResult? nextPendingConflict;
+      var backupCount = 0;
 
       for (final item in pulled) {
         final p = item.project;
-        await _storage.saveProject(p);
-        if (item.remoteSha.isNotEmpty) {
-          nextShas[p.id] = item.remoteSha;
-        }
-        final prev = summaryMap[p.id];
-        summaryMap[p.id] = ProjectSummary(
-          id: p.id,
-          name: p.name,
-          updatedAt: p.updatedAt,
-          nodeCount: p.nodes.length,
-          isStarred: prev?.isStarred ?? false,
-          trashedAt: prev?.trashedAt,
-        );
-        _projectPreviewCache[p.id] = (updatedAt: p.updatedAt, project: p);
-        if (_activeProject?.id == p.id) {
-          _activeProject = p;
-          _setSingleSelectionInternal(p.rootNodeId);
-        }
+        await _withProjectWriteLock(p.id, () async {
+          final localProject = (_activeProject?.id == p.id)
+              ? _activeProject
+              : await _storage.loadProject(p.id);
+          final activeEditedDuringPull = p.id == activeBeforeId &&
+              _activeProject?.id == p.id &&
+              (_activeProject?.updatedAt != activeBeforeUpdatedAt ||
+                  _hasDirtyChanges);
+          final hasUnresolvedConflict = previousConflict?.projectId == p.id;
+
+          if (activeEditedDuringPull || hasUnresolvedConflict) {
+            nextPendingConflict = GitHubPushResult(
+              outcome: GitHubPushOutcome.conflict,
+              projectId: p.id,
+              message:
+                  '拉取时检测到本地「${localProject?.name ?? p.name}」有未同步改动或未解决冲突，已保留本地版本',
+              remoteSha: item.remoteSha.isEmpty ? null : item.remoteSha,
+              remoteProject: p,
+            );
+            return;
+          }
+
+          final hasKnownSha = _githubSyncConfig.remoteShas.containsKey(p.id);
+          if (localProject != null &&
+              !hasKnownSha &&
+              _projectsHaveContentDivergence(localProject, p)) {
+            final backupId =
+                'proj_${MindMapController._uuid.v4().substring(0, 8)}';
+            final backupName = '${localProject.name}（本地备份）';
+            final backup =
+                MindMapProject.fromJson(localProject.toJson()).copyWith(
+              id: backupId,
+              name: backupName,
+            );
+            await _storage.saveProject(backup);
+            summaryMap[backupId] = ProjectSummary(
+              id: backupId,
+              name: backupName,
+              updatedAt: backup.updatedAt,
+              nodeCount: backup.nodes.length,
+            );
+            _projectPreviewCache[backupId] = (
+              updatedAt: backup.updatedAt,
+              project: backup,
+            );
+            backupCount++;
+          }
+
+          await _storage.saveProject(p);
+          if (item.remoteSha.isNotEmpty) {
+            nextShas[p.id] = item.remoteSha;
+          }
+          final prev = summaryMap[p.id];
+          summaryMap[p.id] = ProjectSummary(
+            id: p.id,
+            name: p.name,
+            updatedAt: p.updatedAt,
+            nodeCount: p.nodes.length,
+            isStarred: prev?.isStarred ?? false,
+            trashedAt: prev?.trashedAt,
+          );
+          _projectPreviewCache[p.id] = (updatedAt: p.updatedAt, project: p);
+          if (_activeProject?.id == p.id) {
+            _saveTimer?.cancel();
+            _saveTimer = null;
+            _hasDirtyChanges = false;
+            _activeProject = p;
+            _clearUndoAndSheetStacks();
+            editingNodeId = null;
+            editingReplaceInitialText = null;
+            _drillDownRootId = null;
+            _pendingAiReview = null;
+            _setSingleSelectionInternal(p.rootNodeId);
+          }
+        });
+      }
+
+      if (nextPendingConflict == null &&
+          previousConflict?.projectId != null &&
+          !pulled.any((item) => item.project.id == previousConflict!.projectId)) {
+        nextPendingConflict = previousConflict;
       }
 
       _index = _index.copyWith(projects: summaryMap.values.toList());
-      await _storage.saveIndex(_index);
-      _pendingSyncConflict = null;
+      await _saveIndexSerialized(_index);
+      _pendingSyncConflict = nextPendingConflict;
+
+      final details = <String>[];
+      if (backupCount > 0) details.add('已备份 $backupCount 个本地冲突项目');
+      if (nextPendingConflict != null) details.add('保留 1 个待处理冲突');
+      if (warnings.isNotEmpty) details.add('跳过 ${warnings.length} 个异常文件');
+      final suffix = details.isEmpty ? '' : '（${details.join('，')}）';
       _githubSyncConfig = _githubSyncConfig.copyWith(
         lastSyncedAt: DateTime.now().toUtc(),
-        lastSyncMessage: '已从 GitHub 拉取并同步 ${pulled.length} 个项目',
+        lastSyncMessage: '已从 GitHub 拉取并同步 ${pulled.length} 个项目$suffix',
         remoteShas: Map<String, String>.unmodifiable(nextShas),
       );
       _scheduleAppearanceSave();

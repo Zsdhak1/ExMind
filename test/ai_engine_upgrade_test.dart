@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:exmind/models/ai_config.dart';
 import 'package:exmind/models/node_chat.dart';
+import 'package:exmind/services/ai_document_reader_io.dart';
 import 'package:exmind/services/ai_document_reader_service.dart';
 import 'package:exmind/services/ai_document_reader_web.dart';
 import 'package:exmind/services/ai_service.dart';
@@ -785,6 +787,82 @@ void main() {
 
       expect(collected.map((c) => c.contentDelta).join(), '第一段');
       expect(upstreamCancelled, true);
+    });
+
+    test('streamChatWithNode 订阅取消时立即中止上游流且无挂起泄漏', () async {
+      final upstream = StreamController<List<int>>();
+      final upstreamCancelled = Completer<void>();
+      upstream.onCancel = () {
+        if (!upstreamCancelled.isCompleted) upstreamCancelled.complete();
+      };
+
+      final client = MockClient.streaming((request, _) async {
+        return http.StreamedResponse(
+          upstream.stream,
+          200,
+          headers: const <String, String>{
+            'content-type': 'text/event-stream; charset=utf-8',
+          },
+        );
+      });
+
+      final service = HttpAiService(client: client);
+      final received = <String>[];
+      final sub = service
+          .streamChatWithNode(
+            const AiConfig(
+              baseUrl: 'https://api.example.com/v1',
+              apiKey: 'sk-test',
+              model: 'deepseek-chat',
+            ),
+            contextSummary: 'ctx',
+            history: const <ChatMessage>[],
+            userMessage: '长输出',
+          )
+          .listen((chunk) => received.add(chunk.contentDelta));
+
+      upstream.add(
+        utf8.encode('data: {"choices":[{"delta":{"content":"首块"}}]}\n\n'),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await sub.cancel().timeout(const Duration(seconds: 2));
+      await upstreamCancelled.future.timeout(const Duration(seconds: 2));
+      expect(received.join(), '首块');
+    });
+  });
+
+  group('IoAiDocumentReaderService SSRF 地址拦截测试', () {
+    test('拦截本机、私网、链路本地与 IPv4 映射地址，放行公网地址', () {
+      expect(
+        IoAiDocumentReaderService.isBlockedAddress(InternetAddress('127.0.0.1')),
+        true,
+      );
+      expect(
+        IoAiDocumentReaderService.isBlockedAddress(InternetAddress('10.0.0.1')),
+        true,
+      );
+      expect(
+        IoAiDocumentReaderService.isBlockedAddress(
+          InternetAddress('169.254.169.254'),
+        ),
+        true,
+      );
+      expect(
+        IoAiDocumentReaderService.isBlockedAddress(InternetAddress('::1')),
+        true,
+      );
+      expect(
+        IoAiDocumentReaderService.isBlockedAddress(
+          InternetAddress('::ffff:127.0.0.1'),
+        ),
+        true,
+      );
+      expect(
+        IoAiDocumentReaderService.isBlockedAddress(
+          InternetAddress('93.184.216.34'),
+        ),
+        false,
+      );
     });
   });
 }

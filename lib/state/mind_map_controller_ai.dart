@@ -499,7 +499,9 @@ extension MindMapControllerAi on MindMapController {
             nodeId: n.id,
             displayName: ref.name,
             localPath: ref.localPath,
-            webUrl: ref.webFallbackUrl,
+            webUrl: (shouldFetchWeb && !excluded.contains(sourceId))
+                ? ref.webFallbackUrl
+                : null,
             maxChars: perFileBudget,
           );
           recordSource(extracted);
@@ -519,7 +521,9 @@ extension MindMapControllerAi on MindMapController {
             managedPath: payload.imageManagedPath,
             thumbnailBase64: payload.thumbnailBase64,
             thumbnailMime: payload.thumbnailMime,
-            webUrl: payload.imageWebUrl,
+            webUrl: (shouldFetchWeb && !excluded.contains(sourceId))
+                ? payload.imageWebUrl
+                : null,
           );
           recordSource(extracted);
         }
@@ -577,7 +581,9 @@ extension MindMapControllerAi on MindMapController {
             nodeId: n.id,
             displayName: att.name,
             localPath: att.localPath,
-            webUrl: att.webFallbackUrl,
+            webUrl: (shouldFetchWeb && !excluded.contains(sourceId))
+                ? att.webFallbackUrl
+                : null,
           );
           recordSource(extracted);
         } else {
@@ -586,7 +592,9 @@ extension MindMapControllerAi on MindMapController {
             nodeId: n.id,
             displayName: att.name,
             localPath: att.localPath,
-            webUrl: att.webFallbackUrl,
+            webUrl: (shouldFetchWeb && !excluded.contains(sourceId))
+                ? att.webFallbackUrl
+                : null,
             maxChars: perFileBudget,
           );
           recordSource(extracted);
@@ -809,6 +817,7 @@ extension MindMapControllerAi on MindMapController {
     final target = project?.nodes[nodeId];
     if (project == null || target == null) return 0;
     final originProjectId = project.id;
+    final originSheetId = project.activeSheetId;
     final opKey = MindMapController.chatStorageKey(originProjectId, nodeId);
     if (_aiDecomposingKeys.contains(opKey)) return 0;
 
@@ -822,8 +831,10 @@ extension MindMapControllerAi on MindMapController {
         nodeTitle: extractPlainFirstLine(target.title),
         instruction: instruction,
       );
-      if (_disposed || _activeProject?.id != originProjectId) {
-        throw const AiServiceException('已切换项目，本次 AI 拆解结果已自动取消写入');
+      if (_disposed ||
+          _activeProject?.id != originProjectId ||
+          _activeProject?.activeSheetId != originSheetId) {
+        throw const AiServiceException('已切换项目或画布，本次 AI 拆解结果已自动取消写入');
       }
       return _appendDraftSubtrees(
         nodeId,
@@ -898,6 +909,7 @@ extension MindMapControllerAi on MindMapController {
           'AI 新增了 ${allInsertedIds.length} 个节点';
       _pendingAiReview = AiPendingReviewSession(
         projectId: project.id,
+        sheetId: project.activeSheetId,
         parentNodeId: parentId,
         summary: summary,
         pendingNodeIds: allInsertedIds,
@@ -944,6 +956,7 @@ extension MindMapControllerAi on MindMapController {
     final target = project?.nodes[nodeId];
     if (project == null || target == null) return 0;
     final originProjectId = project.id;
+    final originSheetId = project.activeSheetId;
     final opKey = MindMapController.chatStorageKey(originProjectId, nodeId);
     if (_aiDecomposingKeys.contains(opKey)) return 0;
 
@@ -971,8 +984,10 @@ extension MindMapControllerAi on MindMapController {
               nodeTitle: extractPlainFirstLine(target.title),
               instruction: instruction,
             );
-      if (_disposed || _activeProject?.id != originProjectId) {
-        throw const AiServiceException('已切换项目，本次文档提炼结果已自动取消写入');
+      if (_disposed ||
+          _activeProject?.id != originProjectId ||
+          _activeProject?.activeSheetId != originSheetId) {
+        throw const AiServiceException('已切换项目或画布，本次文档提炼结果已自动取消写入');
       }
       return _appendDraftSubtrees(
         nodeId,
@@ -1097,30 +1112,95 @@ extension MindMapControllerAi on MindMapController {
     );
   }
 
-  /// 全部拒绝当前待审阅的 AI 节点：精确恢复 preSnapshot 且不留幽灵撤销记录。
+  /// 全部拒绝当前待审阅的 AI 节点：
+  /// 若期间无其他编辑且位于同一画布，精确恢复 preSnapshot 且不留幽灵撤销记录；
+  /// 否则仅移除 pendingNodeIds 及其子孙，保留后续手动编辑。
   void rejectAllPendingAiNodes() {
     final review = pendingAiReview;
-    if (review == null) return;
-    final restored = review.preSnapshot;
-    if (_undoStack.isNotEmpty && identical(_undoStack.last, restored)) {
+    final project = _activeProject;
+    if (review == null || project == null) return;
+    if (_undoStack.isNotEmpty &&
+        identical(_undoStack.last, review.preSnapshot) &&
+        project.activeSheetId == review.sheetId) {
+      final restored = review.preSnapshot;
       _undoStack.removeLast();
+      _pendingAiReview = null;
+      _activeProject = restored;
+      editingNodeId = null;
+      editingReplaceInitialText = null;
+      final fallbackSelection = restored.nodes.containsKey(review.parentNodeId)
+          ? review.parentNodeId
+          : restored.rootNodeId;
+      _setSingleSelectionInternal(fallbackSelection);
+      _updateIndexSummaryFor(restored);
+      _scheduleSave();
+      _bumpRevisionAndPublish(
+        'project_updated',
+        projectId: restored.id,
+        sheetId: restored.activeSheetId,
+      );
+      _safeNotify();
+      return;
     }
+
+    final expandedRemove = Set<String>.from(review.pendingNodeIds);
+    final stack = List<String>.from(review.pendingNodeIds);
+    while (stack.isNotEmpty) {
+      final id = stack.removeLast();
+      final node = project.nodes[id];
+      if (node == null) continue;
+      for (final cid in node.childrenIds) {
+        if (expandedRemove.add(cid)) {
+          stack.add(cid);
+        }
+      }
+    }
+
+    final now = DateTime.now().toUtc();
+    final updatedNodes = Map<String, MindNode>.from(project.nodes);
+    for (final id in expandedRemove) {
+      updatedNodes.remove(id);
+    }
+    for (final entry in updatedNodes.entries.toList()) {
+      final node = entry.value;
+      if (node.childrenIds.any(expandedRemove.contains)) {
+        updatedNodes[entry.key] = node.copyWith(
+          childrenIds: node.childrenIds
+              .where((cid) => !expandedRemove.contains(cid))
+              .toList(),
+          updatedAt: now,
+        );
+      }
+    }
+    final pruned = _pruneAnnotationsForRemovedNodes(project, expandedRemove);
+
+    if (editingNodeId != null && expandedRemove.contains(editingNodeId)) {
+      editingNodeId = null;
+      editingReplaceInitialText = null;
+    }
+    if (_drillDownRootId != null &&
+        expandedRemove.contains(_drillDownRootId)) {
+      _drillDownRootId = null;
+    }
+    if (selectedNodeId != null && expandedRemove.contains(selectedNodeId)) {
+      final fallback = updatedNodes.containsKey(review.parentNodeId)
+          ? review.parentNodeId
+          : project.rootNodeId;
+      _setSingleSelectionInternal(fallback);
+    } else {
+      _selectedNodeIds.removeWhere(expandedRemove.contains);
+    }
+
     _pendingAiReview = null;
-    _activeProject = restored;
-    editingNodeId = null;
-    editingReplaceInitialText = null;
-    final fallbackSelection = restored.nodes.containsKey(review.parentNodeId)
-        ? review.parentNodeId
-        : restored.rootNodeId;
-    _setSingleSelectionInternal(fallbackSelection);
-    _updateIndexSummaryFor(restored);
-    _scheduleSave();
-    _bumpRevisionAndPublish(
-      'project_updated',
-      projectId: restored.id,
-      sheetId: restored.activeSheetId,
+    _commitMutation(
+      project.copyWith(
+        nodes: updatedNodes,
+        relationships: pruned.relationships,
+        boundaries: pruned.boundaries,
+        summaries: pruned.summaries,
+        updatedAt: now,
+      ),
     );
-    _safeNotify();
   }
 
   /// 懒加载某个节点的独立 AI 对话历史（按 `<projectId>__<nodeId>` 隔离存储）。
@@ -1296,6 +1376,7 @@ extension MindMapControllerAi on MindMapController {
           history: priorHistory,
           userMessage: cleaned,
           images: bundle.images,
+          requestStructuredProposal: requestStructuredProposal,
         );
       } else {
         rawContent = await service.chatWithNode(
@@ -1582,6 +1663,7 @@ extension MindMapControllerAi on MindMapController {
           : 'AI 提案新增 ${allInsertedIds.length} 个节点';
       _pendingAiReview = AiPendingReviewSession(
         projectId: project.id,
+        sheetId: project.activeSheetId,
         parentNodeId: nodeId,
         summary: summary,
         pendingNodeIds: allInsertedIds,
@@ -1618,36 +1700,38 @@ extension MindMapControllerAi on MindMapController {
 
     void collectFromProject(MindMapProject project) {
       if (!seenProjectIds.add(project.id)) return;
-      for (final node in project.nodes.values) {
-        if (!node.isDeliverable) continue;
-        final pathTitles = <String>[];
-        var cursor = node;
-        var guard = 0;
-        while (guard++ < 32) {
-          pathTitles.insert(0, extractPlainFirstLine(cursor.title));
-          final pid = cursor.parentId;
-          if (pid == null) break;
-          final parent = project.nodes[pid];
-          if (parent == null) break;
-          cursor = parent;
+      for (final sheet in project.resolvedSheets) {
+        for (final node in sheet.nodes.values) {
+          if (!node.isDeliverable) continue;
+          final pathTitles = <String>[];
+          var cursor = node;
+          var guard = 0;
+          while (guard++ < 32) {
+            pathTitles.insert(0, extractPlainFirstLine(cursor.title));
+            final pid = cursor.parentId;
+            if (pid == null) break;
+            final parent = sheet.nodes[pid];
+            if (parent == null) break;
+            cursor = parent;
+          }
+          result.add(
+            DeliverableSummaryItem(
+              projectId: project.id,
+              projectName: project.name,
+              projectProps: project.customProps,
+              nodeId: node.id,
+              nodeTitle: extractPlainFirstLine(node.title),
+              pathTitles: pathTitles,
+              note: node.note,
+              isTask: node.isTask,
+              isDone: node.isDone,
+              dueDate: node.dueDate,
+              customProps: node.customProps,
+              attachments: node.attachments,
+              updatedAt: node.updatedAt,
+            ),
+          );
         }
-        result.add(
-          DeliverableSummaryItem(
-            projectId: project.id,
-            projectName: project.name,
-            projectProps: project.customProps,
-            nodeId: node.id,
-            nodeTitle: extractPlainFirstLine(node.title),
-            pathTitles: pathTitles,
-            note: node.note,
-            isTask: node.isTask,
-            isDone: node.isDone,
-            dueDate: node.dueDate,
-            customProps: node.customProps,
-            attachments: node.attachments,
-            updatedAt: node.updatedAt,
-          ),
-        );
       }
     }
 

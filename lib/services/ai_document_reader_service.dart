@@ -5,6 +5,7 @@ import 'package:archive/archive.dart';
 
 import 'ai_document_reader_web.dart'
     if (dart.library.io) 'ai_document_reader_io.dart' as impl;
+import 'bounded_zip_reader.dart';
 
 /// AI 读取导图上下文时的覆盖范围。
 enum AiContextScope {
@@ -241,7 +242,7 @@ String extractPlainTextFromDocxBytes(
   Uint8List bytes, {
   int maxChars = 12000,
 }) {
-  final archive = ZipDecoder().decodeBytes(bytes);
+  final archive = decodeZipArchiveBounded(bytes);
   ArchiveFile? docEntry;
   for (final entry in archive.files) {
     if (!entry.isFile) continue;
@@ -253,17 +254,17 @@ String extractPlainTextFromDocxBytes(
   if (docEntry == null) {
     throw const FormatException('未在 DOCX 文件中找到 word/document.xml');
   }
-  final xml = utf8.decode(docEntry.content as List<int>, allowMalformed: true);
+  final xml = utf8.decode(readZipEntryBytesBounded(docEntry), allowMalformed: true);
   final paragraphs = _extractXmlParagraphs(xml, paraTag: 'w:p', textTag: 'w:t');
   return _truncateReadableText(paragraphs.join('\n'), maxChars);
 }
 
-/// 纯 Dart 解析 `.pptx` 字节，按页码顺序提取全部幻灯片文本（全平台可运行与单测）。
-String extractPlainTextFromPptxBytes(
+({String text, int slideCount}) _extractPptxWithSlideCount(
   Uint8List bytes, {
   int maxChars = 12000,
 }) {
-  final archive = ZipDecoder().decodeBytes(bytes);
+  final archive = decodeZipArchiveBounded(bytes);
+  final budget = ZipBudgetTracker();
   final slideRegex =
       RegExp(r'^ppt/slides/slide(\d+)\.xml$', caseSensitive: false);
   final slides = <({int index, ArchiveFile file})>[];
@@ -283,8 +284,10 @@ String extractPlainTextFromPptxBytes(
   final buffer = StringBuffer();
   var truncated = false;
   for (final slide in slides) {
-    final xml =
-        utf8.decode(slide.file.content as List<int>, allowMalformed: true);
+    final xml = utf8.decode(
+      readZipEntryBytesBounded(slide.file, budget: budget),
+      allowMalformed: true,
+    );
     final lines = _extractXmlParagraphs(xml, paraTag: 'a:p', textTag: 'a:t');
     final section = lines.isEmpty
         ? '--- 第 ${slide.index} 页 ---\n（空白或仅含图片）'
@@ -301,15 +304,26 @@ String extractPlainTextFromPptxBytes(
     buffer.writeln(section);
   }
   final out = buffer.toString().trimRight();
-  return truncated ? '$out\n...[已截断，仅展示前 $maxChars 字符]' : out;
+  return (
+    text: truncated ? '$out\n...[已截断，仅展示前 $maxChars 字符]' : out,
+    slideCount: slides.length,
+  );
 }
+
+/// 纯 Dart 解析 `.pptx` 字节，按页码顺序提取全部幻灯片文本（全平台可运行与单测）。
+String extractPlainTextFromPptxBytes(
+  Uint8List bytes, {
+  int maxChars = 12000,
+}) =>
+    _extractPptxWithSlideCount(bytes, maxChars: maxChars).text;
 
 /// 纯 Dart 解析 `.xlsx` 字节，提取共享字符串与各工作表行列文本（全平台可运行与单测）。
 String extractPlainTextFromXlsxBytes(
   Uint8List bytes, {
   int maxChars = 12000,
 }) {
-  final archive = ZipDecoder().decodeBytes(bytes);
+  final archive = decodeZipArchiveBounded(bytes);
+  final budget = ZipBudgetTracker();
   final sharedStrings = <String>[];
   final sheetNames = <int, String>{};
   final sheets = <({int index, ArchiveFile file})>[];
@@ -321,10 +335,16 @@ String extractPlainTextFromXlsxBytes(
     final name = entry.name.replaceAll('\\', '/');
     final lower = name.toLowerCase();
     if (lower == 'xl/sharedstrings.xml') {
-      final xml = utf8.decode(entry.content as List<int>, allowMalformed: true);
+      final xml = utf8.decode(
+        readZipEntryBytesBounded(entry, budget: budget),
+        allowMalformed: true,
+      );
       sharedStrings.addAll(_parseXlsxSharedStrings(xml));
     } else if (lower == 'xl/workbook.xml') {
-      final xml = utf8.decode(entry.content as List<int>, allowMalformed: true);
+      final xml = utf8.decode(
+        readZipEntryBytesBounded(entry, budget: budget),
+        allowMalformed: true,
+      );
       sheetNames.addAll(_parseXlsxSheetNames(xml));
     } else {
       final match = sheetRegex.firstMatch(name);
@@ -357,8 +377,10 @@ String extractPlainTextFromXlsxBytes(
     }
     buffer.write(header);
 
-    final xml =
-        utf8.decode(sheet.file.content as List<int>, allowMalformed: true);
+    final xml = utf8.decode(
+      readZipEntryBytesBounded(sheet.file, budget: budget),
+      allowMalformed: true,
+    );
     for (final rowMatch in rowRegex.allMatches(xml)) {
       final rowBody = rowMatch.group(1) ?? '';
       final values = <String>[];
@@ -468,8 +490,9 @@ AiExtractedSource? extractSourceFromMemoryBytes({
       );
     }
     if (ext == 'pptx') {
-      final slideCount = countPptxSlides(bytes);
-      final raw = extractPlainTextFromPptxBytes(bytes, maxChars: maxChars);
+      final parsed = _extractPptxWithSlideCount(bytes, maxChars: maxChars);
+      final slideCount = parsed.slideCount;
+      final raw = parsed.text;
       final isTruncated = raw.contains('...[已截断');
       final label = slideCount > 0 ? '$fileName ($slideCount页)' : fileName;
       return AiExtractedSource(
@@ -573,7 +596,7 @@ AiExtractedSource? extractSourceFromMemoryBytes({
 /// 统计 `.pptx` 字节包内的幻灯片页数。
 int countPptxSlides(Uint8List bytes) {
   try {
-    final archive = ZipDecoder().decodeBytes(bytes);
+    final archive = decodeZipArchiveBounded(bytes);
     final slideRegex =
         RegExp(r'^ppt/slides/slide(\d+)\.xml$', caseSensitive: false);
     var count = 0;

@@ -1,3 +1,4 @@
+import 'package:aether_ui/aether_ui.dart';
 import 'package:exmind/canvas/markdown_node_content.dart';
 import 'package:exmind/canvas/tree_layout_engine.dart';
 import 'package:exmind/models/mind_map_project.dart';
@@ -135,6 +136,230 @@ final a = 1;
         layout.nodeRects['stage_1']!.height,
         greaterThan(layout.nodeRects['stage_2']!.height),
       );
+    });
+
+    test('支持 GFM 表格、词内下划线保护、反斜杠转义、多反引号、HTML 标签、连续引用、Setext、自动/裸链接与纯文本清洗', () {
+      const richMd = '''主标题
+===
+
+包含 `cmd_id` 和 arm64_v8a 与 custom_control_data，以及 _斜体文本_。
+转义符号：\\*字面\\* 和 \\`反引号\\` 与 ``含 ` 反引号``。
+组合：**粗 *斜*** 与 **粗 `code**` 尾** 与 [**加粗链接**](https://example.com/wiki_(v1)) 与 <https://exmind.hljup.cn> 与 https://github.com/Zsdhak1/ExMind。
+图片：![结构图](https://example.com/a.png) 和 HTML <strong>加粗</strong> <code>fn()</code> <del>删除</del> <mark>标注</mark> 第一行<br>第二行。
+
+| 指令 | 频率 | 对齐值 | 说明 |
+|:---|:---:|---:|---|
+| `CustomControl` | 75Hz | 0x0311 | 含 \\| 转义与 `a|b` |
+| `CustomByteBlock` | 50Hz | 0x0310 | 上下行测试 |
+
+> 第一行引用
+> - 引用内列表
+> > 嵌套引用
+
+~~~dart
+final x = 1;
+~~~
+- - -
+	- Tab 缩进子项
+10. 第十项有序列表
+''';
+      final blocks = parseNodeMarkdown(richMd);
+      expect(blocks[0].type, MdBlockType.heading);
+      expect(blocks[0].level, 1);
+
+      // 词内下划线保护 + 斜体正常解析
+      final p1Text = blocks[1].segments.map((s) => s.text).join();
+      expect(p1Text, contains('arm64_v8a'));
+      expect(p1Text, contains('custom_control_data'));
+      expect(
+        blocks[1].segments.any((s) => s.italic && s.text == '斜体文本'),
+        isTrue,
+      );
+      expect(
+        blocks[1].segments.any((s) => s.italic && s.text.contains('v8a')),
+        isFalse,
+      );
+
+      // 反斜杠转义 + 多反引号代码
+      expect(blocks[2].segments.any((s) => s.text.contains('*字面*')), isTrue);
+      expect(blocks[2].segments.any((s) => s.text.contains('`反引号`')), isTrue);
+      expect(
+        blocks[2].segments.any((s) => s.code && s.text == '含 ` 反引号'),
+        isTrue,
+      );
+
+      // 嵌套粗斜、代码内含 ** 不提前闭合、括号平衡链接与自动/裸链接
+      expect(
+        blocks[3].segments.any((s) => s.bold && s.italic && s.text == '斜'),
+        isTrue,
+      );
+      expect(
+        blocks[3].segments.any((s) => s.bold && s.code && s.text == 'code**'),
+        isTrue,
+      );
+      expect(
+        blocks[3].segments.any(
+              (s) =>
+                  s.bold &&
+                  s.text == '加粗链接' &&
+                  s.linkUrl == 'https://example.com/wiki_(v1)',
+            ),
+        isTrue,
+      );
+      expect(
+        blocks[3].segments.any(
+              (s) => s.linkUrl == 'https://exmind.hljup.cn',
+            ),
+        isTrue,
+      );
+      expect(
+        blocks[3].segments.any(
+              (s) => s.linkUrl == 'https://github.com/Zsdhak1/ExMind',
+            ),
+        isTrue,
+      );
+
+      // 图片与行内 HTML
+      expect(
+        blocks[4].segments.any(
+              (s) => s.isImage && s.text == '结构图',
+            ),
+        isTrue,
+      );
+      expect(blocks[4].segments.any((s) => s.bold && s.text == '加粗'), isTrue);
+      expect(blocks[4].segments.any((s) => s.code && s.text == 'fn()'), isTrue);
+      expect(
+        blocks[4].segments.any((s) => s.strikethrough && s.text == '删除'),
+        isTrue,
+      );
+      expect(
+        blocks[4].segments.any((s) => s.highlight && s.text == '标注'),
+        isTrue,
+      );
+      expect(blocks[4].segments.map((s) => s.text).join(), contains('第一行\n第二行'));
+
+      // GFM 表格（对齐 + 转义管道 + 代码内管道）
+      final table = blocks.firstWhere((b) => b.type == MdBlockType.table);
+      expect(table.hasTopGap, isTrue);
+      expect(table.tableHeaders.length, 4);
+      expect(table.tableAlignments, <TextAlign>[
+        TextAlign.left,
+        TextAlign.center,
+        TextAlign.right,
+        TextAlign.left,
+      ]);
+      expect(table.tableRows.length, 2);
+      final row0Col3 = table.tableRows[0][3].map((s) => s.text).join();
+      expect(row0Col3, contains('|'));
+      expect(row0Col3, contains('a|b'));
+
+      // 连续引用合并 + 嵌套
+      final quote = blocks.firstWhere((b) => b.type == MdBlockType.quote);
+      expect(quote.children.length, 3);
+      expect(quote.children[1].type, MdBlockType.bullet);
+      expect(quote.children[2].type, MdBlockType.quote);
+
+      // ~~~ 代码块、spaced divider、Tab 缩进与 10. 有序项
+      final codeBlock =
+          blocks.firstWhere((b) => b.type == MdBlockType.codeBlock);
+      expect(codeBlock.language, 'dart');
+      expect(codeBlock.codeLines, <String>['final x = 1;']);
+      expect(blocks.any((b) => b.type == MdBlockType.divider), isTrue);
+      final tabBullet = blocks.firstWhere((b) => b.type == MdBlockType.bullet);
+      expect(tabBullet.level, 1);
+      final ordered10 = blocks.firstWhere((b) => b.type == MdBlockType.ordered);
+      expect(ordered10.marker, '10.');
+
+      // 纯文本清洗不含原始标记符号
+      final plain = stripMarkdownToPlainText(
+        '## 标题\n- **要点** `cmd_id`\n| A | B |\n|---|---|\n| 1 | 2 |',
+      );
+      expect(plain, isNot(contains('##')));
+      expect(plain, isNot(contains('**')));
+      expect(plain, isNot(contains('|---|')));
+      expect(plain, contains('标题'));
+      expect(plain, contains('要点'));
+      expect(plain, contains('cmd_id'));
+
+      // 带表格备注的节点自动排版零重叠
+      final proj = MindMapProject.createStarter();
+      final tableNote =
+          '| 指令 | 频率 |\n|:---|:---:|\n| `CustomControl` | 75Hz |\n| `CustomByteBlock` | 50Hz |';
+      final modified = proj.copyWith(
+        nodes: <String, MindNode>{
+          ...proj.nodes,
+          'stage_1': proj.nodes['stage_1']!.copyWith(
+            note: tableNote,
+            isNoteExpanded: true,
+          ),
+        },
+      );
+      final tableLayout = const TreeLayoutEngine().compute(modified);
+      final rectEntries = tableLayout.nodeRects.entries.toList();
+      for (var i = 0; i < rectEntries.length; i++) {
+        for (var j = i + 1; j < rectEntries.length; j++) {
+          expect(
+            rectEntries[i].value.overlaps(rectEntries[j].value),
+            isFalse,
+            reason: '${rectEntries[i].key} 不应与 ${rectEntries[j].key} 重叠',
+          );
+        }
+      }
+    });
+
+    testWidgets('MarkdownNodeContent 宽表格窄容器零溢出、链接点击回调与可选复制', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(360, 640));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      String? tappedUrl;
+      const sample = '''
+## 协议字段表
+| 字段名 | 协议编号 | 频率与说明 |
+|:---|:---:|:---|
+| `CustomControl` | `0x0311` | 75Hz 上行控制指令，包含超长说明文字以验证换行与横向滚动 |
+| `cmd_id` | `0x0310` | 50Hz 下行数据块 |
+
+点击访问 [ExMind 仓库](https://github.com/Zsdhak1/ExMind)
+''';
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData.dark(useMaterial3: true),
+          home: AetherTheme(
+            data: AetherThemeData(brightness: Brightness.dark),
+            child: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 280,
+                  child: MarkdownNodeContent(
+                    source: sample,
+                    baseStyle: const TextStyle(
+                      fontSize: 12.5,
+                      color: Colors.white,
+                    ),
+                    accentColor: const Color(0xFF60A5FA),
+                    selectable: true,
+                    onTapLink: (url) => tappedUrl = url,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(Table), findsOneWidget);
+      expect(find.byType(SelectionArea), findsOneWidget);
+      expect(
+        find.textContaining('CustomControl', findRichText: true),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('cmd_id', findRichText: true),
+        findsOneWidget,
+      );
+      expect(tappedUrl, isNull);
+      expect(tester.takeException(), isNull);
     });
   });
 

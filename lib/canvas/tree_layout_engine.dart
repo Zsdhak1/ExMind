@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:math' as math;
 import 'dart:ui';
 
@@ -124,6 +125,9 @@ class TreeLayoutEngine {
   static const double _autoPadY = 14.0;
   static const int _maxSolverIterations = 28;
   static const int _escapeIterationThreshold = 14;
+  static const int _maxNodeSizeCacheEntries = 2048;
+  static final LinkedHashMap<_NodeSizeCacheKey, Size> _nodeSizeCache =
+      LinkedHashMap<_NodeSizeCacheKey, Size>();
 
   /// 节点下方独立悬浮 Harness 胶囊预留的垂直空间（6px 间距 + 22px 胶囊高度）。
   static const double harnessCapsuleReserve = 28.0;
@@ -157,6 +161,7 @@ class TreeLayoutEngine {
     final numberLabels = <String, String>{};
     final branchSide = <String, int>{root.id: 0}; // 1=右, -1=左, 0=垂直/根
     final visited = <String>{};
+    final claimed = <String>{root.id};
 
     // 1. 先自顶向下测量所有可见节点尺寸、深度与同级编号（尺寸计算与左右方位无关）
     void measureSizes(String nodeId, int depth) {
@@ -167,7 +172,10 @@ class TreeLayoutEngine {
       depths[nodeId] = depth;
       final visibleChildren = node.isCollapsed
           ? const <String>[]
-          : node.childrenIds.where(project.nodes.containsKey).toList();
+          : <String>[
+              for (final cid in node.childrenIds)
+                if (project.nodes.containsKey(cid) && claimed.add(cid)) cid,
+            ];
       visibleChildrenMap[nodeId] = visibleChildren;
 
       for (var i = 0; i < visibleChildren.length; i++) {
@@ -307,22 +315,34 @@ class TreeLayoutEngine {
       isOrgChart ? 0 : (structure == MapStructure.logicLeft ? -1 : 1),
     );
 
+    final visiting = <String>{};
+
     _SubtreeLayout layoutSubtree(String nodeId) {
       final node = project.nodes[nodeId]!;
       final size = sizes[nodeId]!;
       final ownRect = Rect.fromLTWH(0, 0, size.width, size.height);
-      final visibleChildren = visibleChildrenMap[nodeId] ?? const <String>[];
-
-      final localRects = <String, Rect>{nodeId: ownRect};
-      if (visibleChildren.isEmpty) {
+      if (!visiting.add(nodeId)) {
         return _SubtreeLayout(
-          allRects: localRects,
+          allRects: <String, Rect>{nodeId: ownRect},
           autoBounds: ownRect,
           allBounds: ownRect,
           freeSubtreeRects:
               node.isFreePositioned ? <Rect>[ownRect] : const <Rect>[],
         );
       }
+      try {
+        final visibleChildren = visibleChildrenMap[nodeId] ?? const <String>[];
+
+        final localRects = <String, Rect>{nodeId: ownRect};
+        if (visibleChildren.isEmpty) {
+          return _SubtreeLayout(
+            allRects: localRects,
+            autoBounds: ownRect,
+            allBounds: ownRect,
+            freeSubtreeRects:
+                node.isFreePositioned ? <Rect>[ownRect] : const <Rect>[],
+          );
+        }
 
       final childLayouts = <String, _SubtreeLayout>{};
       final freeChildren = <String>[];
@@ -381,6 +401,7 @@ class TreeLayoutEngine {
             autoAnchor: autoAnchor,
             directFreeObstacles: directFreeObstacles,
             verticalStack: true,
+            side: side,
           );
         }
       }
@@ -415,6 +436,7 @@ class TreeLayoutEngine {
             autoAnchor: autoAnchor,
             directFreeObstacles: directFreeObstacles,
             verticalStack: false,
+            side: 0,
           );
         }
       }
@@ -452,14 +474,17 @@ class TreeLayoutEngine {
         allBounds = allBounds.expandToInclude(rect);
       }
 
-      return _SubtreeLayout(
-        allRects: localRects,
-        autoBounds: baseAutoBounds,
-        allBounds: allBounds,
-        freeSubtreeRects: node.isFreePositioned
-            ? localRects.values.toList()
-            : freeSubtreeRects,
-      );
+        return _SubtreeLayout(
+          allRects: localRects,
+          autoBounds: baseAutoBounds,
+          allBounds: allBounds,
+          freeSubtreeRects: node.isFreePositioned
+              ? localRects.values.toList()
+              : freeSubtreeRects,
+        );
+      } finally {
+        visiting.remove(nodeId);
+      }
     }
 
     final rootLayout = layoutSubtree(root.id);
@@ -478,6 +503,7 @@ class TreeLayoutEngine {
     // 生成连线或括号组
     final edges = <LayoutEdge>[];
     final braceGroups = <BraceGroup>[];
+    final topBranchIndexMap = NodePalette.buildTopBranchIndexMap(project);
 
     double cardBottom(Rect r, MindNode n) =>
         r.bottom - (n.harness != null ? harnessCapsuleReserve : 0.0);
@@ -492,7 +518,7 @@ class TreeLayoutEngine {
       final isParentUnderline = parentShape == NodeShape.underline ||
           parentShape == NodeShape.doubleUnderline;
 
-      final visibleChildren = node.childrenIds
+      final visibleChildren = (visibleChildrenMap[node.id] ?? const <String>[])
           .where((cid) => finalRects.containsKey(cid) && project.nodes.containsKey(cid))
           .toList();
       if (visibleChildren.isEmpty) continue;
@@ -536,7 +562,12 @@ class TreeLayoutEngine {
             parentAnchor: Offset(parentRect.right, parentAnchorY),
             bracketX: parentRect.right + hGap * 0.42,
             childAnchors: anchors,
-            color: NodePalette.resolveBranchColor(project, node.id, rootPrimary),
+            color: NodePalette.resolveBranchColor(
+              project,
+              node.id,
+              rootPrimary,
+              topBranchIndexMap: topBranchIndexMap,
+            ),
             strokeWidth: strokeW,
           ),
         );
@@ -591,7 +622,12 @@ class TreeLayoutEngine {
 
         final edgeColor =
             NodePalette.parseHex(childNode.style.branchColorHex) ??
-                NodePalette.resolveBranchColor(project, cid, rootPrimary);
+                NodePalette.resolveBranchColor(
+                  project,
+                  cid,
+                  rootPrimary,
+                  topBranchIndexMap: topBranchIndexMap,
+                );
 
         edges.add(
           LayoutEdge(
@@ -655,6 +691,7 @@ class TreeLayoutEngine {
     required Map<String, Offset> autoAnchor,
     required List<Rect> directFreeObstacles,
     required bool verticalStack,
+    required int side,
   }) {
     final baseAnchorPrimary = <String, double>{
       for (final id in autoChildren)
@@ -663,26 +700,59 @@ class TreeLayoutEngine {
     final dodgeDir = <String, int>{
       for (final id in autoChildren) id: 0,
     };
+    final cachedRects = <String, List<Rect>>{};
+    final cachedBounds = <String, Rect>{};
+    final cachedFreeObs = <String, List<Rect>>{};
 
-    Iterable<Rect> shiftedRectsOf(String id) {
+    void invalidate(String id) {
+      cachedRects.remove(id);
+      cachedBounds.remove(id);
+      cachedFreeObs.remove(id);
+    }
+
+    List<Rect> rectsOf(String id) {
+      final existing = cachedRects[id];
+      if (existing != null) return existing;
       final anchor = autoAnchor[id]!;
-      return childLayouts[id]!.allRects.values.map((r) => r.shift(anchor));
+      final list = <Rect>[
+        for (final r in childLayouts[id]!.allRects.values) r.shift(anchor),
+      ];
+      cachedRects[id] = list;
+      return list;
     }
 
-    Rect shiftedAllBoundsOf(String id) {
-      return childLayouts[id]!.allBounds.shift(autoAnchor[id]!);
+    Rect allBoundsOf(String id) {
+      final existing = cachedBounds[id];
+      if (existing != null) return existing;
+      final b = childLayouts[id]!.allBounds.shift(autoAnchor[id]!);
+      cachedBounds[id] = b;
+      return b;
     }
 
+    List<Rect> freeObsOf(String id) {
+      final src = childLayouts[id]!.freeSubtreeRects;
+      if (src.isEmpty) return const <Rect>[];
+      final existing = cachedFreeObs[id];
+      if (existing != null) return existing;
+      final anchor = autoAnchor[id]!;
+      final list = <Rect>[for (final r in src) r.shift(anchor)];
+      cachedFreeObs[id] = list;
+      return list;
+    }
+
+    final reusableObstacles = <Rect>[];
     List<Rect> obstaclesFor(String id) {
-      final list = <Rect>[...directFreeObstacles];
+      reusableObstacles
+        ..clear()
+        ..addAll(directFreeObstacles);
       for (final other in autoChildren) {
         if (other == id) continue;
-        final otherAnchor = autoAnchor[other]!;
-        for (final obs in childLayouts[other]!.freeSubtreeRects) {
-          list.add(obs.shift(otherAnchor));
+        final otherObs = freeObsOf(other);
+        if (otherObs.isNotEmpty) {
+          reusableObstacles.addAll(otherObs);
         }
       }
-      return list;
+      return reusableObstacles;
     }
 
     for (var iteration = 0; iteration < _maxSolverIterations; iteration++) {
@@ -693,8 +763,8 @@ class TreeLayoutEngine {
         final obstacles = obstaclesFor(autoId);
         if (obstacles.isEmpty) continue;
 
-        final rects = shiftedRectsOf(autoId).toList();
-        final bounds = shiftedAllBoundsOf(autoId);
+        final rects = rectsOf(autoId);
+        final bounds = allBoundsOf(autoId);
 
         for (final rawObs in obstacles) {
           final obs = Rect.fromLTRB(
@@ -703,20 +773,32 @@ class TreeLayoutEngine {
             rawObs.right + _freePadX,
             rawObs.bottom + _freePadY,
           );
-          final overlapping = rects.where((r) => r.overlaps(obs)).toList();
-          if (overlapping.isEmpty) continue;
+          var hasOverlap = false;
+          for (final r in rects) {
+            if (r.overlaps(obs)) {
+              hasOverlap = true;
+              break;
+            }
+          }
+          if (!hasOverlap) continue;
 
           if (iteration >= _escapeIterationThreshold) {
             var maxEscape = 0.0;
-            for (final r in overlapping) {
+            for (final r in rects) {
+              if (!r.overlaps(obs)) continue;
               final esc = verticalStack
-                  ? (obs.right - r.left + 2.0)
+                  ? (side < 0
+                      ? (r.right - obs.left + 2.0)
+                      : (obs.right - r.left + 2.0))
                   : (obs.bottom - r.top + 2.0);
               if (esc > maxEscape) maxEscape = esc;
             }
             if (maxEscape > 0.1) {
               autoAnchor[autoId] = autoAnchor[autoId]! +
-                  (verticalStack ? Offset(maxEscape, 0) : Offset(0, maxEscape));
+                  (verticalStack
+                      ? Offset(side < 0 ? -maxEscape : maxEscape, 0)
+                      : Offset(0, maxEscape));
+              invalidate(autoId);
               dodgeDir[autoId] = 0;
               anyMoved = true;
             }
@@ -731,7 +813,8 @@ class TreeLayoutEngine {
           }
 
           var extremeShift = 0.0;
-          for (final r in overlapping) {
+          for (final r in rects) {
+            if (!r.overlaps(obs)) continue;
             final shift = verticalStack
                 ? (dir < 0 ? (obs.top - r.bottom) : (obs.bottom - r.top))
                 : (dir < 0 ? (obs.left - r.right) : (obs.right - r.left));
@@ -744,6 +827,7 @@ class TreeLayoutEngine {
                 (verticalStack
                     ? Offset(0, extremeShift)
                     : Offset(extremeShift, 0));
+            invalidate(autoId);
             dodgeDir[autoId] = dir;
             anyMoved = true;
             break;
@@ -756,8 +840,8 @@ class TreeLayoutEngine {
         for (var j = i + 1; j < autoChildren.length; j++) {
           final idA = autoChildren[i];
           final idB = autoChildren[j];
-          final ba = shiftedAllBoundsOf(idA);
-          final bb = shiftedAllBoundsOf(idB);
+          final ba = allBoundsOf(idA);
+          final bb = allBoundsOf(idB);
 
           final boundsOverlapX =
               ba.left < bb.right + _autoPadX && bb.left < ba.right + _autoPadX;
@@ -785,8 +869,8 @@ class TreeLayoutEngine {
             }
           }
 
-          final firstRects = shiftedRectsOf(firstId).toList();
-          final secondRects = shiftedRectsOf(secondId).toList();
+          final firstRects = rectsOf(firstId);
+          final secondRects = rectsOf(secondId);
           var needed = 0.0;
           for (final rf in firstRects) {
             for (final rs in secondRects) {
@@ -813,19 +897,25 @@ class TreeLayoutEngine {
 
           if (firstHasFree && !secondHasFree) {
             autoAnchor[secondId] = autoAnchor[secondId]! + delta(needed);
+            invalidate(secondId);
             dodgeDir[secondId] = 1;
           } else if (secondHasFree && !firstHasFree) {
             autoAnchor[firstId] = autoAnchor[firstId]! + delta(-needed);
+            invalidate(firstId);
             dodgeDir[firstId] = -1;
           } else if (dodgeDir[firstId] == 1 && dodgeDir[secondId] != -1) {
             autoAnchor[secondId] = autoAnchor[secondId]! + delta(needed);
+            invalidate(secondId);
             dodgeDir[secondId] = 1;
           } else if (dodgeDir[secondId] == -1 && dodgeDir[firstId] != 1) {
             autoAnchor[firstId] = autoAnchor[firstId]! + delta(-needed);
+            invalidate(firstId);
             dodgeDir[firstId] = -1;
           } else {
             autoAnchor[firstId] = autoAnchor[firstId]! + delta(-needed / 2);
             autoAnchor[secondId] = autoAnchor[secondId]! + delta(needed / 2);
+            invalidate(firstId);
+            invalidate(secondId);
           }
           anyMoved = true;
         }
@@ -843,14 +933,104 @@ class TreeLayoutEngine {
     String? numberLabel,
   }) {
     final hasHarness = node.harness != null;
-    final harnessReserve = hasHarness ? harnessCapsuleReserve : 0.0;
+    final hasNote = node.hasNote;
     final hasFooterMeta = progress.hasTasks ||
-        node.hasNote ||
+        hasNote ||
         node.dueDate != null ||
         node.attachments.isNotEmpty ||
         node.customProps.isNotEmpty;
     final showInlineNote =
-        node.hasNote && (node.isNoteExpanded || canvasStyle.showAllNotes);
+        hasNote && (node.isNoteExpanded || canvasStyle.showAllNotes);
+    final payload = node.payload;
+    final isFileInlinePreview = node.kind == NodeKind.file &&
+        !node.isContentCollapsed &&
+        (payload?.fileDisplayMode ?? FileNodeDisplayMode.badgeCard) ==
+            FileNodeDisplayMode.inlinePreview;
+    final codeLineCount = node.kind == NodeKind.code && !node.isContentCollapsed
+        ? (() {
+            final code = payload?.codeContent ?? '';
+            return code.trim().isEmpty
+                ? 2
+                : code.replaceAll('\r\n', '\n').split('\n').length.clamp(2, 8);
+          })()
+        : 0;
+    final cacheKey = _NodeSizeCacheKey(
+      title: node.title,
+      note: showInlineNote ? node.note : '',
+      hasNote: hasNote,
+      showInlineNote: showInlineNote,
+      hasHarness: hasHarness,
+      hasFooterMeta: hasFooterMeta,
+      isRoot: isRoot,
+      globalFontFamily: canvasStyle.globalFontFamily,
+      showAllNotes: canvasStyle.showAllNotes,
+      numberLabel: numberLabel,
+      kind: node.kind,
+      isContentCollapsed: node.isContentCollapsed,
+      isTask: node.isTask,
+      isDeliverable: node.isDeliverable,
+      variant: node.style.variant,
+      shape: node.style.shape,
+      emoji: node.style.emoji,
+      fontSize: node.style.fontSize,
+      widthTier: node.style.widthTier,
+      fixedWidth: node.style.fixedWidth,
+      fontWeightName: node.style.fontWeightName,
+      textAlign: node.style.textAlign,
+      payloadDisplayWidth: payload?.displayWidth,
+      imageAspect: node.kind == NodeKind.image && !node.isContentCollapsed
+          ? (payload?.effectiveImageAspectRatio ?? 1.6)
+          : 0.0,
+      fileDisplayMode:
+          node.kind == NodeKind.file ? payload?.fileDisplayMode : null,
+      fileName:
+          isFileInlinePreview ? (payload?.fileRef?.name ?? node.title) : null,
+      fileMime: isFileInlinePreview ? payload?.fileRef?.mimeType : null,
+      previewAspectRatio:
+          isFileInlinePreview ? payload?.previewAspectRatio : null,
+      checklistCount:
+          node.kind == NodeKind.checklist && !node.isContentCollapsed
+              ? (payload?.checklistItems.length ?? 0)
+              : 0,
+      codeLineCount: codeLineCount,
+      metricHasBar: node.kind == NodeKind.metric &&
+          !node.isContentCollapsed &&
+          payload?.metricProgress != null,
+    );
+    final cached = _nodeSizeCache.remove(cacheKey);
+    if (cached != null) {
+      _nodeSizeCache[cacheKey] = cached;
+      return cached;
+    }
+
+    final result = _computeNodeSizeUncached(
+      node,
+      hasHarness: hasHarness,
+      hasFooterMeta: hasFooterMeta,
+      showInlineNote: showInlineNote,
+      isRoot: isRoot,
+      canvasStyle: canvasStyle,
+      numberLabel: numberLabel,
+      codeLineCount: codeLineCount,
+    );
+    if (_nodeSizeCache.length >= _maxNodeSizeCacheEntries) {
+      _nodeSizeCache.remove(_nodeSizeCache.keys.first);
+    }
+    _nodeSizeCache[cacheKey] = result;
+    return result;
+  }
+
+  Size _computeNodeSizeUncached(
+    MindNode node, {
+    required bool hasHarness,
+    required bool hasFooterMeta,
+    required bool showInlineNote,
+    required bool isRoot,
+    required CanvasStyle canvasStyle,
+    required String? numberLabel,
+    required int codeLineCount,
+  }) {
+    final harnessReserve = hasHarness ? harnessCapsuleReserve : 0.0;
     final noteFontFamily =
         NodePalette.resolveFontFamily(canvasStyle.globalFontFamily);
     final noteFontFallback =
@@ -942,15 +1122,11 @@ class TreeLayoutEngine {
       }
 
       if (node.kind == NodeKind.code) {
-        final code = payload?.codeContent ?? '';
-        final lineCount = code.trim().isEmpty
-            ? 2
-            : code.replaceAll('\r\n', '\n').split('\n').length.clamp(2, 8);
         final w = (payload?.displayWidth ?? node.style.fixedWidth ?? 276.0)
             .clamp(208.0, 680.0);
         final finalW = hasHarness ? math.max(w, 212.0) : w;
         final h = 38.0 +
-            lineCount * 16.0 +
+            codeLineCount * 16.0 +
             26.0 +
             (hasFooterMeta ? 24.0 : 0.0) +
             measureRichNoteExtraHeight(finalW);
@@ -1081,12 +1257,15 @@ class TreeLayoutEngine {
             .toDouble();
         width = math.max(width, desiredNoteCardW);
       }
-      noteExtraHeight = measureNodeInlineNoteBox(
-        node.note,
-        maxContainerWidth: math.max(64.0, width - cardPadChrome),
-        fontFamily: fontFamily,
-        fontFamilyFallback: fontFallback,
-      ).height;
+      final finalNoteW = math.max(64.0, width - cardPadChrome);
+      noteExtraHeight = finalNoteW == probeNoteW
+          ? noteProbe.height
+          : measureNodeInlineNoteBox(
+              node.note,
+              maxContainerWidth: finalNoteW,
+              fontFamily: fontFamily,
+              fontFamilyFallback: fontFallback,
+            ).height;
     }
 
     final verticalChrome =
@@ -1102,4 +1281,143 @@ class TreeLayoutEngine {
 
     return Size(width, totalHeight);
   }
+}
+
+class _NodeSizeCacheKey {
+  const _NodeSizeCacheKey({
+    required this.title,
+    required this.note,
+    required this.hasNote,
+    required this.showInlineNote,
+    required this.hasHarness,
+    required this.hasFooterMeta,
+    required this.isRoot,
+    required this.globalFontFamily,
+    required this.showAllNotes,
+    required this.numberLabel,
+    required this.kind,
+    required this.isContentCollapsed,
+    required this.isTask,
+    required this.isDeliverable,
+    required this.variant,
+    required this.shape,
+    required this.emoji,
+    required this.fontSize,
+    required this.widthTier,
+    required this.fixedWidth,
+    required this.fontWeightName,
+    required this.textAlign,
+    required this.payloadDisplayWidth,
+    required this.imageAspect,
+    required this.fileDisplayMode,
+    required this.fileName,
+    required this.fileMime,
+    required this.previewAspectRatio,
+    required this.checklistCount,
+    required this.codeLineCount,
+    required this.metricHasBar,
+  });
+
+  final String title;
+  final String note;
+  final bool hasNote;
+  final bool showInlineNote;
+  final bool hasHarness;
+  final bool hasFooterMeta;
+  final bool isRoot;
+  final String globalFontFamily;
+  final bool showAllNotes;
+  final String? numberLabel;
+  final NodeKind kind;
+  final bool isContentCollapsed;
+  final bool isTask;
+  final bool isDeliverable;
+  final NodeCardVariant? variant;
+  final NodeShape? shape;
+  final String? emoji;
+  final double? fontSize;
+  final NodeWidthTier? widthTier;
+  final double? fixedWidth;
+  final String? fontWeightName;
+  final NodeTextAlign? textAlign;
+  final double? payloadDisplayWidth;
+  final double imageAspect;
+  final FileNodeDisplayMode? fileDisplayMode;
+  final String? fileName;
+  final String? fileMime;
+  final double? previewAspectRatio;
+  final int checklistCount;
+  final int codeLineCount;
+  final bool metricHasBar;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _NodeSizeCacheKey &&
+          title == other.title &&
+          note == other.note &&
+          hasNote == other.hasNote &&
+          showInlineNote == other.showInlineNote &&
+          hasHarness == other.hasHarness &&
+          hasFooterMeta == other.hasFooterMeta &&
+          isRoot == other.isRoot &&
+          globalFontFamily == other.globalFontFamily &&
+          showAllNotes == other.showAllNotes &&
+          numberLabel == other.numberLabel &&
+          kind == other.kind &&
+          isContentCollapsed == other.isContentCollapsed &&
+          isTask == other.isTask &&
+          isDeliverable == other.isDeliverable &&
+          variant == other.variant &&
+          shape == other.shape &&
+          emoji == other.emoji &&
+          fontSize == other.fontSize &&
+          widthTier == other.widthTier &&
+          fixedWidth == other.fixedWidth &&
+          fontWeightName == other.fontWeightName &&
+          textAlign == other.textAlign &&
+          payloadDisplayWidth == other.payloadDisplayWidth &&
+          imageAspect == other.imageAspect &&
+          fileDisplayMode == other.fileDisplayMode &&
+          fileName == other.fileName &&
+          fileMime == other.fileMime &&
+          previewAspectRatio == other.previewAspectRatio &&
+          checklistCount == other.checklistCount &&
+          codeLineCount == other.codeLineCount &&
+          metricHasBar == other.metricHasBar;
+
+  @override
+  int get hashCode => Object.hashAll(<Object?>[
+        title,
+        note,
+        hasNote,
+        showInlineNote,
+        hasHarness,
+        hasFooterMeta,
+        isRoot,
+        globalFontFamily,
+        showAllNotes,
+        numberLabel,
+        kind,
+        isContentCollapsed,
+        isTask,
+        isDeliverable,
+        variant,
+        shape,
+        emoji,
+        fontSize,
+        widthTier,
+        fixedWidth,
+        fontWeightName,
+        textAlign,
+        payloadDisplayWidth,
+        imageAspect,
+        fileDisplayMode,
+        fileName,
+        fileMime,
+        previewAspectRatio,
+        checklistCount,
+        codeLineCount,
+        metricHasBar,
+      ]);
 }

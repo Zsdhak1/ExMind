@@ -1,3 +1,5 @@
+export '../models/ai_config.dart' show AiProviderPreset;
+
 /// 本地 AI Harness 客户端类型枚举。
 enum HarnessClientKind {
   universal(
@@ -36,86 +38,6 @@ enum HarnessClientKind {
   final String shortLabel;
   final String description;
   final String configTargetHint;
-}
-
-/// 常用 OpenAI 兼容 AI 服务商一键预设。
-class AiProviderPreset {
-  const AiProviderPreset({
-    required this.id,
-    required this.name,
-    required this.baseUrl,
-    required this.defaultModel,
-    required this.needsApiKey,
-    required this.hint,
-  });
-
-  final String id;
-  final String name;
-  final String baseUrl;
-  final String defaultModel;
-  final bool needsApiKey;
-  final String hint;
-
-  /// 与历史命名保持兼容的别名。
-  bool get requiresApiKey => needsApiKey;
-
-  static const List<AiProviderPreset> presets = <AiProviderPreset>[
-    AiProviderPreset(
-      id: 'deepseek',
-      name: 'DeepSeek',
-      baseUrl: 'https://api.deepseek.com/v1',
-      defaultModel: 'deepseek-chat',
-      needsApiKey: true,
-      hint: '高性价比且中文结构拆解表现优秀，填入 DeepSeek API Key 即可开始使用。',
-    ),
-    AiProviderPreset(
-      id: 'openai',
-      name: 'OpenAI',
-      baseUrl: 'https://api.openai.com/v1',
-      defaultModel: 'gpt-4o-mini',
-      needsApiKey: true,
-      hint: '官方 OpenAI 兼容接口，默认推荐轻量快速的 gpt-4o-mini。',
-    ),
-    AiProviderPreset(
-      id: 'siliconflow',
-      name: '硅基流动',
-      baseUrl: 'https://api.siliconflow.cn/v1',
-      defaultModel: 'deepseek-ai/DeepSeek-V3',
-      needsApiKey: true,
-      hint: '国内直连低延迟，支持一键切换 DeepSeek / Qwen 等开源旗舰模型。',
-    ),
-    AiProviderPreset(
-      id: 'dashscope',
-      name: '通义千问',
-      baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-      defaultModel: 'qwen-plus',
-      needsApiKey: true,
-      hint: '阿里云百炼 DashScope OpenAI 兼容模式，默认推荐均衡的 qwen-plus。',
-    ),
-    AiProviderPreset(
-      id: 'ollama',
-      name: '本地 Ollama',
-      baseUrl: 'http://127.0.0.1:11434/v1',
-      defaultModel: 'qwen2.5:7b',
-      needsApiKey: false,
-      hint: '本机离线推理，无需填写 API Key；使用前请确认本地 Ollama 服务已启动。',
-    ),
-  ];
-
-  /// 根据当前填写的 Base URL 匹配对应的内置预设（忽略大小写与末尾斜杠）。
-  static AiProviderPreset? matchByBaseUrl(String baseUrl) {
-    final normalized = _normalizeUrl(baseUrl);
-    if (normalized.isEmpty) return null;
-    for (final preset in presets) {
-      if (_normalizeUrl(preset.baseUrl) == normalized) {
-        return preset;
-      }
-    }
-    return null;
-  }
-
-  static String _normalizeUrl(String url) =>
-      url.trim().toLowerCase().replaceAll(RegExp(r'/+$'), '');
 }
 
 /// 生成「复制发给本地 AI Agent 即可自动接入 ExMind MCP / Hook」的自举配置提示词。

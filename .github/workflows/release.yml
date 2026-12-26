@@ -48,19 +48,29 @@ jobs:
           set -euo pipefail
           if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
             RAW_VER="${{ inputs.version }}"
-            VERSION="${RAW_VER#v}"
+            RAW_VER="${RAW_VER//[[:space:]]/}"
+            VERSION="${RAW_VER#[vV]}"
             TAG="v${VERSION}"
-            PRERELEASE="${{ inputs.prerelease }}"
+            if [[ "${VERSION}" == *"-"* ]] || [[ "${{ inputs.prerelease }}" == "true" ]]; then
+              PRERELEASE="true"
+            else
+              PRERELEASE="false"
+            fi
             DRAFT="${{ inputs.draft }}"
           else
             TAG="${GITHUB_REF_NAME}"
-            VERSION="${TAG#v}"
+            RAW_VER="${TAG//[[:space:]]/}"
+            VERSION="${RAW_VER#[vV]}"
             if [[ "${VERSION}" == *"-"* ]]; then
               PRERELEASE="true"
             else
               PRERELEASE="false"
             fi
             DRAFT="false"
+          fi
+          if [[ ! "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid SemVer version: ${VERSION}" >&2
+            exit 1
           fi
           SHORT_SHA="$(git rev-parse --short HEAD)"
           STAMP="$(date -u +%Y%m%d-%H%M%S)"
@@ -232,15 +242,26 @@ jobs:
             SRC="build/app/outputs/flutter-apk/app-${ABI}-release.apk"
             if [[ -f "${SRC}" ]]; then
               cp "${SRC}" "${OUT}/ExMind-v${VER}-android-${ABI}.apk"
+            else
+              echo "Missing expected artifact: ${SRC}" >&2
+              exit 1
             fi
           done
 
-          if [[ -f "build/app/outputs/flutter-apk/app-release.apk" ]]; then
-            cp "build/app/outputs/flutter-apk/app-release.apk" "${OUT}/ExMind-v${VER}-android-universal.apk"
+          SRC="build/app/outputs/flutter-apk/app-release.apk"
+          if [[ -f "${SRC}" ]]; then
+            cp "${SRC}" "${OUT}/ExMind-v${VER}-android-universal.apk"
+          else
+            echo "Missing expected artifact: ${SRC}" >&2
+            exit 1
           fi
 
-          if [[ -f "build/app/outputs/bundle/release/app-release.aab" ]]; then
-            cp "build/app/outputs/bundle/release/app-release.aab" "${OUT}/ExMind-v${VER}-android.aab"
+          SRC="build/app/outputs/bundle/release/app-release.aab"
+          if [[ -f "${SRC}" ]]; then
+            cp "${SRC}" "${OUT}/ExMind-v${VER}-android.aab"
+          else
+            echo "Missing expected artifact: ${SRC}" >&2
+            exit 1
           fi
 
           ls -lh "${OUT}"
@@ -346,7 +367,16 @@ jobs:
         run: |
           set -euo pipefail
           cd release-staging
-          sha256sum ExMind-* > SHA256SUMS.txt
+          FILES=()
+          for f in ExMind-*; do
+            [[ -f "${f}" && "${f}" != *.sha256 ]] || continue
+            FILES+=("${f}")
+          done
+          if [[ ${#FILES[@]} -eq 0 ]]; then
+            echo "No release artifacts found" >&2
+            exit 1
+          fi
+          sha256sum "${FILES[@]}" > SHA256SUMS.txt
 
           python3 - <<'PY'
           import hashlib, json, os, pathlib
@@ -359,7 +389,7 @@ jobs:
 
           assets = []
           for p in sorted(pathlib.Path(".").glob("ExMind-*")):
-              if not p.is_file():
+              if not p.is_file() or p.name.endswith(".sha256"):
                   continue
               h = hashlib.sha256(p.read_bytes()).hexdigest()
               assets.append({

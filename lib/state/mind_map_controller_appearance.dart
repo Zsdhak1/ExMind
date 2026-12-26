@@ -68,7 +68,12 @@ extension MindMapControllerAppearance on MindMapController {
       );
       _onboardingCompleted =
           prefs.getBool(MindMapController._prefOnboardingCompleted) ?? false;
+      final savedNotePreview =
+          prefs.getBool(MindMapController._prefInspectorNotePreview) ?? false;
+      final notePreviewChanged = savedNotePreview != _inspectorNotePreview;
+      _inspectorNotePreview = savedNotePreview;
       _bumpAppearanceRevision();
+      if (notePreviewChanged) _safeNotify();
     } catch (_) {
       // 忽略偏好读取异常，回退默认外观设置。
     }
@@ -159,9 +164,20 @@ extension MindMapControllerAppearance on MindMapController {
         MindMapController._prefOnboardingCompleted,
         _onboardingCompleted,
       );
+      await prefs.setBool(
+        MindMapController._prefInspectorNotePreview,
+        _inspectorNotePreview,
+      );
     } catch (_) {
       // 忽略偏好写入异常，不影响导图主流程。
     }
+  }
+
+  void setInspectorNotePreview(bool preview) {
+    if (_inspectorNotePreview == preview) return;
+    _inspectorNotePreview = preview;
+    _safeNotify();
+    _scheduleAppearanceSave();
   }
 
   void markOnboardingCompleted() {
@@ -179,7 +195,15 @@ extension MindMapControllerAppearance on MindMapController {
     _scheduleAppearanceSave();
   }
 
-  void toggleThemeMode() {
+  void toggleThemeMode({Brightness? currentBrightness}) {
+    if (currentBrightness != null) {
+      setThemeMode(
+        currentBrightness == Brightness.dark
+            ? ThemeMode.light
+            : ThemeMode.dark,
+      );
+      return;
+    }
     setThemeMode(
       themeMode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark,
     );
@@ -262,6 +286,7 @@ extension MindMapControllerAppearance on MindMapController {
     _accentSeed = MindMapController._defaultAccentSeed;
     _uiScale = 1.0;
     uiScaleListenable.value = 1.0;
+    setSurfaceTuning(SurfaceTuning.defaults);
     _bumpAppearanceRevision();
     _safeNotify();
     _scheduleAppearanceSave();

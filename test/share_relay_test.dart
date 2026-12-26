@@ -3,7 +3,11 @@ import 'dart:convert';
 import 'package:aether_ui/aether_ui.dart';
 import 'package:exmind/models/mind_map_project.dart';
 import 'package:exmind/models/mind_node.dart';
+import 'package:exmind/models/node_chat.dart';
+import 'package:exmind/models/project_index.dart';
 import 'package:exmind/services/share_relay_service.dart';
+import 'package:exmind/state/mind_map_controller.dart';
+import 'package:exmind/storage/storage_repository.dart';
 import 'package:exmind/theme/app_theme.dart';
 import 'package:exmind/ui/share_project_dialog.dart';
 import 'package:flutter/services.dart';
@@ -146,6 +150,50 @@ MindMapProject _buildRichSampleProject() {
     createdAt: now,
     updatedAt: now,
   );
+}
+
+class _ShareMemStorage implements ProjectStorageRepository {
+  ProjectIndex _index = ProjectIndex();
+  final Map<String, MindMapProject> projects = <String, MindMapProject>{};
+  int saveProjectCalls = 0;
+
+  @override
+  Future<void> deleteProject(String projectId) async =>
+      projects.remove(projectId);
+
+  @override
+  Future<String> getStorageDescription() async => '内存测试';
+
+  @override
+  Future<ProjectIndex> loadIndex() async => _index;
+
+  @override
+  Future<NodeChatHistory?> loadNodeChat(String nodeId) async => null;
+
+  @override
+  Future<MindMapProject?> loadProject(String projectId) async =>
+      projects[projectId];
+
+  @override
+  Future<void> saveIndex(ProjectIndex index) async => _index = index;
+
+  @override
+  Future<void> saveNodeChat(NodeChatHistory history) async {}
+
+  @override
+  Future<void> deleteNodeChat(String chatKey) async {}
+
+  @override
+  Future<void> deleteProjectChats(
+    String projectId,
+    Iterable<String> nodeIds,
+  ) async {}
+
+  @override
+  Future<void> saveProject(MindMapProject project) async {
+    saveProjectCalls++;
+    projects[project.id] = project;
+  }
 }
 
 void main() {
@@ -581,6 +629,92 @@ void main() {
       expect(dialogResult!.shareId, 'ValidId999');
       expect(dialogResult!.project.name, '远程分享导图');
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('Shared preview exit & dirty-backup preservation', () {
+    test('switching from shared preview to local project clears preview mode and re-enables saves',
+        () async {
+      final storage = _ShareMemStorage();
+      final ctrl = MindMapController(
+        storage: storage,
+        persistAppearance: false,
+      );
+      await ctrl.initialize();
+      addTearDown(ctrl.dispose);
+
+      final firstId = ctrl.activeProject!.id;
+      await ctrl.createProject('本地项目 B');
+      final secondId = ctrl.activeProject!.id;
+      await ctrl.flushSave();
+
+      // Make an unsaved edit on Project B before entering shared preview
+      final dirtyNode = ctrl.addChildNode(ctrl.activeProject!.rootNodeId, startEdit: false)!;
+      ctrl.renameNode(dirtyNode, '预览前未保存改动');
+
+      final sharedProj = MindMapProject.createEmpty(
+        id: 'shared_tmp_id',
+        name: '临时分享导图',
+      );
+      ctrl.enterSharedPreviewMode(
+        sharedProject: sharedProj,
+        shareId: 'share_switch_1',
+      );
+      expect(ctrl.isViewingSharedProject, isTrue);
+
+      // Switching to Project A clears preview, persists dirty edits on B, and re-enables saves
+      await ctrl.switchProject(firstId);
+      expect(ctrl.isViewingSharedProject, isFalse);
+      expect(ctrl.activeProject!.id, firstId);
+      expect(
+        storage.projects[secondId]!.nodes.values
+            .any((n) => n.title == '预览前未保存改动'),
+        isTrue,
+      );
+
+      final savesBefore = storage.saveProjectCalls;
+      final newNode = ctrl.addChildNode(ctrl.activeProject!.rootNodeId, startEdit: false)!;
+      ctrl.renameNode(newNode, '切出预览后的新编辑');
+      await ctrl.flushSave();
+      expect(storage.saveProjectCalls, greaterThan(savesBefore));
+      expect(
+        storage.projects[firstId]!.nodes.values
+            .any((n) => n.title == '切出预览后的新编辑'),
+        isTrue,
+      );
+    });
+
+    test('saveSharedPreviewToMyExMind preserves pre-preview dirty edits', () async {
+      final storage = _ShareMemStorage();
+      final ctrl = MindMapController(
+        storage: storage,
+        persistAppearance: false,
+      );
+      await ctrl.initialize();
+      addTearDown(ctrl.dispose);
+
+      final originalId = ctrl.activeProject!.id;
+      final dirtyNode = ctrl.addChildNode(ctrl.activeProject!.rootNodeId, startEdit: false)!;
+      ctrl.renameNode(dirtyNode, '原项目未存盘节点');
+
+      final sharedProj = MindMapProject.createEmpty(
+        id: 'shared_save_src',
+        name: '分享模板',
+      );
+      ctrl.enterSharedPreviewMode(
+        sharedProject: sharedProj,
+        shareId: 'share_save_1',
+      );
+      final cloned = await ctrl.saveSharedPreviewToMyExMind();
+      expect(cloned, isNotNull);
+      expect(ctrl.isViewingSharedProject, isFalse);
+      expect(ctrl.activeProject!.id, cloned!.id);
+      expect(
+        storage.projects[originalId]!.nodes.values
+            .any((n) => n.title == '原项目未存盘节点'),
+        isTrue,
+      );
+      expect(storage.projects.containsKey(cloned.id), isTrue);
     });
   });
 }

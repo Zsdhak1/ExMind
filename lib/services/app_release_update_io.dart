@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
+import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
@@ -8,7 +10,6 @@ import 'package:path_provider/path_provider.dart';
 
 import 'android_platform_bridge.dart';
 import 'app_release_update_service.dart';
-import 'attachment_service_io.dart';
 
 /// Windows 原生独立更新程序（`exmind_updater.exe`）的路径定位、参数构建与残留清理工具。
 ///
@@ -92,13 +93,14 @@ class WindowsUpdaterLauncher {
     }
 
     if (installDir != null && await installDir.exists()) {
+      final stalePendingPattern = RegExp(r'\.old_pending(\.\d+)?$');
       try {
         await for (final entity in installDir.list(
           recursive: true,
           followLinks: false,
         )) {
           if (entity is File &&
-              entity.path.toLowerCase().endsWith('.old_pending')) {
+              stalePendingPattern.hasMatch(entity.path.toLowerCase())) {
             try {
               await entity.delete();
             } catch (_) {}
@@ -107,6 +109,171 @@ class WindowsUpdaterLauncher {
       } catch (_) {}
     }
   }
+}
+
+/// 在独立 Isolate 中流式安全解压更新 ZIP 到 [stageDirPath]，
+/// 防止路径穿越、驱动器前缀、符号链接及解压炸弹占满内存或磁盘。
+Future<void> unpackZipSafelyToDirectory(
+  String zipPath,
+  String stageDirPath, {
+  int maxTotalBytes = 512 * 1024 * 1024,
+}) async {
+  final stageDir = Directory(stageDirPath);
+  await stageDir.create(recursive: true);
+  final stageCanon = await stageDir.resolveSymbolicLinks();
+  final sep = Platform.pathSeparator;
+  final stagePrefix = stageCanon.endsWith(sep) ? stageCanon : '$stageCanon$sep';
+  final stagePrefixCmp =
+      Platform.isWindows ? stagePrefix.toLowerCase() : stagePrefix;
+  final drivePrefixPattern = RegExp(r'^[A-Za-z]:');
+
+  final input = InputFileStream(zipPath);
+  var totalExtracted = 0;
+  try {
+    final archive = ZipDecoder().decodeStream(input);
+    for (final entry in archive.files) {
+      if (entry.isSymbolicLink) {
+        throw FormatException('更新包包含不允许的符号链接：${entry.name}');
+      }
+      final normalized = entry.name.replaceAll('\\', '/');
+      if (normalized.isEmpty ||
+          normalized.contains('\u0000') ||
+          normalized.startsWith('/') ||
+          drivePrefixPattern.hasMatch(normalized)) {
+        throw FormatException('更新包包含非法路径：${entry.name}');
+      }
+      final segments = <String>[];
+      for (final rawSeg in normalized.split('/')) {
+        if (rawSeg.isEmpty || rawSeg == '.') continue;
+        if (rawSeg == '..') {
+          throw FormatException('更新包包含越界路径：${entry.name}');
+        }
+        if (rawSeg.contains(':')) {
+          throw FormatException('更新包包含非法路径字符：${entry.name}');
+        }
+        segments.add(rawSeg);
+      }
+      if (segments.isEmpty) continue;
+
+      final outPath = '$stagePrefix${segments.join(sep)}';
+      final resolved = File(outPath).absolute.path;
+      final resolvedCmp = Platform.isWindows ? resolved.toLowerCase() : resolved;
+      if (!resolvedCmp.startsWith(stagePrefixCmp)) {
+        throw FormatException('更新包路径超出暂存目录：${entry.name}');
+      }
+
+      if (entry.isFile) {
+        if (entry.size > maxTotalBytes - totalExtracted) {
+          throw FormatException('更新包解压总体积超过上限（${maxTotalBytes ~/ (1024 * 1024)} MB）');
+        }
+        final outFile = File(outPath);
+        await outFile.parent.create(recursive: true);
+        final rawOut = OutputFileStream(outPath);
+        final boundedOut = _BoundedOutputFileStream(
+          inner: rawOut,
+          maxTotalBytes: maxTotalBytes,
+          initialTotalBytes: totalExtracted,
+        );
+        var failed = false;
+        try {
+          entry.writeContent(boundedOut, freeMemory: true);
+          boundedOut.flush();
+          totalExtracted = boundedOut.totalBytes;
+        } catch (_) {
+          failed = true;
+          rethrow;
+        } finally {
+          boundedOut.closeSync();
+          if (failed && await outFile.exists()) {
+            try {
+              await outFile.delete();
+            } catch (_) {}
+          }
+        }
+      } else {
+        await Directory(outPath).create(recursive: true);
+      }
+    }
+  } finally {
+    await input.close();
+  }
+}
+
+class _BoundedOutputFileStream extends OutputStream {
+  _BoundedOutputFileStream({
+    required this._inner,
+    required this.maxTotalBytes,
+    required int initialTotalBytes,
+  })  : _totalBytes = initialTotalBytes,
+        super(byteOrder: ByteOrder.littleEndian);
+
+  final OutputFileStream _inner;
+  final int maxTotalBytes;
+  int _totalBytes;
+
+  int get totalBytes => _totalBytes;
+
+  void _consume(int count) {
+    if (count < 0 || _totalBytes + count > maxTotalBytes) {
+      throw FormatException('更新包解压总体积超过上限（${maxTotalBytes ~/ (1024 * 1024)} MB）');
+    }
+    _totalBytes += count;
+  }
+
+  @override
+  bool get isOpen => _inner.isOpen;
+
+  @override
+  int get length => _inner.length;
+
+  @override
+  void clear() => _inner.clear();
+
+  @override
+  void flush() => _inner.flush();
+
+  @override
+  Future<void> close() => _inner.close();
+
+  @override
+  void closeSync() => _inner.closeSync();
+
+  @override
+  void writeByte(int value) {
+    _consume(1);
+    _inner.writeByte(value);
+  }
+
+  @override
+  void writeBytes(List<int> bytes, {int? length}) {
+    final n = length ?? bytes.length;
+    _consume(n);
+    _inner.writeBytes(bytes, length: n);
+  }
+
+  @override
+  void writeRange(Uint8List bytes, int start, int end) {
+    _consume(end - start);
+    _inner.writeRange(bytes, start, end);
+  }
+
+  @override
+  void writeStream(InputStream stream) {
+    final held = stream.position;
+    try {
+      final chunk = Uint8List(16 * 1024);
+      while (!stream.isEOS) {
+        final got = stream.readInto(chunk, 0, chunk.length);
+        if (got <= 0) break;
+        writeBytes(chunk, length: got);
+      }
+    } finally {
+      stream.setPosition(held);
+    }
+  }
+
+  @override
+  Uint8List subset(int start, [int? end]) => _inner.subset(start, end);
 }
 
 AppReleasePlatformDelegate createAppReleasePlatformDelegate() =>
@@ -206,10 +373,12 @@ class _IoAppReleasePlatformDelegate implements AppReleasePlatformDelegate {
     final total = streamed.contentLength ?? 0;
     var received = 0;
     final sink = partFile.openWrite();
+    var sinkClosed = false;
     try {
       await for (final chunk in streamed.stream) {
         if (isCancelled()) {
           await sink.close();
+          sinkClosed = true;
           if (await partFile.exists()) await partFile.delete();
           throw StateError('cancelled');
         }
@@ -219,9 +388,22 @@ class _IoAppReleasePlatformDelegate implements AppReleasePlatformDelegate {
       }
       await sink.flush();
       await sink.close();
+      sinkClosed = true;
+      if (total > 0 && received != total) {
+        if (await partFile.exists()) await partFile.delete();
+        throw HttpException(
+          '安装包下载不完整（$received / $total 字节）',
+          uri: url,
+        );
+      }
     } catch (e) {
+      if (!sinkClosed) {
+        try {
+          await sink.close();
+        } catch (_) {}
+      }
       try {
-        await sink.close();
+        if (await partFile.exists()) await partFile.delete();
       } catch (_) {}
       rethrow;
     }
@@ -298,21 +480,12 @@ class _IoAppReleasePlatformDelegate implements AppReleasePlatformDelegate {
     }
     await stageDir.create(recursive: true);
 
-    final bytes = await pkgFile.readAsBytes();
-    final archive = ZipDecoder().decodeBytes(bytes);
-    final stageCanon = stageDir.absolute.path;
-    for (final entry in archive.files) {
-      final rel = entry.name.replaceAll('\\', '/');
-      if (rel.isEmpty || rel.startsWith('/') || rel.contains('..')) continue;
-      final outPath =
-          '$stageCanon${Platform.pathSeparator}${rel.replaceAll('/', Platform.pathSeparator)}';
-      if (entry.isFile) {
-        final outFile = File(outPath);
-        await outFile.parent.create(recursive: true);
-        await outFile.writeAsBytes(entry.content as List<int>, flush: true);
-      } else {
-        await Directory(outPath).create(recursive: true);
-      }
+    try {
+      await Isolate.run(
+        () => unpackZipSafelyToDirectory(pkgFile.path, stageDir.path),
+      );
+    } on FormatException catch (e) {
+      return (started: false, message: '更新包校验失败：${e.message}');
     }
 
     // 自动识别顶层是否存在单层包装目录（如 ExMind-v1.1.0-windows-x64/exmind.exe）
@@ -380,18 +553,39 @@ class _IoAppReleasePlatformDelegate implements AppReleasePlatformDelegate {
   }
 
   @override
+  Future<void> deleteTempFile(String path) async {
+    if (path.isEmpty) return;
+    try {
+      final file = File(path);
+      if (await file.exists()) {
+        await file.delete();
+      }
+    } catch (_) {
+      // 忽略临时文件清理异常，下次启动还会兜底清理
+    }
+  }
+
+  @override
   Future<bool> openReleasePage(Uri uri) async {
+    if (!AppReleaseUpdateService.isAllowedExternalHttpUri(uri)) {
+      return false;
+    }
     if (Platform.isAndroid) {
       return AndroidPlatformBridge.openExternalUrl(uri.toString());
     }
     if (Platform.isWindows) {
       try {
-        final encoded = IoAttachmentService.encodePowerShellUtf16Base64(
-          IoAttachmentService.buildWindowsOpenUrlScript(uri),
-        );
         final res = await Process.run(
           'powershell',
-          <String>['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
+          <String>[
+            '-NoProfile',
+            '-NonInteractive',
+            '-Command',
+            r'Start-Process -FilePath $env:EXMIND_OPEN_URL',
+          ],
+          environment: <String, String>{
+            'EXMIND_OPEN_URL': uri.toString(),
+          },
         );
         return res.exitCode == 0;
       } catch (_) {

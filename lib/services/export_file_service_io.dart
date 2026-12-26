@@ -16,8 +16,6 @@ class _IoExportFileService implements ExportFileService {
     return cleaned.isEmpty ? 'ExMind导出' : cleaned;
   }
 
-  String _escapePs(String value) => value.replaceAll("'", "''");
-
   Future<String?> _runSaveDialog({
     required String suggestedFileName,
     required String filterLabel,
@@ -26,22 +24,27 @@ class _IoExportFileService implements ExportFileService {
     if (!Platform.isWindows) return null;
     final safeName = _sanitizeName(suggestedFileName);
     final ext = extension.replaceFirst(RegExp(r'^\.'), '');
-    final filter = '${_escapePs(filterLabel)} (*.$ext)|*.$ext|所有文件 (*.*)|*.*';
-    final script = '''
+    final filter = '$filterLabel (*.$ext)|*.$ext|所有文件 (*.*)|*.*';
+    const script = r'''
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Windows.Forms
-\$dlg = New-Object System.Windows.Forms.SaveFileDialog
-\$dlg.Title = '导出导图文件'
-\$dlg.FileName = '${_escapePs(safeName)}'
-\$dlg.DefaultExt = '$ext'
-\$dlg.Filter = '$filter'
-if (\$dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
-  Write-Output \$dlg.FileName
+$dlg = New-Object System.Windows.Forms.SaveFileDialog
+$dlg.Title = '导出导图文件'
+$dlg.FileName = $env:EXMIND_DLG_NAME
+$dlg.DefaultExt = $env:EXMIND_DLG_EXT
+$dlg.Filter = $env:EXMIND_DLG_FILTER
+if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+  Write-Output $dlg.FileName
 }
 ''';
     final res = await Process.run(
       'powershell',
-      <String>['-NoProfile', '-STA', '-Command', script],
+      const <String>['-NoProfile', '-STA', '-Command', script],
+      environment: <String, String>{
+        'EXMIND_DLG_NAME': safeName,
+        'EXMIND_DLG_EXT': ext,
+        'EXMIND_DLG_FILTER': filter,
+      },
       stdoutEncoding: utf8,
       stderrEncoding: utf8,
     );
@@ -145,19 +148,20 @@ if (\$dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     );
     try {
       await tmp.writeAsBytes(pngBytes, flush: true);
-      final script = '''
+      const script = r'''
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
-\$img = [System.Drawing.Image]::FromFile('${_escapePs(tmp.path)}')
+$img = [System.Drawing.Image]::FromFile($env:EXMIND_CLIP_PATH)
 try {
-  [System.Windows.Forms.Clipboard]::SetImage(\$img)
+  [System.Windows.Forms.Clipboard]::SetImage($img)
 } finally {
-  \$img.Dispose()
+  $img.Dispose()
 }
 ''';
       final res = await Process.run(
         'powershell',
-        <String>['-NoProfile', '-STA', '-Command', script],
+        const <String>['-NoProfile', '-STA', '-Command', script],
+        environment: <String, String>{'EXMIND_CLIP_PATH': tmp.path},
       );
       return res.exitCode == 0;
     } finally {

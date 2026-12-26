@@ -7,8 +7,16 @@ import 'package:material_ui/material_ui.dart';
 import '../models/mind_node.dart';
 import '../services/media_preview_service.dart';
 import '../services/thumbnail_service.dart';
+import '../ui/app_update_dialog.dart';
 import '../ui/exmind_tooltip.dart';
 import 'local_image_provider.dart';
+import 'markdown_node_content.dart';
+
+bool _isMarkdownFile(String fileName, String? mimeType) {
+  if (mimeType?.toLowerCase() == 'text/markdown') return true;
+  final lower = fileName.trim().toLowerCase();
+  return lower.endsWith('.md') || lower.endsWith('.markdown');
+}
 
 /// 各类富内容节点对应的语义图标。
 AetherIconName iconForNodeKind(NodeKind kind) {
@@ -958,6 +966,28 @@ class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
           ),
         );
       case FilePreviewStatus.readyText:
+        final ref = widget.node.payload?.fileRef;
+        final fileName = ref?.name ?? widget.node.title;
+        if (_isMarkdownFile(fileName, ref?.mimeType)) {
+          return GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onTapPreview,
+            child: SingleChildScrollView(
+              physics: const NeverScrollableScrollPhysics(),
+              padding: const EdgeInsets.all(10),
+              child: MarkdownNodeContent(
+                source: res.textContent ?? '',
+                baseStyle: TextStyle(
+                  fontSize: 11.0,
+                  height: 1.4,
+                  color: fg.withValues(alpha: 0.92),
+                ),
+                accentColor: widget.accentColor,
+                isInverted: widget.isInverted,
+              ),
+            ),
+          );
+        }
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: widget.onTapPreview,
@@ -1436,6 +1466,30 @@ class _MediaLightboxSheetState extends State<MediaLightboxSheet> {
       );
     }
     if (res.status == FilePreviewStatus.readyText) {
+      final ref = widget.node.payload?.fileRef;
+      final fileName = ref?.name ?? widget.node.title;
+      if (_isMarkdownFile(fileName, ref?.mimeType)) {
+        return SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 760),
+              child: MarkdownNodeContent(
+                source: res.textContent ?? '',
+                baseStyle: TextStyle(
+                  fontSize: 13.5,
+                  height: 1.58,
+                  color: colors.onSurface,
+                ),
+                accentColor: colors.primary,
+                selectable: true,
+                onTapLink: (url) =>
+                    unawaited(openMarkdownExternalLink(context, url)),
+              ),
+            ),
+          ),
+        );
+      }
       return SingleChildScrollView(
         padding: const EdgeInsets.all(24),
         child: SelectableText(

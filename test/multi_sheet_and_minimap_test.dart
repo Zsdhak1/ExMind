@@ -92,6 +92,55 @@ void main() {
     expect(ctrl.deleteSheet(sheet1Id), false);
   });
 
+  test('多画布唯一根 ID、副画布重命名隔离、撤销栈隔离与专注分支全选回归 (#8 & #17B)', () async {
+    final storage = _MemStorage();
+    final ctrl = MindMapController(storage: storage);
+    await ctrl.initialize();
+    addTearDown(ctrl.dispose);
+
+    final sheet1Id = ctrl.activeSheetId!;
+    final sheet1RootId = ctrl.activeProject!.rootNodeId;
+    final originalProjectName = ctrl.activeProject!.name;
+
+    // 1. 新建画布 2 应生成唯一根 ID（不与画布 1 冲突），且重命名画布 2 根节点不影响项目名
+    final sheet2Id = ctrl.addSheet(title: '附表')!;
+    final sheet2RootId = ctrl.activeProject!.rootNodeId;
+    expect(sheet2RootId, isNot(sheet1RootId));
+    expect(sheet2RootId, isNot('root'));
+    ctrl.renameNode(sheet2RootId, '附表新标题');
+    expect(ctrl.activeProject!.name, originalProjectName);
+
+    // 2. 分画布撤销栈隔离：在画布 1 新增节点后切回画布 2 撤销，不会撤掉画布 1 的节点
+    ctrl.switchSheet(sheet1Id);
+    final s1Child = ctrl.addChildNode(sheet1RootId, startEdit: false)!;
+    ctrl.renameNode(s1Child, '画布1专属节点');
+    final s1CountBefore = ctrl.activeProject!.nodes.length;
+
+    ctrl.switchSheet(sheet2Id);
+    final s2Child = ctrl.addChildNode(sheet2RootId, startEdit: false)!;
+    ctrl.renameNode(s2Child, '画布2专属节点');
+    ctrl.undo(); // 撤销画布 2 renameNode
+    ctrl.undo(); // 撤销画布 2 addChildNode
+    expect(ctrl.activeProject!.nodes.length, 1);
+
+    ctrl.switchSheet(sheet1Id);
+    expect(ctrl.activeProject!.nodes.length, s1CountBefore);
+    expect(ctrl.activeProject!.nodes.containsKey(s1Child), isTrue);
+
+    // 3. 专注分支（Drill Down）下 Ctrl+A 只选中钻取子树；删除钻取根节点会自动退出钻取
+    final subChild = ctrl.addChildNode(s1Child, startEdit: false)!;
+    final otherBranch = ctrl.addChildNode(sheet1RootId, startEdit: false)!;
+    expect(ctrl.enterDrillDown(s1Child), isTrue);
+    ctrl.selectAllVisibleNodes();
+    expect(ctrl.selectedNodeIds, <String>{s1Child, subChild});
+    expect(ctrl.selectedNodeIds.contains(sheet1RootId), isFalse);
+    expect(ctrl.selectedNodeIds.contains(otherBranch), isFalse);
+
+    expect(ctrl.deleteNode(s1Child), isTrue);
+    expect(ctrl.isDrilledDown, isFalse);
+    expect(ctrl.drillDownRootId, isNull);
+  });
+
   testWidgets('M6 画布：左下角多画布标签新建/切换/删除 + 右下角小地图 Ctrl+M 开关与点击跳转',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(1440, 900));

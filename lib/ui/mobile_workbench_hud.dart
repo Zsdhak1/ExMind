@@ -8,6 +8,7 @@ import '../canvas/markdown_node_content.dart';
 import '../canvas/mind_map_canvas.dart';
 import '../models/mind_map_project.dart';
 import '../models/mind_node.dart';
+import '../services/github_sync_service.dart';
 import '../state/mind_map_controller.dart';
 import 'exmind_glyphs.dart';
 import 'workbench_chrome.dart';
@@ -49,9 +50,13 @@ class MobileWorkbenchTopBar extends StatelessWidget {
   final VoidCallback? onOpenSharedLink;
   final GlobalKey? homeButtonKey;
 
-  List<AetherMenuEntry> _buildMoreEntries(MindMapProject? project) {
+  List<AetherMenuEntry> _buildMoreEntries(
+    BuildContext context,
+    MindMapProject? project,
+  ) {
     final gh = controller.githubSyncConfig;
     final cloudConnected = gh.enabled && gh.isConfigured;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return <AetherMenuEntry>[
       AetherMenuItem(
         '查找与筛选',
@@ -151,19 +156,26 @@ class MobileWorkbenchTopBar extends StatelessWidget {
         cloudConnected ? '立即推送云端同步' : '登录 GitHub 云同步',
         icon: cloudConnected ? AetherIcons.cloudDone : AetherIcons.cloudUpload,
         onPressed: cloudConnected
-            ? () => unawaited(controller.pushActiveProjectToGitHub())
+            ? () async {
+                final res = await controller.pushActiveProjectToGitHub();
+                if (!context.mounted) return;
+                AetherToastManager.of(context).show(
+                  res.message,
+                  tone: switch (res.outcome) {
+                    GitHubPushOutcome.synced => AetherFeedbackTone.success,
+                    GitHubPushOutcome.conflict => AetherFeedbackTone.warning,
+                    GitHubPushOutcome.failed => AetherFeedbackTone.danger,
+                  },
+                );
+              }
             : onOpenGitHubAuth,
       ),
       const AetherMenuSeparator(),
       AetherMenuItem(
-        '切换深浅外观',
-        icon: controller.themeMode == ThemeMode.dark
-            ? AetherIcons.lightMode
-            : AetherIcons.darkMode,
+        isDark ? '切换为浅色外观' : '切换为深色外观',
+        icon: isDark ? AetherIcons.lightMode : AetherIcons.darkMode,
         onPressed: () => controller.setThemeMode(
-          controller.themeMode == ThemeMode.dark
-              ? ThemeMode.light
-              : ThemeMode.dark,
+          isDark ? ThemeMode.light : ThemeMode.dark,
         ),
       ),
       AetherMenuItem(
@@ -335,7 +347,7 @@ class MobileWorkbenchTopBar extends StatelessWidget {
         AetherMenu(
           adaptToMobileSheet: true,
           width: 256,
-          items: _buildMoreEntries(project),
+          items: _buildMoreEntries(context, project),
           trigger: (_, open) => AetherIconButton(
             key: const ValueKey('mobile_more_menu_btn'),
             icon: AetherIcons.moreHoriz,
@@ -509,36 +521,60 @@ class MobileWorkbenchBottomBar extends StatelessWidget {
                     icon: AetherIcons.formatBold,
                     semanticLabel: '加粗',
                     size: AetherControlSize.small,
-                    onPressed: () => controller.toggleNodeMarkdownFormat(
-                      editingNode.id,
-                      MdInlineFormat.bold,
-                    ),
+                    canRequestFocus: false,
+                    onPressed: () {
+                      if (!viewportController.applyInlineFormatToActiveEditor(
+                        MdInlineFormat.bold,
+                      )) {
+                        controller.toggleNodeMarkdownFormat(
+                          editingNode.id,
+                          MdInlineFormat.bold,
+                        );
+                      }
+                    },
                   ),
                   AetherIconButton(
                     icon: AetherIcons.formatStrikethrough,
                     semanticLabel: '删除线',
                     size: AetherControlSize.small,
-                    onPressed: () => controller.toggleNodeMarkdownFormat(
-                      editingNode.id,
-                      MdInlineFormat.strikethrough,
-                    ),
+                    canRequestFocus: false,
+                    onPressed: () {
+                      if (!viewportController.applyInlineFormatToActiveEditor(
+                        MdInlineFormat.strikethrough,
+                      )) {
+                        controller.toggleNodeMarkdownFormat(
+                          editingNode.id,
+                          MdInlineFormat.strikethrough,
+                        );
+                      }
+                    },
                   ),
                   AetherIconButton(
                     icon: AetherIcons.code,
                     semanticLabel: '行内代码',
                     size: AetherControlSize.small,
-                    onPressed: () => controller.toggleNodeMarkdownFormat(
-                      editingNode.id,
-                      MdInlineFormat.code,
-                    ),
+                    canRequestFocus: false,
+                    onPressed: () {
+                      if (!viewportController.applyInlineFormatToActiveEditor(
+                        MdInlineFormat.code,
+                      )) {
+                        controller.toggleNodeMarkdownFormat(
+                          editingNode.id,
+                          MdInlineFormat.code,
+                        );
+                      }
+                    },
                   ),
                   AetherButton(
                     label: '+ 子主题',
                     variant: AetherButtonVariant.tonal,
                     size: AetherControlSize.small,
+                    canRequestFocus: false,
                     onPressed: () {
-                      FocusManager.instance.primaryFocus?.unfocus();
-                      onAddChild(editingNode.id);
+                      if (!viewportController.commitActiveEditAndAddChild()) {
+                        FocusManager.instance.primaryFocus?.unfocus();
+                        onAddChild(editingNode.id);
+                      }
                     },
                   ),
                 ],
@@ -551,9 +587,19 @@ class MobileWorkbenchBottomBar extends StatelessWidget {
             label: '完成',
             variant: AetherButtonVariant.filled,
             size: AetherControlSize.small,
+            canRequestFocus: false,
             onPressed: () {
-              FocusManager.instance.primaryFocus?.unfocus();
-              controller.stopEditing();
+              final primary = FocusManager.instance.primaryFocus;
+              if (primary != null && primary.hasFocus) {
+                primary.unfocus();
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (controller.editingNodeId == editingNode.id) {
+                    controller.stopEditing();
+                  }
+                });
+              } else {
+                controller.stopEditing();
+              }
             },
           ),
         ],

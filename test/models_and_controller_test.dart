@@ -203,7 +203,8 @@ void main() {
         childrenAfterSibling.indexOf(childId) + 1,
       );
 
-      final clonedId = controller.duplicateSubtree('stage_2')!;
+      controller.selectNode('stage_2');
+      final clonedId = controller.duplicateSelectedNodes().single;
       expect(clonedId, isNot('stage_2'));
       expect(
         controller.activeProject!.nodes[clonedId]!.childrenIds.length,

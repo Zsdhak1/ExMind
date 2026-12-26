@@ -167,6 +167,8 @@ class _ExMindAppState extends State<ExMindApp> {
   }
 
   void _syncWindowDarkMode(bool isDark) {
+    if (_lastWindowDarkMode == isDark) return;
+    _lastWindowDarkMode = isDark;
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       SystemChrome.setSystemUIOverlayStyle(
         SystemUiOverlayStyle(
@@ -181,9 +183,9 @@ class _ExMindAppState extends State<ExMindApp> {
       );
     }
     final window = widget.windowController;
-    if (window == null || _lastWindowDarkMode == isDark) return;
-    _lastWindowDarkMode = isDark;
-    unawaited(window.setDarkMode(isDark));
+    if (window != null) {
+      unawaited(window.setDarkMode(isDark));
+    }
   }
 
   @override

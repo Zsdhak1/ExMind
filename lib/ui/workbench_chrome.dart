@@ -15,6 +15,107 @@ import 'exmind_brand_mark.dart';
 import 'exmind_glyphs.dart';
 import 'exmind_tooltip.dart';
 
+/// 采用 GitHub 冲突中的云端版本并弹出结果提示。
+Future<void> acceptGitHubRemoteConflictWithToast(
+  BuildContext context,
+  MindMapController controller,
+) async {
+  final ok = await controller.acceptRemoteConflictVersion();
+  if (!context.mounted || !ok) return;
+  AetherToastManager.of(context).show(
+    '已采用云端最新版本',
+    tone: AetherFeedbackTone.success,
+  );
+}
+
+/// 强制以本地版本覆盖 GitHub 云端冲突并弹出结果提示。
+Future<void> forcePushGitHubConflictWithToast(
+  BuildContext context,
+  MindMapController controller,
+) async {
+  final res = await controller.pushActiveProjectToGitHub(forceOverwrite: true);
+  if (!context.mounted) return;
+  AetherToastManager.of(context).show(
+    res.message,
+    tone: res.outcome == GitHubPushOutcome.synced
+        ? AetherFeedbackTone.success
+        : AetherFeedbackTone.danger,
+  );
+}
+
+/// GitHub 同步 SHA 冲突处理提示卡片（复用在设置页宽/窄布局）。
+class GitHubSyncConflictBanner extends StatelessWidget {
+  const GitHubSyncConflictBanner({
+    super.key,
+    required this.controller,
+    required this.conflict,
+    required this.compact,
+  });
+
+  final MindMapController controller;
+  final GitHubPushResult conflict;
+  final bool compact;
+
+  List<Widget> _buildActions(BuildContext context) {
+    return <Widget>[
+      if (conflict.remoteProject != null)
+        AetherButton(
+          key: const ValueKey('gh_accept_remote_btn'),
+          label: '采用云端版本',
+          variant: AetherButtonVariant.tonal,
+          size: AetherControlSize.small,
+          onPressed: () =>
+              unawaited(acceptGitHubRemoteConflictWithToast(context, controller)),
+        ),
+      AetherButton(
+        key: const ValueKey('gh_force_push_btn'),
+        label: '强制以本地覆盖云端',
+        variant: AetherButtonVariant.outlined,
+        tone: AetherTone.danger,
+        size: AetherControlSize.small,
+        onPressed: () =>
+            unawaited(forcePushGitHubConflictWithToast(context, controller)),
+      ),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final actions = _buildActions(context);
+    if (compact) {
+      return Column(
+        key: const ValueKey('gh_conflict_card'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          AetherInlineAlert(
+            tone: AetherFeedbackTone.warning,
+            title: '检测到云端版本冲突 (SHA 不一致)',
+            message: conflict.message,
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: actions,
+          ),
+        ],
+      );
+    }
+    return AetherInlineAlert(
+      key: const ValueKey('gh_conflict_card'),
+      tone: AetherFeedbackTone.warning,
+      title: '检测到云端版本冲突 (SHA 不一致)',
+      message: conflict.message,
+      action: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        spacing: 6,
+        children: actions,
+      ),
+    );
+  }
+}
+
 /// 左上角主应用级联菜单的操作回调与当前视图状态快照。
 class WorkbenchMainMenuCallbacks {
   const WorkbenchMainMenuCallbacks({
@@ -1025,31 +1126,17 @@ class _TopBarGitHubSyncBadge extends StatelessWidget {
             AetherMenuItem(
               '采用云端版本（覆盖本地）',
               icon: AetherIcons.cloudDownload,
-              onPressed: () async {
-                final ok = await controller.acceptRemoteConflictVersion();
-                if (!context.mounted || !ok) return;
-                AetherToastManager.of(context).show(
-                  '已采用云端最新版本',
-                  tone: AetherFeedbackTone.success,
-                );
-              },
+              onPressed: () => unawaited(
+                acceptGitHubRemoteConflictWithToast(context, controller),
+              ),
             ),
           AetherMenuItem(
             '覆盖云端版本（保留本地）',
             icon: AetherIcons.cloudUpload,
             destructive: true,
-            onPressed: () async {
-              final res = await controller.pushActiveProjectToGitHub(
-                forceOverwrite: true,
-              );
-              if (!context.mounted) return;
-              AetherToastManager.of(context).show(
-                res.message,
-                tone: res.outcome == GitHubPushOutcome.synced
-                    ? AetherFeedbackTone.success
-                    : AetherFeedbackTone.danger,
-              );
-            },
+            onPressed: () => unawaited(
+              forcePushGitHubConflictWithToast(context, controller),
+            ),
           ),
           const AetherMenuSeparator(),
         ],
@@ -1360,7 +1447,9 @@ class WorkbenchRightHeaderPill extends StatelessWidget {
               icon: isDark ? AetherIcons.lightMode : AetherIcons.darkMode,
               semanticLabel: isDark ? '切换为浅色主题' : '切换为深色主题',
               tooltip: isDark ? '切换为浅色主题' : '切换为深色主题',
-              onPressed: controller.toggleThemeMode,
+              onPressed: () => controller.setThemeMode(
+                isDark ? ThemeMode.light : ThemeMode.dark,
+              ),
             ),
           ),
           const SizedBox(width: 6),

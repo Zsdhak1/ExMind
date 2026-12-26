@@ -300,4 +300,77 @@ void main() {
     expect(circularRightButtons, findsNWidgets(5));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('注解编辑弹窗：保存与取消后完整播放退场动画且无 TextEditingController 提前释放异常', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(ExMindApp(storage: _MemStorage()));
+    await tester.pumpAndSettle();
+
+    final ctrl =
+        tester.widget<MindMapCanvas>(find.byType(MindMapCanvas)).controller;
+    final stage1Id = ctrl.activeProject!.nodes.values
+        .firstWhere((n) => n.title.contains('阶段一'))
+        .id;
+    final stage2Id = ctrl.activeProject!.nodes.values
+        .firstWhere((n) => n.title.contains('阶段二'))
+        .id;
+
+    final bndId = ctrl.addBoundaryForNodes(<String>[stage1Id], title: '原外框')!;
+    final sumId = ctrl.addSummaryForNodes(
+      <String>[stage1Id, stage2Id],
+      title: '原概要',
+    )!;
+    final relId = ctrl.addRelationship(stage1Id, stage2Id, label: '原联系')!;
+    final viewportCtrl = tester
+        .widget<MindMapCanvas>(find.byType(MindMapCanvas))
+        .viewportController;
+    viewportCtrl.zoomOut();
+    viewportCtrl.zoomOut();
+    await tester.pumpAndSettle();
+
+    Future<void> editPillAndPumpExit({
+      required Key pillKey,
+      required String nextText,
+      required String actionLabel,
+    }) async {
+      await tester.tap(find.byKey(pillKey));
+      await tester.pumpAndSettle();
+      final input = find.byType(AetherTextField);
+      expect(input, findsOneWidget);
+      await tester.enterText(input, nextText);
+      await tester.pump();
+      await tester.tap(find.text(actionLabel));
+      // 逐帧推进弹窗退场动画，确保退场期间不会触发已 dispose 控制器异常
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+      await tester.pump(const Duration(milliseconds: 160));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
+
+    await editPillAndPumpExit(
+      pillKey: ValueKey('boundary_pill_$bndId'),
+      nextText: '已保存外框',
+      actionLabel: '保存',
+    );
+    expect(ctrl.activeProject!.boundaries.first.title, '已保存外框');
+
+    await editPillAndPumpExit(
+      pillKey: ValueKey('summary_card_$sumId'),
+      nextText: '放弃概要修改',
+      actionLabel: '取消',
+    );
+    expect(ctrl.activeProject!.summaries.first.title, '原概要');
+
+    await editPillAndPumpExit(
+      pillKey: ValueKey('rel_pill_$relId'),
+      nextText: '已保存联系',
+      actionLabel: '保存',
+    );
+    expect(ctrl.activeProject!.relationships.first.label, '已保存联系');
+  });
 }

@@ -29,6 +29,21 @@ class ResolvedRelationshipGeometry {
   final Offset tangentAtEnd;
   final Color color;
   final bool isHighlighted;
+
+  ResolvedRelationshipGeometry copyWithHighlight(bool highlighted) {
+    if (highlighted == isHighlighted) return this;
+    return ResolvedRelationshipGeometry(
+      relationship: relationship,
+      start: start,
+      control1: control1,
+      control2: control2,
+      end: end,
+      midpoint: midpoint,
+      tangentAtEnd: tangentAtEnd,
+      color: color,
+      isHighlighted: highlighted,
+    );
+  }
 }
 
 /// 节点外框解析后的世界坐标矩形。
@@ -136,6 +151,7 @@ class MindAnnotationsResolver {
     for (final s in project.summaries) {
       Rect? combined;
       for (final cid in s.childIds) {
+        if (project.nodes[cid]?.parentId != s.parentId) continue;
         final r = _subtreeRect(project, layout, cid);
         if (r == null) continue;
         combined = combined == null ? r : combined.expandToInclude(r);
@@ -389,9 +405,9 @@ class MindAnnotationsBackdropPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant MindAnnotationsBackdropPainter oldDelegate) {
-    return oldDelegate.boundaries != boundaries ||
-        oldDelegate.summaries != summaries ||
-        oldDelegate.worldOrigin != worldOrigin;
+    return oldDelegate.worldOrigin != worldOrigin ||
+        !_sameBoundaries(oldDelegate.boundaries, boundaries) ||
+        !_sameSummaries(oldDelegate.summaries, summaries);
   }
 }
 
@@ -481,9 +497,67 @@ class MindRelationshipsPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant MindRelationshipsPainter oldDelegate) {
-    return oldDelegate.relationships != relationships ||
-        oldDelegate.worldOrigin != worldOrigin;
+    return oldDelegate.worldOrigin != worldOrigin ||
+        !_sameRelationships(oldDelegate.relationships, relationships);
   }
+}
+
+bool _sameBoundaries(
+  List<ResolvedBoundaryGeometry> a,
+  List<ResolvedBoundaryGeometry> b,
+) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    final x = a[i];
+    final y = b[i];
+    if (x.rect != y.rect || x.color != y.color) return false;
+  }
+  return true;
+}
+
+bool _sameSummaries(
+  List<ResolvedSummaryGeometry> a,
+  List<ResolvedSummaryGeometry> b,
+) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    final x = a[i];
+    final y = b[i];
+    if (x.topY != y.topY ||
+        x.bottomY != y.bottomY ||
+        x.braceX != y.braceX ||
+        x.tipPoint != y.tipPoint ||
+        x.isLeftSide != y.isLeftSide ||
+        x.color != y.color) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool _sameRelationships(
+  List<ResolvedRelationshipGeometry> a,
+  List<ResolvedRelationshipGeometry> b,
+) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    final x = a[i];
+    final y = b[i];
+    if (x.start != y.start ||
+        x.control1 != y.control1 ||
+        x.control2 != y.control2 ||
+        x.end != y.end ||
+        x.tangentAtEnd != y.tangentAtEnd ||
+        x.color != y.color ||
+        x.isHighlighted != y.isHighlighted ||
+        x.relationship.dashed != y.relationship.dashed) {
+      return false;
+    }
+  }
+  return true;
 }
 
 void _drawDashed(

@@ -5,7 +5,6 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/painting.dart';
 
-import 'attachment_service_io.dart';
 import 'media_preview_service.dart';
 import 'thumbnail_service.dart';
 
@@ -179,12 +178,22 @@ class IoThumbnailService extends BaseThumbnailService {
       final badge = describeFileType(fileName, mimeType);
 
       if (badge.category == 'image') {
-        final bytes = await file.readAsBytes();
-        return await generateImageThumbnailFromBytes(
-          bytes,
-          sourceKey: sourceKey,
-          mimeType: mimeType,
-          maxDimension: safeMax,
+        return await runDeduplicated(
+          cacheKey: cacheKey,
+          compute: () async {
+            final bytes = await file.readAsBytes();
+            if (bytes.isEmpty ||
+                bytes.length > ThumbnailService.maxSourceBytes) {
+              return null;
+            }
+            return _generateImageInternal(
+              bytes: bytes,
+              cacheKey: cacheKey,
+              mimeType: mimeType,
+              maxDimension: safeMax,
+              originalBytes: bytes.length,
+            );
+          },
         );
       }
 
@@ -409,24 +418,26 @@ class IoThumbnailService extends BaseThumbnailService {
       final inFile = File('${tempDir.path}${Platform.pathSeparator}in.png');
       final outFile = File('${tempDir.path}${Platform.pathSeparator}out.jpg');
       await inFile.writeAsBytes(pngBytes, flush: false);
-      final inEsc = inFile.path.replaceAll("'", "''");
-      final outEsc = outFile.path.replaceAll("'", "''");
-      final script = '''
+      const script = r'''
 Add-Type -AssemblyName System.Drawing
-\$img = [System.Drawing.Image]::FromFile('$inEsc')
+$img = [System.Drawing.Image]::FromFile($env:EXMIND_IMG_IN)
 try {
-  \$codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { \$_.MimeType -eq 'image/jpeg' } | Select-Object -First 1
-  \$encParams = New-Object System.Drawing.Imaging.EncoderParameters(1)
-  \$encParams.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]$quality)
-  \$img.Save('$outEsc', \$codec, \$encParams)
+  $codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' } | Select-Object -First 1
+  $encParams = New-Object System.Drawing.Imaging.EncoderParameters(1)
+  $encParams.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]$env:EXMIND_IMG_QUALITY)
+  $img.Save($env:EXMIND_IMG_OUT, $codec, $encParams)
 } finally {
-  \$img.Dispose()
+  $img.Dispose()
 }
 ''';
-      final encoded = IoAttachmentService.encodePowerShellUtf16Base64(script);
       final res = await Process.run(
         'powershell',
-        <String>['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
+        const <String>['-NoProfile', '-NonInteractive', '-Command', script],
+        environment: <String, String>{
+          'EXMIND_IMG_IN': inFile.path,
+          'EXMIND_IMG_OUT': outFile.path,
+          'EXMIND_IMG_QUALITY': '$quality',
+        },
       ).timeout(const Duration(seconds: 4));
       if (res.exitCode == 0 && await outFile.exists()) {
         final jpg = await outFile.readAsBytes();

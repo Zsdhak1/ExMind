@@ -137,10 +137,13 @@ class _ProbeLeaf extends StatefulWidget {
 }
 
 class _ProbeLeafState extends State<_ProbeLeaf> {
+  int buildCount = 0;
+
   @override
   Widget build(BuildContext context) {
+    buildCount++;
     final theme = Theme.of(context);
-    final palette = ThemeTransitionShell.paletteOf(context);
+    final palette = AetherTheme.colorsOf(context);
     return ColoredBox(
       key: const ValueKey('probe_surface_box'),
       color: theme.colorScheme.surface,
@@ -156,44 +159,9 @@ class _ProbeLeafState extends State<_ProbeLeaf> {
 }
 
 void main() {
-  group('lerpAetherColorPalette & lerpAetherThemeData', () {
-    test('平滑插值浅色与深色色板及语义色，并在端点复用原实例', () {
-      final light = AppTheme.aetherLight();
-      final dark = AppTheme.aetherDark();
-
-      expect(
-        identical(lerpAetherColorPalette(light.colors, dark.colors, 0.0), light.colors),
-        isTrue,
-      );
-      expect(
-        identical(lerpAetherColorPalette(light.colors, dark.colors, 1.0), dark.colors),
-        isTrue,
-      );
-
-      final mid = lerpAetherColorPalette(light.colors, dark.colors, 0.5);
-      expect(mid.surface, isNot(equals(light.colors.surface)));
-      expect(mid.surface, isNot(equals(dark.colors.surface)));
-      expect(mid.onSurface, isNot(equals(light.colors.onSurface)));
-      expect(mid.onSurface, isNot(equals(dark.colors.onSurface)));
-      expect(mid.surfaceContainerLow, isNot(equals(light.colors.surfaceContainerLow)));
-      expect(mid.surfaceContainerLow, isNot(equals(dark.colors.surfaceContainerLow)));
-      expect(mid.info, isNot(equals(light.colors.info)));
-      expect(mid.info, isNot(equals(dark.colors.info)));
-
-      // 仅切换明暗极性时 lerpAetherThemeData 直接复用端点实例避免重复分配色板
-      expect(identical(lerpAetherThemeData(light, dark, 0.25), light), isTrue);
-      expect(identical(lerpAetherThemeData(light, dark, 0.75), dark), isTrue);
-
-      // 切换强调色种子时平滑插值 seedColor
-      final violet = AppTheme.aetherLight(seedColor: const Color(0xFF7C3AED));
-      final midAccent = lerpAetherThemeData(light, violet, 0.5);
-      expect(midAccent.seedColor, isNot(equals(light.seedColor)));
-      expect(midAccent.seedColor, isNot(equals(violet.seedColor)));
-    });
-  });
-
   group('ThemeTransitionShell 独立组件行为', () {
-    testWidgets('浅色切深色在 t≈0.5 平滑插值中间色并在结束后精准落位且不卸载子树', (tester) async {
+    testWidgets('快照模式浅色切深色直接切换底层主题并以 GPU 快照淡出，零逐帧 rebuild 且不卸载子树',
+        (tester) async {
       final hostKey = GlobalKey<_ThemeProbeHostState>();
       await tester.pumpWidget(
         _ThemeProbeHost(
@@ -204,66 +172,45 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final leafStateBefore = tester.state(find.byType(_ProbeLeaf));
+      final leafStateBefore = tester.state<_ProbeLeafState>(
+        find.byType(_ProbeLeaf),
+      );
       final lightTheme = AppTheme.light();
       final darkTheme = AppTheme.dark();
-      final lightPalette = AppTheme.aetherLight().colors;
       final darkPalette = AppTheme.aetherDark().colors;
 
       final probeCtx = tester.element(find.byType(_ProbeLeaf));
-      expect(Theme.of(probeCtx).colorScheme.surface, lightTheme.colorScheme.surface);
       expect(
-        ThemeTransitionShell.paletteOf(probeCtx).surface,
-        lightPalette.surface,
+        Theme.of(probeCtx).colorScheme.surface,
+        lightTheme.colorScheme.surface,
       );
-      expect(ThemeTransitionShell.isTransitioningOf(probeCtx), isFalse);
+
+      final buildsBefore = leafStateBefore.buildCount;
 
       // 触发浅色 -> 深色
       hostKey.currentState!.setBrightness(Brightness.dark);
       await tester.pump();
-      // 推进至中点（140ms / 280ms = 0.5）
       await tester.pump(const Duration(milliseconds: 140));
 
-      final midMaterialSurface = Theme.of(probeCtx).colorScheme.surface;
-      final midScaffoldBg = Theme.of(probeCtx).scaffoldBackgroundColor;
-      final midPaletteSurface =
-          ThemeTransitionShell.paletteOf(probeCtx).surface;
-
-      expect(ThemeTransitionShell.isTransitioningOf(probeCtx), isTrue);
-      expect(ThemeTransitionShell.progressOf(probeCtx), closeTo(0.5, 0.08));
-
-      // 中间帧表面色与底色必须严格处于浅色与深色之间（既非纯浅也非纯深）
-      expect(midMaterialSurface, isNot(equals(lightTheme.colorScheme.surface)));
-      expect(midMaterialSurface, isNot(equals(darkTheme.colorScheme.surface)));
-      expect(midScaffoldBg, isNot(equals(lightTheme.scaffoldBackgroundColor)));
-      expect(midScaffoldBg, isNot(equals(darkTheme.scaffoldBackgroundColor)));
-      expect(midPaletteSurface, isNot(equals(lightPalette.surface)));
-      expect(midPaletteSurface, isNot(equals(darkPalette.surface)));
-
-      final lightLum = lightTheme.colorScheme.surface.computeLuminance();
-      final darkLum = darkTheme.colorScheme.surface.computeLuminance();
-      final midLum = midMaterialSurface.computeLuminance();
-      expect(midLum, lessThan(lightLum));
-      expect(midLum, greaterThan(darkLum));
-
-      // 过渡期间 GPU 跨层溶变快照正常挂载，且不会卸载业务子树
+      // 快照模式下底层直接切至目标主题（无需逐帧 ThemeData.lerp），顶层挂载 RawImage 淡出
       expect(find.byType(RawImage), findsOneWidget);
+      expect(
+        Theme.of(probeCtx).colorScheme.surface,
+        darkTheme.colorScheme.surface,
+      );
+      expect(Theme.of(probeCtx).brightness, Brightness.dark);
+      expect(AetherTheme.colorsOf(probeCtx).surface, darkPalette.surface);
       expect(
         identical(tester.state(find.byType(_ProbeLeaf)), leafStateBefore),
         isTrue,
       );
+      // 子树仅在切换目标主题时重建，不随动画帧逐帧重建
+      expect(leafStateBefore.buildCount - buildsBefore, lessThanOrEqualTo(2));
 
-      // 完成过渡后应落位目标深色并卸载快照层
+      // 完成过渡后卸载快照层且不卸载业务子树
       await tester.pumpAndSettle();
       expect(Theme.of(probeCtx).colorScheme.surface, darkTheme.colorScheme.surface);
       expect(Theme.of(probeCtx).brightness, Brightness.dark);
-      expect(AetherTheme.colorsOf(probeCtx).surface, darkPalette.surface);
-      expect(
-        ThemeTransitionShell.paletteOf(probeCtx).surface,
-        darkPalette.surface,
-      );
-      expect(ThemeTransitionShell.isTransitioningOf(probeCtx), isFalse);
-      expect(ThemeTransitionShell.progressOf(probeCtx), 1.0);
       expect(find.byType(RawImage), findsNothing);
       expect(
         identical(tester.state(find.byType(_ProbeLeaf)), leafStateBefore),
@@ -272,7 +219,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('中途快速反复反转（浅→深→浅→深→浅）无缝接续、零跳变且零异常', (tester) async {
+    testWidgets('中途快速反复反转（浅→深→浅→深→浅）无缝接续且零异常', (tester) async {
       final hostKey = GlobalKey<_ThemeProbeHostState>();
       await tester.pumpWidget(
         _ThemeProbeHost(
@@ -285,24 +232,17 @@ void main() {
 
       final probeCtx = tester.element(find.byType(_ProbeLeaf));
       final lightSurface = AppTheme.light().colorScheme.surface;
-      final darkSurface = AppTheme.dark().colorScheme.surface;
 
-      // 浅色 -> 深色，行进 120ms 到中途
       hostKey.currentState!.setBrightness(Brightness.dark);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 120));
-      final surfaceBeforeReverse = Theme.of(probeCtx).colorScheme.surface;
-      expect(surfaceBeforeReverse, isNot(equals(lightSurface)));
-      expect(surfaceBeforeReverse, isNot(equals(darkSurface)));
-
-      // 立刻反转回浅色：首帧起点颜色必须无缝衔接反转前颜色（无瞬间跳回纯色），且快照层保持平滑接续
-      hostKey.currentState!.setBrightness(Brightness.light);
-      await tester.pump();
-      final surfaceAtReverseStart = Theme.of(probeCtx).colorScheme.surface;
-      expect(surfaceAtReverseStart, equals(surfaceBeforeReverse));
       expect(find.byType(RawImage), findsOneWidget);
 
-      // 继续高频连点切换多次
+      // 高频连点反转切换
+      hostKey.currentState!.setBrightness(Brightness.light);
+      await tester.pump();
+      expect(find.byType(RawImage), findsOneWidget);
+
       await tester.pump(const Duration(milliseconds: 40));
       hostKey.currentState!.setBrightness(Brightness.dark);
       await tester.pump();
@@ -315,8 +255,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(Theme.of(probeCtx).colorScheme.surface, lightSurface);
       expect(Theme.of(probeCtx).brightness, Brightness.light);
-      expect(AetherTheme.colorsOf(probeCtx).surface, AppTheme.aetherLight().colors.surface);
-      expect(ThemeTransitionShell.isTransitioningOf(probeCtx), isFalse);
+      expect(
+        AetherTheme.colorsOf(probeCtx).surface,
+        AppTheme.aetherLight().colors.surface,
+      );
       expect(find.byType(RawImage), findsNothing);
       expect(tester.takeException(), isNull);
     });
@@ -337,18 +279,17 @@ void main() {
       final darkTheme = AppTheme.dark();
       final lightTheme = AppTheme.light();
 
-      // 切换至深色后仅推进 1 帧即已完全落位，且无任何待执行动画帧或快照
       hostKey.currentState!.setBrightness(Brightness.dark);
       await tester.pump();
 
-      expect(Theme.of(probeCtx).colorScheme.surface, darkTheme.colorScheme.surface);
+      expect(
+        Theme.of(probeCtx).colorScheme.surface,
+        darkTheme.colorScheme.surface,
+      );
       expect(Theme.of(probeCtx).brightness, Brightness.dark);
-      expect(ThemeTransitionShell.isTransitioningOf(probeCtx), isFalse);
-      expect(ThemeTransitionShell.progressOf(probeCtx), 1.0);
       expect(find.byType(RawImage), findsNothing);
       expect(tester.binding.hasScheduledFrame, isFalse);
 
-      // 显式 reduceMotion: true 同样 0ms 立即完成
       final explicitKey = GlobalKey<_ThemeProbeHostState>();
       await tester.pumpWidget(
         _ThemeProbeHost(
@@ -367,12 +308,12 @@ void main() {
         Theme.of(explicitCtx).colorScheme.surface,
         lightTheme.colorScheme.surface,
       );
-      expect(ThemeTransitionShell.isTransitioningOf(explicitCtx), isFalse);
       expect(tester.binding.hasScheduledFrame, isFalse);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('关闭快照回退模式时仍可平滑插值并在中点相位同步切换 AetherTheme', (tester) async {
+    testWidgets('关闭快照回退模式时使用 AnimatedBuilder + ThemeData.lerp 平滑插值',
+        (tester) async {
       final hostKey = GlobalKey<_ThemeProbeHostState>();
       await tester.pumpWidget(
         _ThemeProbeHost(
@@ -383,6 +324,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      final leafStateBefore = tester.state(find.byType(_ProbeLeaf));
       final probeCtx = tester.element(find.byType(_ProbeLeaf));
       final lightTheme = AppTheme.light();
       final darkTheme = AppTheme.dark();
@@ -392,22 +334,32 @@ void main() {
       await tester.pump(const Duration(milliseconds: 140));
 
       expect(find.byType(RawImage), findsNothing);
+      final midSurface = Theme.of(probeCtx).colorScheme.surface;
+      expect(midSurface, isNot(equals(lightTheme.colorScheme.surface)));
+      expect(midSurface, isNot(equals(darkTheme.colorScheme.surface)));
+      final lightLum = lightTheme.colorScheme.surface.computeLuminance();
+      final darkLum = darkTheme.colorScheme.surface.computeLuminance();
+      final midLum = midSurface.computeLuminance();
+      expect(midLum, lessThan(lightLum));
+      expect(midLum, greaterThan(darkLum));
       expect(
-        Theme.of(probeCtx).colorScheme.surface,
-        isNot(equals(lightTheme.colorScheme.surface)),
-      );
-      expect(
-        Theme.of(probeCtx).colorScheme.surface,
-        isNot(equals(darkTheme.colorScheme.surface)),
+        identical(tester.state(find.byType(_ProbeLeaf)), leafStateBefore),
+        isTrue,
       );
 
       await tester.pumpAndSettle();
-      expect(Theme.of(probeCtx).colorScheme.surface, darkTheme.colorScheme.surface);
-      expect(AetherTheme.colorsOf(probeCtx).surface, AppTheme.aetherDark().colors.surface);
+      expect(
+        Theme.of(probeCtx).colorScheme.surface,
+        darkTheme.colorScheme.surface,
+      );
+      expect(
+        AetherTheme.colorsOf(probeCtx).surface,
+        AppTheme.aetherDark().colors.surface,
+      );
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('强调色切换平滑插值主色，且中途变更密度或视口尺寸零异常', (tester) async {
+    testWidgets('强调色切换平滑落位目标主色，且中途变更密度安全撤除快照', (tester) async {
       final hostKey = GlobalKey<_ThemeProbeHostState>();
       await tester.pumpWidget(
         _ThemeProbeHost(
@@ -419,9 +371,6 @@ void main() {
       await tester.pumpAndSettle();
 
       final probeCtx = tester.element(find.byType(_ProbeLeaf));
-      final cobaltPrimary = AppTheme.aetherLight(
-        seedColor: const Color(0xFF3B6EF5),
-      ).colors.primary;
       final emeraldPrimary = AppTheme.aetherLight(
         seedColor: const Color(0xFF059669),
       ).colors.primary;
@@ -429,14 +378,7 @@ void main() {
       hostKey.currentState!.setSeed(const Color(0xFF059669));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 140));
-
-      final midPrimary = Theme.of(probeCtx).colorScheme.primary;
-      final midPalettePrimary =
-          ThemeTransitionShell.paletteOf(probeCtx).primary;
-      expect(midPrimary, isNot(equals(cobaltPrimary)));
-      expect(midPrimary, isNot(equals(emeraldPrimary)));
-      expect(midPalettePrimary, isNot(equals(cobaltPrimary)));
-      expect(midPalettePrimary, isNot(equals(emeraldPrimary)));
+      expect(find.byType(RawImage), findsOneWidget);
 
       // 过渡中途切换密度应安全撤除可能产生双影的快照并平稳落位
       hostKey.currentState!.setDensity(AetherDensity.compact);
@@ -473,10 +415,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 140));
 
-      final midSurface = Theme.of(canvasCtx).colorScheme.surface;
-      expect(midSurface, isNot(equals(lightSurface)));
-      expect(midSurface, isNot(equals(darkSurface)));
-      expect(ThemeTransitionShell.isTransitioningOf(canvasCtx), isTrue);
+      expect(find.byType(RawImage), findsOneWidget);
       expect(
         identical(tester.state(canvasFinder), initialCanvasState),
         isTrue,
@@ -490,7 +429,7 @@ void main() {
 
       expect(Theme.of(canvasCtx).colorScheme.surface, lightSurface);
       expect(Theme.of(canvasCtx).brightness, Brightness.light);
-      expect(ThemeTransitionShell.isTransitioningOf(canvasCtx), isFalse);
+      expect(find.byType(RawImage), findsNothing);
       expect(
         identical(tester.state(canvasFinder), initialCanvasState),
         isTrue,
@@ -534,7 +473,6 @@ void main() {
 
       expect(Theme.of(canvasCtx).colorScheme.surface, darkSurface);
       expect(Theme.of(canvasCtx).brightness, Brightness.dark);
-      expect(ThemeTransitionShell.isTransitioningOf(canvasCtx), isFalse);
       expect(find.byType(RawImage), findsNothing);
       expect(tester.takeException(), isNull);
     });

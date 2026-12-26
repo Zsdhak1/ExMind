@@ -4,6 +4,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:aether_ui/aether_ui.dart';
+import 'package:archive/archive.dart';
+import 'package:exmind/canvas/markdown_node_content.dart';
 import 'package:exmind/models/mind_map_project.dart';
 import 'package:exmind/models/node_chat.dart';
 import 'package:exmind/models/project_index.dart';
@@ -13,6 +15,7 @@ import 'package:exmind/services/app_version_info.dart';
 import 'package:exmind/state/mind_map_controller.dart';
 import 'package:exmind/storage/storage_repository.dart';
 import 'package:exmind/theme/app_theme.dart';
+import 'package:exmind/ui/app_update_dialog.dart';
 import 'package:exmind/ui/settings_page.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -65,6 +68,8 @@ class _FakePlatformDelegate implements AppReleasePlatformDelegate {
   _FakePlatformDelegate({
     this.isWindows = true,
     this.fakePayload,
+    this.onDownload,
+    this.onComputeSha256,
   });
 
   @override
@@ -74,10 +79,20 @@ class _FakePlatformDelegate implements AppReleasePlatformDelegate {
   @override
   bool get isAndroid => !isWindows;
   final Uint8List? fakePayload;
+  final Future<String> Function({
+    required http.Client client,
+    required Uri url,
+    required String versionTag,
+    required String fileName,
+    required void Function(int received, int total) onProgress,
+    required bool Function() isCancelled,
+  })? onDownload;
+  final Future<String> Function(String filePath)? onComputeSha256;
 
   String? lastInstalledPath;
   bool installCalled = false;
   Uri? openedPageUri;
+  final List<String> deletedTempPaths = <String>[];
 
   @override
   String get platformLabel => isWindows ? 'Windows 桌面版' : 'Android 版';
@@ -95,6 +110,16 @@ class _FakePlatformDelegate implements AppReleasePlatformDelegate {
     required void Function(int received, int total) onProgress,
     required bool Function() isCancelled,
   }) async {
+    if (onDownload != null) {
+      return onDownload!(
+        client: client,
+        url: url,
+        versionTag: versionTag,
+        fileName: fileName,
+        onProgress: onProgress,
+        isCancelled: isCancelled,
+      );
+    }
     final bytes = fakePayload ?? Uint8List.fromList(utf8.encode('fake-zip-payload'));
     onProgress(bytes.length ~/ 2, bytes.length);
     if (isCancelled()) throw StateError('cancelled');
@@ -104,8 +129,16 @@ class _FakePlatformDelegate implements AppReleasePlatformDelegate {
 
   @override
   Future<String> computeFileSha256(String filePath) async {
+    if (onComputeSha256 != null) {
+      return onComputeSha256!(filePath);
+    }
     final bytes = fakePayload ?? Uint8List.fromList(utf8.encode('fake-zip-payload'));
     return AppReleaseUpdateService.sha256HexOfBytes(bytes);
+  }
+
+  @override
+  Future<void> deleteTempFile(String path) async {
+    deletedTempPaths.add(path);
   }
 
   @override
@@ -827,8 +860,11 @@ void main() {
       await File('${oldVerDir.path}${sep}exmind_updater.exe').writeAsString('old');
       await File('${activeVerDir.path}${sep}exmind_updater.exe').writeAsString('active');
       final pendingFile = File('${installDir.path}${sep}flutter_windows.dll.old_pending');
+      final pendingPidFile =
+          File('${installDir.path}${sep}exmind.exe.old_pending.4321');
       final normalFile = File('${installDir.path}${sep}exmind.exe');
       await pendingFile.writeAsString('stale');
+      await pendingPidFile.writeAsString('stale-pid');
       await normalFile.writeAsString('keep');
 
       await WindowsUpdaterLauncher.cleanupStaleUpdateArtifacts(
@@ -841,7 +877,687 @@ void main() {
       expect(await activeVerDir.exists(), isTrue);
       expect(await logFile.exists(), isTrue);
       expect(await pendingFile.exists(), isFalse);
+      expect(await pendingPidFile.exists(), isFalse);
       expect(await normalFile.exists(), isTrue);
+    });
+  });
+
+  group('更新弹窗排版换行与 Markdown 更新日志渲染测试', () {
+    testWidgets('长构建号版本条在 1280x800 与 360x740 均不溢出卡片边界，且 Markdown 正确渲染',
+        (tester) async {
+      const notes = '''
+## 本次核心更新
+
+### 1. 手机端（`< 600dp`）专属交互与界面重构
+- **极简画布顶栏与单手拇指底栏**：改为 48dp 单行顶栏，显著释放可视面积。
+- **非模态三段式底部面板**：切换详情或软键盘弹起时自动扩展全屏。
+
+| 平台 | 文件 | 说明 |
+|:---|:---|:---|
+| Android | `arm64_v8a.apk` | 主流手机首选 |
+| Windows | `setup.exe` | 安装包 |
+
+---
+详情见 [GitHub 发布页](https://github.com/Zsdhak1/ExMind/releases/tag/v1.0.1-beta.5)
+''';
+
+      final client = MockClient((req) async {
+        return http.Response.bytes(
+          utf8.encode(
+            jsonEncode(<String, Object?>{
+              'tag_name': 'v1.0.1-beta.5',
+              'name': 'ExMind v1.0.1-beta.5',
+              'prerelease': true,
+              'body': notes,
+              'html_url':
+                  'https://github.com/Zsdhak1/ExMind/releases/tag/v1.0.1-beta.5',
+              'assets': <Map<String, Object?>>[
+                <String, Object?>{
+                  'name': 'ExMind-v1.0.1-beta.5-windows-x64.zip',
+                  'browser_download_url':
+                      'https://github.com/Zsdhak1/ExMind/releases/download/v1.0.1-beta.5/ExMind-v1.0.1-beta.5-windows-x64.zip',
+                  'size': 21676469,
+                },
+              ],
+            }),
+          ),
+          200,
+          headers: const <String, String>{
+            'content-type': 'application/json; charset=utf-8',
+          },
+        );
+      });
+
+      final updater = AppReleaseUpdateService(
+        currentVersion: const AppVersionInfo(
+          version: '1.0.1-beta.3',
+          buildId: '20261225-141546-85f283d',
+        ),
+        httpClient: client,
+        platformDelegate: _FakePlatformDelegate(isWindows: true),
+        initialIncludeBeta: true,
+        persistPreferences: false,
+      );
+      addTearDown(updater.dispose);
+      expect(await updater.checkForUpdate(), isTrue);
+
+      for (final viewport in const <Size>[Size(1280, 800), Size(360, 740)]) {
+        await tester.binding.setSurfaceSize(viewport);
+        final aether = AppTheme.aetherData(brightness: Brightness.dark);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.enhanceMaterialTheme(aether.toThemeData()),
+            builder: (context, inner) => AetherTheme(
+              data: aether,
+              child: AetherOverlayHost(child: inner!),
+            ),
+            home: Scaffold(
+              body: Builder(
+                builder: (ctx) => Center(
+                  child: AetherButton(
+                    key: const ValueKey('open_update_dialog_test_btn'),
+                    label: '打开更新弹窗',
+                    onPressed: () => unawaited(
+                      showAppReleaseUpdateDialog(ctx, updater: updater),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('open_update_dialog_test_btn')));
+        await tester.pumpAndSettle();
+
+        final wrapFinder = find.byKey(const ValueKey('update_dialog_version_wrap'));
+        final notesBoxFinder =
+            find.byKey(const ValueKey('update_dialog_release_notes'));
+        expect(wrapFinder, findsOneWidget);
+        expect(notesBoxFinder, findsOneWidget);
+
+        final wrapRect = tester.getRect(wrapFinder);
+        final sizeFinder = find.descendant(
+          of: wrapFinder,
+          matching: find.text('20.7 MB'),
+        );
+        expect(sizeFinder, findsOneWidget);
+        final sizeRect = tester.getRect(sizeFinder);
+        expect(sizeRect.right, lessThanOrEqualTo(wrapRect.right + 1.0));
+        expect(sizeRect.left, greaterThanOrEqualTo(wrapRect.left - 1.0));
+
+        // 确认使用 MarkdownNodeContent 渲染而非裸露 Markdown 符号
+        expect(
+          find.descendant(
+            of: notesBoxFinder,
+            matching: find.byType(MarkdownNodeContent),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: notesBoxFinder,
+            matching: find.textContaining('本次核心更新', findRichText: true),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: notesBoxFinder,
+            matching: find.textContaining('## 本次核心更新', findRichText: true),
+          ),
+          findsNothing,
+        );
+        expect(
+          find.descendant(
+            of: notesBoxFinder,
+            matching: find.textContaining('**极简画布顶栏', findRichText: true),
+          ),
+          findsNothing,
+        );
+        expect(
+          find.descendant(
+            of: notesBoxFinder,
+            matching: find.byType(Table),
+          ),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+
+        await tester.tap(find.text('稍后再说'));
+        await tester.pumpAndSettle();
+      }
+      await tester.binding.setSurfaceSize(null);
+    });
+  });
+
+  group('竞态修复、校验补拉与外部链接安全回归测试', () {
+    setUp(() {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+    });
+
+    Map<String, Object?> makeGhRelease({
+      required String tag,
+      required bool prerelease,
+      List<Map<String, Object?>>? extraAssets,
+      String? htmlUrl,
+      int size = 1024,
+    }) {
+      final assetName = 'ExMind-$tag-windows-x64.zip';
+      return <String, Object?>{
+        'tag_name': tag,
+        'name': 'ExMind $tag',
+        'prerelease': prerelease,
+        'draft': false,
+        'body': 'Release notes for $tag',
+        'published_at': '2026-12-25T08:00:00Z',
+        'html_url':
+            htmlUrl ?? 'https://github.com/Zsdhak1/ExMind/releases/tag/$tag',
+        'assets': <Map<String, Object?>>[
+          <String, Object?>{
+            'name': assetName,
+            'browser_download_url':
+                'https://github.com/Zsdhak1/ExMind/releases/download/$tag/$assetName',
+            'size': size,
+          },
+          ...?extraAssets,
+        ],
+      };
+    }
+
+    test('正式版检查在途时开启测试版不会卡死在 checking，且能完成测试版检查', () async {
+      final stableCompleter = Completer<http.Response>();
+      final client = MockClient((req) async {
+        if (req.url.path.endsWith('/releases/latest')) {
+          return stableCompleter.future;
+        }
+        if (req.url.path.endsWith('/releases')) {
+          return http.Response.bytes(
+            utf8.encode(
+              jsonEncode(<Map<String, Object?>>[
+                makeGhRelease(tag: 'v1.2.0-beta.1', prerelease: true),
+              ]),
+            ),
+            200,
+          );
+        }
+        return http.Response('not found', 404);
+      });
+
+      final service = AppReleaseUpdateService(
+        currentVersion: const AppVersionInfo(version: '1.0.0', buildId: 's1'),
+        httpClient: client,
+        platformDelegate: _FakePlatformDelegate(),
+        persistPreferences: false,
+      );
+      addTearDown(service.dispose);
+
+      final inflightStable = service.checkForUpdate();
+      await Future<void>.delayed(Duration.zero);
+      expect(service.phase, AppUpdatePhase.checking);
+
+      // 开启测试版通道必须打断旧 checking 状态并完成 Beta 检查
+      await service.setIncludeBetaUpdates(true);
+      expect(service.availableRelease?.version, '1.2.0-beta.1');
+      expect(service.phase, AppUpdatePhase.available);
+
+      // 迟到的 Stable 响应必须被丢弃
+      stableCompleter.complete(
+        http.Response.bytes(
+          utf8.encode(jsonEncode(makeGhRelease(tag: 'v1.1.0', prerelease: false))),
+          200,
+        ),
+      );
+      expect(await inflightStable, isFalse);
+      expect(service.availableRelease?.version, '1.2.0-beta.1');
+    });
+
+    test('下载或校验在途时切换通道不会写入 downloadedFilePath 或误标为 readyToInstall',
+        () async {
+      final payload = Uint8List.fromList(utf8.encode('beta-payload'));
+      final expectedSha = AppReleaseUpdateService.sha256HexOfBytes(payload);
+      final downloadCompleter = Completer<String>();
+      final verifyCompleter = Completer<String>();
+
+      final client = MockClient((req) async {
+        if (req.url.path.endsWith('/releases')) {
+          return http.Response.bytes(
+            utf8.encode(
+              jsonEncode(<Map<String, Object?>>[
+                makeGhRelease(
+                  tag: 'v1.2.0-beta.1',
+                  prerelease: true,
+                  size: payload.length,
+                ),
+              ]),
+            ),
+            200,
+          );
+        }
+        return http.Response('not found', 404);
+      });
+
+      var useVerifyGate = false;
+      final delegate = _FakePlatformDelegate(
+        fakePayload: payload,
+        onDownload: ({
+          required http.Client client,
+          required Uri url,
+          required String versionTag,
+          required String fileName,
+          required void Function(int received, int total) onProgress,
+          required bool Function() isCancelled,
+        }) async {
+          if (!useVerifyGate) {
+            return downloadCompleter.future;
+          }
+          return '/tmp/$versionTag/$fileName';
+        },
+        onComputeSha256: (path) async {
+          if (useVerifyGate) {
+            return verifyCompleter.future;
+          }
+          return expectedSha;
+        },
+      );
+
+      final service = AppReleaseUpdateService(
+        currentVersion: const AppVersionInfo(version: '1.0.0', buildId: 's1'),
+        httpClient: client,
+        platformDelegate: delegate,
+        initialIncludeBeta: true,
+        persistPreferences: false,
+      );
+      addTearDown(service.dispose);
+
+      expect(await service.checkForUpdate(), isTrue);
+
+      // 1. 下载阶段切换通道
+      final dlFuture = service.downloadUpdate();
+      await Future<void>.delayed(Duration.zero);
+      await service.setIncludeBetaUpdates(false, recheck: false);
+      downloadCompleter.complete('/tmp/v1.2.0-beta.1/ExMind-v1.2.0-beta.1-windows-x64.zip');
+      expect(await dlFuture, isFalse);
+      expect(service.downloadedFilePath, isNull);
+      expect(service.phase, isNot(AppUpdatePhase.readyToInstall));
+      expect(
+        delegate.deletedTempPaths,
+        contains('/tmp/v1.2.0-beta.1/ExMind-v1.2.0-beta.1-windows-x64.zip'),
+      );
+
+      // 2. 校验阶段切换通道
+      delegate.deletedTempPaths.clear();
+      useVerifyGate = true;
+      await service.setIncludeBetaUpdates(true, recheck: false);
+      final clientWithSha = MockClient((req) async {
+        if (req.url.path.endsWith('/releases')) {
+          return http.Response.bytes(
+            utf8.encode(
+              jsonEncode(<Map<String, Object?>>[
+                makeGhRelease(
+                  tag: 'v1.2.0-beta.2',
+                  prerelease: true,
+                  size: payload.length,
+                  extraAssets: <Map<String, Object?>>[
+                    <String, Object?>{
+                      'name': 'SHA256SUMS.txt',
+                      'browser_download_url':
+                          'https://github.com/Zsdhak1/ExMind/releases/download/v1.2.0-beta.2/SHA256SUMS.txt',
+                      'size': 128,
+                    },
+                  ],
+                ),
+              ]),
+            ),
+            200,
+          );
+        }
+        if (req.url.path.endsWith('SHA256SUMS.txt')) {
+          return http.Response(
+            '$expectedSha  ExMind-v1.2.0-beta.2-windows-x64.zip\n',
+            200,
+          );
+        }
+        return http.Response('not found', 404);
+      });
+      final service2 = AppReleaseUpdateService(
+        currentVersion: const AppVersionInfo(version: '1.0.0', buildId: 's1'),
+        httpClient: clientWithSha,
+        platformDelegate: delegate,
+        initialIncludeBeta: true,
+        persistPreferences: false,
+      );
+      addTearDown(service2.dispose);
+      expect(await service2.checkForUpdate(), isTrue);
+      final verifyDlFuture = service2.downloadUpdate();
+      await Future<void>.delayed(Duration.zero);
+      expect(service2.phase, AppUpdatePhase.verifying);
+      await service2.setIncludeBetaUpdates(false, recheck: false);
+      verifyCompleter.complete(expectedSha);
+      expect(await verifyDlFuture, isFalse);
+      expect(service2.downloadedFilePath, isNull);
+      expect(service2.phase, isNot(AppUpdatePhase.readyToInstall));
+      expect(
+        delegate.deletedTempPaths,
+        contains('/tmp/v1.2.0-beta.2/ExMind-v1.2.0-beta.2-windows-x64.zip'),
+      );
+    });
+
+    test('downloadUpdate 补拉 SHA256SUMS.txt：成功时放行，无法解析或不匹配时删除临时包并报错',
+        () async {
+      final payload = Uint8List.fromList(utf8.encode('verified-update-zip'));
+      final expectedSha = AppReleaseUpdateService.sha256HexOfBytes(payload);
+      var checksumMode = 'fail_check';
+
+      final client = MockClient((req) async {
+        if (req.url.path.endsWith('/releases/latest')) {
+          return http.Response.bytes(
+            utf8.encode(
+              jsonEncode(
+                makeGhRelease(
+                  tag: 'v1.4.0',
+                  prerelease: false,
+                  size: payload.length,
+                  extraAssets: <Map<String, Object?>>[
+                    <String, Object?>{
+                      'name': 'SHA256SUMS.txt',
+                      'browser_download_url':
+                          'https://github.com/Zsdhak1/ExMind/releases/download/v1.4.0/SHA256SUMS.txt',
+                      'size': 128,
+                    },
+                  ],
+                ),
+              ),
+            ),
+            200,
+          );
+        }
+        if (req.url.path.endsWith('SHA256SUMS.txt')) {
+          if (checksumMode == 'fail_check') {
+            checksumMode = 'valid';
+            return http.Response('transient error', 503);
+          }
+          if (checksumMode == 'valid') {
+            return http.Response(
+              '$expectedSha  ExMind-v1.4.0-windows-x64.zip\n',
+              200,
+            );
+          }
+          if (checksumMode == 'missing_entry') {
+            return http.Response(
+              '$expectedSha  Other-File.zip\n',
+              200,
+            );
+          }
+          if (checksumMode == 'mismatch') {
+            return http.Response(
+              '0000000000000000000000000000000000000000000000000000000000000000  ExMind-v1.4.0-windows-x64.zip\n',
+              200,
+            );
+          }
+        }
+        return http.Response('not found', 404);
+      });
+
+      final delegate = _FakePlatformDelegate(fakePayload: payload);
+      final service = AppReleaseUpdateService(
+        currentVersion: const AppVersionInfo(version: '1.0.0', buildId: 's1'),
+        httpClient: client,
+        platformDelegate: delegate,
+        persistPreferences: false,
+      );
+      addTearDown(service.dispose);
+
+      // 1. checkForUpdate 时 SHA256SUMS.txt 暂时 503，downloadUpdate 补拉成功并放行
+      expect(await service.checkForUpdate(), isTrue);
+      expect(service.availableRelease?.matchedAsset?.sha256, isNull);
+      expect(await service.downloadUpdate(), isTrue);
+      expect(service.phase, AppUpdatePhase.readyToInstall);
+      expect(delegate.deletedTempPaths, isEmpty);
+
+      // 2. SHA256SUMS.txt 缺少对应文件名 -> 拒绝并删除临时包
+      checksumMode = 'missing_entry';
+      expect(await service.downloadUpdate(), isFalse);
+      expect(service.phase, AppUpdatePhase.error);
+      expect(
+        delegate.deletedTempPaths,
+        contains('/tmp/v1.4.0/ExMind-v1.4.0-windows-x64.zip'),
+      );
+
+      // 3. SHA256SUMS.txt 摘要不匹配 -> 拒绝并删除临时包
+      delegate.deletedTempPaths.clear();
+      checksumMode = 'mismatch';
+      expect(await service.downloadUpdate(), isFalse);
+      expect(service.phase, AppUpdatePhase.error);
+      expect(service.lastError, contains('SHA-256'));
+      expect(
+        delegate.deletedTempPaths,
+        contains('/tmp/v1.4.0/ExMind-v1.4.0-windows-x64.zip'),
+      );
+    });
+
+    test('openReleasePage 拒绝 file:// 与 UNC 路径，仅放行 http/https', () async {
+      for (final unsafeUrl in const <String>[
+        'file:///C:/Windows/System32/cmd.exe',
+        r'\\evil\share\x.exe',
+        'javascript:alert(1)',
+      ]) {
+        final client = MockClient((req) async {
+          return http.Response.bytes(
+            utf8.encode(
+              jsonEncode(
+                makeGhRelease(
+                  tag: 'v1.5.0',
+                  prerelease: false,
+                  htmlUrl: unsafeUrl,
+                ),
+              ),
+            ),
+            200,
+          );
+        });
+        final delegate = _FakePlatformDelegate();
+        final service = AppReleaseUpdateService(
+          currentVersion: const AppVersionInfo(version: '1.0.0', buildId: 's1'),
+          httpClient: client,
+          platformDelegate: delegate,
+          persistPreferences: false,
+        );
+        expect(await service.checkForUpdate(), isTrue);
+        expect(await service.openReleasePage(), isFalse);
+        expect(delegate.openedPageUri, isNull);
+        service.dispose();
+      }
+    });
+
+    test('并发 loadPreferences 共享同一个 Future，且不覆盖用户手动切换的通道', () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        AppReleaseUpdateService.betaChannelPrefsKey: true,
+      });
+
+      final service = AppReleaseUpdateService(
+        currentVersion: const AppVersionInfo(version: '1.0.0', buildId: 's1'),
+        httpClient: MockClient((_) async => http.Response('not found', 404)),
+        platformDelegate: _FakePlatformDelegate(),
+        initialIncludeBeta: false,
+        persistPreferences: true,
+      );
+      addTearDown(service.dispose);
+
+      // 并发触发两次 loadPreferences，两者必须等待同一份 Future 完成后才结束
+      final f1 = service.loadPreferences();
+      final f2 = service.loadPreferences();
+      await Future.wait(<Future<void>>[f1, f2]);
+      expect(service.includeBetaUpdates, isTrue);
+
+      // 另一实例在偏好尚未完成加载时用户手动切换为 false，随后 loadPreferences 返回不得覆盖
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        AppReleaseUpdateService.betaChannelPrefsKey: true,
+      });
+      final service2 = AppReleaseUpdateService(
+        currentVersion: const AppVersionInfo(version: '1.0.0', buildId: 's1'),
+        httpClient: MockClient((_) async => http.Response('not found', 404)),
+        platformDelegate: _FakePlatformDelegate(),
+        initialIncludeBeta: false,
+        persistPreferences: true,
+      );
+      addTearDown(service2.dispose);
+      final pendingLoad = service2.loadPreferences();
+      await service2.setIncludeBetaUpdates(false, recheck: false);
+      await pendingLoad;
+      expect(service2.includeBetaUpdates, isFalse);
+    });
+  });
+
+  group('IO 更新下载、SHA-256 与安全解包回归测试', () {
+    test('computeFileSha256 返回与已知摘要一致的小写十六进制值', () async {
+      final root = await Directory.systemTemp.createTemp('exmind_sha_test_');
+      addTearDown(() async {
+        if (await root.exists()) await root.delete(recursive: true);
+      });
+
+      final file = File('${root.path}${Platform.pathSeparator}sample.bin');
+      await file.writeAsBytes(utf8.encode('abc'), flush: true);
+
+      final delegate = createAppReleasePlatformDelegate();
+      final actual = await delegate.computeFileSha256(file.path);
+      expect(
+        actual,
+        'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+      );
+    });
+
+    test('downloadToTempFile 拒绝提前断开的截断响应并清理 .part 文件', () async {
+      final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() async {
+        await server.close();
+      });
+
+      server.listen((socket) {
+        socket.listen(
+          (_) {},
+          onError: (_) {},
+        );
+        socket.write(
+          'HTTP/1.1 200 OK\r\n'
+          'Content-Length: 100\r\n'
+          'Connection: close\r\n'
+          '\r\n'
+          '01234567890123456789',
+        );
+        unawaited(
+          socket.flush().whenComplete(() {
+            socket.destroy();
+          }),
+        );
+      });
+
+      final tag = 'test_trunc_${DateTime.now().microsecondsSinceEpoch}';
+      final updateDir = Directory(
+        '${Directory.systemTemp.path}${Platform.pathSeparator}'
+        'exmind_updates${Platform.pathSeparator}$tag',
+      );
+      addTearDown(() async {
+        if (await updateDir.exists()) {
+          await updateDir.delete(recursive: true);
+        }
+      });
+
+      final client = http.Client();
+      addTearDown(client.close);
+      final delegate = createAppReleasePlatformDelegate();
+      const fileName = 'truncated.zip';
+
+      await expectLater(
+        delegate.downloadToTempFile(
+          client: client,
+          url: Uri.parse('http://127.0.0.1:${server.port}/$fileName'),
+          versionTag: tag,
+          fileName: fileName,
+          onProgress: (_, _) {},
+          isCancelled: () => false,
+        ),
+        throwsA(anyOf(isA<HttpException>(), isA<http.ClientException>())),
+      );
+
+      final partFile = File(
+        '${updateDir.path}${Platform.pathSeparator}$fileName.part',
+      );
+      final finalFile = File(
+        '${updateDir.path}${Platform.pathSeparator}$fileName',
+      );
+      expect(await partFile.exists(), isFalse);
+      expect(await finalFile.exists(), isFalse);
+    });
+
+    test('unpackZipSafelyToDirectory 允许 notes..txt 并拒绝 ../escape.txt 与 C:/escape.txt',
+        () async {
+      final root = await Directory.systemTemp.createTemp('exmind_zip_test_');
+      addTearDown(() async {
+        if (await root.exists()) await root.delete(recursive: true);
+      });
+      final sep = Platform.pathSeparator;
+
+      Future<String> writeZip(String name, Map<String, String> entries) async {
+        final archive = Archive();
+        entries.forEach((entryName, content) {
+          final bytes = utf8.encode(content);
+          archive.addFile(ArchiveFile(entryName, bytes.length, bytes));
+        });
+        final encoded = ZipEncoder().encode(archive);
+        final file = File('${root.path}$sep$name');
+        await file.writeAsBytes(encoded, flush: true);
+        return file.path;
+      }
+
+      // 1. 合法文件（含连续点号文件名）正常解包
+      final validZip = await writeZip('valid.zip', <String, String>{
+        'notes..txt': 'hello dots',
+        'sub/v1..2.dll': 'binary-stub',
+      });
+      final validStage = '${root.path}${sep}valid_stage';
+      await unpackZipSafelyToDirectory(validZip, validStage);
+      expect(
+        await File('$validStage${sep}notes..txt').readAsString(),
+        'hello dots',
+      );
+      expect(
+        await File('$validStage${sep}sub${sep}v1..2.dll').readAsString(),
+        'binary-stub',
+      );
+
+      // 2. 拒绝 ../escape.txt，且不得在暂存目录外创建文件
+      final traversalZip = await writeZip('traversal.zip', <String, String>{
+        '../escape.txt': 'evil',
+      });
+      final traversalStage = '${root.path}${sep}traversal_stage';
+      await expectLater(
+        unpackZipSafelyToDirectory(traversalZip, traversalStage),
+        throwsA(isA<FormatException>()),
+      );
+      expect(await File('${root.path}${sep}escape.txt').exists(), isFalse);
+
+      // 3. 拒绝 C:/escape.txt 绝对盘符路径
+      final driveZip = await writeZip('drive.zip', <String, String>{
+        'C:/escape.txt': 'evil-drive',
+      });
+      final driveStage = '${root.path}${sep}drive_stage';
+      await expectLater(
+        unpackZipSafelyToDirectory(driveZip, driveStage),
+        throwsA(isA<FormatException>()),
+      );
+      expect(await Directory(driveStage).list().isEmpty, isTrue);
+
+      // 4. 超出 maxTotalBytes 上限时中止并清理半成品
+      final bigZip = await writeZip('big.zip', <String, String>{
+        'payload.bin': List<String>.filled(200, 'A').join(),
+      });
+      final bigStage = '${root.path}${sep}big_stage';
+      await expectLater(
+        unpackZipSafelyToDirectory(bigZip, bigStage, maxTotalBytes: 64),
+        throwsA(isA<FormatException>()),
+      );
+      expect(await File('$bigStage${sep}payload.bin').exists(), isFalse);
     });
   });
 }

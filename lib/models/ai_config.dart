@@ -290,6 +290,7 @@ class AiProviderPreset {
     required this.baseUrl,
     required this.defaultModel,
     this.requiresApiKey = true,
+    this.hint = '',
     this.defaultModels = const <AiModelEntry>[],
   });
 
@@ -298,7 +299,11 @@ class AiProviderPreset {
   final String baseUrl;
   final String defaultModel;
   final bool requiresApiKey;
+  final String hint;
   final List<AiModelEntry> defaultModels;
+
+  /// 与历史命名保持兼容的别名。
+  bool get needsApiKey => requiresApiKey;
 
   static const List<AiProviderPreset> presets = <AiProviderPreset>[
     AiProviderPreset(
@@ -306,6 +311,7 @@ class AiProviderPreset {
       name: 'DeepSeek',
       baseUrl: 'https://api.deepseek.com/v1',
       defaultModel: 'deepseek-chat',
+      hint: '高性价比且中文结构拆解表现优秀，填入 DeepSeek API Key 即可开始使用。',
       defaultModels: <AiModelEntry>[
         AiModelEntry(id: 'deepseek-chat', supportsStreaming: true),
         AiModelEntry(
@@ -320,6 +326,7 @@ class AiProviderPreset {
       name: 'OpenAI',
       baseUrl: 'https://api.openai.com/v1',
       defaultModel: 'gpt-4o-mini',
+      hint: '官方 OpenAI 兼容接口，默认推荐轻量快速的 gpt-4o-mini。',
       defaultModels: <AiModelEntry>[
         AiModelEntry(
           id: 'gpt-4o-mini',
@@ -344,6 +351,7 @@ class AiProviderPreset {
       name: '硅基流动',
       baseUrl: 'https://api.siliconflow.cn/v1',
       defaultModel: 'deepseek-ai/DeepSeek-V3',
+      hint: '国内直连低延迟，支持一键切换 DeepSeek / Qwen 等开源旗舰模型。',
       defaultModels: <AiModelEntry>[
         AiModelEntry(
           id: 'deepseek-ai/DeepSeek-V3',
@@ -366,6 +374,7 @@ class AiProviderPreset {
       name: '通义千问',
       baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
       defaultModel: 'qwen-plus',
+      hint: '阿里云百炼 DashScope OpenAI 兼容模式，默认推荐均衡的 qwen-plus。',
       defaultModels: <AiModelEntry>[
         AiModelEntry(id: 'qwen-plus', supportsStreaming: true),
         AiModelEntry(
@@ -386,6 +395,7 @@ class AiProviderPreset {
       baseUrl: 'http://127.0.0.1:11434/v1',
       defaultModel: 'qwen2.5:7b',
       requiresApiKey: false,
+      hint: '本机离线推理，无需填写 API Key；使用前请确认本地 Ollama 服务已启动。',
       defaultModels: <AiModelEntry>[
         AiModelEntry(id: 'qwen2.5:7b', supportsStreaming: true),
         AiModelEntry(
@@ -726,12 +736,29 @@ class AiConfig {
       );
     }
 
-    // 已有自定义多服务商列表时，旧式 copyWith(baseUrl/apiKey/model) 同步更新当前激活服务商与模型。
+    // 已有自定义多服务商列表时，旧式 copyWith(baseUrl/apiKey/model) 同步更新当前激活服务商与模型；
+    // 仅切换 activeProviderId 时保留目标服务商自身的 baseUrl/apiKey/model，不拿旧服务商字段覆盖。
     if (_hasCustomProviders) {
-      final updatedBaseUrl = baseUrl ?? this.baseUrl;
-      final updatedApiKey = apiKey ?? this.apiKey;
-      final updatedModelId = model ?? activeModelId ?? this.model;
       final targetPid = activeProviderId ?? activeProvider.id;
+      final providerChanged = targetPid != activeProvider.id;
+      AiProviderProfile targetProfile = activeProvider;
+      if (providerChanged) {
+        for (final profile in _providers!) {
+          if (profile.id == targetPid) {
+            targetProfile = profile;
+            break;
+          }
+        }
+      }
+      final updatedBaseUrl = baseUrl ?? targetProfile.baseUrl;
+      final updatedApiKey = apiKey ?? targetProfile.apiKey;
+      final updatedModelId = model ??
+          activeModelId ??
+          (providerChanged
+              ? (targetProfile.models.isNotEmpty
+                  ? targetProfile.models.first.id
+                  : '')
+              : this.model);
 
       final nextList = _providers!.map((profile) {
         if (profile.id != targetPid) return profile;
@@ -766,7 +793,9 @@ class AiConfig {
         activeProviderId: targetPid,
         activeModelId: updatedModelId.trim().isNotEmpty
             ? updatedModelId.trim()
-            : activeModel.id,
+            : (targetProfile.models.isNotEmpty
+                ? targetProfile.models.first.id
+                : activeModel.id),
         reasoningEffort: nextEffort,
         contextCharBudget: nextBudget,
         customSystemPrompt: nextPrompt,

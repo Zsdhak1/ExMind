@@ -105,6 +105,67 @@ jobs:
             --dart-define="EXMIND_BUILT_AT=$env:BUILT_AT"
           if ($LASTEXITCODE -ne 0) { throw "flutter build windows --release failed with exit code $LASTEXITCODE" }
 
+      - name: Smoke-test exmind_updater.exe (fixture replacement & rollback cleanup)
+        shell: pwsh
+        run: |
+          Set-StrictMode -Version Latest
+          $ErrorActionPreference = 'Stop'
+
+          $updaterExe = Resolve-Path 'build\windows\x64\runner\Release\exmind_updater.exe'
+          $root = Join-Path $env:RUNNER_TEMP "exmind-updater-smoke-$($env:GITHUB_RUN_ID)"
+          if (Test-Path $root) {
+            Remove-Item -LiteralPath $root -Recurse -Force
+          }
+
+          $sourceDir = Join-Path $root 'source'
+          $targetDir = Join-Path $root 'target'
+          $cleanupDir = Join-Path $root 'cleanup'
+          $logPath = Join-Path $root 'updater_smoke.log'
+          New-Item -ItemType Directory -Path (Join-Path $sourceDir 'data\flutter_assets') -Force | Out-Null
+          New-Item -ItemType Directory -Path (Join-Path $targetDir 'data\flutter_assets') -Force | Out-Null
+          New-Item -ItemType Directory -Path $cleanupDir -Force | Out-Null
+
+          Set-Content -Path (Join-Path $sourceDir 'exmind.exe') -Value 'NEW_EXE_PAYLOAD' -NoNewline
+          Set-Content -Path (Join-Path $sourceDir 'data\flutter_assets\AssetManifest.bin') -Value 'NEW_ASSET' -NoNewline
+          Set-Content -Path (Join-Path $targetDir 'exmind.exe') -Value 'OLD_EXE_PAYLOAD' -NoNewline
+          Set-Content -Path (Join-Path $targetDir 'data\flutter_assets\AssetManifest.bin') -Value 'OLD_ASSET' -NoNewline
+          Set-Content -Path (Join-Path $targetDir 'data\flutter_assets\stale.txt') -Value 'STALE' -NoNewline
+
+          $proc = Start-Process -FilePath $updaterExe -ArgumentList @(
+            '--source', $sourceDir,
+            '--target', $targetDir,
+            '--exe', (Join-Path $targetDir 'exmind.exe'),
+            '--cleanup', $cleanupDir,
+            '--log', $logPath,
+            '--no-relaunch',
+            '--silent-errors'
+          ) -Wait -PassThru
+
+          if ($proc.ExitCode -ne 0) {
+            $logText = if (Test-Path $logPath) { Get-Content -LiteralPath $logPath -Raw } else { '(no log)' }
+            throw "exmind_updater.exe smoke test failed with exit code $($proc.ExitCode)`n$logText"
+          }
+
+          $actualExe = Get-Content -LiteralPath (Join-Path $targetDir 'exmind.exe') -Raw
+          if ($actualExe -ne 'NEW_EXE_PAYLOAD') {
+            throw "Target exmind.exe was not replaced (actual: '$actualExe')"
+          }
+          $actualAsset = Get-Content -LiteralPath (Join-Path $targetDir 'data\flutter_assets\AssetManifest.bin') -Raw
+          if ($actualAsset -ne 'NEW_ASSET') {
+            throw "Target flutter_assets/AssetManifest.bin was not replaced (actual: '$actualAsset')"
+          }
+          if (Test-Path (Join-Path $targetDir 'data\flutter_assets\stale.txt')) {
+            throw 'Stale asset inside data\flutter_assets was not cleaned during replacement'
+          }
+
+          $rollbackDirs = @(Get-ChildItem -LiteralPath $targetDir -Force -Directory -Filter '.__exmind_rollback_*')
+          if ($rollbackDirs.Count -gt 0) {
+            throw "Rollback backup directory was not cleaned up: $($rollbackDirs.Name -join ', ')"
+          }
+
+          Remove-Item -LiteralPath $root -Recurse -Force
+          Write-Host 'exmind_updater.exe smoke test succeeded.'
+
       - name: Ensure Inno Setup 6 (ISCC) is installed
         shell: pwsh
         run: |

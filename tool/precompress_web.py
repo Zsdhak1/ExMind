@@ -171,13 +171,20 @@ def main() -> int:
         print("ERROR: Brotli encoder not available (install python brotli or brotli CLI).", file=sys.stderr)
         return 1
 
-    # Remove stale sidecars whose base file was deleted or is no longer compressible.
+    # Remove stale sidecars whose base file was deleted, ineligible, or encoder unavailable.
     for p in root.rglob("*"):
         if not p.is_file():
             continue
-        if p.suffix.lower() in SIDECAR_EXTS:
+        suf = p.suffix.lower()
+        if suf in SIDECAR_EXTS:
             base = Path(str(p)[: -len(p.suffix)])
-            if not base.is_file():
+            if (
+                not base.is_file()
+                or base.suffix.lower() not in COMPRESSIBLE_EXTS
+                or base.stat().st_size < MIN_BYTES
+                or (suf == ".br" and br_fn is None)
+                or (suf == ".zst" and zst_fn is None)
+            ):
                 p.unlink()
 
     targets: list[Path] = []

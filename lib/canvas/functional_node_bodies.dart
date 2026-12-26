@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/mind_node.dart';
 import '../ui/exmind_tooltip.dart';
+import 'markdown_node_content.dart';
 import 'rich_node_body.dart';
 
 /// 决策/标注卡的语义色与中文标签映射（遵循去 AI 味低饱和语义规范）。
@@ -659,16 +660,35 @@ class CalloutNodeBody extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 5),
-        Text(
-          node.note.trim().isNotEmpty ? node.note.trim() : '点击右上角编辑填写决策依据或风险说明',
-          maxLines: 3,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: 11.5,
-            height: 1.4,
-            color: node.note.trim().isNotEmpty ? mutedFg : mutedFg.withValues(alpha: 0.7),
+        if (node.note.trim().isNotEmpty)
+          Expanded(
+            child: ClipRect(
+              child: SingleChildScrollView(
+                physics: const NeverScrollableScrollPhysics(),
+                child: MarkdownNodeContent(
+                  source: node.note.trim(),
+                  baseStyle: TextStyle(
+                    fontSize: 11.5,
+                    height: 1.4,
+                    color: mutedFg,
+                  ),
+                  accentColor: badgeFg,
+                  isInverted: isInverted,
+                ),
+              ),
+            ),
+          )
+        else
+          Text(
+            '点击右上角编辑填写决策依据或风险说明',
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 11.5,
+              height: 1.4,
+              color: mutedFg.withValues(alpha: 0.7),
+            ),
           ),
-        ),
       ],
     );
   }

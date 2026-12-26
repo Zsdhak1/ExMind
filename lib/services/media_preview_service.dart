@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 
 import 'attachment_service.dart';
+import 'bounded_zip_reader.dart';
 import 'media_preview_service_web.dart'
     if (dart.library.io) 'media_preview_service_io.dart' as impl;
 
@@ -362,7 +363,8 @@ String formatFileSizeBytes(int? bytes) {
 /// 纯 Dart 解析 `.pptx` 压缩包，提取缩略图与逐页幻灯片结构文本（无 Office/LibreOffice 时的真实轻量预览兜底）。
 FilePreviewResult parsePptxBytesFallback(Uint8List zipBytes, {int page = 1}) {
   try {
-    final archive = ZipDecoder().decodeBytes(zipBytes);
+    final archive = decodeZipArchiveBounded(zipBytes);
+    final budget = ZipBudgetTracker();
     Uint8List? thumb;
     final slideEntries = <({int index, ArchiveFile file})>[];
     final slideRegex = RegExp(r'^ppt/slides/slide(\d+)\.xml$', caseSensitive: false);
@@ -374,7 +376,9 @@ FilePreviewResult parsePptxBytesFallback(Uint8List zipBytes, {int page = 1}) {
       if (lower == 'docprops/thumbnail.jpeg' ||
           lower == 'docprops/thumbnail.jpg' ||
           lower == 'docprops/thumbnail.png') {
-        thumb = Uint8List.fromList(entry.content as List<int>);
+        thumb = Uint8List.fromList(
+          readZipEntryBytesBounded(entry, budget: budget),
+        );
       }
       final match = slideRegex.firstMatch(name);
       if (match != null) {
@@ -392,7 +396,10 @@ FilePreviewResult parsePptxBytesFallback(Uint8List zipBytes, {int page = 1}) {
     String slideTitle = '第 $clampedPage 页';
     final bullets = <String>[];
     if (slideEntries.isNotEmpty) {
-      final rawBytes = slideEntries[clampedPage - 1].file.content as List<int>;
+      final rawBytes = readZipEntryBytesBounded(
+        slideEntries[clampedPage - 1].file,
+        budget: budget,
+      );
       final xml = utf8.decode(rawBytes, allowMalformed: true);
       final paragraphs = _extractXmlTextLines(xml, tagName: 'a:p', textTag: 'a:t');
       if (paragraphs.isNotEmpty) {
@@ -422,11 +429,14 @@ FilePreviewResult parsePptxBytesFallback(Uint8List zipBytes, {int page = 1}) {
 /// 纯 Dart 解析 `.docx` 文本段落预览（无 Office/LibreOffice 时的真实轻量兜底）。
 FilePreviewResult parseDocxBytesFallback(Uint8List zipBytes) {
   try {
-    final archive = ZipDecoder().decodeBytes(zipBytes);
+    final archive = decodeZipArchiveBounded(zipBytes);
     for (final entry in archive.files) {
       if (!entry.isFile) continue;
       if (entry.name.replaceAll('\\', '/').toLowerCase() == 'word/document.xml') {
-        final xml = utf8.decode(entry.content as List<int>, allowMalformed: true);
+        final xml = utf8.decode(
+          readZipEntryBytesBounded(entry),
+          allowMalformed: true,
+        );
         final lines = _extractXmlTextLines(xml, tagName: 'w:p', textTag: 'w:t');
         final previewLines = lines.take(40).toList();
         return FilePreviewResult(
@@ -482,11 +492,11 @@ List<String> _extractXmlTextLines(
 
 String _unescapeXml(String raw) {
   return raw
-      .replaceAll('&amp;', '&')
       .replaceAll('&lt;', '<')
       .replaceAll('&gt;', '>')
       .replaceAll('&quot;', '"')
-      .replaceAll('&apos;', "'");
+      .replaceAll('&apos;', "'")
+      .replaceAll('&amp;', '&');
 }
 
 /// 简单有界内存 LRU 缓存（供图片/文档预览共享，严格控制内存上限）。

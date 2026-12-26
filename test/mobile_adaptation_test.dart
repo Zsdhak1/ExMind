@@ -497,7 +497,55 @@ void main() {
     expect(find.byType(MindMapCanvas), findsOneWidget);
     expect(tester.takeException(), isNull);
 
-    // 2. WorkbenchCenterOverlay 感知 viewInsets.bottom=280 并上抬
+    // 2. 移动端行内编辑：输入文字 -> 加粗辅助按钮 -> 点击完成，验证 **...** 持久化
+    final firstChildId =
+        ctrl.activeProject!.nodes[rootId]!.childrenIds.first;
+    ctrl.startEditing(firstChildId);
+    await tester.pumpAndSettle();
+
+    final editorField = find.byType(TextField);
+    expect(editorField, findsOneWidget);
+    await tester.enterText(editorField, '重点内容');
+    await tester.pump();
+    final editableState = tester.state<EditableTextState>(
+      find.descendant(of: editorField, matching: find.byType(EditableText)),
+    );
+    editableState.userUpdateTextEditingValue(
+      const TextEditingValue(
+        text: '重点内容',
+        selection: TextSelection(baseOffset: 0, extentOffset: 4),
+      ),
+      SelectionChangedCause.tap,
+    );
+    await tester.pump();
+
+    await tester.tap(find.bySemanticsLabel('加粗'));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('mobile_edit_done_btn')));
+    await tester.pumpAndSettle();
+    expect(ctrl.editingNodeId, isNull);
+    expect(ctrl.activeProject!.nodes[firstChildId]!.title, '**重点内容**');
+    expect(tester.takeException(), isNull);
+
+    // 3. 行内编辑时点击「+ 子主题」：先同步提交父节点标题，再新建子主题并保持编辑态
+    final prevChildCount =
+        ctrl.activeProject!.nodes[firstChildId]!.childrenIds.length;
+    ctrl.startEditing(firstChildId);
+    await tester.pumpAndSettle();
+    final nextEditorField = find.byType(TextField);
+    await tester.enterText(nextEditorField, '父节点新标题');
+    await tester.pump();
+
+    await tester.tap(find.text('+ 子主题'));
+    await tester.pumpAndSettle();
+    final updatedParent = ctrl.activeProject!.nodes[firstChildId]!;
+    expect(updatedParent.title, '父节点新标题');
+    expect(updatedParent.childrenIds.length, prevChildCount + 1);
+    final newChildId = updatedParent.childrenIds.last;
+    expect(ctrl.editingNodeId, newChildId);
+    expect(tester.takeException(), isNull);
+
+    // 4. WorkbenchCenterOverlay 感知 viewInsets.bottom=280 并上抬
     final anim = AnimationController(
       vsync: tester,
       value: 1.0,

@@ -282,6 +282,71 @@
     }).catch(function () {});
   }
 
+  var bootFailed = false;
+
+  function onBootFailure(err) {
+    if (bootFailed || boot.isDismissed()) return;
+    bootFailed = true;
+    if (typeof window.__exmindRestoreFetch === 'function') {
+      window.__exmindRestoreFetch();
+    }
+    if (window.console && typeof console.error === 'function') {
+      console.error('[ExMind Boot] 启动失败：', err);
+    }
+
+    var loaderEl = document.getElementById('exmind-boot-loader');
+    var stepEl = document.getElementById('exmind-boot-step');
+    var pctEl = document.getElementById('exmind-boot-pct');
+    var detailEl = document.getElementById('exmind-boot-detail');
+
+    if (loaderEl) {
+      loaderEl.setAttribute('role', 'alert');
+      loaderEl.style.pointerEvents = 'auto';
+    }
+    if (pctEl) {
+      pctEl.style.display = 'none';
+    }
+    if (stepEl) {
+      stepEl.textContent = '应用启动失败，请重试';
+      stepEl.style.whiteSpace = 'normal';
+    }
+    if (detailEl) {
+      var errMsg = '';
+      if (err && typeof err.message === 'string' && err.message.trim()) {
+        errMsg = err.message.trim();
+      } else if (typeof err === 'string' && err.trim()) {
+        errMsg = err.trim();
+      }
+      detailEl.style.whiteSpace = 'normal';
+      detailEl.textContent = errMsg
+        ? '资源加载或图形引擎初始化异常（' + errMsg + '）'
+        : '未能完成资源下载或 WebGL/CanvasKit 初始化，请检查网络或浏览器设置后重试。';
+    }
+
+    if (!document.getElementById('exmind-boot-reload-btn')) {
+      var host = (detailEl && detailEl.parentNode) || loaderEl || document.body;
+      if (host) {
+        var btn = document.createElement('button');
+        btn.id = 'exmind-boot-reload-btn';
+        btn.type = 'button';
+        btn.textContent = '重新加载';
+        btn.style.marginTop = '14px';
+        btn.style.padding = '8px 18px';
+        btn.style.borderRadius = '8px';
+        btn.style.border = '1px solid var(--tide-muted, #8E97A8)';
+        btn.style.background = 'var(--tide-fg, #14171F)';
+        btn.style.color = 'var(--tide-surface, #FFFFFF)';
+        btn.style.fontSize = '13px';
+        btn.style.fontWeight = '600';
+        btn.style.cursor = 'pointer';
+        btn.addEventListener('click', function () {
+          window.location.reload();
+        });
+        host.appendChild(btn);
+      }
+    }
+  }
+
   cleanupLegacyServiceWorkers().finally(function () {
     boot.update(4, '正在并行下载核心资源（程序 · 引擎 · 字体）', '连接高速通道中...', 1);
 
@@ -309,27 +374,34 @@
         } catch (_) {}
       }
 
-      _flutter.loader.load({
+      var loadPromise = _flutter.loader.load({
         config: {
           // 同源 /canvaskit/ 托管并享受 30 天 immutable 强缓存，零跨境访问 gstatic.com
           canvasKitBaseUrl: 'canvaskit/'
         },
         onEntrypointLoaded: async function (engineInitializer) {
-          engineInitializing = true;
-          refreshGlobalProgress();
-          var appRunner = await engineInitializer.initializeEngine({
-            canvasKitBaseUrl: 'canvaskit/'
-          });
-          appMounting = true;
-          refreshGlobalProgress();
-          await appRunner.runApp();
-          boot.update(96, '正在绘制首帧画布...', '即将进入 ExMind 工作台', 3);
-          // 兜底：若 4 秒内未收到 Dart 首帧事件仍自动淡出，绝不阻塞交互
-          setTimeout(function () {
-            boot.dismiss();
-          }, 4000);
+          try {
+            engineInitializing = true;
+            refreshGlobalProgress();
+            var appRunner = await engineInitializer.initializeEngine({
+              canvasKitBaseUrl: 'canvaskit/'
+            });
+            appMounting = true;
+            refreshGlobalProgress();
+            await appRunner.runApp();
+            boot.update(96, '正在绘制首帧画布...', '即将进入 ExMind 工作台', 3);
+            // 兜底：若 4 秒内未收到 Dart 首帧事件仍自动淡出，绝不阻塞交互
+            setTimeout(function () {
+              boot.dismiss();
+            }, 4000);
+          } catch (err) {
+            onBootFailure(err);
+          }
         }
       });
-    });
+      if (loadPromise && typeof loadPromise.catch === 'function') {
+        loadPromise.catch(onBootFailure);
+      }
+    }).catch(onBootFailure);
   });
 })();

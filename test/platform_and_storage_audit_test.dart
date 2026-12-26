@@ -65,6 +65,24 @@ void main() {
       final encoded = IoAttachmentService.encodePowerShellUtf16Base64(script);
       expect(_decodeUtf16LeBase64(encoded), script);
     });
+
+    test('正确转义含 Unicode 弯引号（U+2018/2019/201A/201B）的路径与 URL', () {
+      const path = 'C:\\Docs\\a\u2018b\u2019c\u201Ad\u201Be.pdf';
+      final fileScript = IoAttachmentService.buildWindowsOpenFileScript(path);
+      expect(
+        fileScript,
+        "Start-Process -LiteralPath 'C:\\Docs\\a\u2018\u2018b\u2019\u2019c\u201A\u201Ad\u201B\u201Be.pdf'",
+      );
+
+      final uri = Uri.https('example.com', '/doc', <String, String>{
+        'q': 'x\u2019y',
+      });
+      final urlScript = IoAttachmentService.buildWindowsOpenUrlScript(uri);
+      expect(
+        urlScript,
+        "Start-Process -FilePath '${uri.toString().replaceAll('\u2019', '\u2019\u2019')}'",
+      );
+    });
   });
 
   group('HarnessBridgeService 校验与终端命令确认解析', () {

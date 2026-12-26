@@ -47,5 +47,8 @@ class _WebAppReleasePlatformDelegate implements AppReleasePlatformDelegate {
       (started: false, message: 'Web 端由浏览器无感刷新更新');
 
   @override
+  Future<void> deleteTempFile(String path) async {}
+
+  @override
   Future<bool> openReleasePage(Uri uri) async => false;
 }

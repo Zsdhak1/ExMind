@@ -122,6 +122,7 @@ abstract interface class EnhancedAiService implements AiService {
     required List<ChatMessage> history,
     required String userMessage,
     List<AiImageAttachment> images = const <AiImageAttachment>[],
+    bool requestStructuredProposal = false,
   });
 }
 
@@ -598,6 +599,7 @@ class HttpAiService implements EnhancedAiService {
     required List<ChatMessage> history,
     required String userMessage,
     List<AiImageAttachment> images = const <AiImageAttachment>[],
+    bool requestStructuredProposal = false,
   }) async {
     final cleaned = userMessage.trim();
     if (cleaned.isEmpty) {
@@ -610,6 +612,7 @@ class HttpAiService implements EnhancedAiService {
       history: history,
       userMessage: cleaned,
       images: images,
+      requestStructuredProposal: requestStructuredProposal,
     );
 
     return _requestChatCompletion(
@@ -632,12 +635,22 @@ class HttpAiService implements EnhancedAiService {
   }) {
     final controller = StreamController<AiStreamChunk>();
     StreamSubscription<String>? lineSub;
+    Completer<void>? doneCompleter;
     var cancelledByToken = false;
     var finished = false;
 
+    void discardStream(Stream<List<int>> s) {
+      unawaited(
+        s.listen((_) {}, onError: (_) {}, cancelOnError: true).cancel(),
+      );
+    }
+
     void onCancelToken() {
       cancelledByToken = true;
-      lineSub?.cancel();
+      unawaited(lineSub?.cancel());
+      if (doneCompleter != null && !doneCompleter!.isCompleted) {
+        doneCompleter!.complete();
+      }
       if (!controller.isClosed) {
         finished = true;
         unawaited(controller.close());
@@ -669,6 +682,9 @@ class HttpAiService implements EnhancedAiService {
     controller.onCancel = () async {
       cancelledByToken = true;
       cancelToken?.removeListener(onCancelToken);
+      if (doneCompleter != null && !doneCompleter!.isCompleted) {
+        doneCompleter!.complete();
+      }
       await lineSub?.cancel();
     };
 
@@ -725,7 +741,10 @@ class HttpAiService implements EnhancedAiService {
         }
 
         var streamed = await openStream(withEffort: effortValue != null);
-        if (cancelledByToken) return;
+        if (cancelledByToken) {
+          discardStream(streamed.stream);
+          return;
+        }
 
         if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
           final errBytes = await streamed.stream.toBytes();
@@ -733,7 +752,10 @@ class HttpAiService implements EnhancedAiService {
           if (effortValue != null &&
               _isUnsupportedReasoningEffortError(streamed.statusCode, errText)) {
             streamed = await openStream(withEffort: false);
-            if (cancelledByToken) return;
+            if (cancelledByToken) {
+              discardStream(streamed.stream);
+              return;
+            }
             if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
               final retryBytes = await streamed.stream.toBytes();
               final retryText = utf8.decode(retryBytes, allowMalformed: true);
@@ -750,6 +772,10 @@ class HttpAiService implements EnhancedAiService {
 
         // 若代理或服务商忽略 stream=true 并返回整包 JSON，则优雅降级为单块输出。
         if (contentType.contains('application/json')) {
+          if (cancelledByToken) {
+            discardStream(streamed.stream);
+            return;
+          }
           final bodyBytes = await streamed.stream.toBytes();
           if (cancelledByToken) return;
           final rawText = utf8.decode(bodyBytes, allowMalformed: true);
@@ -834,8 +860,14 @@ class HttpAiService implements EnhancedAiService {
           }
         }
 
-        final doneCompleter = Completer<void>();
-        lineSub = utf8.decoder.bind(streamed.stream).listen(
+        doneCompleter = Completer<void>();
+        if (cancelledByToken) {
+          discardStream(streamed.stream);
+          return;
+        }
+        lineSub = const Utf8Decoder(allowMalformed: true)
+            .bind(streamed.stream.timeout(const Duration(seconds: 60)))
+            .listen(
           (textChunk) {
             if (cancelledByToken || doneEmitted) return;
             lineBuffer += textChunk;
@@ -846,19 +878,25 @@ class HttpAiService implements EnhancedAiService {
               lineBuffer = lineBuffer.substring(nlIdx + 1);
               handleSseLine(line);
               if (doneEmitted) {
-                if (!doneCompleter.isCompleted) doneCompleter.complete();
+                if (doneCompleter != null && !doneCompleter!.isCompleted) {
+                  doneCompleter!.complete();
+                }
                 unawaited(lineSub?.cancel());
                 break;
               }
             }
           },
           onError: (Object err) {
-            if (!doneCompleter.isCompleted) {
-              doneCompleter.completeError(
-                err is AiServiceException
-                    ? err
-                    : AiServiceException('流式读取 AI 响应失败：$err'),
-              );
+            if (doneCompleter != null && !doneCompleter!.isCompleted) {
+              if (cancelledByToken) {
+                doneCompleter!.complete();
+              } else {
+                doneCompleter!.completeError(
+                  err is AiServiceException
+                      ? err
+                      : AiServiceException('流式读取 AI 响应失败：$err'),
+                );
+              }
             }
           },
           onDone: () {
@@ -875,12 +913,14 @@ class HttpAiService implements EnhancedAiService {
               doneEmitted = true;
               safeAdd(const AiStreamChunk(done: true));
             }
-            if (!doneCompleter.isCompleted) doneCompleter.complete();
+            if (doneCompleter != null && !doneCompleter!.isCompleted) {
+              doneCompleter!.complete();
+            }
           },
           cancelOnError: true,
         );
 
-        await doneCompleter.future;
+        await doneCompleter!.future;
       } catch (e) {
         safeError(
           e is AiServiceException ? e : AiServiceException('AI 流式请求失败：$e'),

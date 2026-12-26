@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:js_interop';
 
 import 'package:web/web.dart' as web;
@@ -7,6 +6,7 @@ import '../models/mind_node.dart';
 import 'attachment_service.dart';
 import 'media_preview_service.dart';
 import 'thumbnail_service.dart';
+import 'web_file_picker_helper.dart';
 
 AttachmentService createPlatformAttachmentService() => WebAttachmentService();
 
@@ -21,7 +21,7 @@ class WebAttachmentService implements AttachmentService {
 
   @override
   Future<List<PickedLocalFile>> pickLocalFiles() async {
-    final files = await _pickBrowserFiles();
+    final files = await pickBrowserFiles(multiple: true);
     if (files.isEmpty) return const <PickedLocalFile>[];
 
     final out = <PickedLocalFile>[];
@@ -73,7 +73,24 @@ class WebAttachmentService implements AttachmentService {
   Future<AttachmentActionResult> openAttachment(AttachmentRef attachment) async {
     final url = attachment.webFallbackUrl?.trim();
     if (url != null && url.isNotEmpty) {
-      return AttachmentActionResult.ok('在线链接：$url');
+      final uri = Uri.tryParse(url);
+      final scheme = uri?.scheme.toLowerCase() ?? '';
+      final isValid = uri != null &&
+          (((scheme == 'http' || scheme == 'https') && uri.host.isNotEmpty) ||
+              scheme == 'mailto');
+      if (!isValid) {
+        return const AttachmentActionResult.fail(
+          '链接格式无效（仅支持 http://、https:// 或 mailto:）',
+        );
+      }
+      final opened =
+          web.window.open(uri.toString(), '_blank', 'noopener,noreferrer');
+      if (opened != null) {
+        return AttachmentActionResult.ok('已在新标签页打开 ${attachment.name}');
+      }
+      return const AttachmentActionResult.fail(
+        '浏览器已拦截新标签页打开，请允许弹窗或复制链接手动访问',
+      );
     }
     return const AttachmentActionResult.fail(
       '网页端无法直接打开本机文件，请在 Windows 桌面端打开，或为此附件补充在线链接',
@@ -83,64 +100,5 @@ class WebAttachmentService implements AttachmentService {
   @override
   Future<AttachmentActionResult> revealInFolder(String localPath) async {
     return const AttachmentActionResult.fail('网页端不支持打开本机文件夹');
-  }
-
-  Future<List<web.File>> _pickBrowserFiles() {
-    final completer = Completer<List<web.File>>();
-    final input = web.HTMLInputElement()
-      ..type = 'file'
-      ..multiple = true;
-    input.style.display = 'none';
-    web.document.body?.append(input);
-
-    var finished = false;
-    Timer? focusFallbackTimer;
-    late final JSFunction onChange;
-    late final JSFunction onCancel;
-    late final JSFunction onWindowFocus;
-
-    void finish(List<web.File> result) {
-      if (finished) return;
-      finished = true;
-      focusFallbackTimer?.cancel();
-      input.removeEventListener('change', onChange);
-      input.removeEventListener('cancel', onCancel);
-      web.window.removeEventListener('focus', onWindowFocus);
-      input.remove();
-      if (!completer.isCompleted) completer.complete(result);
-    }
-
-    List<web.File> readInputFiles() {
-      final list = input.files;
-      if (list == null || list.length == 0) return const <web.File>[];
-      final res = <web.File>[];
-      for (var i = 0; i < list.length; i++) {
-        final f = list.item(i);
-        if (f != null) res.add(f);
-      }
-      return res;
-    }
-
-    onChange = ((web.Event _) {
-      finish(readInputFiles());
-    }).toJS;
-
-    onCancel = ((web.Event _) {
-      finish(const <web.File>[]);
-    }).toJS;
-
-    onWindowFocus = ((web.Event _) {
-      focusFallbackTimer?.cancel();
-      focusFallbackTimer = Timer(const Duration(milliseconds: 650), () {
-        finish(readInputFiles());
-      });
-    }).toJS;
-
-    input.addEventListener('change', onChange);
-    input.addEventListener('cancel', onCancel);
-    web.window.addEventListener('focus', onWindowFocus);
-    input.click();
-
-    return completer.future;
   }
 }

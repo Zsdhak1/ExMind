@@ -497,19 +497,61 @@ class MindMapEdgePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant MindMapEdgePainter oldDelegate) {
-    return oldDelegate.edges != edges ||
-        oldDelegate.braceGroups != braceGroups ||
-        oldDelegate.worldOrigin != worldOrigin ||
+    return oldDelegate.worldOrigin != worldOrigin ||
         oldDelegate.edgeColor != edgeColor ||
         oldDelegate.activeEdgeColor != activeEdgeColor ||
         oldDelegate.dropAccentColor != dropAccentColor ||
-        oldDelegate.selectedPathIds != selectedPathIds ||
-        oldDelegate.focusedIds != focusedIds ||
         oldDelegate.selectedEdgeChildId != selectedEdgeChildId ||
         oldDelegate.edgeSelectionProgress != edgeSelectionProgress ||
         oldDelegate.dropTarget?.targetId != dropTarget?.targetId ||
         oldDelegate.dropTarget?.zone != dropTarget?.zone ||
         oldDelegate.dropTarget?.targetSide != dropTarget?.targetSide ||
-        oldDelegate.dropTarget?.targetRect != dropTarget?.targetRect;
+        oldDelegate.dropTarget?.targetRect != dropTarget?.targetRect ||
+        !_sameEdges(oldDelegate.edges, edges) ||
+        !_sameBraceGroups(oldDelegate.braceGroups, braceGroups) ||
+        !setEquals(oldDelegate.selectedPathIds, selectedPathIds) ||
+        !setEquals(oldDelegate.focusedIds, focusedIds);
   }
+}
+
+bool _sameEdges(List<LayoutEdge> a, List<LayoutEdge> b) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    final x = a[i];
+    final y = b[i];
+    if (x.parentId != y.parentId ||
+        x.childId != y.childId ||
+        x.start != y.start ||
+        x.end != y.end ||
+        x.style != y.style ||
+        x.depth != y.depth ||
+        x.color != y.color ||
+        x.endpoint != y.endpoint ||
+        x.strokeWidth != y.strokeWidth ||
+        x.isVertical != y.isVertical ||
+        x.isLeftward != y.isLeftward) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool _sameBraceGroups(List<BraceGroup> a, List<BraceGroup> b) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    final x = a[i];
+    final y = b[i];
+    if (x.parentId != y.parentId ||
+        x.parentAnchor != y.parentAnchor ||
+        x.bracketX != y.bracketX ||
+        x.color != y.color ||
+        x.strokeWidth != y.strokeWidth ||
+        !listEquals(x.childIds, y.childIds) ||
+        !listEquals(x.childAnchors, y.childAnchors)) {
+      return false;
+    }
+  }
+  return true;
 }

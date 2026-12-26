@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -8,7 +9,6 @@ import 'package:pdfrx/pdfrx.dart';
 import 'package:uuid/uuid.dart';
 
 import 'android_platform_bridge.dart';
-import 'attachment_service_io.dart';
 import 'media_preview_service.dart';
 
 MediaPreviewService createPlatformMediaPreviewService() =>
@@ -26,6 +26,7 @@ class IoMediaPreviewService implements MediaPreviewService {
 
   final BoundedLruCache<String, FilePreviewResult> _previewCache =
       BoundedLruCache<String, FilePreviewResult>(maxEntries: 36);
+  final Map<String, String> _latestSyncKeyByTarget = <String, String>{};
   final Map<String, Future<FilePreviewResult>> _inflight =
       <String, Future<FilePreviewResult>>{};
   final Map<String, Future<String?>> _officeConvertInflight =
@@ -33,6 +34,12 @@ class IoMediaPreviewService implements MediaPreviewService {
   final AsyncPermitPool _renderPool = AsyncPermitPool(2);
   bool _pdfrxReady = false;
   bool? _hasSoffice;
+  int _pdfWritesSincePrune = 0;
+  bool _pruningCache = false;
+
+  static const int _maxCachedPdfFiles = 64;
+  static const int _maxCachedPdfBytes = 200 * 1024 * 1024;
+  static const Duration _officeConvertTimeout = Duration(seconds: 25);
 
   @override
   bool get supportsLocalMedia => true;
@@ -40,6 +47,7 @@ class IoMediaPreviewService implements MediaPreviewService {
   @override
   void clearMemoryCache() {
     _previewCache.clear();
+    _latestSyncKeyByTarget.clear();
   }
 
   Future<Directory> _mediaDirForProject(String projectId) async {
@@ -142,29 +150,28 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
       final dir = await _mediaDirForProject(projectId);
       final fileName = 'clip_${_uuid.v4().substring(0, 8)}.png';
       final outPath = '${dir.path}${Platform.pathSeparator}$fileName';
-      final escaped = outPath.replaceAll("'", "''");
-      final script = '''
+      const script = r'''
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 if ([System.Windows.Forms.Clipboard]::ContainsImage()) {
-  \$img = [System.Windows.Forms.Clipboard]::GetImage()
-  if (\$null -ne \$img) {
-    \$img.Save('$escaped', [System.Drawing.Imaging.ImageFormat]::Png)
-    Write-Output "\$(\$img.Width)x\$(\$img.Height)"
-    \$img.Dispose()
+  $img = [System.Windows.Forms.Clipboard]::GetImage()
+  if ($null -ne $img) {
+    $img.Save($env:EXMIND_CLIP_OUT, [System.Drawing.Imaging.ImageFormat]::Png)
+    Write-Output "$($img.Width)x$($img.Height)"
+    $img.Dispose()
   }
 }
 ''';
-      final encoded = IoAttachmentService.encodePowerShellUtf16Base64(script);
       final res = await Process.run(
         'powershell',
-        <String>[
+        const <String>[
           '-NoProfile',
           '-NonInteractive',
           '-STA',
-          '-EncodedCommand',
-          encoded,
+          '-Command',
+          script,
         ],
+        environment: <String, String>{'EXMIND_CLIP_OUT': outPath},
         stdoutEncoding: utf8,
         stderrEncoding: utf8,
       );
@@ -226,23 +233,10 @@ if ([System.Windows.Forms.Clipboard]::ContainsImage()) {
     }
   }
 
-  String? _buildCacheKeySync(
-    String? localPath,
-    int page,
-    int targetWidth,
-  ) {
-    final path = localPath?.trim() ?? '';
-    if (path.isEmpty) return null;
-    try {
-      final file = File(path);
-      if (!file.existsSync()) return null;
-      final stat = file.statSync();
-      final safePage = page < 1 ? 1 : page;
-      final bucketWidth = ((targetWidth / 80).ceil() * 80).clamp(240, 1440);
-      return '$path|${stat.modified.millisecondsSinceEpoch}|${stat.size}|p$safePage|w$bucketWidth';
-    } catch (_) {
-      return null;
-    }
+  String _syncTargetKey(String path, int page, int targetWidth) {
+    final safePage = page < 1 ? 1 : page;
+    final bucketWidth = ((targetWidth / 80).ceil() * 80).clamp(240, 1440);
+    return '$path|p$safePage|w$bucketWidth';
   }
 
   @override
@@ -251,9 +245,17 @@ if ([System.Windows.Forms.Clipboard]::ContainsImage()) {
     int page = 1,
     int targetWidth = 520,
   }) {
-    final key = _buildCacheKeySync(localPath, page, targetWidth);
-    if (key == null) return null;
-    return _previewCache.get(key);
+    final path = localPath?.trim() ?? '';
+    if (path.isEmpty) return null;
+    final targetKey = _syncTargetKey(path, page, targetWidth);
+    final cacheKey = _latestSyncKeyByTarget[targetKey];
+    if (cacheKey == null) return null;
+    final cached = _previewCache.get(cacheKey);
+    if (cached == null) {
+      _latestSyncKeyByTarget.remove(targetKey);
+      return null;
+    }
+    return cached;
   }
 
   @override
@@ -273,6 +275,7 @@ if ([System.Windows.Forms.Clipboard]::ContainsImage()) {
     }
     final stat = await statLocalFile(path);
     if (!stat.exists) {
+      _latestSyncKeyByTarget.removeWhere((k, _) => k.startsWith('$path|'));
       return FilePreviewResult(
         status: FilePreviewStatus.missing,
         message: '文件已移动或不存在：$path',
@@ -281,10 +284,14 @@ if ([System.Windows.Forms.Clipboard]::ContainsImage()) {
 
     final safePage = page < 1 ? 1 : page;
     final bucketWidth = ((targetWidth / 80).ceil() * 80).clamp(240, 1440);
+    final targetKey = '$path|p$safePage|w$bucketWidth';
     final cacheKey =
         '$path|${stat.modifiedMs}|${stat.sizeBytes}|p$safePage|w$bucketWidth';
     final cached = _previewCache.get(cacheKey);
-    if (cached != null) return cached;
+    if (cached != null) {
+      _latestSyncKeyByTarget[targetKey] = cacheKey;
+      return cached;
+    }
 
     final existing = _inflight[cacheKey];
     if (existing != null) return existing;
@@ -302,6 +309,7 @@ if ([System.Windows.Forms.Clipboard]::ContainsImage()) {
           res.status == FilePreviewStatus.readyText ||
           res.status == FilePreviewStatus.readySlideOutline) {
         _previewCache.put(cacheKey, res);
+        _latestSyncKeyByTarget[targetKey] = cacheKey;
       }
       return res;
     });
@@ -497,6 +505,88 @@ if ([System.Windows.Forms.Clipboard]::ContainsImage()) {
     }
   }
 
+  Future<int> _runProcessWithTimeout(
+    String executable,
+    List<String> arguments, {
+    Map<String, String>? environment,
+    required Duration timeout,
+  }) async {
+    final proc = await Process.start(
+      executable,
+      arguments,
+      environment: environment,
+    );
+    final stdoutDrain = proc.stdout.drain<void>().catchError((_) {});
+    final stderrDrain = proc.stderr.drain<void>().catchError((_) {});
+    try {
+      final exitCode = await proc.exitCode.timeout(timeout);
+      await Future.wait(<Future<void>>[
+        stdoutDrain.timeout(const Duration(seconds: 2), onTimeout: () {}),
+        stderrDrain.timeout(const Duration(seconds: 2), onTimeout: () {}),
+      ]);
+      return exitCode;
+    } on TimeoutException {
+      proc.kill();
+      await proc.exitCode.timeout(
+        const Duration(seconds: 3),
+        onTimeout: () => -1,
+      );
+      rethrow;
+    }
+  }
+
+  void _schedulePreviewCachePrune(Directory dir) {
+    _pdfWritesSincePrune = (_pdfWritesSincePrune + 1) % 8;
+    if (_pdfWritesSincePrune == 1) {
+      unawaited(_prunePreviewCacheDir(dir));
+    }
+  }
+
+  Future<void> _prunePreviewCacheDir(Directory dir) async {
+    if (_pruningCache) return;
+    _pruningCache = true;
+    try {
+      if (!await dir.exists()) return;
+      final entries = <({File file, DateTime modified, int size})>[];
+      var totalBytes = 0;
+      await for (final entity in dir.list(followLinks: false)) {
+        if (entity is! File) continue;
+        if (!entity.path.toLowerCase().endsWith('.pdf')) continue;
+        try {
+          final stat = await entity.stat();
+          entries.add((
+            file: entity,
+            modified: stat.modified,
+            size: stat.size,
+          ));
+          totalBytes += stat.size;
+        } catch (_) {}
+      }
+      if (entries.length <= _maxCachedPdfFiles &&
+          totalBytes <= _maxCachedPdfBytes) {
+        return;
+      }
+      entries.sort((a, b) => a.modified.compareTo(b.modified));
+      var count = entries.length;
+      for (final item in entries) {
+        if (count <= _maxCachedPdfFiles && totalBytes <= _maxCachedPdfBytes) {
+          break;
+        }
+        try {
+          await item.file.delete();
+          count--;
+          totalBytes -= item.size;
+        } catch (_) {
+          // 文件可能正被预览器占用，跳过留待下次清理
+        }
+      }
+    } catch (_) {
+      // 忽略缓存清理异常
+    } finally {
+      _pruningCache = false;
+    }
+  }
+
   Future<String?> _runOfficePdfConversion(String sourcePath, File outPdf) async {
     // 1. 优先尝试 LibreOffice 无头转换（完全无窗口闪动、速度快）
     if (_hasSoffice != false) {
@@ -508,41 +598,54 @@ if ([System.Windows.Forms.Clipboard]::ContainsImage()) {
       }
     }
     if (_hasSoffice == true) {
+      final tempSub = Directory(
+        '${outPdf.parent.path}${Platform.pathSeparator}lo_${_uuid.v4().substring(0, 6)}',
+      );
+      final tempOut = File(
+        '${outPdf.path}.${_uuid.v4().substring(0, 6)}.tmp',
+      );
       try {
-        final tempSub = Directory(
-          '${outPdf.parent.path}${Platform.pathSeparator}lo_${_uuid.v4().substring(0, 6)}',
-        );
         await tempSub.create(recursive: true);
-        try {
-          final res = await Process.run(
-            'soffice',
-            <String>[
-              '--headless',
-              '--convert-to',
-              'pdf',
-              '--outdir',
-              tempSub.path,
-              sourcePath,
-            ],
-          ).timeout(const Duration(seconds: 25));
-          if (res.exitCode == 0) {
-            final pdfs = tempSub
-                .listSync()
-                .whereType<File>()
-                .where((f) => f.path.toLowerCase().endsWith('.pdf'))
-                .toList();
-            if (pdfs.isNotEmpty) {
-              await pdfs.first.copy(outPdf.path);
+        final exitCode = await _runProcessWithTimeout(
+          'soffice',
+          <String>[
+            '--headless',
+            '--convert-to',
+            'pdf',
+            '--outdir',
+            tempSub.path,
+            sourcePath,
+          ],
+          timeout: _officeConvertTimeout,
+        );
+        if (exitCode == 0) {
+          final pdfs = tempSub
+              .listSync()
+              .whereType<File>()
+              .where((f) => f.path.toLowerCase().endsWith('.pdf'))
+              .toList();
+          if (pdfs.isNotEmpty) {
+            await pdfs.first.copy(tempOut.path);
+            if (await tempOut.length() > 100) {
+              await tempOut.rename(outPdf.path);
+              _schedulePreviewCachePrune(outPdf.parent);
               return outPdf.path;
             }
-          }
-        } finally {
-          if (await tempSub.exists()) {
-            await tempSub.delete(recursive: true);
           }
         }
       } catch (_) {
         // 继续尝试 PowerPoint / Word COM
+      } finally {
+        if (await tempOut.exists()) {
+          try {
+            await tempOut.delete();
+          } catch (_) {}
+        }
+        if (await tempSub.exists()) {
+          try {
+            await tempSub.delete(recursive: true);
+          } catch (_) {}
+        }
       }
     }
 
@@ -554,53 +657,66 @@ if ([System.Windows.Forms.Clipboard]::ContainsImage()) {
     final isDoc = lower.endsWith('.doc') || lower.endsWith('.docx');
     if (!isPpt && !isDoc) return null;
 
-    final srcEsc = sourcePath.replaceAll("'", "''");
-    final dstEsc = outPdf.path.replaceAll("'", "''");
     final script = isPpt
-        ? '''
-\$app = \$null
-\$pres = \$null
+        ? r'''
+$app = $null
+$pres = $null
 try {
-  \$app = New-Object -ComObject PowerPoint.Application
-  \$pres = \$app.Presentations.Open('$srcEsc', -1, 0, 0)
-  \$pres.SaveAs('$dstEsc', 32)
+  $app = New-Object -ComObject PowerPoint.Application
+  $pres = $app.Presentations.Open($env:EXMIND_OFFICE_SRC, -1, 0, 0)
+  $pres.SaveAs($env:EXMIND_OFFICE_DST, 32)
 } finally {
-  if (\$null -ne \$pres) { try { \$pres.Close() } catch {} }
-  if (\$null -ne \$app) { try { \$app.Quit() } catch {} }
+  if ($null -ne $pres) { try { $pres.Close() } catch {} }
+  if ($null -ne $app) { try { $app.Quit() } catch {} }
 }
 '''
-        : '''
-\$app = \$null
-\$doc = \$null
+        : r'''
+$app = $null
+$doc = $null
 try {
-  \$app = New-Object -ComObject Word.Application
-  \$app.Visible = \$false
-  \$doc = \$app.Documents.Open('$srcEsc', \$false, \$true)
-  \$doc.SaveAs2('$dstEsc', 17)
+  $app = New-Object -ComObject Word.Application
+  $app.Visible = $false
+  $doc = $app.Documents.Open($env:EXMIND_OFFICE_SRC, $false, $true)
+  $doc.SaveAs2($env:EXMIND_OFFICE_DST, 17)
 } finally {
-  if (\$null -ne \$doc) { try { \$doc.Close(\$false) } catch {} }
-  if (\$null -ne \$app) { try { \$app.Quit() } catch {} }
+  if ($null -ne $doc) { try { $doc.Close($false) } catch {} }
+  if ($null -ne $app) { try { $app.Quit() } catch {} }
 }
 ''';
 
+    final tempOut = File(
+      '${outPdf.path}.${_uuid.v4().substring(0, 6)}.tmp',
+    );
     try {
-      final encoded = IoAttachmentService.encodePowerShellUtf16Base64(script);
-      final res = await Process.run(
+      final exitCode = await _runProcessWithTimeout(
         'powershell',
         <String>[
           '-NoProfile',
           '-NonInteractive',
-          '-EncodedCommand',
-          encoded,
+          '-Command',
+          script,
         ],
-      ).timeout(const Duration(seconds: 25));
-      if (res.exitCode == 0 &&
-          await outPdf.exists() &&
-          await outPdf.length() > 100) {
+        environment: <String, String>{
+          'EXMIND_OFFICE_SRC': sourcePath,
+          'EXMIND_OFFICE_DST': tempOut.path,
+        },
+        timeout: _officeConvertTimeout,
+      );
+      if (exitCode == 0 &&
+          await tempOut.exists() &&
+          await tempOut.length() > 100) {
+        await tempOut.rename(outPdf.path);
+        _schedulePreviewCachePrune(outPdf.parent);
         return outPdf.path;
       }
     } catch (_) {
       // 回落到纯 Dart 兜底
+    } finally {
+      if (await tempOut.exists()) {
+        try {
+          await tempOut.delete();
+        } catch (_) {}
+      }
     }
     return null;
   }

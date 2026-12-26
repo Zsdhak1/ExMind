@@ -76,6 +76,7 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody>
   String? _verificationUri;
   Timer? _pollTimer;
   bool _cancelled = false;
+  int _authAttemptId = 0;
   GhCliWebLoginSession? _cliSession;
   NativeBrowserOAuthSession? _nativeSession;
 
@@ -104,11 +105,16 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody>
     }
   }
 
+  bool _isAttemptStale(int attemptId) =>
+      !mounted || _cancelled || attemptId != _authAttemptId;
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _cancelled = true;
+    _authAttemptId++;
     _pollTimer?.cancel();
+    _pollTimer = null;
     _cliSession?.cancel();
     _nativeSession?.cancel();
     if (_waitingWebPopup) {
@@ -202,9 +208,10 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody>
   Future<void> _finishWithToken(
     String token, {
     required String authMethod,
+    required int attemptId,
     String? oauthClientId,
   }) async {
-    if (!mounted || _cancelled) return;
+    if (_isAttemptStale(attemptId)) return;
     setState(() {
       _busy = true;
       _waitingWebPopup = false;
@@ -219,10 +226,10 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody>
         oauthClientId: oauthClientId,
         preferredRepoName: _preferredRepoName,
       );
-      if (!mounted) return;
+      if (!mounted || _isAttemptStale(attemptId)) return;
       Navigator.of(context).pop(summary);
     } catch (e) {
-      if (!mounted) return;
+      if (_isAttemptStale(attemptId)) return;
       setState(() {
         _busy = false;
         _statusText = null;
@@ -234,6 +241,7 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody>
   /// 网页端标准 OAuth 2.0 授权码弹窗登录（同源服务端完成令牌交换）。
   Future<void> _startWebOAuthLogin() async {
     if (_busy) return;
+    final attemptId = ++_authAttemptId;
     final baseUri = GitHubOAuthHelper.resolveWebOAuthBaseUri(
       currentOrigin: _helper.webOrigin,
     );
@@ -268,7 +276,7 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody>
         expectedOrigin: expectedOrigin,
         nonce: nonce,
       );
-      if (!mounted || _cancelled) return;
+      if (_isAttemptStale(attemptId)) return;
       if (token == null || token.isEmpty) {
         setState(() {
           _busy = false;
@@ -277,9 +285,13 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody>
         });
         return;
       }
-      await _finishWithToken(token, authMethod: 'oauth');
+      await _finishWithToken(
+        token,
+        authMethod: 'oauth',
+        attemptId: attemptId,
+      );
     } catch (e) {
-      if (!mounted || _cancelled) return;
+      if (_isAttemptStale(attemptId)) return;
       setState(() {
         _busy = false;
         _waitingWebPopup = false;
@@ -292,6 +304,7 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody>
   /// 原生端（Android / Desktop）一键浏览器 OAuth 2.0 登录（复用线上 OAuth 服务端 + Deep Link/轮询双通道）。
   Future<void> _startNativeBrowserOAuth() async {
     if (_busy) return;
+    final attemptId = ++_authAttemptId;
     final baseUri = _helper.defaultNativeOAuthBaseUri;
     if (baseUri == null) {
       setState(() {
@@ -316,7 +329,7 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody>
         baseUri: baseUri,
         client: widget.httpClient,
       );
-      if (!mounted || _cancelled) {
+      if (_isAttemptStale(attemptId)) {
         session.cancel();
         return;
       }
@@ -328,7 +341,7 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody>
       });
 
       final token = await session.tokenFuture;
-      if (!mounted || _cancelled) return;
+      if (_isAttemptStale(attemptId)) return;
       _nativeSession = null;
       if (token == null || token.isEmpty) {
         setState(() {
@@ -338,9 +351,13 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody>
         });
         return;
       }
-      await _finishWithToken(token, authMethod: 'oauth');
+      await _finishWithToken(
+        token,
+        authMethod: 'oauth',
+        attemptId: attemptId,
+      );
     } catch (e) {
-      if (!mounted || _cancelled) return;
+      if (_isAttemptStale(attemptId)) return;
       _nativeSession = null;
       setState(() {
         _busy = false;
@@ -354,6 +371,7 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody>
   /// 桌面端路径 1：复用本机 GitHub CLI 已登录态，或拉起 `gh auth login --web` 浏览器 OAuth。
   Future<void> _startDesktopGhLogin({required bool forceWebLogin}) async {
     if (_busy) return;
+    final attemptId = ++_authAttemptId;
     setState(() {
       _busy = true;
       _errorText = null;
@@ -366,16 +384,20 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody>
 
     if (!forceWebLogin) {
       final token = await _helper.readGhCliToken();
-      if (!mounted) return;
+      if (_isAttemptStale(attemptId)) return;
       if (token != null && token.isNotEmpty) {
-        await _finishWithToken(token, authMethod: 'gh_cli');
+        await _finishWithToken(
+          token,
+          authMethod: 'gh_cli',
+          attemptId: attemptId,
+        );
         return;
       }
     }
 
     final session = await _helper.startGhCliWebLogin(
       onCodeReady: (code, uri) {
-        if (!mounted || _cancelled) return;
+        if (_isAttemptStale(attemptId)) return;
         unawaited(Clipboard.setData(ClipboardData(text: code)));
         setState(() {
           _userCode = code;
@@ -384,7 +406,10 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody>
         });
       },
     );
-    if (!mounted) return;
+    if (_isAttemptStale(attemptId)) {
+      session?.cancel();
+      return;
+    }
     if (session == null) {
       setState(() {
         _busy = false;
@@ -395,7 +420,8 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody>
     }
     _cliSession = session;
     final token = await session.tokenFuture;
-    if (!mounted || _cancelled) return;
+    if (_isAttemptStale(attemptId)) return;
+    _cliSession = null;
     if (token == null || token.isEmpty) {
       setState(() {
         _busy = false;
@@ -405,12 +431,17 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody>
       });
       return;
     }
-    await _finishWithToken(token, authMethod: 'oauth');
+    await _finishWithToken(
+      token,
+      authMethod: 'oauth',
+      attemptId: attemptId,
+    );
   }
 
   /// 桌面端路径 2：纯 Dart GitHub OAuth Device Flow（仅需 OAuth App Client ID，无需 Client Secret）。
   Future<void> _startDirectDeviceFlow() async {
     if (_busy) return;
+    final attemptId = ++_authAttemptId;
     final clientId = _clientIdCtrl.text.trim();
     if (clientId.isEmpty) {
       setState(() {
@@ -433,13 +464,14 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody>
 
     try {
       final device = await widget.controller.requestGitHubDeviceCode(clientId);
-      if (!mounted || _cancelled) return;
+      if (_isAttemptStale(attemptId)) return;
 
       await Clipboard.setData(ClipboardData(text: device.userCode));
+      if (_isAttemptStale(attemptId)) return;
       final verifyUri = Uri.parse(device.verificationUri);
       await _helper.openUrlInBrowser(verifyUri);
 
-      if (!mounted || _cancelled) return;
+      if (_isAttemptStale(attemptId)) return;
       setState(() {
         _userCode = device.userCode;
         _verificationUri = device.verificationUri;
@@ -451,9 +483,10 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody>
           DateTime.now().add(Duration(seconds: device.expiresIn));
 
       Future<void> scheduleNextPoll() async {
+        if (_isAttemptStale(attemptId)) return;
         _pollTimer?.cancel();
         _pollTimer = Timer(Duration(seconds: pollIntervalSec), () async {
-          if (!mounted || _cancelled) return;
+          if (_isAttemptStale(attemptId)) return;
           if (DateTime.now().isAfter(deadline)) {
             setState(() {
               _busy = false;
@@ -467,12 +500,13 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody>
               clientId: clientId,
               deviceCode: device.deviceCode,
             );
-            if (!mounted || _cancelled) return;
+            if (_isAttemptStale(attemptId)) return;
             switch (res.status) {
               case GitHubDevicePollStatus.authorized:
                 await _finishWithToken(
                   res.accessToken!,
                   authMethod: 'oauth',
+                  attemptId: attemptId,
                   oauthClientId: clientId,
                 );
               case GitHubDevicePollStatus.pending:
@@ -491,7 +525,7 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody>
                 });
             }
           } catch (e) {
-            if (!mounted || _cancelled) return;
+            if (_isAttemptStale(attemptId)) return;
             setState(() {
               _busy = false;
               _statusText = null;
@@ -503,7 +537,7 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody>
 
       await scheduleNextPoll();
     } catch (e) {
-      if (!mounted) return;
+      if (_isAttemptStale(attemptId)) return;
       setState(() {
         _busy = false;
         _statusText = null;
@@ -514,16 +548,24 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody>
 
   /// 全端通用：输入 Personal Access Token 后自动识别账号并创建私有库。
   Future<void> _submitTokenAutoSetup() async {
+    if (_busy) return;
     final token = _patCtrl.text.trim();
     if (token.isEmpty) {
       setState(() => _errorText = '请输入 GitHub Personal Access Token');
       return;
     }
-    await _finishWithToken(token, authMethod: 'pat');
+    final attemptId = ++_authAttemptId;
+    await _finishWithToken(
+      token,
+      authMethod: 'pat',
+      attemptId: attemptId,
+    );
   }
 
   void _cancelActiveAuth() {
+    _authAttemptId++;
     _pollTimer?.cancel();
+    _pollTimer = null;
     _cliSession?.cancel();
     _cliSession = null;
     _nativeSession?.cancel();

@@ -150,6 +150,7 @@ class _FakeEnhancedAiService implements EnhancedAiService {
     required List<ChatMessage> history,
     required String userMessage,
     List<AiImageAttachment> images = const <AiImageAttachment>[],
+    bool requestStructuredProposal = false,
   }) async {
     lastConfig = config;
     lastContextSummary = contextSummary;
@@ -214,6 +215,8 @@ class _SpyWebReader extends AiDocumentReaderService {
 
   final AiDocumentReaderService _delegate;
   final List<String> fetchedUrls = <String>[];
+  final List<String?> passedFileWebUrls = <String?>[];
+  final List<String?> passedImageWebUrls = <String?>[];
 
   @override
   bool get supportsLocalDiskFiles => _delegate.supportsLocalDiskFiles;
@@ -228,6 +231,7 @@ class _SpyWebReader extends AiDocumentReaderService {
     String? webUrl,
     int maxChars = 10000,
   }) {
+    passedFileWebUrls.add(webUrl);
     return _delegate.readFileNodeSource(
       sourceId: sourceId,
       nodeId: nodeId,
@@ -250,6 +254,7 @@ class _SpyWebReader extends AiDocumentReaderService {
     String? thumbnailMime,
     String? webUrl,
   }) {
+    passedImageWebUrls.add(webUrl);
     return _delegate.readImageNodeSource(
       sourceId: sourceId,
       nodeId: nodeId,
@@ -941,6 +946,121 @@ void main() {
       expect(controller.activeProject!.id, cloned.id);
       expect(storage.projects.containsKey(cloned.id), true);
       expect(controller.index.projects.any((p) => p.id == cloned.id), true);
+    });
+  });
+
+  group('安全外链门控与多画布审阅隔离回归测试 (#2B & #8)', () {
+    test('fetchWebLinks: false 时文件/附件/图片节点不传入 webFallbackUrl', () async {
+      final storage = _MemoryStorage();
+      final ai = _FakeEnhancedAiService();
+      final controller = await _createController(storage: storage, ai: ai);
+      addTearDown(controller.dispose);
+
+      final rootId = controller.activeProject!.rootNodeId;
+      final fileNodeId = controller.addChildNode(rootId, startEdit: false)!;
+      final imgNodeId = controller.addChildNode(rootId, startEdit: false)!;
+      final project = controller.activeProject!;
+      final nodes = Map<String, MindNode>.from(project.nodes);
+      nodes[fileNodeId] = nodes[fileNodeId]!.copyWith(
+        title: '远程文件',
+        kind: NodeKind.file,
+        payload: NodePayload(
+          fileRef: const AttachmentRef(
+            id: 'rf1',
+            name: 'remote.txt',
+            webFallbackUrl: 'https://example.com/remote.txt',
+          ),
+        ),
+        attachments: const <AttachmentRef>[
+          AttachmentRef(
+            id: 'ra1',
+            name: 'extra.md',
+            webFallbackUrl: 'https://example.com/extra.md',
+          ),
+        ],
+      );
+      nodes[imgNodeId] = nodes[imgNodeId]!.copyWith(
+        title: '远程图片.png',
+        kind: NodeKind.image,
+        payload: NodePayload(
+          imageWebUrl: 'https://example.com/pic.png',
+        ),
+      );
+      await controller.importProject(project.copyWith(nodes: nodes));
+
+      final spy = _SpyWebReader(AiDocumentReaderService.instance);
+      await controller.buildAiContextBundle(
+        rootId,
+        scope: AiContextScope.branchSubtree,
+        fetchWebLinks: false,
+        documentReader: spy,
+      );
+      expect(spy.passedFileWebUrls.every((u) => u == null), isTrue);
+      expect(spy.passedImageWebUrls.every((u) => u == null), isTrue);
+
+      // 开启 fetchWebLinks 且未排除时允许透传
+      spy.passedFileWebUrls.clear();
+      spy.passedImageWebUrls.clear();
+      await controller.buildAiContextBundle(
+        rootId,
+        scope: AiContextScope.branchSubtree,
+        fetchWebLinks: true,
+        documentReader: spy,
+      );
+      expect(spy.passedFileWebUrls, contains('https://example.com/remote.txt'));
+      expect(spy.passedFileWebUrls, contains('https://example.com/extra.md'));
+      expect(spy.passedImageWebUrls, contains('https://example.com/pic.png'));
+    });
+
+    test('rejectAllPendingAiNodes 保留中间手动编辑且不影响第二张画布', () async {
+      final storage = _MemoryStorage();
+      final ai = _FakeEnhancedAiService();
+      ai.decomposeDrafts = const <AiDraftNode>[
+        AiDraftNode(title: 'AI建议1'),
+        AiDraftNode(title: 'AI建议2'),
+      ];
+      final controller = await _createController(storage: storage, ai: ai);
+      addTearDown(controller.dispose);
+
+      final sheet1Id = controller.activeSheetId!;
+      final sheet1Root = controller.activeProject!.rootNodeId;
+
+      await controller.decomposeNodeWithAi(sheet1Root);
+      expect(controller.hasPendingAiReview, isTrue);
+      expect(controller.pendingAiReview!.sheetId, sheet1Id);
+
+      // AI 拆解后用户手动添加一个节点
+      final manualId = controller.addChildNode(sheet1Root, startEdit: false)!;
+      controller.renameNode(manualId, '用户手动新增');
+
+      // 拒绝 AI 建议：仅移除 AI 新增节点，保留手动新增节点
+      controller.rejectAllPendingAiNodes();
+      expect(controller.hasPendingAiReview, isFalse);
+      expect(
+        controller.activeProject!.nodes.values
+            .any((n) => n.title == 'AI建议1' || n.title == 'AI建议2'),
+        isFalse,
+      );
+      expect(
+        controller.activeProject!.nodes.values
+            .any((n) => n.title == '用户手动新增'),
+        isTrue,
+      );
+
+      // 在画布 1 重新触发 AI 拆解后切到画布 2，画布 2 不应暴露画布 1 的待审阅状态
+      await controller.decomposeNodeWithAi(sheet1Root);
+      expect(controller.hasPendingAiReview, isTrue);
+      controller.addSheet(title: '画布 2');
+      final sheet2Root = controller.activeProject!.rootNodeId;
+      final sheet2Node = controller.addChildNode(sheet2Root, startEdit: false)!;
+      controller.renameNode(sheet2Node, '画布2独立节点');
+      expect(controller.hasPendingAiReview, isFalse);
+      controller.rejectAllPendingAiNodes();
+      expect(
+        controller.activeProject!.nodes.values
+            .any((n) => n.title == '画布2独立节点'),
+        isTrue,
+      );
     });
   });
 }

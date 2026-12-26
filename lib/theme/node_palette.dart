@@ -321,12 +321,27 @@ class NodePalette {
     return '#${rgb.toRadixString(16).padLeft(6, '0').toUpperCase()}';
   }
 
+  /// 预计算根下非自由一级分支的索引映射，供批量布局/渲染消除重复 O(N) 扫描。
+  static Map<String, int> buildTopBranchIndexMap(MindMapProject project) {
+    final root = project.rootNode;
+    if (root == null) return const <String, int>{};
+    final out = <String, int>{};
+    var idx = 0;
+    for (final cid in root.childrenIds) {
+      if (project.nodes[cid]?.isFloating != true) {
+        out[cid] = idx++;
+      }
+    }
+    return out;
+  }
+
   /// 解析节点最终生效的主分支主题色（综合方案、彩虹色盘与显式覆盖）。
   static Color resolveBranchColor(
     MindMapProject project,
     String nodeId,
-    Color rootPrimary,
-  ) {
+    Color rootPrimary, {
+    Map<String, int>? topBranchIndexMap,
+  }) {
     final scheme = schemeById(project.canvasStyle.colorSchemeId);
     final target = project.nodes[nodeId];
     if (target == null) return scheme.rootFill;
@@ -381,10 +396,15 @@ class NodePalette {
       if (!project.canvasStyle.rainbowBranch) {
         return activeColors.first;
       }
-      final nonFloating = root.childrenIds
-          .where((cid) => project.nodes[cid]?.isFloating != true)
-          .toList();
-      final idx = nonFloating.indexOf(topBranchId);
+      final int idx;
+      if (topBranchIndexMap != null) {
+        idx = topBranchIndexMap[topBranchId] ?? -1;
+      } else {
+        final nonFloating = root.childrenIds
+            .where((cid) => project.nodes[cid]?.isFloating != true)
+            .toList();
+        idx = nonFloating.indexOf(topBranchId);
+      }
       if (idx >= 0) {
         return activeColors[idx % activeColors.length];
       }

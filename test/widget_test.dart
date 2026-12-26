@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:aether_ui/aether_ui.dart';
 import 'package:aether_ui/surface_lab.dart';
 import 'package:aether_window/aether_window.dart';
@@ -10,7 +12,12 @@ import 'package:exmind/models/mind_node.dart';
 import 'package:exmind/models/node_chat.dart';
 import 'package:exmind/models/project_index.dart';
 import 'package:exmind/services/ai_service.dart';
+import 'package:exmind/services/github_oauth_helper.dart';
+import 'package:exmind/services/github_sync_service.dart';
+import 'package:exmind/state/mind_map_controller.dart';
 import 'package:exmind/storage/storage_repository.dart';
+import 'package:exmind/theme/app_theme.dart';
+import 'package:exmind/ui/github_auth_dialog.dart';
 import 'package:exmind/ui/left_global_sidebar.dart';
 import 'package:exmind/ui/node_inspector.dart';
 import 'package:exmind/ui/workbench_chrome.dart';
@@ -1827,4 +1834,212 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('ThemeMode.system 在深色系统亮度下点击一次即切换为 ThemeMode.light',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1440, 900));
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+    addTearDown(() {
+      tester.binding.setSurfaceSize(null);
+      tester.platformDispatcher.clearPlatformBrightnessTestValue();
+    });
+
+    await tester.pumpWidget(ExMindApp(storage: _FakeStorage()));
+    await tester.pumpAndSettle();
+
+    // 先在设置中切换为「跟随系统」（默认是浅色模式）
+    await tester.tap(findExMindTooltip('外观与光影设置'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('跟随系统'));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+
+    final canvasCtx = tester.element(find.byType(MindMapCanvas));
+    expect(Theme.of(canvasCtx).brightness, Brightness.dark);
+
+    // 仅点击 1 次顶栏主题按钮即应切到浅色模式
+    await tester.tap(findExMindTooltip('切换为浅色主题'));
+    await tester.pumpAndSettle();
+
+    expect(Theme.of(canvasCtx).brightness, Brightness.light);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('GitHubAuthDialog 取消正在进行的 Device Flow 轮询后会停止后续轮询且不覆盖 UI',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 820));
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, (call) async => null);
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null);
+      tester.binding.setSurfaceSize(null);
+    });
+
+    final pollCompleter = Completer<GitHubDevicePollResult>();
+    final syncService = _StubDeviceFlowGitHubSyncService(pollCompleter);
+    final oauthHelper = _StubDeviceFlowOAuthHelper();
+    final ctrl = MindMapController(
+      storage: _FakeStorage(),
+      githubSyncService: syncService,
+      persistAppearance: false,
+      enableLocalBridge: false,
+    );
+    await ctrl.initialize();
+    addTearDown(ctrl.dispose);
+
+    final aether = AppTheme.aetherData(brightness: Brightness.light);
+    final material = AppTheme.enhanceMaterialTheme(aether.toThemeData());
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: material,
+        home: AetherTheme(
+          data: aether,
+          child: AetherOverlayHost(
+            child: Builder(
+              builder: (context) => Scaffold(
+                body: Center(
+                  child: AetherButton(
+                    key: const ValueKey('open_gh_dialog_btn'),
+                    label: '打开',
+                    onPressed: () {
+                      unawaited(
+                        showGitHubAuthDialog(
+                          context,
+                          controller: ctrl,
+                          oauthHelper: oauthHelper,
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('open_gh_dialog_btn')));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.descendant(
+        of: find.byKey(const ValueKey('gh_oauth_client_id_input')),
+        matching: find.byType(EditableText),
+      ),
+      'Ov23liTestClientId',
+    );
+    await tester.pump();
+
+    await tester.tap(find.byKey(const ValueKey('gh_device_flow_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('ABCD-1234'), findsOneWidget);
+
+    // 推进 2 秒触发第一次异步 poll（保持未完成状态）
+    await tester.pump(const Duration(seconds: 2));
+    expect(syncService.pollCount, 1);
+
+    // 在轮询飞行途中点击「取消授权」
+    await tester.tap(find.text('取消授权'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('ABCD-1234'), findsNothing);
+
+    // 随后让挂起的 poll 返回 failed/error，也不应报错或重启轮询
+    pollCompleter.complete(
+      const GitHubDevicePollResult(
+        status: GitHubDevicePollStatus.failed,
+        message: '不应出现的过期错误',
+      ),
+    );
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(syncService.pollCount, 1);
+    expect(find.text('不应出现的过期错误'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+}
+
+class _StubDeviceFlowGitHubSyncService extends GitHubSyncService {
+  _StubDeviceFlowGitHubSyncService(this._pollCompleter);
+
+  final Completer<GitHubDevicePollResult> _pollCompleter;
+  int pollCount = 0;
+
+  @override
+  Future<GitHubDeviceCode> requestDeviceCode(
+    String clientId, {
+    String scope = 'repo',
+  }) async {
+    return const GitHubDeviceCode(
+      deviceCode: 'dev_code_1',
+      userCode: 'ABCD-1234',
+      verificationUri: 'https://github.com/login/device',
+      expiresIn: 600,
+      interval: 2,
+    );
+  }
+
+  @override
+  Future<GitHubDevicePollResult> pollDeviceAccessToken({
+    required String clientId,
+    required String deviceCode,
+  }) {
+    pollCount++;
+    return _pollCompleter.future;
+  }
+}
+
+class _StubDeviceFlowOAuthHelper extends GitHubOAuthHelper {
+  @override
+  void cancelWebOAuthPopup() {}
+
+  @override
+  Future<bool> isGhCliAvailable() async => false;
+
+  @override
+  bool get isMobilePlatform => false;
+
+  @override
+  Future<bool> openUrlInBrowser(Uri uri) async => true;
+
+  @override
+  Future<String?> readGhCliToken() async => null;
+
+  @override
+  Future<GhCliWebLoginSession?> startGhCliWebLogin({
+    required void Function(String userCode, String verificationUri) onCodeReady,
+    void Function(String statusLine)? onStatus,
+  }) async =>
+      null;
+
+  @override
+  Future<String?> startWebOAuthPopup({
+    required Uri loginUri,
+    required String expectedOrigin,
+    required String nonce,
+    Duration timeout = const Duration(minutes: 5),
+  }) async =>
+      null;
+
+  @override
+  bool get supportsDeviceFlow => true;
+
+  @override
+  bool get supportsNativeBrowserOAuth => false;
+
+  @override
+  bool get supportsSystemBrowser => true;
+
+  @override
+  bool get supportsWebOAuthPopup => false;
+
+  @override
+  String get webOrigin => '';
 }

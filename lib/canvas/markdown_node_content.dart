@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:aether_ui/aether_ui.dart';
+import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// 双向联动 Markdown 格式开关（对应右侧面板 `B / I / S / U / Code` 按钮）。
@@ -23,6 +24,7 @@ class MdInlineSegment {
     this.code = false,
     this.highlight = false,
     this.linkUrl,
+    this.isImage = false,
   });
 
   final String text;
@@ -33,6 +35,7 @@ class MdInlineSegment {
   final bool code;
   final bool highlight;
   final String? linkUrl;
+  final bool isImage;
 }
 
 enum MdBlockType {
@@ -44,6 +47,7 @@ enum MdBlockType {
   quote,
   codeBlock,
   divider,
+  table,
 }
 
 /// 块级 Markdown 元素。
@@ -56,6 +60,11 @@ class MdBlock {
     this.segments = const <MdInlineSegment>[],
     this.codeLines = const <String>[],
     this.language,
+    this.hasTopGap = false,
+    this.children = const <MdBlock>[],
+    this.tableHeaders = const <List<MdInlineSegment>>[],
+    this.tableRows = const <List<List<MdInlineSegment>>>[],
+    this.tableAlignments = const <TextAlign>[],
   });
 
   final MdBlockType type;
@@ -65,15 +74,30 @@ class MdBlock {
   final List<MdInlineSegment> segments;
   final List<String> codeLines;
   final String? language;
+  final bool hasTopGap;
+  final List<MdBlock> children;
+  final List<List<MdInlineSegment>> tableHeaders;
+  final List<List<List<MdInlineSegment>>> tableRows;
+  final List<TextAlign> tableAlignments;
 }
 
 const double _kBlockGap = 4.0;
+const double _kParagraphGap = 8.0;
 const double _kCodePadH = 8.0;
 const double _kCodePadV = 6.0;
-const double _kQuoteIndent = 10.0;
+const double _kCodeLangHeaderHeight = 20.0;
+const double _kQuotePadLeft = 10.0;
+const double _kQuotePadRight = 8.0;
+const double _kQuotePadV = 5.0;
+const double _kQuoteBorderWidth = 3.0;
+const double _kQuoteIndent = _kQuoteBorderWidth + _kQuotePadLeft + _kQuotePadRight;
 const double _kListIndent = 16.0;
 const double _kNestedListStep = 12.0;
 const double _kDividerHeight = 9.0;
+const double _kTableCellPadH = 8.0;
+const double _kTableCellPadV = 5.0;
+const double _kTableMinCellWidth = 44.0;
+const double _kTableMaxCellWidth = 260.0;
 const double _kHeightSafetyBuffer = 2.5;
 
 /// 节点内展开 Markdown 备注区域的布局常量（`TreeLayoutEngine` 与 `NodeCard` 严格同源）。
@@ -92,14 +116,33 @@ const List<String> _kMonoFallback = <String>[
   'monospace',
 ];
 
-final RegExp _kHeadingPattern = RegExp(r'^(#{1,6})\s+(.*)$');
-final RegExp _kDividerPattern = RegExp(r'^(?:---+|\*\*\*+|___+)$');
+final RegExp _kHeadingPattern = RegExp(r'^(#{1,6})\s+(.*?)(?:\s+#+\s*)?$');
+final RegExp _kDividerPattern =
+    RegExp(r'^\s*(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$');
+final RegExp _kSetextH1Pattern = RegExp(r'^\s*={3,}\s*$');
+final RegExp _kSetextH2Pattern = RegExp(r'^\s*-{3,}\s*$');
+final RegExp _kTableDelimiterMultiPattern =
+    RegExp(r'^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?\s*$');
+final RegExp _kTableDelimiterSinglePattern = RegExp(r'^\s*\|:?-+:?\|\s*$');
+final RegExp _kFenceOpenPattern = RegExp(r'^ {0,3}(`{3,}|~{3,})(.*)$');
+final RegExp _kQuoteLinePattern = RegExp(r'^ {0,3}> ?(.*)$');
 final RegExp _kTaskPattern = RegExp(r'^[-*+]\s+\[([ xX])\]\s*(.*)$');
 final RegExp _kBulletPattern = RegExp(r'^[-*+]\s+(.*)$');
-final RegExp _kOrderedPattern = RegExp(r'^(\d+\.)\s+(.*)$');
+final RegExp _kOrderedPattern = RegExp(r'^(\d+[.)])\s+(.*)$');
 final RegExp _kBlockPrefixPattern = RegExp(
-  r'^(#{1,6}\s+|>\s?|[-*+]\s+\[[ xX]\]\s*|[-*+]\s+|\d+\.\s+)',
+  r'^(#{1,6}\s+|>\s?|[-*+]\s+\[[ xX]\]\s*|[-*+]\s+|\d+[.)]\s+)',
 );
+final RegExp _kWordCharPattern = RegExp(r'[A-Za-z0-9]');
+final RegExp _kHtmlTagPattern = RegExp(
+  r'^<(br\s*/?|/?(?:u|b|strong|i|em|code|kbd|del|s|mark))>',
+  caseSensitive: false,
+);
+final RegExp _kAutoLinkPattern =
+    RegExp(r'^<((?:https?://|mailto:)[^<>\s]+)>', caseSensitive: false);
+final RegExp _kBareUrlPattern =
+    RegExp(r'^https?://[^\s<>]+', caseSensitive: false);
+const String _kEscapableChars = r'\`*_{}[]()#+-.!~|=<>';
+const String _kTrailingUrlPunct = '.,;:!?\'")）】。，、；：！？';
 
 /// 判断当前节点正文的非空文本行是否已统一应用指定 Markdown 格式（支持任意嵌套顺序）。
 bool isMarkdownFormatActive(String source, MdInlineFormat format) {
@@ -446,21 +489,127 @@ TextEditingValue applyInlineMarkdownToTextSelection(
 
 /// 将节点文本解析为轻量 Markdown 块列表，保留每一行有意换行。
 List<MdBlock> parseNodeMarkdown(String source) {
+  return _parseNodeMarkdownImpl(source, quoteDepth: 0);
+}
+
+bool _isTableDelimiterLine(String line) {
+  return _kTableDelimiterMultiPattern.hasMatch(line) ||
+      _kTableDelimiterSinglePattern.hasMatch(line);
+}
+
+List<String> _splitTableRow(String line) {
+  var trimmed = line.trim();
+  if (trimmed.startsWith('|')) trimmed = trimmed.substring(1);
+  if (trimmed.endsWith('|') && !trimmed.endsWith(r'\|')) {
+    trimmed = trimmed.substring(0, trimmed.length - 1);
+  }
+  final cells = <String>[];
+  final buf = StringBuffer();
+  var i = 0;
+  var backtickRun = 0;
+  while (i < trimmed.length) {
+    final ch = trimmed[i];
+    if (ch == r'\' && i + 1 < trimmed.length && backtickRun == 0) {
+      final next = trimmed[i + 1];
+      if (next == '|') {
+        buf.write('|');
+        i += 2;
+        continue;
+      }
+      buf.write(ch);
+      buf.write(next);
+      i += 2;
+      continue;
+    }
+    if (ch == '`') {
+      var run = 1;
+      while (i + run < trimmed.length && trimmed[i + run] == '`') {
+        run++;
+      }
+      if (backtickRun == 0) {
+        backtickRun = run;
+      } else if (run == backtickRun) {
+        backtickRun = 0;
+      }
+      buf.write(trimmed.substring(i, i + run));
+      i += run;
+      continue;
+    }
+    if (ch == '|' && backtickRun == 0) {
+      cells.add(buf.toString().trim());
+      buf.clear();
+      i += 1;
+      continue;
+    }
+    buf.write(ch);
+    i += 1;
+  }
+  cells.add(buf.toString().trim());
+  return cells;
+}
+
+TextAlign _parseTableAlignment(String cell) {
+  final t = cell.trim();
+  final left = t.startsWith(':');
+  final right = t.endsWith(':');
+  if (left && right) return TextAlign.center;
+  if (right) return TextAlign.right;
+  return TextAlign.left;
+}
+
+List<MdInlineSegment> _firstSegmentsOfBlocks(List<MdBlock> blocks) {
+  for (final b in blocks) {
+    if (b.segments.isNotEmpty) return b.segments;
+    if (b.children.isNotEmpty) {
+      final nested = _firstSegmentsOfBlocks(b.children);
+      if (nested.isNotEmpty) return nested;
+    }
+  }
+  return const <MdInlineSegment>[];
+}
+
+int _countExpandedLeadingSpaces(String line) {
+  var spaces = 0;
+  for (var i = 0; i < line.length; i++) {
+    final ch = line[i];
+    if (ch == ' ') {
+      spaces += 1;
+    } else if (ch == '\t') {
+      spaces += 2;
+    } else {
+      break;
+    }
+  }
+  return spaces;
+}
+
+List<MdBlock> _parseNodeMarkdownImpl(String source, {required int quoteDepth}) {
   final normalized = source.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
   final lines = normalized.split('\n');
   final blocks = <MdBlock>[];
+  var hadBlankLine = false;
+
+  bool takeTopGap() {
+    final gap = blocks.isNotEmpty && hadBlankLine;
+    hadBlankLine = false;
+    return gap;
+  }
 
   var i = 0;
   while (i < lines.length) {
     final line = lines[i];
 
-    // 围栏代码块
-    final trimmed = line.trimLeft();
-    if (trimmed.startsWith('```')) {
-      final lang = trimmed.substring(3).trim();
+    // 围栏代码块（``` 或 ~~~）
+    final fenceMatch = _kFenceOpenPattern.firstMatch(line);
+    if (fenceMatch != null) {
+      final fence = fenceMatch.group(1)!;
+      final fenceChar = fence[0];
+      final fenceLen = fence.length;
+      final lang = fenceMatch.group(2)!.trim();
       final codeLines = <String>[];
+      final closeRe = RegExp('^ {0,3}${RegExp.escape(fenceChar)}{$fenceLen,}\\s*\$');
       i += 1;
-      while (i < lines.length && !lines[i].trimLeft().startsWith('```')) {
+      while (i < lines.length && !closeRe.hasMatch(lines[i])) {
         codeLines.add(lines[i]);
         i += 1;
       }
@@ -470,22 +619,109 @@ List<MdBlock> parseNodeMarkdown(String source) {
           type: MdBlockType.codeBlock,
           codeLines: codeLines.isEmpty ? const <String>[''] : codeLines,
           language: lang.isEmpty ? null : lang,
+          hasTopGap: takeTopGap(),
         ),
       );
       continue;
     }
 
     if (line.trim().isEmpty) {
+      if (blocks.isNotEmpty) hadBlankLine = true;
       i += 1;
       continue;
     }
 
-    if (_kDividerPattern.hasMatch(line.trim())) {
-      blocks.add(const MdBlock(type: MdBlockType.divider));
+    // GFM 管道表格
+    if (line.contains('|') &&
+        i + 1 < lines.length &&
+        _isTableDelimiterLine(lines[i + 1])) {
+      final rawHeaders = _splitTableRow(line);
+      final rawDelims = _splitTableRow(lines[i + 1]);
+      final colCount = rawHeaders.length;
+      if (colCount > 0) {
+        final alignments = <TextAlign>[
+          for (var c = 0; c < colCount; c++)
+            c < rawDelims.length
+                ? _parseTableAlignment(rawDelims[c])
+                : TextAlign.left,
+        ];
+        final headers = <List<MdInlineSegment>>[
+          for (final h in rawHeaders) parseInlineMarkdown(h),
+        ];
+        final rows = <List<List<MdInlineSegment>>>[];
+        i += 2;
+        while (i < lines.length &&
+            lines[i].trim().isNotEmpty &&
+            lines[i].contains('|')) {
+          final rawRow = _splitTableRow(lines[i]);
+          final rowCells = <List<MdInlineSegment>>[
+            for (var c = 0; c < colCount; c++)
+              parseInlineMarkdown(c < rawRow.length ? rawRow[c] : ''),
+          ];
+          rows.add(rowCells);
+          i += 1;
+        }
+        blocks.add(
+          MdBlock(
+            type: MdBlockType.table,
+            tableHeaders: headers,
+            tableRows: rows,
+            tableAlignments: alignments,
+            hasTopGap: takeTopGap(),
+          ),
+        );
+        continue;
+      }
+    }
+
+    // 连续引用块（支持多行合并与嵌套）
+    final quoteMatch = _kQuoteLinePattern.firstMatch(line);
+    if (quoteMatch != null) {
+      final quoteLines = <String>[quoteMatch.group(1)!];
+      i += 1;
+      while (i < lines.length) {
+        final nextQ = _kQuoteLinePattern.firstMatch(lines[i]);
+        if (nextQ == null) break;
+        quoteLines.add(nextQ.group(1)!);
+        i += 1;
+      }
+      final joined = quoteLines.join('\n');
+      final children = quoteDepth < 3
+          ? _parseNodeMarkdownImpl(joined, quoteDepth: quoteDepth + 1)
+          : <MdBlock>[
+              for (final ql in quoteLines)
+                if (ql.trim().isNotEmpty)
+                  MdBlock(
+                    type: MdBlockType.paragraph,
+                    segments: parseInlineMarkdown(ql),
+                  ),
+            ];
+      blocks.add(
+        MdBlock(
+          type: MdBlockType.quote,
+          segments: _firstSegmentsOfBlocks(children),
+          children: children,
+          hasTopGap: takeTopGap(),
+        ),
+      );
+      continue;
+    }
+
+    // 水平分隔线（支持 --- / *** / ___ / - - -）
+    if (_kDividerPattern.hasMatch(line)) {
+      blocks.add(
+        MdBlock(
+          type: MdBlockType.divider,
+          hasTopGap: takeTopGap(),
+        ),
+      );
       i += 1;
       continue;
     }
 
+    final trimmed = line.trimLeft();
+
+    // ATX 标题（支持 H1–H6 与可选尾部闭合 #）
     final headingMatch = _kHeadingPattern.firstMatch(trimmed);
     if (headingMatch != null) {
       blocks.add(
@@ -493,28 +729,15 @@ List<MdBlock> parseNodeMarkdown(String source) {
           type: MdBlockType.heading,
           level: headingMatch.group(1)!.length,
           segments: parseInlineMarkdown(headingMatch.group(2)!),
+          hasTopGap: takeTopGap(),
         ),
       );
       i += 1;
       continue;
     }
 
-    if (trimmed.startsWith('>')) {
-      final content = trimmed.length > 1 && trimmed[1] == ' '
-          ? trimmed.substring(2)
-          : trimmed.substring(1);
-      blocks.add(
-        MdBlock(
-          type: MdBlockType.quote,
-          segments: parseInlineMarkdown(content),
-        ),
-      );
-      i += 1;
-      continue;
-    }
-
-    final leadingSpaces = line.length - trimmed.length;
-    final listLevel = (leadingSpaces ~/ 2).clamp(0, 3);
+    final leadingSpaces = _countExpandedLeadingSpaces(line);
+    final listLevel = (leadingSpaces ~/ 2).clamp(0, 4);
 
     final taskMatch = _kTaskPattern.firstMatch(trimmed);
     if (taskMatch != null) {
@@ -524,6 +747,7 @@ List<MdBlock> parseNodeMarkdown(String source) {
           level: listLevel,
           checked: taskMatch.group(1)!.toLowerCase() == 'x',
           segments: parseInlineMarkdown(taskMatch.group(2)!),
+          hasTopGap: takeTopGap(),
         ),
       );
       i += 1;
@@ -537,6 +761,7 @@ List<MdBlock> parseNodeMarkdown(String source) {
           type: MdBlockType.bullet,
           level: listLevel,
           segments: parseInlineMarkdown(bulletMatch.group(1)!),
+          hasTopGap: takeTopGap(),
         ),
       );
       i += 1;
@@ -551,16 +776,38 @@ List<MdBlock> parseNodeMarkdown(String source) {
           level: listLevel,
           marker: orderedMatch.group(1),
           segments: parseInlineMarkdown(orderedMatch.group(2)!),
+          hasTopGap: takeTopGap(),
         ),
       );
       i += 1;
       continue;
     }
 
+    // Setext 标题（普通段落行后紧跟 === 或 ---）
+    if (i + 1 < lines.length) {
+      final nextLine = lines[i + 1];
+      final setextLevel = _kSetextH1Pattern.hasMatch(nextLine)
+          ? 1
+          : (_kSetextH2Pattern.hasMatch(nextLine) ? 2 : 0);
+      if (setextLevel > 0) {
+        blocks.add(
+          MdBlock(
+            type: MdBlockType.heading,
+            level: setextLevel,
+            segments: parseInlineMarkdown(trimmed),
+            hasTopGap: takeTopGap(),
+          ),
+        );
+        i += 2;
+        continue;
+      }
+    }
+
     blocks.add(
       MdBlock(
         type: MdBlockType.paragraph,
         segments: parseInlineMarkdown(line),
+        hasTopGap: takeTopGap(),
       ),
     );
     i += 1;
@@ -577,8 +824,152 @@ List<MdBlock> parseNodeMarkdown(String source) {
   return blocks;
 }
 
-/// 单遍扫描行内 Markdown 语法：`code`、**粗体**、__粗体__、*斜体*、_斜体_、
-/// ~~删除线~~、<u>下划线</u>、==高亮==、[链接](url)。支持常见嵌套（如 ***粗斜*** 或 <u>**字**</u>）。
+bool _isWordCharAt(String s, int index) {
+  if (index < 0 || index >= s.length) return false;
+  return _kWordCharPattern.hasMatch(s[index]);
+}
+
+/// 在 [line] 中从 [start] 查找匹配的行内闭合分隔符，跳过反斜杠转义与反引号代码跨度，
+/// 并在 `**a *b***` 这类三连星闭合中优先匹配内层结束位置。
+int _findClosingDelimiter(String line, int start, String delim) {
+  final delimLen = delim.length;
+  final isUnderscore = delim == '_' || delim == '__';
+  var i = start;
+  while (i < line.length) {
+    final ch = line[i];
+    if (ch == r'\' && i + 1 < line.length) {
+      i += 2;
+      continue;
+    }
+    if (ch == '`') {
+      final tickEnd = _skipInlineCodeSpan(line, i);
+      if (tickEnd > i) {
+        i = tickEnd;
+        continue;
+      }
+    }
+    if (line.startsWith(delim, i)) {
+      if (isUnderscore) {
+        final prevWord = _isWordCharAt(line, i - 1);
+        final nextWord = _isWordCharAt(line, i + delimLen);
+        if (prevWord && nextWord) {
+          i += delimLen;
+          continue;
+        }
+      }
+      if (delim == '*') {
+        // 跳过成对的 `**`，仅以独立单 `*` 作为闭合斜体分隔符
+        var run = 1;
+        while (i + run < line.length && line[i + run] == '*') {
+          run++;
+        }
+        if (run == 2) {
+          i += 2;
+          continue;
+        }
+        if (run >= 3) {
+          // 例如 `**a *b***` 中的 `***` 可先闭合 `*`
+          return i;
+        }
+      }
+      if (delim == '**') {
+        var run = 1;
+        while (i + run < line.length && line[i + run] == '*') {
+          run++;
+        }
+        if (run == 3) {
+          // 优先让内层 `*` 留在内部（`**a *b***` -> `a *b*`）
+          return i + 1;
+        }
+      }
+      return i;
+    }
+    i += 1;
+  }
+  return -1;
+}
+
+int _skipInlineCodeSpan(String line, int start) {
+  var tickLen = 0;
+  while (start + tickLen < line.length && line[start + tickLen] == '`') {
+    tickLen++;
+  }
+  if (tickLen == 0) return start;
+  var i = start + tickLen;
+  while (i < line.length) {
+    if (line[i] == '`') {
+      var run = 0;
+      while (i + run < line.length && line[i + run] == '`') {
+        run++;
+      }
+      if (run == tickLen) {
+        return i + run;
+      }
+      i += run;
+    } else {
+      i += 1;
+    }
+  }
+  return start;
+}
+
+int _findBalancedParenEnd(String line, int openParenIndex) {
+  var depth = 0;
+  for (var i = openParenIndex; i < line.length; i++) {
+    final ch = line[i];
+    if (ch == r'\' && i + 1 < line.length) {
+      i += 1;
+      continue;
+    }
+    if (ch == '(') {
+      depth += 1;
+    } else if (ch == ')') {
+      depth -= 1;
+      if (depth == 0) return i;
+    }
+  }
+  return -1;
+}
+
+String _trimTrailingUrlPunctuation(String url) {
+  var out = url;
+  while (out.isNotEmpty) {
+    final last = out[out.length - 1];
+    if (!_kTrailingUrlPunct.contains(last)) break;
+    if (last == ')') {
+      final opens = '('.allMatches(out).length;
+      final closes = ')'.allMatches(out).length;
+      if (closes <= opens) break;
+    }
+    out = out.substring(0, out.length - 1);
+  }
+  return out;
+}
+
+int _findMatchingHtmlClose(String line, int afterOpen, String tagName) {
+  final openRe = RegExp('<$tagName>', caseSensitive: false);
+  final closeRe = RegExp('</$tagName>', caseSensitive: false);
+  var depth = 1;
+  var pos = afterOpen;
+  while (pos < line.length) {
+    final nextOpen = openRe.firstMatch(line.substring(pos));
+    final nextClose = closeRe.firstMatch(line.substring(pos));
+    if (nextClose == null) return -1;
+    if (nextOpen != null && nextOpen.start < nextClose.start) {
+      depth += 1;
+      pos += nextOpen.end;
+    } else {
+      depth -= 1;
+      if (depth == 0) return pos + nextClose.start;
+      pos += nextClose.end;
+    }
+  }
+  return -1;
+}
+
+/// 单遍扫描行内 Markdown 语法：转义符、多反引号 `code`、**粗体**、__粗体__、
+/// *斜体*、_斜体_（保护 `cmd_id` 等词内下划线）、~~删除线~~、<u>下划线</u>、
+/// ==高亮==、行内 HTML、![图片](url)、[链接](url)、`<https://...>` 与裸链接。
 List<MdInlineSegment> parseInlineMarkdown(String line) {
   return _parseInlineWithFlags(line);
 }
@@ -589,6 +980,8 @@ List<MdInlineSegment> _parseInlineWithFlags(
   bool italic = false,
   bool strikethrough = false,
   bool underline = false,
+  bool highlight = false,
+  String? linkUrl,
 }) {
   final segments = <MdInlineSegment>[];
   final buffer = StringBuffer();
@@ -602,6 +995,8 @@ List<MdInlineSegment> _parseInlineWithFlags(
           italic: italic,
           strikethrough: strikethrough,
           underline: underline,
+          highlight: highlight,
+          linkUrl: linkUrl,
         ),
       );
       buffer.clear();
@@ -610,62 +1005,172 @@ List<MdInlineSegment> _parseInlineWithFlags(
 
   var i = 0;
   while (i < line.length) {
-    // <u>...</u> 下划线
-    if (line.startsWith('<u>', i)) {
-      final end = line.indexOf('</u>', i + 3);
-      if (end > i + 3) {
-        flushPlain();
-        segments.addAll(
-          _parseInlineWithFlags(
-            line.substring(i + 3, end),
-            bold: bold,
-            italic: italic,
-            strikethrough: strikethrough,
-            underline: true,
-          ),
-        );
-        i = end + 4;
-        continue;
-      }
+    // 反斜杠转义（\*、\_、\`、\| 等）
+    if (line[i] == r'\' &&
+        i + 1 < line.length &&
+        _kEscapableChars.contains(line[i + 1])) {
+      buffer.write(line[i + 1]);
+      i += 2;
+      continue;
     }
 
-    // 行内代码 `...`
+    // 多反引号行内代码 `` `code` `` 或 `code`
     if (line[i] == '`') {
-      final end = line.indexOf('`', i + 1);
-      if (end > i + 1) {
+      var tickLen = 0;
+      while (i + tickLen < line.length && line[i + tickLen] == '`') {
+        tickLen++;
+      }
+      final closeEnd = _skipInlineCodeSpan(line, i);
+      if (closeEnd > i) {
         flushPlain();
+        var rawCode = line.substring(i + tickLen, closeEnd - tickLen);
+        if (rawCode.length >= 2 &&
+            rawCode.startsWith(' ') &&
+            rawCode.endsWith(' ') &&
+            rawCode.trim().isNotEmpty) {
+          rawCode = rawCode.substring(1, rawCode.length - 1);
+        }
         segments.add(
           MdInlineSegment(
-            text: line.substring(i + 1, end),
+            text: rawCode,
             bold: bold,
             italic: italic,
             strikethrough: strikethrough,
             underline: underline,
             code: true,
+            highlight: highlight,
+            linkUrl: linkUrl,
           ),
         );
-        i = end + 1;
+        i = closeEnd;
         continue;
+      }
+      buffer.write(line.substring(i, i + tickLen));
+      i += tickLen;
+      continue;
+    }
+
+    // 自动链接 <https://...> / <mailto:...>
+    if (line[i] == '<') {
+      final autoMatch = _kAutoLinkPattern.firstMatch(line.substring(i));
+      if (autoMatch != null) {
+        final rawUrl = autoMatch.group(1)!;
+        final display = rawUrl.toLowerCase().startsWith('mailto:')
+            ? rawUrl.substring(7)
+            : rawUrl;
+        flushPlain();
+        segments.add(
+          MdInlineSegment(
+            text: display,
+            bold: bold,
+            italic: italic,
+            strikethrough: strikethrough,
+            underline: underline,
+            highlight: highlight,
+            linkUrl: rawUrl,
+          ),
+        );
+        i += autoMatch.end;
+        continue;
+      }
+
+      // 行内 HTML 标签（<br> / <u> / <b> / <strong> / <i> / <em> / <code> / <kbd> / <del> / <s> / <mark>）
+      final tagMatch = _kHtmlTagPattern.firstMatch(line.substring(i));
+      if (tagMatch != null) {
+        final rawTag = tagMatch.group(1)!.toLowerCase();
+        if (rawTag.startsWith('br')) {
+          buffer.write('\n');
+          i += tagMatch.end;
+          continue;
+        }
+        if (!rawTag.startsWith('/')) {
+          final closeIdx = _findMatchingHtmlClose(line, i + tagMatch.end, rawTag);
+          if (closeIdx >= i + tagMatch.end) {
+            final inner = line.substring(i + tagMatch.end, closeIdx);
+            flushPlain();
+            if (rawTag == 'code' || rawTag == 'kbd') {
+              segments.add(
+                MdInlineSegment(
+                  text: inner,
+                  bold: bold,
+                  italic: italic,
+                  strikethrough: strikethrough,
+                  underline: underline,
+                  code: true,
+                  highlight: highlight,
+                  linkUrl: linkUrl,
+                ),
+              );
+            } else {
+              segments.addAll(
+                _parseInlineWithFlags(
+                  inner,
+                  bold: bold || rawTag == 'b' || rawTag == 'strong',
+                  italic: italic || rawTag == 'i' || rawTag == 'em',
+                  strikethrough:
+                      strikethrough || rawTag == 'del' || rawTag == 's',
+                  underline: underline || rawTag == 'u',
+                  highlight: highlight || rawTag == 'mark',
+                  linkUrl: linkUrl,
+                ),
+              );
+            }
+            i = closeIdx + '</$rawTag>'.length;
+            continue;
+          }
+        }
       }
     }
 
-    // 链接 [label](url)
+    // 图片 ![alt](url)
+    if (line[i] == '!' && i + 1 < line.length && line[i + 1] == '[') {
+      final closeBracket = line.indexOf(']', i + 2);
+      if (closeBracket >= i + 2 &&
+          closeBracket + 1 < line.length &&
+          line[closeBracket + 1] == '(') {
+        final closeParen = _findBalancedParenEnd(line, closeBracket + 1);
+        if (closeParen > closeBracket + 2) {
+          final alt = line.substring(i + 2, closeBracket).trim();
+          final url = line.substring(closeBracket + 2, closeParen).trim();
+          flushPlain();
+          segments.add(
+            MdInlineSegment(
+              text: alt.isEmpty ? '图片' : alt,
+              bold: bold,
+              italic: italic,
+              strikethrough: strikethrough,
+              underline: underline,
+              highlight: highlight,
+              linkUrl: url,
+              isImage: true,
+            ),
+          );
+          i = closeParen + 1;
+          continue;
+        }
+      }
+    }
+
+    // 链接 [label](url)（支持括号嵌套与标签内部富文本）
     if (line[i] == '[') {
       final closeBracket = line.indexOf(']', i + 1);
       if (closeBracket > i + 1 &&
           closeBracket + 1 < line.length &&
           line[closeBracket + 1] == '(') {
-        final closeParen = line.indexOf(')', closeBracket + 2);
+        final closeParen = _findBalancedParenEnd(line, closeBracket + 1);
         if (closeParen > closeBracket + 2) {
+          final label = line.substring(i + 1, closeBracket);
+          final url = line.substring(closeBracket + 2, closeParen).trim();
           flushPlain();
-          segments.add(
-            MdInlineSegment(
-              text: line.substring(i + 1, closeBracket),
+          segments.addAll(
+            _parseInlineWithFlags(
+              label,
               bold: bold,
               italic: italic,
               strikethrough: strikethrough,
               underline: underline,
-              linkUrl: line.substring(closeBracket + 2, closeParen),
+              highlight: highlight,
+              linkUrl: url,
             ),
           );
           i = closeParen + 1;
@@ -676,7 +1181,7 @@ List<MdInlineSegment> _parseInlineWithFlags(
 
     // 三字符 ***粗斜体***
     if (line.startsWith('***', i)) {
-      final end = line.indexOf('***', i + 3);
+      final end = _findClosingDelimiter(line, i + 3, '***');
       if (end > i + 3) {
         flushPlain();
         segments.addAll(
@@ -686,6 +1191,8 @@ List<MdInlineSegment> _parseInlineWithFlags(
             italic: true,
             strikethrough: strikethrough,
             underline: underline,
+            highlight: highlight,
+            linkUrl: linkUrl,
           ),
         );
         i = end + 3;
@@ -697,22 +1204,13 @@ List<MdInlineSegment> _parseInlineWithFlags(
     if (i + 1 < line.length) {
       final pair = line.substring(i, i + 2);
       if (pair == '**' || pair == '__' || pair == '~~' || pair == '==') {
-        final end = line.indexOf(pair, i + 2);
-        if (end > i + 2) {
-          flushPlain();
-          final inner = line.substring(i + 2, end);
-          if (pair == '==') {
-            segments.add(
-              MdInlineSegment(
-                text: inner,
-                bold: bold,
-                italic: italic,
-                strikethrough: strikethrough,
-                underline: underline,
-                highlight: true,
-              ),
-            );
-          } else {
+        final canOpen = pair != '__' ||
+            !(_isWordCharAt(line, i - 1) && _isWordCharAt(line, i + 2));
+        if (canOpen) {
+          final end = _findClosingDelimiter(line, i + 2, pair);
+          if (end > i + 2) {
+            flushPlain();
+            final inner = line.substring(i + 2, end);
             segments.addAll(
               _parseInlineWithFlags(
                 inner,
@@ -720,34 +1218,71 @@ List<MdInlineSegment> _parseInlineWithFlags(
                 italic: italic,
                 strikethrough: strikethrough || pair == '~~',
                 underline: underline,
+                highlight: highlight || pair == '==',
+                linkUrl: linkUrl,
               ),
             );
+            i = end + 2;
+            continue;
           }
-          i = end + 2;
-          continue;
         }
       }
     }
 
-    // 单字符斜体：*斜体* / _斜体_
+    // 单字符斜体：*斜体* / _斜体_（词内下划线如 cmd_id / arm64_v8a 保持字面量）
     if (line[i] == '*' || line[i] == '_') {
       final delim = line[i];
-      final end = line.indexOf(delim, i + 1);
-      if (end > i + 1) {
-        final inner = line.substring(i + 1, end);
-        if (inner.trim().isNotEmpty && !inner.startsWith(' ')) {
-          flushPlain();
-          segments.addAll(
-            _parseInlineWithFlags(
-              inner,
-              bold: bold,
-              italic: true,
-              strikethrough: strikethrough,
-              underline: underline,
-            ),
-          );
-          i = end + 1;
-          continue;
+      final canOpen = delim != '_' ||
+          !(_isWordCharAt(line, i - 1) && _isWordCharAt(line, i + 1));
+      if (canOpen) {
+        final end = _findClosingDelimiter(line, i + 1, delim);
+        if (end > i + 1) {
+          final inner = line.substring(i + 1, end);
+          if (inner.trim().isNotEmpty && !inner.startsWith(' ')) {
+            flushPlain();
+            segments.addAll(
+              _parseInlineWithFlags(
+                inner,
+                bold: bold,
+                italic: true,
+                strikethrough: strikethrough,
+                underline: underline,
+                highlight: highlight,
+                linkUrl: linkUrl,
+              ),
+            );
+            i = end + 1;
+            continue;
+          }
+        }
+      }
+    }
+
+    // 裸 URL（https://... / http://...）
+    if (linkUrl == null &&
+        (line.startsWith('http://', i) || line.startsWith('https://', i))) {
+      final prevIsWord = _isWordCharAt(line, i - 1);
+      if (!prevIsWord) {
+        final match = _kBareUrlPattern.firstMatch(line.substring(i));
+        if (match != null) {
+          final cleaned = _trimTrailingUrlPunctuation(match.group(0)!);
+          if (cleaned.length > 'https://'.length ||
+              (cleaned.startsWith('http://') && cleaned.length > 7)) {
+            flushPlain();
+            segments.add(
+              MdInlineSegment(
+                text: cleaned,
+                bold: bold,
+                italic: italic,
+                strikethrough: strikethrough,
+                underline: underline,
+                highlight: highlight,
+                linkUrl: cleaned,
+              ),
+            );
+            i += cleaned.length;
+            continue;
+          }
         }
       }
     }
@@ -765,10 +1300,75 @@ List<MdInlineSegment> _parseInlineWithFlags(
         italic: italic,
         strikethrough: strikethrough,
         underline: underline,
+        highlight: highlight,
+        linkUrl: linkUrl,
       ),
     ];
   }
   return segments;
+}
+
+/// 将任意 Markdown 文本压平为单行可读纯文本摘要（剥离标题/粗体/反引号/表格分隔符等原始标记）。
+String stripMarkdownToPlainText(String source) {
+  final trimmed = source.trim();
+  if (trimmed.isEmpty) return '';
+  final blocks = parseNodeMarkdown(trimmed);
+  final parts = <String>[];
+
+  String flattenSegments(List<MdInlineSegment> segs) {
+    return segs
+        .map((s) => s.isImage ? '[图片: ${s.text}]' : s.text)
+        .join()
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
+  void collectBlock(MdBlock block) {
+    switch (block.type) {
+      case MdBlockType.divider:
+        return;
+      case MdBlockType.codeBlock:
+        final joined = block.codeLines
+            .join(' ')
+            .replaceAll(RegExp(r'\s+'), ' ')
+            .trim();
+        if (joined.isNotEmpty) parts.add(joined);
+      case MdBlockType.quote:
+        if (block.children.isNotEmpty) {
+          for (final child in block.children) {
+            collectBlock(child);
+          }
+        } else {
+          final text = flattenSegments(block.segments);
+          if (text.isNotEmpty) parts.add(text);
+        }
+      case MdBlockType.table:
+        final headerText = block.tableHeaders
+            .map(flattenSegments)
+            .where((s) => s.isNotEmpty)
+            .join(' · ');
+        if (headerText.isNotEmpty) parts.add(headerText);
+        for (final row in block.tableRows) {
+          final rowText = row
+              .map(flattenSegments)
+              .where((s) => s.isNotEmpty)
+              .join(' · ');
+          if (rowText.isNotEmpty) parts.add(rowText);
+        }
+      case MdBlockType.heading:
+      case MdBlockType.paragraph:
+      case MdBlockType.bullet:
+      case MdBlockType.ordered:
+      case MdBlockType.task:
+        final text = flattenSegments(block.segments);
+        if (text.isNotEmpty) parts.add(text);
+    }
+  }
+
+  for (final block in blocks) {
+    collectBlock(block);
+  }
+  return parts.join(' ').replaceAll(RegExp(r'\s+'), ' ').trim();
 }
 
 /// 从节点正文中提取首行纯文本（去掉标题 `#` 与多余换行），用于项目名称展示。
@@ -786,15 +1386,22 @@ String extractPlainFirstLine(String source) {
 
 TextStyle _headingStyleFor(TextStyle base, int level) {
   final factor = switch (level) {
-    1 => 1.28,
-    2 => 1.15,
-    _ => 1.06,
+    1 => 1.34,
+    2 => 1.20,
+    3 => 1.10,
+    4 => 1.04,
+    5 => 1.00,
+    _ => 0.95,
   };
   return base.copyWith(
     fontSize: (base.fontSize ?? 13.5) * factor,
     fontWeight: FontWeight.w700,
-    height: 1.28,
+    height: 1.3,
   );
+}
+
+double _orderedMarkerWidth(String marker, double baseFontSize) {
+  return math.max(_kListIndent, marker.length * baseFontSize * 0.62 + 6.0);
 }
 
 TextSpan _buildInlineSpan(
@@ -802,23 +1409,46 @@ TextSpan _buildInlineSpan(
   required TextStyle baseStyle,
   required Color accentColor,
   required bool isInverted,
+  ColorScheme? scheme,
   bool forceStrikethrough = false,
+  GestureRecognizer? Function(String url)? linkRecognizerFactory,
 }) {
   final baseFontSize = baseStyle.fontSize ?? 13.5;
+  final isDark = scheme?.brightness == Brightness.dark;
   final codeBg = isInverted
       ? Colors.white.withValues(alpha: 0.22)
-      : accentColor.withValues(alpha: 0.11);
+      : (isDark
+          ? (scheme?.surfaceContainerHighest ?? const Color(0xFF334155))
+              .withValues(alpha: 0.95)
+          : accentColor.withValues(alpha: 0.12));
+  final codeFg = isInverted
+      ? baseStyle.color
+      : (isDark
+          ? Color.lerp(accentColor, Colors.white, 0.45)
+          : Color.lerp(accentColor, Colors.black, 0.28));
   final highlightBg = isInverted
       ? const Color(0xFFFDE047).withValues(alpha: 0.42)
-      : const Color(0xFFFEF08A).withValues(alpha: 0.78);
-  final linkColor = isInverted ? Colors.white : accentColor;
+      : (isDark
+          ? const Color(0xFFFACC15).withValues(alpha: 0.28)
+          : const Color(0xFFFEF08A).withValues(alpha: 0.78));
+  final linkColor = isInverted
+      ? Colors.white
+      : (isDark
+          ? (Color.lerp(accentColor, Colors.white, 0.35) ?? accentColor)
+          : accentColor);
 
   return TextSpan(
     style: baseStyle,
     children: [
       for (final seg in segments)
         TextSpan(
-          text: seg.text,
+          text: seg.isImage ? '🖼 ${seg.text}' : seg.text,
+          recognizer: (seg.linkUrl != null && linkRecognizerFactory != null)
+              ? linkRecognizerFactory(seg.linkUrl!)
+              : null,
+          mouseCursor: (seg.linkUrl != null && linkRecognizerFactory != null)
+              ? SystemMouseCursors.click
+              : null,
           style: baseStyle.copyWith(
             fontWeight: seg.bold ? FontWeight.w700 : baseStyle.fontWeight,
             fontStyle: seg.italic ? FontStyle.italic : baseStyle.fontStyle,
@@ -828,7 +1458,9 @@ TextSpan _buildInlineSpan(
             fontSize: seg.code
                 ? math.max(10.5, baseFontSize - 1.2)
                 : baseStyle.fontSize,
-            color: seg.linkUrl != null ? linkColor : baseStyle.color,
+            color: seg.linkUrl != null
+                ? linkColor
+                : (seg.code ? codeFg : baseStyle.color),
             backgroundColor:
                 seg.code ? codeBg : (seg.highlight ? highlightBg : null),
             decoration: _combineDecorations(
@@ -860,6 +1492,210 @@ TextDecoration? _combineDecorations({
   return null;
 }
 
+Size _measureBlocks(
+  List<MdBlock> blocks, {
+  required double safeMaxW,
+  required TextStyle baseStyle,
+  required TextStyle codeStyle,
+  required TextAlign textAlign,
+}) {
+  var maxWidth = 0.0;
+  var totalHeight = 0.0;
+  final baseFontSize = baseStyle.fontSize ?? 13.5;
+
+  for (var i = 0; i < blocks.length; i++) {
+    final block = blocks[i];
+    if (i > 0) {
+      totalHeight += (block.hasTopGap || block.type == MdBlockType.heading)
+          ? _kParagraphGap
+          : _kBlockGap;
+    }
+
+    if (block.type == MdBlockType.divider) {
+      maxWidth = math.max(maxWidth, 64.0);
+      totalHeight += _kDividerHeight;
+      continue;
+    }
+
+    if (block.type == MdBlockType.codeBlock) {
+      final availW = math.max(20.0, safeMaxW - _kCodePadH * 2);
+      final tp = TextPainter(
+        text: TextSpan(text: block.codeLines.join('\n'), style: codeStyle),
+        textDirection: TextDirection.ltr,
+        textAlign: textAlign,
+      )..layout(maxWidth: availW);
+      final langBarH = block.language != null ? _kCodeLangHeaderHeight : 0.0;
+      maxWidth = math.max(maxWidth, tp.width + _kCodePadH * 2);
+      totalHeight += tp.height + _kCodePadV * 2 + langBarH;
+      tp.dispose();
+      continue;
+    }
+
+    if (block.type == MdBlockType.quote) {
+      final innerMaxW = math.max(20.0, safeMaxW - _kQuoteIndent);
+      final innerSize = block.children.isNotEmpty
+          ? _measureBlocks(
+              block.children,
+              safeMaxW: innerMaxW,
+              baseStyle: baseStyle.copyWith(fontStyle: FontStyle.italic),
+              codeStyle: codeStyle,
+              textAlign: textAlign,
+            )
+          : () {
+              final tp = TextPainter(
+                text: _buildInlineSpan(
+                  block.segments,
+                  baseStyle: baseStyle.copyWith(fontStyle: FontStyle.italic),
+                  accentColor: Colors.blue,
+                  isInverted: false,
+                ),
+                textDirection: TextDirection.ltr,
+                textAlign: textAlign,
+              )..layout(maxWidth: innerMaxW);
+              final s = Size(tp.width, tp.height);
+              tp.dispose();
+              return s;
+            }();
+      maxWidth = math.max(maxWidth, innerSize.width + _kQuoteIndent);
+      totalHeight += innerSize.height + _kQuotePadV * 2;
+      continue;
+    }
+
+    if (block.type == MdBlockType.table) {
+      final colCount = block.tableHeaders.length;
+      if (colCount == 0) continue;
+      final colWidths = List<double>.filled(colCount, _kTableMinCellWidth);
+      double measureCellHeight(
+        List<MdInlineSegment> segs,
+        double maxCellW,
+        bool isHeader,
+      ) {
+        final tp = TextPainter(
+          text: _buildInlineSpan(
+            segs,
+            baseStyle: isHeader
+                ? baseStyle.copyWith(fontWeight: FontWeight.w700)
+                : baseStyle,
+            accentColor: Colors.blue,
+            isInverted: false,
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout(maxWidth: math.max(20.0, maxCellW));
+        final h = tp.height;
+        tp.dispose();
+        return h;
+      }
+
+      for (var c = 0; c < colCount; c++) {
+        final tp = TextPainter(
+          text: _buildInlineSpan(
+            block.tableHeaders[c],
+            baseStyle: baseStyle.copyWith(fontWeight: FontWeight.w700),
+            accentColor: Colors.blue,
+            isInverted: false,
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout(maxWidth: _kTableMaxCellWidth - _kTableCellPadH * 2);
+        colWidths[c] = math.max(
+          colWidths[c],
+          (tp.width + _kTableCellPadH * 2).clamp(
+            _kTableMinCellWidth,
+            _kTableMaxCellWidth,
+          ),
+        );
+        tp.dispose();
+        for (final row in block.tableRows) {
+          final cellTp = TextPainter(
+            text: _buildInlineSpan(
+              c < row.length ? row[c] : const <MdInlineSegment>[],
+              baseStyle: baseStyle,
+              accentColor: Colors.blue,
+              isInverted: false,
+            ),
+            textDirection: TextDirection.ltr,
+          )..layout(maxWidth: _kTableMaxCellWidth - _kTableCellPadH * 2);
+          colWidths[c] = math.max(
+            colWidths[c],
+            (cellTp.width + _kTableCellPadH * 2).clamp(
+              _kTableMinCellWidth,
+              _kTableMaxCellWidth,
+            ),
+          );
+          cellTp.dispose();
+        }
+      }
+
+      final naturalTableW =
+          colWidths.fold<double>(0.0, (sum, w) => sum + w) + 2.0;
+      maxWidth = math.max(maxWidth, math.min(safeMaxW, naturalTableW));
+
+      var headerH = 0.0;
+      for (var c = 0; c < colCount; c++) {
+        headerH = math.max(
+          headerH,
+          measureCellHeight(
+            block.tableHeaders[c],
+            colWidths[c] - _kTableCellPadH * 2,
+            true,
+          ),
+        );
+      }
+      var tableH = headerH + _kTableCellPadV * 2;
+      for (final row in block.tableRows) {
+        var rowH = 0.0;
+        for (var c = 0; c < colCount; c++) {
+          rowH = math.max(
+            rowH,
+            measureCellHeight(
+              c < row.length ? row[c] : const <MdInlineSegment>[],
+              colWidths[c] - _kTableCellPadH * 2,
+              false,
+            ),
+          );
+        }
+        tableH += rowH + _kTableCellPadV * 2;
+      }
+      totalHeight += tableH + 2.0;
+      continue;
+    }
+
+    final indent = switch (block.type) {
+      MdBlockType.ordered =>
+        _orderedMarkerWidth(block.marker ?? '1.', baseFontSize) +
+            block.level * _kNestedListStep,
+      MdBlockType.bullet || MdBlockType.task =>
+        _kListIndent + block.level * _kNestedListStep,
+      _ => 0.0,
+    };
+    final style = block.type == MdBlockType.heading
+        ? _headingStyleFor(baseStyle, block.level)
+        : baseStyle;
+
+    final availW = math.max(20.0, safeMaxW - indent);
+    final span = _buildInlineSpan(
+      block.segments,
+      baseStyle: style,
+      accentColor: Colors.blue,
+      isInverted: false,
+      forceStrikethrough: block.type == MdBlockType.task && block.checked == true,
+    );
+    final tp = TextPainter(
+      text: span,
+      textDirection: TextDirection.ltr,
+      textAlign: textAlign,
+    )..layout(maxWidth: availW);
+
+    maxWidth = math.max(maxWidth, tp.width + indent);
+    totalHeight += math.max(
+      tp.height,
+      block.type == MdBlockType.task ? 16.0 : 0.0,
+    );
+    tp.dispose();
+  }
+
+  return Size(maxWidth, totalHeight);
+}
+
 /// 精确测量 Markdown 节点正文在给定最大宽度下的宽高（与 `MarkdownNodeContent` 严格同源）。
 Size measureNodeMarkdown(
   String source, {
@@ -887,69 +1723,17 @@ Size measureNodeMarkdown(
   );
 
   final safeMaxW = math.max(24.0, maxTextWidth);
-  var maxWidth = 0.0;
-  var totalHeight = 0.0;
-
-  for (var i = 0; i < blocks.length; i++) {
-    final block = blocks[i];
-    if (i > 0) totalHeight += _kBlockGap;
-
-    if (block.type == MdBlockType.divider) {
-      maxWidth = math.max(maxWidth, 64.0);
-      totalHeight += _kDividerHeight;
-      continue;
-    }
-
-    if (block.type == MdBlockType.codeBlock) {
-      final availW = math.max(20.0, safeMaxW - _kCodePadH * 2);
-      final tp = TextPainter(
-        text: TextSpan(text: block.codeLines.join('\n'), style: codeStyle),
-        textDirection: TextDirection.ltr,
-        textAlign: textAlign,
-      )..layout(maxWidth: availW);
-      maxWidth = math.max(maxWidth, tp.width + _kCodePadH * 2);
-      totalHeight += tp.height + _kCodePadV * 2;
-      tp.dispose();
-      continue;
-    }
-
-    final indent = switch (block.type) {
-      MdBlockType.quote => _kQuoteIndent,
-      MdBlockType.bullet || MdBlockType.ordered || MdBlockType.task =>
-        _kListIndent + block.level * _kNestedListStep,
-      _ => 0.0,
-    };
-    final style = block.type == MdBlockType.heading
-        ? _headingStyleFor(baseStyle, block.level)
-        : (block.type == MdBlockType.quote
-            ? baseStyle.copyWith(fontStyle: FontStyle.italic)
-            : baseStyle);
-
-    final availW = math.max(20.0, safeMaxW - indent);
-    final span = _buildInlineSpan(
-      block.segments,
-      baseStyle: style,
-      accentColor: Colors.blue,
-      isInverted: false,
-      forceStrikethrough: block.type == MdBlockType.task && block.checked == true,
-    );
-    final tp = TextPainter(
-      text: span,
-      textDirection: TextDirection.ltr,
-      textAlign: textAlign,
-    )..layout(maxWidth: availW);
-
-    maxWidth = math.max(maxWidth, tp.width + indent);
-    totalHeight += math.max(
-      tp.height,
-      block.type == MdBlockType.task ? 16.0 : 0.0,
-    );
-    tp.dispose();
-  }
+  final measured = _measureBlocks(
+    blocks,
+    safeMaxW: safeMaxW,
+    baseStyle: baseStyle,
+    codeStyle: codeStyle,
+    textAlign: textAlign,
+  );
 
   return Size(
-    math.min(safeMaxW, math.max(32.0, maxWidth.ceilToDouble())),
-    totalHeight.ceilToDouble() + _kHeightSafetyBuffer,
+    math.min(safeMaxW, math.max(32.0, measured.width.ceilToDouble())),
+    measured.height.ceilToDouble() + _kHeightSafetyBuffer,
   );
 }
 
@@ -988,8 +1772,8 @@ Size measureNodeInlineNoteBox(
   return Size(boxWidth, totalHeight);
 }
 
-/// 节点内嵌 Markdown 富文本渲染组件。
-class MarkdownNodeContent extends StatelessWidget {
+/// 节点内嵌 Markdown 富文本渲染组件（全站统一解析与排版内核）。
+class MarkdownNodeContent extends StatefulWidget {
   const MarkdownNodeContent({
     super.key,
     required this.source,
@@ -997,6 +1781,8 @@ class MarkdownNodeContent extends StatelessWidget {
     required this.accentColor,
     this.isInverted = false,
     this.textAlign = TextAlign.left,
+    this.selectable = false,
+    this.onTapLink,
   });
 
   final String source;
@@ -1004,14 +1790,46 @@ class MarkdownNodeContent extends StatelessWidget {
   final Color accentColor;
   final bool isInverted;
   final TextAlign textAlign;
+  final bool selectable;
+  final ValueChanged<String>? onTapLink;
+
+  @override
+  State<MarkdownNodeContent> createState() => _MarkdownNodeContentState();
+}
+
+class _MarkdownNodeContentState extends State<MarkdownNodeContent> {
+  final List<TapGestureRecognizer> _recognizers = <TapGestureRecognizer>[];
+
+  void _disposeRecognizers() {
+    for (final r in _recognizers) {
+      r.dispose();
+    }
+    _recognizers.clear();
+  }
+
+  GestureRecognizer? _makeLinkRecognizer(String url) {
+    final handler = widget.onTapLink;
+    if (handler == null) return null;
+    final rec = TapGestureRecognizer()..onTap = () => handler(url);
+    _recognizers.add(rec);
+    return rec;
+  }
+
+  @override
+  void dispose() {
+    _disposeRecognizers();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final blocks = parseNodeMarkdown(source);
-    final effectiveBase = baseStyle.copyWith(height: 1.35);
+    _disposeRecognizers();
+    final blocks = parseNodeMarkdown(widget.source);
+    final effectiveBase = widget.baseStyle.copyWith(height: 1.35);
 
-    // 单行纯文本快速路径，保持最佳渲染性能与 find.text() 兼容
-    if (blocks.length == 1 &&
+    // 非可选中模式下的单行纯文本快速路径，保持最佳画布性能与 find.text() 兼容
+    if (!widget.selectable &&
+        blocks.length == 1 &&
         blocks.first.type == MdBlockType.paragraph &&
         blocks.first.segments.length == 1) {
       final seg = blocks.first.segments.first;
@@ -1021,30 +1839,61 @@ class MarkdownNodeContent extends StatelessWidget {
           !seg.underline &&
           !seg.code &&
           !seg.highlight &&
+          !seg.isImage &&
           seg.linkUrl == null) {
         return SizedBox(
-          width: textAlign == TextAlign.left ? null : double.infinity,
+          width: widget.textAlign == TextAlign.left ? null : double.infinity,
           child: Text(
             seg.text,
             style: effectiveBase,
-            textAlign: textAlign,
+            textAlign: widget.textAlign,
           ),
         );
       }
     }
 
     final scheme = Theme.of(context).colorScheme;
-    final muted = isInverted
+    final isDark = scheme.brightness == Brightness.dark;
+    final muted = widget.isInverted
         ? Colors.white.withValues(alpha: 0.85)
         : scheme.onSurfaceVariant;
-    final codeBg = isInverted
+    final codeBg = widget.isInverted
         ? Colors.black.withValues(alpha: 0.24)
-        : scheme.surfaceContainerHighest.withValues(alpha: 0.72);
-    final quoteBarColor = isInverted
+        : (isDark
+            ? scheme.surfaceContainerHighest.withValues(alpha: 0.82)
+            : scheme.surfaceContainerHighest.withValues(alpha: 0.65));
+    final quoteBarColor = widget.isInverted
         ? Colors.white.withValues(alpha: 0.72)
-        : accentColor.withValues(alpha: 0.85);
+        : widget.accentColor.withValues(alpha: 0.85);
+    final quoteBgColor = widget.isInverted
+        ? Colors.white.withValues(alpha: 0.08)
+        : widget.accentColor.withValues(alpha: isDark ? 0.08 : 0.05);
 
-    final crossAlign = switch (textAlign) {
+    final column = _buildBlockColumn(
+      blocks,
+      effectiveBase: effectiveBase,
+      scheme: scheme,
+      muted: muted,
+      codeBg: codeBg,
+      quoteBarColor: quoteBarColor,
+      quoteBgColor: quoteBgColor,
+    );
+    if (widget.selectable) {
+      return SelectionArea(child: column);
+    }
+    return column;
+  }
+
+  Widget _buildBlockColumn(
+    List<MdBlock> blocks, {
+    required TextStyle effectiveBase,
+    required ColorScheme scheme,
+    required Color muted,
+    required Color codeBg,
+    required Color quoteBarColor,
+    required Color quoteBgColor,
+  }) {
+    final crossAlign = switch (widget.textAlign) {
       TextAlign.center => CrossAxisAlignment.center,
       TextAlign.right => CrossAxisAlignment.end,
       _ => CrossAxisAlignment.start,
@@ -1055,13 +1904,21 @@ class MarkdownNodeContent extends StatelessWidget {
       crossAxisAlignment: crossAlign,
       children: [
         for (var i = 0; i < blocks.length; i++) ...[
-          if (i > 0) const SizedBox(height: _kBlockGap),
+          if (i > 0)
+            SizedBox(
+              height:
+                  (blocks[i].hasTopGap || blocks[i].type == MdBlockType.heading)
+                      ? _kParagraphGap
+                      : _kBlockGap,
+            ),
           _buildBlock(
             blocks[i],
             effectiveBase: effectiveBase,
+            scheme: scheme,
             muted: muted,
             codeBg: codeBg,
             quoteBarColor: quoteBarColor,
+            quoteBgColor: quoteBgColor,
           ),
         ],
       ],
@@ -1071,20 +1928,27 @@ class MarkdownNodeContent extends StatelessWidget {
   Widget _buildBlock(
     MdBlock block, {
     required TextStyle effectiveBase,
+    required ColorScheme scheme,
     required Color muted,
     required Color codeBg,
     required Color quoteBarColor,
+    required Color quoteBgColor,
   }) {
+    final linkFactory = widget.onTapLink != null ? _makeLinkRecognizer : null;
+    final isDark = scheme.brightness == Brightness.dark;
+
     switch (block.type) {
       case MdBlockType.heading:
         return Text.rich(
           _buildInlineSpan(
             block.segments,
             baseStyle: _headingStyleFor(effectiveBase, block.level),
-            accentColor: accentColor,
-            isInverted: isInverted,
+            accentColor: widget.accentColor,
+            isInverted: widget.isInverted,
+            scheme: scheme,
+            linkRecognizerFactory: linkFactory,
           ),
-          textAlign: textAlign,
+          textAlign: widget.textAlign,
         );
 
       case MdBlockType.paragraph:
@@ -1092,41 +1956,60 @@ class MarkdownNodeContent extends StatelessWidget {
           _buildInlineSpan(
             block.segments,
             baseStyle: effectiveBase,
-            accentColor: accentColor,
-            isInverted: isInverted,
+            accentColor: widget.accentColor,
+            isInverted: widget.isInverted,
+            scheme: scheme,
+            linkRecognizerFactory: linkFactory,
           ),
-          textAlign: textAlign,
+          textAlign: widget.textAlign,
         );
 
       case MdBlockType.quote:
-        return IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Container(
-                width: 3,
-                margin: const EdgeInsets.only(right: 7),
-                decoration: BoxDecoration(
-                  color: quoteBarColor,
-                  borderRadius: BorderRadius.circular(2),
-                ),
+        return Container(
+          width: double.infinity,
+          decoration: BoxDecoration(
+            color: quoteBgColor,
+            borderRadius: BorderRadius.circular(6),
+            border: Border(
+              left: BorderSide(
+                color: quoteBarColor,
+                width: _kQuoteBorderWidth,
               ),
-              Expanded(
-                child: Text.rich(
+            ),
+          ),
+          padding: const EdgeInsets.fromLTRB(
+            _kQuotePadLeft,
+            _kQuotePadV,
+            _kQuotePadRight,
+            _kQuotePadV,
+          ),
+          child: block.children.isNotEmpty
+              ? _buildBlockColumn(
+                  block.children,
+                  effectiveBase: effectiveBase.copyWith(
+                    color: muted,
+                    fontStyle: FontStyle.italic,
+                  ),
+                  scheme: scheme,
+                  muted: muted,
+                  codeBg: codeBg,
+                  quoteBarColor: quoteBarColor,
+                  quoteBgColor: quoteBgColor,
+                )
+              : Text.rich(
                   _buildInlineSpan(
                     block.segments,
                     baseStyle: effectiveBase.copyWith(
                       color: muted,
                       fontStyle: FontStyle.italic,
                     ),
-                    accentColor: accentColor,
-                    isInverted: isInverted,
+                    accentColor: widget.accentColor,
+                    isInverted: widget.isInverted,
+                    scheme: scheme,
+                    linkRecognizerFactory: linkFactory,
                   ),
-                  textAlign: textAlign,
+                  textAlign: widget.textAlign,
                 ),
-              ),
-            ],
-          ),
         );
 
       case MdBlockType.divider:
@@ -1136,7 +2019,7 @@ class MarkdownNodeContent extends StatelessWidget {
           child: Center(
             child: Container(
               height: 1,
-              color: muted.withValues(alpha: isInverted ? 0.36 : 0.28),
+              color: muted.withValues(alpha: widget.isInverted ? 0.36 : 0.28),
             ),
           ),
         );
@@ -1152,7 +2035,7 @@ class MarkdownNodeContent extends StatelessWidget {
                 child: Text(
                   block.level > 0 ? '◦' : '•',
                   style: effectiveBase.copyWith(
-                    color: isInverted ? Colors.white : accentColor,
+                    color: widget.isInverted ? Colors.white : widget.accentColor,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
@@ -1162,10 +2045,12 @@ class MarkdownNodeContent extends StatelessWidget {
                   _buildInlineSpan(
                     block.segments,
                     baseStyle: effectiveBase,
-                    accentColor: accentColor,
-                    isInverted: isInverted,
+                    accentColor: widget.accentColor,
+                    isInverted: widget.isInverted,
+                    scheme: scheme,
+                    linkRecognizerFactory: linkFactory,
                   ),
-                  textAlign: textAlign,
+                  textAlign: widget.textAlign,
                 ),
               ),
             ],
@@ -1173,20 +2058,25 @@ class MarkdownNodeContent extends StatelessWidget {
         );
 
       case MdBlockType.ordered:
+        final marker = block.marker ?? '1.';
+        final baseFontSize = effectiveBase.fontSize ?? 13.5;
+        final markerW = _orderedMarkerWidth(marker, baseFontSize);
         return Padding(
           padding: EdgeInsets.only(left: block.level * _kNestedListStep),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               SizedBox(
-                width: _kListIndent,
+                width: markerW,
                 child: Text(
-                  block.marker ?? '1.',
+                  marker,
+                  maxLines: 1,
+                  softWrap: false,
                   style: effectiveBase.copyWith(
                     color: muted,
                     fontWeight: FontWeight.w600,
-                    fontSize:
-                        math.max(10.5, (effectiveBase.fontSize ?? 13.5) - 1),
+                    fontSize: math.max(10.5, baseFontSize - 1),
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
               ),
@@ -1195,10 +2085,12 @@ class MarkdownNodeContent extends StatelessWidget {
                   _buildInlineSpan(
                     block.segments,
                     baseStyle: effectiveBase,
-                    accentColor: accentColor,
-                    isInverted: isInverted,
+                    accentColor: widget.accentColor,
+                    isInverted: widget.isInverted,
+                    scheme: scheme,
+                    linkRecognizerFactory: linkFactory,
                   ),
-                  textAlign: textAlign,
+                  textAlign: widget.textAlign,
                 ),
               ),
             ],
@@ -1221,9 +2113,9 @@ class MarkdownNodeContent extends StatelessWidget {
                         ? AetherIcons.checkBox
                         : AetherIcons.checkBoxOutlineBlank,
                     size: 13.5,
-                    color: isInverted
+                    color: widget.isInverted
                         ? Colors.white
-                        : (isChecked ? accentColor : muted),
+                        : (isChecked ? widget.accentColor : muted),
                   ),
                 ),
               ),
@@ -1234,11 +2126,13 @@ class MarkdownNodeContent extends StatelessWidget {
                     baseStyle: effectiveBase.copyWith(
                       color: isChecked ? muted : effectiveBase.color,
                     ),
-                    accentColor: accentColor,
-                    isInverted: isInverted,
+                    accentColor: widget.accentColor,
+                    isInverted: widget.isInverted,
+                    scheme: scheme,
                     forceStrikethrough: isChecked,
+                    linkRecognizerFactory: linkFactory,
                   ),
-                  textAlign: textAlign,
+                  textAlign: widget.textAlign,
                 ),
               ),
             ],
@@ -1246,25 +2140,166 @@ class MarkdownNodeContent extends StatelessWidget {
         );
 
       case MdBlockType.codeBlock:
+        final borderColor = widget.isInverted
+            ? Colors.white.withValues(alpha: 0.22)
+            : scheme.outlineVariant.withValues(alpha: isDark ? 0.55 : 0.45);
         final codeStyle = effectiveBase.copyWith(
           fontSize: math.max(10.5, (effectiveBase.fontSize ?? 13.5) - 1.5),
           fontWeight: FontWeight.w400,
+          fontFamily: _kMonoFallback.first,
           fontFamilyFallback: _kMonoFallback,
         );
         return Container(
           width: double.infinity,
-          padding: const EdgeInsets.symmetric(
-            horizontal: _kCodePadH,
-            vertical: _kCodePadV,
-          ),
           decoration: BoxDecoration(
             color: codeBg,
             borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: borderColor, width: 0.8),
           ),
-          child: Text(
-            block.codeLines.join('\n'),
-            style: codeStyle,
-            textAlign: textAlign,
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (block.language != null)
+                Container(
+                  height: _kCodeLangHeaderHeight,
+                  padding: const EdgeInsets.symmetric(horizontal: _kCodePadH),
+                  alignment: Alignment.centerLeft,
+                  decoration: BoxDecoration(
+                    color: widget.isInverted
+                        ? Colors.black.withValues(alpha: 0.14)
+                        : scheme.onSurface.withValues(alpha: 0.05),
+                    border: Border(
+                      bottom: BorderSide(color: borderColor, width: 0.6),
+                    ),
+                  ),
+                  child: Text(
+                    block.language!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                      fontFamily: _kMonoFallback.first,
+                      fontFamilyFallback: _kMonoFallback,
+                      color: muted,
+                      letterSpacing: 0.2,
+                    ),
+                  ),
+                ),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: _kCodePadH,
+                  vertical: _kCodePadV,
+                ),
+                child: Text(
+                  block.codeLines.join('\n'),
+                  style: codeStyle,
+                  textAlign: widget.textAlign,
+                ),
+              ),
+            ],
+          ),
+        );
+
+      case MdBlockType.table:
+        final colCount = block.tableHeaders.length;
+        if (colCount == 0) return const SizedBox.shrink();
+        final borderColor = widget.isInverted
+            ? Colors.white.withValues(alpha: 0.26)
+            : scheme.outlineVariant.withValues(alpha: isDark ? 0.6 : 0.55);
+        final headerBg = widget.isInverted
+            ? Colors.white.withValues(alpha: 0.14)
+            : scheme.onSurface.withValues(alpha: isDark ? 0.08 : 0.055);
+        final stripeBg = widget.isInverted
+            ? Colors.white.withValues(alpha: 0.05)
+            : scheme.onSurface.withValues(alpha: isDark ? 0.03 : 0.02);
+
+        Alignment alignFor(TextAlign ta) => switch (ta) {
+              TextAlign.center => Alignment.center,
+              TextAlign.right => Alignment.centerRight,
+              _ => Alignment.centerLeft,
+            };
+
+        Widget buildCell(
+          List<MdInlineSegment> segs,
+          int colIdx, {
+          required bool isHeader,
+        }) {
+          final ta = colIdx < block.tableAlignments.length
+              ? block.tableAlignments[colIdx]
+              : TextAlign.left;
+          return ConstrainedBox(
+            constraints: const BoxConstraints(
+              minWidth: _kTableMinCellWidth,
+              maxWidth: _kTableMaxCellWidth,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: _kTableCellPadH,
+                vertical: _kTableCellPadV,
+              ),
+              child: Align(
+                alignment: alignFor(ta),
+                child: Text.rich(
+                  _buildInlineSpan(
+                    segs,
+                    baseStyle: isHeader
+                        ? effectiveBase.copyWith(fontWeight: FontWeight.w700)
+                        : effectiveBase,
+                    accentColor: widget.accentColor,
+                    isInverted: widget.isInverted,
+                    scheme: scheme,
+                    linkRecognizerFactory: linkFactory,
+                  ),
+                  textAlign: ta,
+                ),
+              ),
+            ),
+          );
+        }
+
+        return Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: borderColor, width: 0.8),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Table(
+              defaultColumnWidth: const IntrinsicColumnWidth(),
+              defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+              border: TableBorder.symmetric(
+                inside: BorderSide(color: borderColor, width: 0.6),
+              ),
+              children: [
+                TableRow(
+                  decoration: BoxDecoration(color: headerBg),
+                  children: [
+                    for (var c = 0; c < colCount; c++)
+                      buildCell(block.tableHeaders[c], c, isHeader: true),
+                  ],
+                ),
+                for (var r = 0; r < block.tableRows.length; r++)
+                  TableRow(
+                    decoration:
+                        r.isOdd ? BoxDecoration(color: stripeBg) : null,
+                    children: [
+                      for (var c = 0; c < colCount; c++)
+                        buildCell(
+                          c < block.tableRows[r].length
+                              ? block.tableRows[r][c]
+                              : const <MdInlineSegment>[],
+                          c,
+                          isHeader: false,
+                        ),
+                    ],
+                  ),
+              ],
+            ),
           ),
         );
     }

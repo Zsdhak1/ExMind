@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 
 import '../models/mind_map_project.dart';
 import '../models/mind_node.dart';
+import 'bounded_zip_reader.dart';
 
 /// ExMind 通用导图导入/导出编解码器：
 /// - 导出：标准 Markdown 大纲（保留任务复选框、核心交付物、备注、链接）与 ExMind 完整 JSON 备份；
@@ -286,10 +287,11 @@ class MindMapIoCodec {
     Uint8List bytes, {
     String fallbackName = '导入的导图',
   }) {
-    final archive = ZipDecoder().decodeBytes(bytes);
+    final archive = decodeZipArchiveBounded(bytes);
     ArchiveFile? jsonEntry;
     ArchiveFile? xmlEntry;
     for (final f in archive) {
+      if (!f.isFile) continue;
       final lower = f.name.toLowerCase();
       if (lower == 'content.json' || lower.endsWith('/content.json')) {
         jsonEntry = f;
@@ -300,14 +302,14 @@ class MindMapIoCodec {
 
     if (jsonEntry != null) {
       final text = utf8.decode(
-        jsonEntry.content as List<int>,
+        readZipEntryBytesBounded(jsonEntry),
         allowMalformed: true,
       );
       return _parseArchiveContentJson(text, fallbackName: fallbackName);
     }
     if (xmlEntry != null) {
       final text = utf8.decode(
-        xmlEntry.content as List<int>,
+        readZipEntryBytesBounded(xmlEntry),
         allowMalformed: true,
       );
       return _parseArchiveContentXml(text, fallbackName: fallbackName);
@@ -343,7 +345,11 @@ class MindMapIoCodec {
       bool isRoot = false,
       bool isFloating = false,
       int floatingIndex = 0,
+      int depth = 0,
     }) {
+      if (depth > 128) {
+        throw const FormatException('导图层级过深（超过 128 层）');
+      }
       final id = isRoot ? 'root' : 'node_${_uuid.v4().substring(0, 8)}';
       final rawId = topic['id']?.toString();
       if (rawId != null && rawId.isNotEmpty) {
@@ -405,6 +411,7 @@ class MindMapIoCodec {
           final cid = parseTopic(
             Map<String, dynamic>.from(c),
             parentId: id,
+            depth: depth + 1,
           );
           childrenMap[id]!.add(cid);
           attachedIds.add(cid);
@@ -422,6 +429,7 @@ class MindMapIoCodec {
             parentId: 'root',
             isFloating: true,
             floatingIndex: i,
+            depth: depth + 1,
           );
           childrenMap.putIfAbsent('root', () => <String>[]).add(did);
         }
@@ -544,21 +552,36 @@ class MindMapIoCodec {
     final nodes = <String, MindNode>{};
     final childrenMap = <String, List<String>>{};
     final topicStack = <String>[];
+    final topicHasTitle = <String>{};
     String? rootId;
 
     final tagRe = RegExp(
-      r'<(/?)(topic|title)\b[^>]*>|([^<]+)',
+      r'<(/?)(topic|title|boundary|relationship|summary|notes|labels)\b[^>]*>|([^<]+)',
       caseSensitive: false,
     );
     var inTitle = false;
+    var ignoredDepth = 0;
     final titleBuf = StringBuffer();
 
     for (final m in tagRe.allMatches(xml)) {
+      final rawMatch = m.group(0)!;
       final isClosing = m.group(1) == '/';
       final tagName = m.group(2)?.toLowerCase();
       final textChunk = m.group(3);
+      final isSelfClosing =
+          tagName != null && !isClosing && rawMatch.trimRight().endsWith('/>');
 
-      if (tagName == 'topic') {
+      if (tagName == 'boundary' ||
+          tagName == 'relationship' ||
+          tagName == 'summary' ||
+          tagName == 'notes' ||
+          tagName == 'labels') {
+        if (!isClosing && !isSelfClosing) {
+          ignoredDepth++;
+        } else if (isClosing && ignoredDepth > 0) {
+          ignoredDepth--;
+        }
+      } else if (tagName == 'topic') {
         if (!isClosing) {
           final isRoot = rootId == null;
           final id = isRoot ? 'root' : 'node_${_uuid.v4().substring(0, 8)}';
@@ -575,25 +598,32 @@ class MindMapIoCodec {
           if (parentId != null) {
             childrenMap[parentId]!.add(id);
           }
-          topicStack.add(id);
+          if (!isSelfClosing) {
+            topicStack.add(id);
+          }
         } else if (topicStack.isNotEmpty) {
           topicStack.removeLast();
         }
       } else if (tagName == 'title') {
         if (!isClosing) {
-          inTitle = true;
-          titleBuf.clear();
-        } else {
+          if (ignoredDepth == 0 && !isSelfClosing) {
+            inTitle = true;
+            titleBuf.clear();
+          }
+        } else if (inTitle) {
           inTitle = false;
-          if (topicStack.isNotEmpty) {
+          if (ignoredDepth == 0 && topicStack.isNotEmpty) {
             final curId = topicStack.last;
-            final decodedTitle = _unescapeXml(titleBuf.toString()).trim();
-            if (decodedTitle.isNotEmpty) {
-              nodes[curId] = nodes[curId]!.copyWith(title: decodedTitle);
+            if (!topicHasTitle.contains(curId)) {
+              final decodedTitle = _unescapeXml(titleBuf.toString()).trim();
+              if (decodedTitle.isNotEmpty) {
+                nodes[curId] = nodes[curId]!.copyWith(title: decodedTitle);
+                topicHasTitle.add(curId);
+              }
             }
           }
         }
-      } else if (textChunk != null && inTitle) {
+      } else if (textChunk != null && inTitle && ignoredDepth == 0) {
         titleBuf.write(textChunk);
       }
     }
@@ -619,10 +649,10 @@ class MindMapIoCodec {
 
   static String _unescapeXml(String input) {
     return input
-        .replaceAll('&amp;', '&')
         .replaceAll('&lt;', '<')
         .replaceAll('&gt;', '>')
         .replaceAll('&quot;', '"')
-        .replaceAll('&apos;', "'");
+        .replaceAll('&apos;', "'")
+        .replaceAll('&amp;', '&');
   }
 }

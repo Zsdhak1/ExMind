@@ -105,6 +105,14 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
   bool _reduceMotion = false;
   double? _lastBoundedExpandedHeight;
 
+  MindMapProject? _cachedTodosProject;
+  bool? _cachedTodosIncludeHarness;
+  List<_ProjectTodoEntry> _cachedTodos = const <_ProjectTodoEntry>[];
+  int _cachedDoneCount = 0;
+
+  (int, int, TextScaler, TextDirection)? _cachedPillWidthKey;
+  double _cachedPillWidth = 108.0;
+
   @override
   void initState() {
     super.initState();
@@ -186,6 +194,10 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
   ) {
     final textScaler = MediaQuery.textScalerOf(context);
     final textDirection = Directionality.of(context);
+    final cacheKey = (doneCount, totalCount, textScaler, textDirection);
+    if (_cachedPillWidthKey == cacheKey) {
+      return _cachedPillWidth;
+    }
     final baseStyle = DefaultTextStyle.of(context).style;
     final titleStyle = baseStyle.merge(
       const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
@@ -211,10 +223,14 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
 
     final badgeWidth = math.max(16.0, badgePainter.width + 8.0);
     // 水平内边距 (12*2) + 图标 (14) + 间距 (6*2) + 标题 + 计数徽章 + 亚像素余量 (4)
-    final measured = 24.0 + 14.0 + 12.0 + titlePainter.width + badgeWidth + 4.0;
+    final measured = (24.0 + 14.0 + 12.0 + titlePainter.width + badgeWidth + 4.0)
+        .ceilToDouble()
+        .clamp(108.0, 220.0);
     titlePainter.dispose();
     badgePainter.dispose();
-    return measured.ceilToDouble().clamp(108.0, 220.0);
+    _cachedPillWidthKey = cacheKey;
+    _cachedPillWidth = measured;
+    return measured;
   }
 
   double _resolveExpandedHeight(
@@ -248,6 +264,10 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
   }
 
   List<_ProjectTodoEntry> _collectTodos(MindMapProject project) {
+    if (identical(_cachedTodosProject, project) &&
+        _cachedTodosIncludeHarness == _includeHarness) {
+      return _cachedTodos;
+    }
     final out = <_ProjectTodoEntry>[];
     final visited = <String>{};
 
@@ -315,6 +335,10 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
     }
 
     walk(project.rootNodeId, null);
+    _cachedTodosProject = project;
+    _cachedTodosIncludeHarness = _includeHarness;
+    _cachedTodos = out;
+    _cachedDoneCount = out.where((e) => e.isDone).length;
     return out;
   }
 
@@ -553,11 +577,14 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
     final lab = AetherSurfaceLab.maybeOf(context);
 
     final allEntries = _collectTodos(project);
-    final doneCount = allEntries.where((e) => e.isDone).length;
+    final doneCount = _cachedDoneCount;
     final totalCount = allEntries.length;
     final ratio = totalCount == 0 ? 0.0 : doneCount / totalCount;
 
-    final pillWidth = _measurePillWidth(context, doneCount, totalCount);
+    final needPill = !widget.expanded || _morphCtrl.value < _pillFadeEnd;
+    final pillWidth = needPill
+        ? _measurePillWidth(context, doneCount, totalCount)
+        : _cachedPillWidth;
     final pillFill = isDark
         ? colors.surfaceContainerHigh
         : colors.surfaceContainerLowest;
@@ -565,7 +592,6 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
         ? colors.surfaceContainerLow
         : colors.surfaceContainerLowest;
 
-    final needPill = !widget.expanded || _morphCtrl.value < _pillFadeEnd;
     final Widget? pillContent = needPill
         ? _TodoPillContent(
             key: const ValueKey('project_todo_floating_pill'),

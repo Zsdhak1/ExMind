@@ -688,4 +688,130 @@ void main() {
       expect(ctrl.editingReplaceInitialText, isNull);
     });
   });
+
+  group('#19A 样式槽位清理、克隆稳定性与概要裁剪回归', () {
+    test('demote/move/paste 至非根父节点时清除 branchColorSlot', () async {
+      final ctrl = await _makeController();
+      // 先触发固化色槽
+      ctrl.updateCanvasStyle(
+        (cs) => cs.copyWith(structure: MapStructure.logicRight),
+      );
+      ctrl.reorderNode('stage_1', 1);
+      expect(
+        ctrl.activeProject!.nodes['stage_2']!.style.branchColorSlot,
+        isNotNull,
+      );
+
+      // demoteNode 将一级分支降级到前一个兄弟下 -> 清除 branchColorSlot
+      final stage1Idx = ctrl.activeProject!.rootNode!.childrenIds.indexOf('stage_1');
+      final firstChild = ctrl.activeProject!.rootNode!.childrenIds.first;
+      final demoteTarget = ctrl.activeProject!.rootNode!.childrenIds[1];
+      expect(stage1Idx, greaterThanOrEqualTo(0));
+      ctrl.selectNode(demoteTarget);
+      expect(ctrl.demoteNode(demoteTarget), isTrue);
+      expect(
+        ctrl.activeProject!.nodes[demoteTarget]!.parentId,
+        firstChild,
+      );
+      expect(
+        ctrl.activeProject!.nodes[demoteTarget]!.style.branchColorSlot,
+        isNull,
+      );
+      ctrl.undo();
+
+      // moveNode 将 stage_2 移入 stage_1 -> 清除 branchColorSlot
+      expect(ctrl.moveNode('stage_2', 'stage_1', DropZone.inside), isTrue);
+      expect(ctrl.activeProject!.nodes['stage_2']!.style.branchColorSlot, isNull);
+      ctrl.undo();
+
+      // pasteInternalSubtrees 将带色槽的一级节点粘贴到 stage_1 下 -> 清除 branchColorSlot
+      ctrl.selectNode('stage_2');
+      expect(ctrl.copySelectedNodes(), isNotNull);
+      expect(ctrl.pasteInternalSubtrees(targetParentId: 'stage_1'), 1);
+      final pastedId = ctrl.selectedNodeId!;
+      expect(ctrl.activeProject!.nodes[pastedId]!.style.branchColorSlot, isNull);
+    });
+
+    test('duplicateSelectedNodes 保留兄弟颜色与分边并分配新色槽', () async {
+      final ctrl = await _makeController();
+      ctrl.updateCanvasStyle(
+        (cs) => cs.copyWith(structure: MapStructure.mindMap),
+      );
+      final base = ctrl.activeProject!;
+      final baseLayout = const TreeLayoutEngine().compute(base);
+      final side1 = baseLayout.branchSides['stage_1'];
+      final c1 = NodePalette.resolveBranchColor(base, 'stage_1', _kRootPrimary);
+      final c2 = NodePalette.resolveBranchColor(base, 'stage_2', _kRootPrimary);
+      final c3 = NodePalette.resolveBranchColor(base, 'stage_3', _kRootPrimary);
+
+      ctrl.selectNode('stage_1');
+      final clonedId = ctrl.duplicateSelectedNodes().single;
+      final after = ctrl.activeProject!;
+      final slot1 = after.nodes['stage_1']!.style.branchColorSlot;
+      final slotClone = after.nodes[clonedId]!.style.branchColorSlot;
+      expect(slot1, isNotNull);
+      expect(slotClone, isNotNull);
+      expect(slotClone, isNot(slot1));
+      expect(after.nodes[clonedId]!.branchSide, side1);
+      expect(NodePalette.resolveBranchColor(after, 'stage_1', _kRootPrimary), c1);
+      expect(NodePalette.resolveBranchColor(after, 'stage_2', _kRootPrimary), c2);
+      expect(NodePalette.resolveBranchColor(after, 'stage_3', _kRootPrimary), c3);
+    });
+
+    test('重挂/降级/提升/脱离时裁剪 MindSummary，且 removeNodeKeepingChildren 清除 freePosition', () async {
+      final ctrl = await _makeController();
+      final sumId = ctrl.addSummaryForNodes(const <String>['s1_t1', 's1_t2']);
+      expect(sumId, isNotNull);
+
+      // moveNode 将 s1_t1 移到 stage_2 下 -> 概要仅保留 s1_t2
+      expect(ctrl.moveNode('s1_t1', 'stage_2', DropZone.inside), isTrue);
+      expect(ctrl.activeProject!.summaries.single.childIds, const <String>['s1_t2']);
+      ctrl.undo();
+
+      // promoteNode 将 s1_t1 提升至根节点 -> 概要仅保留 s1_t2
+      ctrl.selectNode('s1_t1');
+      expect(ctrl.promoteNode('s1_t1'), isTrue);
+      expect(ctrl.activeProject!.summaries.single.childIds, const <String>['s1_t2']);
+      ctrl.undo();
+
+      // demoteNode 将 s1_t2 降级到 s1_t1 下 -> 概要仅保留 s1_t1
+      ctrl.selectNode('s1_t2');
+      expect(ctrl.demoteNode('s1_t2'), isTrue);
+      expect(ctrl.activeProject!.summaries.single.childIds, const <String>['s1_t1']);
+      ctrl.undo();
+
+      // detachNodesToFloating 将 s1_t1 转为自由节点 -> 概要仅保留 s1_t2
+      expect(ctrl.detachNodesToFloating(const <String>['s1_t1']), isTrue);
+      expect(ctrl.activeProject!.summaries.single.childIds, const <String>['s1_t2']);
+      ctrl.undo();
+
+      // moveNodes 传入重复项及父子同时存在时自动去重且剥离后代
+      expect(
+        ctrl.moveNodes(
+          const <String>['stage_1', 's1_t1', 'stage_1'],
+          'stage_2',
+          DropZone.inside,
+        ),
+        isTrue,
+      );
+      expect(ctrl.activeProject!.nodes['stage_1']!.parentId, 'stage_2');
+      expect(ctrl.activeProject!.nodes['s1_t1']!.parentId, 'stage_1');
+      expect(
+        ctrl.activeProject!.nodes['stage_2']!.childrenIds
+            .where((id) => id == 'stage_1')
+            .length,
+        1,
+      );
+      ctrl.undo();
+
+      // removeNodeKeepingChildren 提升自由子节点时清除 freePosition 防止跳变
+      ctrl.beginFreeDrag('s1_t1', const Offset(100, 80));
+      ctrl.updateFreePositionLive('s1_t1', const Offset(20, 10));
+      ctrl.endFreeDrag();
+      expect(ctrl.activeProject!.nodes['s1_t1']!.freePosition, isNotNull);
+      expect(ctrl.removeNodeKeepingChildren('stage_1'), isTrue);
+      expect(ctrl.activeProject!.nodes['s1_t1']!.parentId, ctrl.activeProject!.rootNodeId);
+      expect(ctrl.activeProject!.nodes['s1_t1']!.freePosition, isNull);
+    });
+  });
 }

@@ -13,7 +13,27 @@ class _WebGitHubOAuthHelper extends GitHubOAuthHelper {
   static const String _channelName = 'exmind_github_oauth';
   static const String _storageKeyPrefix = 'exmind_github_oauth_result_';
 
+  _WebGitHubOAuthHelper() {
+    _purgeStaleOAuthStorageKeys();
+  }
+
   void Function()? _cancelActive;
+
+  void _purgeStaleOAuthStorageKeys() {
+    try {
+      final storage = web.window.localStorage;
+      final staleKeys = <String>[];
+      for (var i = 0; i < storage.length; i++) {
+        final key = storage.key(i);
+        if (key != null && key.startsWith(_storageKeyPrefix)) {
+          staleKeys.add(key);
+        }
+      }
+      for (final key in staleKeys) {
+        storage.removeItem(key);
+      }
+    } catch (_) {}
+  }
 
   @override
   bool get supportsDeviceFlow => false;
@@ -52,6 +72,7 @@ class _WebGitHubOAuthHelper extends GitHubOAuthHelper {
     Duration timeout = const Duration(minutes: 5),
   }) {
     cancelWebOAuthPopup();
+    _purgeStaleOAuthStorageKeys();
 
     const popupW = 620;
     const popupH = 740;
@@ -63,9 +84,6 @@ class _WebGitHubOAuthHelper extends GitHubOAuthHelper {
     final top = math.max(0, screenTop + ((outerH - popupH) ~/ 2));
 
     final storageKey = '$_storageKeyPrefix${nonce.isEmpty ? 'latest' : nonce}';
-    try {
-      web.window.localStorage.removeItem(storageKey);
-    } catch (_) {}
 
     final completer = Completer<String?>();
     Timer? storagePollTimer;

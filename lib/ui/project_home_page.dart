@@ -541,7 +541,6 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
                     key: const ValueKey('home_nav_workspace_group'),
                     icon: AetherIcons.dashboard,
                     label: '工作空间',
-                    bold: true,
                     selected: false,
                     trailing: AetherIcon(
                       _workspaceExpanded
@@ -700,6 +699,7 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
                         key: const ValueKey('home_search_field'),
                         controller: _searchController,
                         focusNode: _searchFocusNode,
+                        size: AetherControlSize.small,
                         hintText: '搜索项目名称...',
                         leadingIcon: AetherIcons.search,
                         clearable: true,
@@ -775,6 +775,7 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
                             key: const ValueKey('home_search_field'),
                             controller: _searchController,
                             focusNode: _searchFocusNode,
+                            size: AetherControlSize.small,
                             hintText: '搜索项目名称...',
                             leadingIcon: AetherIcons.search,
                             clearable: true,
@@ -1579,7 +1580,6 @@ class _HomeNavTile extends StatelessWidget {
     required this.onPressed,
     this.count,
     this.indent = 0,
-    this.bold = false,
     this.trailing,
   });
 
@@ -1589,7 +1589,6 @@ class _HomeNavTile extends StatelessWidget {
   final VoidCallback onPressed;
   final int? count;
   final double indent;
-  final bool bold;
   final Widget? trailing;
 
   @override
@@ -1938,9 +1937,12 @@ class _MobileProjectListCard extends StatefulWidget {
   State<_MobileProjectListCard> createState() => _MobileProjectListCardState();
 }
 
-class _MobileProjectListCardState extends State<_MobileProjectListCard> {
+mixin _ProjectSnapshotMixin<T extends StatefulWidget> on State<T> {
   Future<MindMapProject?>? _snapshotFuture;
   DateTime? _loadedUpdatedAt;
+
+  MindMapController get snapshotController;
+  ProjectSummary get snapshotSummary;
 
   @override
   void initState() {
@@ -1948,18 +1950,31 @@ class _MobileProjectListCardState extends State<_MobileProjectListCard> {
     _ensureSnapshotFuture();
   }
 
-  @override
-  void didUpdateWidget(covariant _MobileProjectListCard oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.summary.id != widget.summary.id ||
-        _loadedUpdatedAt != widget.summary.updatedAt) {
+  void refreshSnapshotIfNeeded(ProjectSummary previousSummary) {
+    if (previousSummary.id != snapshotSummary.id ||
+        _loadedUpdatedAt != snapshotSummary.updatedAt) {
       _ensureSnapshotFuture();
     }
   }
 
   void _ensureSnapshotFuture() {
-    _loadedUpdatedAt = widget.summary.updatedAt;
-    _snapshotFuture = widget.controller.loadProjectSnapshot(widget.summary.id);
+    _loadedUpdatedAt = snapshotSummary.updatedAt;
+    _snapshotFuture = snapshotController.loadProjectSnapshot(snapshotSummary.id);
+  }
+}
+
+class _MobileProjectListCardState extends State<_MobileProjectListCard>
+    with _ProjectSnapshotMixin<_MobileProjectListCard> {
+  @override
+  MindMapController get snapshotController => widget.controller;
+
+  @override
+  ProjectSummary get snapshotSummary => widget.summary;
+
+  @override
+  void didUpdateWidget(covariant _MobileProjectListCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    refreshSnapshotIfNeeded(oldWidget.summary);
   }
 
   @override
@@ -2256,29 +2271,20 @@ class _ProjectGridCard extends StatefulWidget {
   State<_ProjectGridCard> createState() => _ProjectGridCardState();
 }
 
-class _ProjectGridCardState extends State<_ProjectGridCard> {
+class _ProjectGridCardState extends State<_ProjectGridCard>
+    with _ProjectSnapshotMixin<_ProjectGridCard> {
   bool _hovered = false;
-  Future<MindMapProject?>? _snapshotFuture;
-  DateTime? _loadedUpdatedAt;
 
   @override
-  void initState() {
-    super.initState();
-    _ensureSnapshotFuture();
-  }
+  MindMapController get snapshotController => widget.controller;
+
+  @override
+  ProjectSummary get snapshotSummary => widget.summary;
 
   @override
   void didUpdateWidget(covariant _ProjectGridCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.summary.id != widget.summary.id ||
-        _loadedUpdatedAt != widget.summary.updatedAt) {
-      _ensureSnapshotFuture();
-    }
-  }
-
-  void _ensureSnapshotFuture() {
-    _loadedUpdatedAt = widget.summary.updatedAt;
-    _snapshotFuture = widget.controller.loadProjectSnapshot(widget.summary.id);
+    refreshSnapshotIfNeeded(oldWidget.summary);
   }
 
   List<AetherMenuEntry> _buildCardMenuItems() => _buildProjectCardMenuEntries(

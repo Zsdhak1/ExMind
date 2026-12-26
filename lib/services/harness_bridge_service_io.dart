@@ -26,6 +26,9 @@ class IoHarnessBridgeService implements HarnessBridgeService {
       launchUrl(uri, mode: LaunchMode.externalApplication);
 
   static const int _maxRequestBodyBytes = 2 * 1024 * 1024;
+  static const int _maxSseClients = 32;
+  static const Duration _bodyReadTimeout = Duration(seconds: 15);
+  static final RegExp _controlCharRegex = RegExp(r'[\x00-\x1F\x7F]');
 
   HttpServer? _server;
   HarnessBridgeCallbacks? _callbacks;
@@ -86,24 +89,44 @@ class IoHarnessBridgeService implements HarnessBridgeService {
     }
   }
 
+  final Map<HttpResponse, Future<void>> _sseFlushQueues =
+      <HttpResponse, Future<void>>{};
+
+  void _safeCloseSseClient(HttpResponse client) {
+    _sseClients.remove(client);
+    _sseFlushQueues.remove(client);
+    try {
+      unawaited(client.close().catchError((_) {}));
+    } catch (_) {
+      // 忽略已关闭或处于绑定态的 StreamSink 同步异常
+    }
+  }
+
+  void _sendSseFrame(HttpResponse client, String frame) {
+    final previous = _sseFlushQueues[client] ?? Future<void>.value();
+    late final Future<void> next;
+    next = previous.then((_) async {
+      if (!_sseClients.contains(client)) return;
+      try {
+        client.write(frame);
+        await client.flush();
+      } catch (_) {
+        _safeCloseSseClient(client);
+      } finally {
+        if (identical(_sseFlushQueues[client], next)) {
+          _sseFlushQueues.remove(client);
+        }
+      }
+    });
+    _sseFlushQueues[client] = next;
+  }
+
   @override
   void publishEvent(Map<String, dynamic> event) {
     if (_sseClients.isEmpty) return;
     final frame = 'event: change\ndata: ${jsonEncode(event)}\n\n';
     for (final client in List<HttpResponse>.from(_sseClients)) {
-      try {
-        client.write(frame);
-        unawaited(
-          client.flush().catchError((_) {
-            _sseClients.remove(client);
-          }),
-        );
-      } catch (_) {
-        _sseClients.remove(client);
-        try {
-          unawaited(client.close());
-        } catch (_) {}
-      }
+      _sendSseFrame(client, frame);
     }
   }
 
@@ -115,16 +138,7 @@ class IoHarnessBridgeService implements HarnessBridgeService {
         return;
       }
       for (final client in List<HttpResponse>.from(_sseClients)) {
-        try {
-          client.write(': heartbeat\n\n');
-          unawaited(
-            client.flush().catchError((_) {
-              _sseClients.remove(client);
-            }),
-          );
-        } catch (_) {
-          _sseClients.remove(client);
-        }
+        _sendSseFrame(client, ': heartbeat\n\n');
       }
     });
   }
@@ -135,6 +149,7 @@ class IoHarnessBridgeService implements HarnessBridgeService {
     _sseHeartbeatTimer = null;
     final clients = List<HttpResponse>.from(_sseClients);
     _sseClients.clear();
+    _sseFlushQueues.clear();
     for (final client in clients) {
       try {
         await client.close();
@@ -156,26 +171,101 @@ class IoHarnessBridgeService implements HarnessBridgeService {
 
   Future<void> _serve(HttpServer server) async {
     await for (final request in server) {
+      unawaited(_dispatchRequest(request));
+    }
+  }
+
+  Future<void> _dispatchRequest(HttpRequest request) async {
+    try {
+      await _handleRequest(request);
+    } on _PayloadTooLargeException {
+      await _tryWriteErrorResponse(
+        request.response,
+        HttpStatus.requestEntityTooLarge,
+        const <String, dynamic>{
+          'ok': false,
+          'error': 'Request body exceeds 2 MB limit',
+        },
+        closeConnection: true,
+      );
+    } on TimeoutException {
+      await _tryWriteErrorResponse(
+        request.response,
+        HttpStatus.requestTimeout,
+        const <String, dynamic>{
+          'ok': false,
+          'error': 'Request body read timeout',
+        },
+        closeConnection: true,
+      );
+    } catch (error) {
+      await _tryWriteErrorResponse(
+        request.response,
+        HttpStatus.internalServerError,
+        <String, dynamic>{'ok': false, 'error': error.toString()},
+      );
+    }
+  }
+
+  Future<void> _tryWriteErrorResponse(
+    HttpResponse response,
+    int statusCode,
+    Object payload, {
+    bool closeConnection = false,
+  }) async {
+    try {
+      if (closeConnection) {
+        response.persistentConnection = false;
+      }
+      await _writeJson(response, statusCode, payload);
+    } on StateError {
       try {
-        await _handleRequest(request);
-      } on _PayloadTooLargeException {
-        request.response.persistentConnection = false;
-        await _writeJson(
-          request.response,
-          HttpStatus.requestEntityTooLarge,
-          const <String, dynamic>{
-            'ok': false,
-            'error': 'Request body exceeds 2 MB limit',
-          },
-        );
-      } catch (error) {
-        await _writeJson(
-          request.response,
-          HttpStatus.internalServerError,
-          <String, dynamic>{'ok': false, 'error': error.toString()},
-        );
+        await response.close();
+      } catch (_) {}
+    } on HttpException {
+      try {
+        await response.close();
+      } catch (_) {}
+    } on SocketException {
+      try {
+        await response.close();
+      } catch (_) {}
+    } catch (_) {
+      try {
+        await response.close();
+      } catch (_) {}
+    }
+  }
+
+  bool _isAllowedLocalHost(HttpRequest request) {
+    final raw = request.headers.value('host')?.trim();
+    if (raw == null || raw.isEmpty) return false;
+    String host;
+    if (raw.startsWith('[')) {
+      final closeBracket = raw.indexOf(']');
+      if (closeBracket <= 1) return false;
+      host = raw.substring(1, closeBracket);
+      final rest = raw.substring(closeBracket + 1);
+      if (rest.isNotEmpty && !RegExp(r'^:\d+$').hasMatch(rest)) return false;
+    } else {
+      final firstColon = raw.indexOf(':');
+      final lastColon = raw.lastIndexOf(':');
+      if (firstColon != lastColon) {
+        host = raw;
+      } else if (firstColon >= 0) {
+        host = raw.substring(0, firstColon);
+        final portPart = raw.substring(firstColon + 1);
+        if (portPart.isNotEmpty && !RegExp(r'^\d+$').hasMatch(portPart)) {
+          return false;
+        }
+      } else {
+        host = raw;
       }
     }
+    final normalized = host.toLowerCase();
+    return normalized == 'localhost' ||
+        normalized == '127.0.0.1' ||
+        normalized == '::1';
   }
 
   bool _isAllowedLocalOrigin(HttpRequest request) {
@@ -189,6 +279,14 @@ class IoHarnessBridgeService implements HarnessBridgeService {
 
   Future<void> _handleRequest(HttpRequest request) async {
     final response = request.response;
+    if (!_isAllowedLocalHost(request)) {
+      await _writeJson(
+        response,
+        HttpStatus.forbidden,
+        const <String, dynamic>{'ok': false, 'error': 'Forbidden non-local host'},
+      );
+      return;
+    }
     if (!_isAllowedLocalOrigin(request)) {
       await _writeJson(
         response,
@@ -318,6 +416,14 @@ class IoHarnessBridgeService implements HarnessBridgeService {
     }
 
     if (method == 'GET' && path == '/api/events') {
+      if (_sseClients.length >= _maxSseClients) {
+        await _writeJson(
+          response,
+          HttpStatus.serviceUnavailable,
+          const <String, dynamic>{'ok': false, 'error': 'Too many SSE clients'},
+        );
+        return;
+      }
       response.statusCode = HttpStatus.ok;
       response.headers.set('Content-Type', 'text/event-stream; charset=utf-8');
       response.headers.set('Cache-Control', 'no-cache');
@@ -521,7 +627,7 @@ class IoHarnessBridgeService implements HarnessBridgeService {
     }
     final builder = BytesBuilder(copy: false);
     var totalBytes = 0;
-    await for (final chunk in request) {
+    await for (final chunk in request.timeout(_bodyReadTimeout)) {
       totalBytes += chunk.length;
       if (totalBytes > _maxRequestBodyBytes) {
         throw const _PayloadTooLargeException();
@@ -543,6 +649,8 @@ class IoHarnessBridgeService implements HarnessBridgeService {
       final decoded = jsonDecode(raw);
       return decoded is Map<String, dynamic> ? decoded : null;
     } on _PayloadTooLargeException {
+      rethrow;
+    } on TimeoutException {
       rethrow;
     } catch (_) {
       return null;
@@ -604,7 +712,14 @@ class IoHarnessBridgeService implements HarnessBridgeService {
         final scheme = uri?.scheme.toLowerCase() ?? '';
         if (uri != null &&
             HarnessBridgeService.directJumpSchemes.contains(scheme)) {
-          await _launchUri(command);
+          if (_controlCharRegex.hasMatch(command) ||
+              ((scheme == 'http' || scheme == 'https') && uri.host.isEmpty)) {
+            return const HarnessJumpResult(
+              success: false,
+              message: '会话链接包含非法字符或缺少主机名，已拒绝唤起',
+            );
+          }
+          await _launchUri(uri.toString());
           return HarnessJumpResult(
             success: true,
             message: '已唤起 ${binding.harnessName} 会话链接',
@@ -762,19 +877,24 @@ if ($proc) {
 
   Future<void> _launchUri(String uri) async {
     if (Platform.isWindows) {
-      final escaped = uri.replaceAll("'", "''");
-      final encoded = _encodePowerShellCommand(
-        "Start-Process -FilePath '$escaped'",
-      );
-      await Process.start(
+      final res = await Process.run(
         'powershell',
-        <String>[
+        const <String>[
           '-NoProfile',
-          '-EncodedCommand',
-          encoded,
+          '-NonInteractive',
+          '-Command',
+          r'Start-Process -FilePath $env:EXMIND_URI',
         ],
-        mode: ProcessStartMode.detached,
+        environment: <String, String>{'EXMIND_URI': uri},
       );
+      if (res.exitCode != 0) {
+        throw ProcessException(
+          'powershell',
+          const <String>['Start-Process'],
+          res.stderr.toString(),
+          res.exitCode,
+        );
+      }
     } else if (Platform.isMacOS) {
       await Process.start('open', <String>[uri], mode: ProcessStartMode.detached);
     } else {

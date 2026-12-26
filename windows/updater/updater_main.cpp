@@ -8,6 +8,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -29,6 +30,15 @@ struct CopyStats {
   uint64_t files_copied = 0;
   uint64_t bytes_copied = 0;
   uint64_t files_renamed_aside = 0;
+};
+
+struct RollbackJournal {
+  std::wstring backup_root;
+  std::vector<std::pair<std::wstring, std::wstring>> moved_files;
+  std::vector<std::wstring> created_files;
+  std::wstring dst_assets;
+  std::wstring bak_assets;
+  bool assets_backed_up = false;
 };
 
 std::string WideToUtf8(const std::wstring& input) {
@@ -236,12 +246,15 @@ std::wstring GetSystemTempDir() {
 
 class Logger {
  public:
-  void Init(const std::wstring& path) {
+  void Init(const std::wstring& path, bool append = false) {
     path_ = path;
     if (path_.empty()) return;
     const std::wstring parent = ParentDirOf(path_);
     if (!parent.empty()) {
       EnsureDirectoryRecursive(parent);
+    }
+    if (append && FileExists(path_)) {
+      return;
     }
     std::ofstream ofs(path_, std::ios::binary | std::ios::trunc);
     if (ofs.is_open()) {
@@ -321,6 +334,24 @@ bool ParseCommandLine(UpdaterOptions* opts) {
          !opts->target_exe.empty();
 }
 
+bool QueryProcessImagePath(HANDLE proc, std::wstring* out_path) {
+  std::wstring path_buf(1024, L'\0');
+  for (;;) {
+    DWORD size = static_cast<DWORD>(path_buf.size());
+    if (QueryFullProcessImageNameW(proc, 0, path_buf.data(), &size)) {
+      if (size == 0) return false;
+      path_buf.resize(size);
+      *out_path = std::move(path_buf);
+      return true;
+    }
+    if (GetLastError() != ERROR_INSUFFICIENT_BUFFER ||
+        path_buf.size() >= 32768) {
+      return false;
+    }
+    path_buf.resize(path_buf.size() * 2);
+  }
+}
+
 std::vector<DWORD> FindProcessesMatchingExe(const std::wstring& target_exe) {
   std::vector<DWORD> pids;
   const std::wstring target_norm = NormalizeForCompare(target_exe);
@@ -340,14 +371,10 @@ std::vector<DWORD> FindProcessesMatchingExe(const std::wstring& target_exe) {
       HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE,
                                 entry.th32ProcessID);
       if (proc != nullptr) {
-        std::wstring path_buf(1024, L'\0');
-        DWORD size = static_cast<DWORD>(path_buf.size());
-        if (QueryFullProcessImageNameW(proc, 0, path_buf.data(), &size) &&
-            size > 0) {
-          path_buf.resize(size);
-          if (NormalizeForCompare(path_buf) == target_norm) {
-            pids.push_back(entry.th32ProcessID);
-          }
+        std::wstring proc_path;
+        if (QueryProcessImagePath(proc, &proc_path) &&
+            NormalizeForCompare(proc_path) == target_norm) {
+          pids.push_back(entry.th32ProcessID);
         }
         CloseHandle(proc);
       }
@@ -357,20 +384,34 @@ std::vector<DWORD> FindProcessesMatchingExe(const std::wstring& target_exe) {
   return pids;
 }
 
-void WaitForTargetProcessesExit(const UpdaterOptions& opts, Logger* log) {
+bool WaitForTargetProcessesExit(const UpdaterOptions& opts,
+                                Logger* log,
+                                std::wstring* out_error) {
+  const std::wstring target_norm = NormalizeForCompare(opts.target_exe);
   if (opts.old_pid != 0 && opts.old_pid != GetCurrentProcessId()) {
-    HANDLE h_old = OpenProcess(SYNCHRONIZE, FALSE, opts.old_pid);
+    HANDLE h_old = OpenProcess(
+        SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, opts.old_pid);
     if (h_old != nullptr) {
-      log->Write(L"WAIT", L"Waiting for parent PID " +
-                              std::to_wstring(opts.old_pid) + L" to exit...");
-      const DWORD wait_res = WaitForSingleObject(h_old, 25000);
-      CloseHandle(h_old);
-      if (wait_res == WAIT_OBJECT_0) {
-        log->Write(L"WAIT", L"Parent process exited cleanly.");
+      std::wstring old_path;
+      const bool matches_target =
+          QueryProcessImagePath(h_old, &old_path) &&
+          NormalizeForCompare(old_path) == target_norm;
+      if (matches_target) {
+        log->Write(L"WAIT", L"Waiting for parent PID " +
+                                std::to_wstring(opts.old_pid) + L" to exit...");
+        const DWORD wait_res = WaitForSingleObject(h_old, 25000);
+        if (wait_res == WAIT_OBJECT_0) {
+          log->Write(L"WAIT", L"Parent process exited cleanly.");
+        } else {
+          log->Write(L"WAIT", L"WaitForSingleObject returned " +
+                                  std::to_wstring(wait_res));
+        }
       } else {
-        log->Write(L"WAIT", L"WaitForSingleObject returned " +
-                                std::to_wstring(wait_res));
+        log->Write(L"WAIT",
+                   L"Parent PID " + std::to_wstring(opts.old_pid) +
+                       L" does not match target exe (already exited or PID reused).");
       }
+      CloseHandle(h_old);
     } else {
       log->Write(L"WAIT", L"Parent PID " + std::to_wstring(opts.old_pid) +
                               L" already exited.");
@@ -388,8 +429,24 @@ void WaitForTargetProcessesExit(const UpdaterOptions& opts, Logger* log) {
     Sleep(300);
   }
 
+  const auto remaining = FindProcessesMatchingExe(opts.target_exe);
+  if (!remaining.empty()) {
+    if (out_error != nullptr) {
+      std::wstringstream ss;
+      ss << L"仍有 " << remaining.size() << L" 个 ExMind 进程正在运行（PID: ";
+      for (size_t i = 0; i < remaining.size(); ++i) {
+        if (i > 0) ss << L", ";
+        ss << remaining[i];
+      }
+      ss << L"），请先完全退出 ExMind 后再试。";
+      *out_error = ss.str();
+    }
+    return false;
+  }
+
   // 给 Windows 内核短暂时间释放内存映射句柄（flutter_windows.dll / pdfium.dll 等）
   Sleep(300);
+  return true;
 }
 
 DWORD ProbeDirectoryWritable(const std::wstring& dir) {
@@ -460,11 +517,12 @@ bool TrySelfElevate(const UpdaterOptions& opts, Logger* log,
   sei.lpDirectory = work_dir.c_str();
   sei.nShow = SW_HIDE;
 
+  log->Write(L"ELEVATE", L"Requesting UAC elevation; handing off to elevated updater.");
   if (!ShellExecuteExW(&sei)) {
     *out_error = GetLastError();
+    log->Write(L"ELEVATE", L"ShellExecuteExW failed: " + FormatWin32Error(*out_error));
     return false;
   }
-  log->Write(L"ELEVATE", L"Requested UAC elevation; handing off to elevated updater.");
   return true;
 }
 
@@ -510,8 +568,77 @@ bool DeleteTreeRecursive(const std::wstring& path,
   return RemoveDirectoryW(path.c_str()) != 0;
 }
 
+void PerformRollback(RollbackJournal* journal, Logger* log) {
+  size_t deleted_created = 0;
+  for (auto it = journal->created_files.rbegin();
+       it != journal->created_files.rend(); ++it) {
+    const DWORD attrs = GetFileAttributesW(it->c_str());
+    if (attrs != INVALID_FILE_ATTRIBUTES) {
+      if ((attrs & FILE_ATTRIBUTE_READONLY) != 0) {
+        SetFileAttributesW(it->c_str(), attrs & ~FILE_ATTRIBUTE_READONLY);
+      }
+      if (DeleteFileW(it->c_str()) != 0) {
+        ++deleted_created;
+      }
+    }
+  }
+
+  size_t restored_moved = 0;
+  size_t failed_restores = 0;
+  for (auto it = journal->moved_files.rbegin();
+       it != journal->moved_files.rend(); ++it) {
+    const std::wstring& backup_path = it->first;
+    const std::wstring& original_path = it->second;
+    if (!FileExists(backup_path)) continue;
+    const std::wstring orig_parent = ParentDirOf(original_path);
+    if (!orig_parent.empty()) {
+      EnsureDirectoryRecursive(orig_parent);
+    }
+    const DWORD orig_attrs = GetFileAttributesW(original_path.c_str());
+    if (orig_attrs != INVALID_FILE_ATTRIBUTES &&
+        (orig_attrs & FILE_ATTRIBUTE_READONLY) != 0) {
+      SetFileAttributesW(original_path.c_str(),
+                         orig_attrs & ~FILE_ATTRIBUTE_READONLY);
+    }
+    if (MoveFileExW(backup_path.c_str(), original_path.c_str(),
+                    MOVEFILE_REPLACE_EXISTING) != 0) {
+      ++restored_moved;
+    } else {
+      ++failed_restores;
+      log->Write(L"ROLLBACK", L"Failed to restore " + original_path +
+                                  L" from " + backup_path + L" (" +
+                                  FormatWin32Error(GetLastError()) + L")");
+    }
+  }
+
+  if (journal->assets_backed_up && DirExists(journal->bak_assets)) {
+    DeleteTreeRecursive(journal->dst_assets, L"", nullptr);
+    if (MoveFileW(journal->bak_assets.c_str(),
+                  journal->dst_assets.c_str()) != 0) {
+      log->Write(L"ROLLBACK", L"Restored previous flutter_assets backup.");
+    } else {
+      ++failed_restores;
+      log->Write(L"ROLLBACK", L"Failed to restore flutter_assets backup (" +
+                                  FormatWin32Error(GetLastError()) + L")");
+    }
+  }
+
+  if (failed_restores == 0 && !journal->backup_root.empty() &&
+      DirExists(journal->backup_root)) {
+    DeleteTreeRecursive(journal->backup_root, L"", nullptr);
+  }
+
+  log->Write(L"ROLLBACK",
+             L"Rollback completed: deleted_created=" +
+                 std::to_wstring(deleted_created) + L" restored_moved=" +
+                 std::to_wstring(restored_moved) + L" failed_restores=" +
+                 std::to_wstring(failed_restores));
+}
+
 bool CopySingleFileWithRetry(const std::wstring& src_file,
                              const std::wstring& dst_file,
+                             const std::wstring& rel_file,
+                             RollbackJournal* journal,
                              CopyStats* stats,
                              Logger* log,
                              std::wstring* out_error) {
@@ -525,14 +652,79 @@ bool CopySingleFileWithRetry(const std::wstring& src_file,
 
   uint64_t expected_size = 0;
   const bool has_expected_size = GetFileSizeBytes(src_file, &expected_size);
+  const bool existed_before = FileExists(dst_file);
+  bool moved_to_backup = false;
+  bool created_recorded = false;
+  const std::wstring backup_path = JoinPath(journal->backup_root, rel_file);
 
   DWORD last_err = ERROR_SUCCESS;
   for (int attempt = 0; attempt < 15; ++attempt) {
-    const DWORD dst_attrs = GetFileAttributesW(dst_file.c_str());
-    if (dst_attrs != INVALID_FILE_ATTRIBUTES &&
-        (dst_attrs & FILE_ATTRIBUTE_READONLY) != 0) {
-      SetFileAttributesW(dst_file.c_str(),
-                         dst_attrs & ~FILE_ATTRIBUTE_READONLY);
+    if (existed_before && !moved_to_backup) {
+      const std::wstring bak_parent = ParentDirOf(backup_path);
+      if (!bak_parent.empty() && !EnsureDirectoryRecursive(bak_parent)) {
+        last_err = GetLastError();
+        *out_error = L"无法创建回滚备份目录 " + bak_parent + L"（" +
+                     FormatWin32Error(last_err) + L"）";
+        return false;
+      }
+      const DWORD dst_attrs = GetFileAttributesW(dst_file.c_str());
+      if (dst_attrs != INVALID_FILE_ATTRIBUTES &&
+          (dst_attrs & FILE_ATTRIBUTE_READONLY) != 0) {
+        SetFileAttributesW(dst_file.c_str(),
+                           dst_attrs & ~FILE_ATTRIBUTE_READONLY);
+      }
+      if (MoveFileExW(dst_file.c_str(), backup_path.c_str(),
+                      MOVEFILE_REPLACE_EXISTING) != 0) {
+        moved_to_backup = true;
+        journal->moved_files.emplace_back(backup_path, dst_file);
+      } else {
+        last_err = GetLastError();
+        const bool lock_like = (last_err == ERROR_SHARING_VIOLATION ||
+                                last_err == ERROR_LOCK_VIOLATION ||
+                                last_err == ERROR_ACCESS_DENIED);
+        // 若文件在多次重试后仍被占用（例如预览句柄锁住 DLL），尝试 PID 后缀原子改名让位再写入新文件
+        if (lock_like && attempt >= 10 && FileExists(dst_file)) {
+          const std::wstring aside = dst_file + L".old_pending." +
+                                     std::to_wstring(GetCurrentProcessId());
+          DeleteFileW(aside.c_str());
+          if (MoveFileExW(dst_file.c_str(), aside.c_str(),
+                          MOVEFILE_REPLACE_EXISTING) != 0) {
+            if (CopyFileW(src_file.c_str(), dst_file.c_str(), FALSE) != 0) {
+              uint64_t copied_size = 0;
+              if (has_expected_size &&
+                  GetFileSizeBytes(dst_file, &copied_size) &&
+                  copied_size != expected_size) {
+                DeleteFileW(dst_file.c_str());
+                MoveFileExW(aside.c_str(), dst_file.c_str(),
+                            MOVEFILE_REPLACE_EXISTING);
+                last_err = ERROR_INVALID_DATA;
+                Sleep(350);
+                continue;
+              }
+              journal->moved_files.emplace_back(aside, dst_file);
+              stats->files_copied++;
+              stats->bytes_copied += expected_size;
+              stats->files_renamed_aside++;
+              log->Write(L"COPY",
+                         L"Renamed locked file aside before replacing: " +
+                             dst_file);
+              return true;
+            }
+            last_err = GetLastError();
+            // 写入新文件失败则恢复原文件
+            MoveFileExW(aside.c_str(), dst_file.c_str(),
+                        MOVEFILE_REPLACE_EXISTING);
+          }
+        }
+        if (!lock_like && attempt >= 2) {
+          break;
+        }
+        Sleep(350);
+        continue;
+      }
+    } else if (!existed_before && !created_recorded) {
+      journal->created_files.push_back(dst_file);
+      created_recorded = true;
     }
 
     if (CopyFileW(src_file.c_str(), dst_file.c_str(), FALSE) != 0) {
@@ -540,6 +732,7 @@ bool CopySingleFileWithRetry(const std::wstring& src_file,
       if (has_expected_size && GetFileSizeBytes(dst_file, &copied_size) &&
           copied_size != expected_size) {
         last_err = ERROR_INVALID_DATA;
+        DeleteFileW(dst_file.c_str());
         Sleep(350);
         continue;
       }
@@ -552,26 +745,6 @@ bool CopySingleFileWithRetry(const std::wstring& src_file,
     const bool lock_like = (last_err == ERROR_SHARING_VIOLATION ||
                             last_err == ERROR_LOCK_VIOLATION ||
                             last_err == ERROR_ACCESS_DENIED);
-
-    // 若文件在多次重试后仍被占用（例如预览句柄锁住 DLL），尝试原子改名让位再写入新文件
-    if (lock_like && attempt >= 10 && FileExists(dst_file)) {
-      const std::wstring aside = dst_file + L".old_pending";
-      DeleteFileW(aside.c_str());
-      if (MoveFileExW(dst_file.c_str(), aside.c_str(),
-                      MOVEFILE_REPLACE_EXISTING) != 0) {
-        if (CopyFileW(src_file.c_str(), dst_file.c_str(), FALSE) != 0) {
-          stats->files_copied++;
-          stats->bytes_copied += expected_size;
-          stats->files_renamed_aside++;
-          log->Write(L"COPY", L"Renamed locked file aside before replacing: " +
-                                  dst_file);
-          return true;
-        }
-        // 写入新文件失败则恢复原文件
-        MoveFileExW(aside.c_str(), dst_file.c_str(), MOVEFILE_REPLACE_EXISTING);
-      }
-    }
-
     if (!lock_like && attempt >= 2) {
       break;
     }
@@ -585,6 +758,8 @@ bool CopySingleFileWithRetry(const std::wstring& src_file,
 
 bool CopyTreeRecursive(const std::wstring& src_dir,
                        const std::wstring& dst_dir,
+                       const std::wstring& rel_dir,
+                       RollbackJournal* journal,
                        CopyStats* stats,
                        Logger* log,
                        std::wstring* out_error) {
@@ -612,14 +787,17 @@ bool CopyTreeRecursive(const std::wstring& src_dir,
     if (name == L"." || name == L"..") continue;
     const std::wstring src_child = JoinPath(src_dir, name);
     const std::wstring dst_child = JoinPath(dst_dir, name);
+    const std::wstring rel_child =
+        rel_dir.empty() ? name : JoinPath(rel_dir, name);
     if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
-      if (!CopyTreeRecursive(src_child, dst_child, stats, log, out_error)) {
+      if (!CopyTreeRecursive(src_child, dst_child, rel_child, journal, stats,
+                             log, out_error)) {
         ok = false;
         break;
       }
     } else {
-      if (!CopySingleFileWithRetry(src_child, dst_child, stats, log,
-                                   out_error)) {
+      if (!CopySingleFileWithRetry(src_child, dst_child, rel_child, journal,
+                                   stats, log, out_error)) {
         ok = false;
         break;
       }
@@ -820,7 +998,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance,
   }
 
   Logger log;
-  log.Init(opts.log_path);
+  log.Init(opts.log_path, opts.elevated);
   log.Write(L"START", L"Updater PID=" + std::to_wstring(GetCurrentProcessId()) +
                           L" elevated=" + (opts.elevated ? L"true" : L"false"));
   log.Write(L"ARGS", L"old_pid=" + std::to_wstring(opts.old_pid) +
@@ -839,7 +1017,12 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance,
     return 3;
   }
 
-  WaitForTargetProcessesExit(opts, &log);
+  std::wstring wait_err;
+  if (!WaitForTargetProcessesExit(opts, &log, &wait_err)) {
+    log.Write(L"ERROR", wait_err);
+    ShowUserError(opts, wait_err, log);
+    return 8;
+  }
 
   // 检查目标目录写权限；如安装在 Program Files 等受保护路径则自动申请一次 UAC 提权
   const DWORD write_err = ProbeDirectoryWritable(opts.target_dir);
@@ -874,47 +1057,73 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance,
     return 5;
   }
 
+  // 创建本次更新专属同卷回滚备份目录（支持原子改名备份与失败完整回滚）
+  const std::wstring rollback_dir = JoinPath(
+      opts.target_dir,
+      L".__exmind_rollback_" + std::to_wstring(GetCurrentProcessId()));
+  if (DirExists(rollback_dir)) {
+    DeleteTreeRecursive(rollback_dir, L"", nullptr);
+  }
+  if (!EnsureDirectoryRecursive(rollback_dir)) {
+    const DWORD err = GetLastError();
+    const std::wstring msg = L"无法创建更新回滚备份目录：" + rollback_dir +
+                             L"（" + FormatWin32Error(err) + L"）";
+    log.Write(L"ERROR", msg);
+    ShowUserError(opts, msg, log);
+    std::wstring dummy_err;
+    RelaunchTargetApp(opts, &log, &dummy_err);
+    return 6;
+  }
+
+  RollbackJournal journal;
+  journal.backup_root = rollback_dir;
+  journal.dst_assets =
+      JoinPath(JoinPath(opts.target_dir, L"data"), L"flutter_assets");
+  journal.bak_assets = JoinPath(rollback_dir, L"__flutter_assets_backup");
+
   // 安全备份旧版 flutter_assets，避免版本切换残留旧资源并在失败时支持完整回滚
   const std::wstring src_assets =
       JoinPath(JoinPath(opts.source_dir, L"data"), L"flutter_assets");
-  const std::wstring dst_assets =
-      JoinPath(JoinPath(opts.target_dir, L"data"), L"flutter_assets");
-  const std::wstring bak_assets =
-      JoinPath(JoinPath(opts.target_dir, L"data"),
-               L"flutter_assets.__exmind_backup");
-  bool assets_backed_up = false;
-  if (DirExists(src_assets) && DirExists(dst_assets)) {
-    if (DirExists(bak_assets)) {
-      DeleteTreeRecursive(bak_assets, L"", nullptr);
-    }
+  if (DirExists(src_assets) && DirExists(journal.dst_assets)) {
+    DWORD assets_err = ERROR_SUCCESS;
     for (int i = 0; i < 6; ++i) {
-      if (MoveFileW(dst_assets.c_str(), bak_assets.c_str()) != 0) {
-        assets_backed_up = true;
-        log.Write(L"ASSETS", L"Moved old flutter_assets aside for clean replacement.");
+      if (MoveFileW(journal.dst_assets.c_str(),
+                    journal.bak_assets.c_str()) != 0) {
+        journal.assets_backed_up = true;
+        log.Write(L"ASSETS",
+                   L"Moved old flutter_assets into rollback backup for clean replacement.");
         break;
       }
+      assets_err = GetLastError();
       Sleep(250);
+    }
+    if (!journal.assets_backed_up) {
+      const std::wstring msg = L"无法备份旧版 flutter_assets 资源目录（" +
+                               FormatWin32Error(assets_err) +
+                               L"），已中止更新以避免资源混杂。";
+      log.Write(L"ERROR", msg);
+      DeleteTreeRecursive(rollback_dir, L"", nullptr);
+      ShowUserError(opts, msg, log);
+      std::wstring dummy_err;
+      RelaunchTargetApp(opts, &log, &dummy_err);
+      return 6;
     }
   }
 
   CopyStats stats{};
   std::wstring copy_err;
-  if (!CopyTreeRecursive(opts.source_dir, opts.target_dir, &stats, &log,
-                         &copy_err)) {
+  if (!CopyTreeRecursive(opts.source_dir, opts.target_dir, L"", &journal,
+                         &stats, &log, &copy_err)) {
     log.Write(L"ERROR", copy_err);
-    if (assets_backed_up && DirExists(bak_assets)) {
-      DeleteTreeRecursive(dst_assets, L"", nullptr);
-      MoveFileW(bak_assets.c_str(), dst_assets.c_str());
-      log.Write(L"ROLLBACK", L"Restored previous flutter_assets backup.");
-    }
+    PerformRollback(&journal, &log);
     ShowUserError(opts, L"自动替换更新文件失败：\r\n" + copy_err, log);
     std::wstring dummy_err;
     RelaunchTargetApp(opts, &log, &dummy_err);
     return 6;
   }
 
-  if (assets_backed_up && DirExists(bak_assets)) {
-    DeleteTreeRecursive(bak_assets, L"", nullptr);
+  if (DirExists(rollback_dir)) {
+    DeleteTreeRecursive(rollback_dir, L"", nullptr);
   }
 
   log.Write(L"COPY", L"Replaced " + std::to_wstring(stats.files_copied) +

@@ -9,8 +9,9 @@ from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 from http.server import ThreadingHTTPServer
+from unittest import mock
 
-from oauth_server import OAuthConfig, build_handler_class
+from oauth_server import OAuthConfig, ShareStore, build_handler_class
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -27,6 +28,10 @@ class OAuthServerTest(unittest.TestCase):
         exchanger=None,
         share_store_dir=None,
         share_max_bytes=5 * 1024 * 1024,
+        share_max_count=500,
+        share_max_total_bytes=256 * 1024 * 1024,
+        share_rate_limit_per_min=20,
+        native_start_rate_limit_per_min=30,
     ):
         cfg = OAuthConfig(
             client_id=client_id,
@@ -39,6 +44,10 @@ class OAuthServerTest(unittest.TestCase):
             secure_cookie=False,
             share_store_dir=share_store_dir,
             share_max_bytes=share_max_bytes,
+            share_max_count=share_max_count,
+            share_max_total_bytes=share_max_total_bytes,
+            share_rate_limit_per_min=share_rate_limit_per_min,
+            native_start_rate_limit_per_min=native_start_rate_limit_per_min,
         )
         kw = {}
         if exchanger is not None:
@@ -135,6 +144,10 @@ class OAuthServerTest(unittest.TestCase):
             self.assertIn("BroadcastChannel('exmind_github_oauth')", html_text)
             self.assertIn("exmind_github_oauth_result_", html_text)
             self.assertIn("window.opener.postMessage", html_text)
+            self.assertIn("if (!primaryDelivered)", html_text)
+            self.assertIn("window.addEventListener('pagehide', clearFallback)", html_text)
+            self.assertIn("window.addEventListener('beforeunload', clearFallback)", html_text)
+            self.assertNotIn("15000", html_text)
             self.assertNotIn("'*'", html_text)
         finally:
             server.shutdown()
@@ -171,16 +184,41 @@ class OAuthServerTest(unittest.TestCase):
             server, base = self._start_server(share_store_dir=tmpdir)
             try:
                 for path in ("/api/share", "/api/share/abcDEF123"):
-                    req = Request(f"{base}{path}", method="OPTIONS")
+                    # Matching origin is reflected with Vary: Origin
+                    req = Request(
+                        f"{base}{path}",
+                        method="OPTIONS",
+                        headers={"Origin": "https://exmind.hljup.cn"},
+                    )
                     with urlopen(req) as resp:
                         self.assertEqual(resp.status, 204)
-                        self.assertEqual(resp.headers["Access-Control-Allow-Origin"], "*")
+                        self.assertEqual(
+                            resp.headers["Access-Control-Allow-Origin"],
+                            "https://exmind.hljup.cn",
+                        )
+                        self.assertEqual(resp.headers["Vary"], "Origin")
                         self.assertIn("POST", resp.headers["Access-Control-Allow-Methods"])
                         self.assertIn("DELETE", resp.headers["Access-Control-Allow-Methods"])
                         self.assertIn(
                             "X-Share-Delete-Token",
                             resp.headers["Access-Control-Allow-Headers"],
                         )
+
+                    # Disallowed origin omits CORS allow headers
+                    evil_req = Request(
+                        f"{base}{path}",
+                        method="OPTIONS",
+                        headers={"Origin": "https://evil.example.com"},
+                    )
+                    with urlopen(evil_req) as resp:
+                        self.assertEqual(resp.status, 204)
+                        self.assertIsNone(resp.headers.get("Access-Control-Allow-Origin"))
+
+                    # Absent origin (native clients) omits CORS allow headers
+                    no_origin_req = Request(f"{base}{path}", method="OPTIONS")
+                    with urlopen(no_origin_req) as resp:
+                        self.assertEqual(resp.status, 204)
+                        self.assertIsNone(resp.headers.get("Access-Control-Allow-Origin"))
             finally:
                 server.shutdown()
                 server.server_close()
@@ -204,11 +242,18 @@ class OAuthServerTest(unittest.TestCase):
                     f"{base}/api/share",
                     data=body,
                     method="POST",
-                    headers={"Content-Type": "application/json"},
+                    headers={
+                        "Content-Type": "application/json",
+                        "Origin": "https://exmind.hljup.cn",
+                    },
                 )
                 with urlopen(create_req) as resp:
                     self.assertEqual(resp.status, 201)
-                    self.assertEqual(resp.headers["Access-Control-Allow-Origin"], "*")
+                    self.assertEqual(
+                        resp.headers["Access-Control-Allow-Origin"],
+                        "https://exmind.hljup.cn",
+                    )
+                    self.assertEqual(resp.headers["Vary"], "Origin")
                     created = json.loads(resp.read().decode("utf-8"))
 
                 self.assertTrue(created["ok"])
@@ -226,10 +271,15 @@ class OAuthServerTest(unittest.TestCase):
                 self.assertNotIn(delete_token, raw_disk)
                 self.assertIn("deleteTokenHash", raw_disk)
 
-                # GET returns exact project without deleteTokenHash
-                with urlopen(f"{base}/api/share/{share_id}") as resp:
+                # GET returns exact project without deleteTokenHash (disallowed origin gets no ACAO)
+                with urlopen(
+                    Request(
+                        f"{base}/api/share/{share_id}",
+                        headers={"Origin": "https://evil.example.com"},
+                    )
+                ) as resp:
                     self.assertEqual(resp.status, 200)
-                    self.assertEqual(resp.headers["Access-Control-Allow-Origin"], "*")
+                    self.assertIsNone(resp.headers.get("Access-Control-Allow-Origin"))
                     fetched = json.loads(resp.read().decode("utf-8"))
                 self.assertTrue(fetched["ok"])
                 self.assertEqual(fetched["title"], "测试分享")
@@ -320,13 +370,20 @@ class OAuthServerTest(unittest.TestCase):
                     f"{base}/api/share",
                     data=big_body,
                     method="POST",
-                    headers={"Content-Type": "application/json"},
+                    headers={
+                        "Content-Type": "application/json",
+                        "Origin": "https://exmind.hljup.cn",
+                    },
                 )
                 with self.assertRaises(HTTPError) as big_ctx:
                     urlopen(big_req)
                 self.assertEqual(big_ctx.exception.code, 413)
-                # Ensure CORS header is also included on error responses
-                self.assertEqual(big_ctx.exception.headers["Access-Control-Allow-Origin"], "*")
+                # Ensure allowed CORS header is also included on error responses
+                self.assertEqual(
+                    big_ctx.exception.headers["Access-Control-Allow-Origin"],
+                    "https://exmind.hljup.cn",
+                )
+                self.assertEqual(big_ctx.exception.headers["Vary"], "Origin")
 
                 # Invalid project payload rejected with 400
                 bad_req = Request(
@@ -520,6 +577,230 @@ class OAuthServerTest(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+    def test_share_quota_cap_returns_507(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            server, base = self._start_server(
+                share_store_dir=tmpdir, share_max_count=1
+            )
+            try:
+                body = json.dumps(
+                    {"project": {"name": "One", "nodes": {"root": {"id": "root"}}}}
+                ).encode("utf-8")
+                with urlopen(
+                    Request(
+                        f"{base}/api/share",
+                        data=body,
+                        method="POST",
+                        headers={
+                            "Content-Type": "application/json",
+                            "Origin": "https://exmind.hljup.cn",
+                        },
+                    )
+                ) as resp:
+                    self.assertEqual(resp.status, 201)
+                    created = json.loads(resp.read().decode("utf-8"))
+
+                with self.assertRaises(HTTPError) as full_ctx:
+                    urlopen(
+                        Request(
+                            f"{base}/api/share",
+                            data=body,
+                            method="POST",
+                            headers={
+                                "Content-Type": "application/json",
+                                "Origin": "https://exmind.hljup.cn",
+                            },
+                        )
+                    )
+                self.assertEqual(full_ctx.exception.code, 507)
+                err_payload = json.loads(full_ctx.exception.read().decode("utf-8"))
+                self.assertEqual(err_payload["error"], "storage_full")
+                self.assertEqual(
+                    full_ctx.exception.headers["Access-Control-Allow-Origin"],
+                    "https://exmind.hljup.cn",
+                )
+
+                # Deleting frees quota immediately
+                with urlopen(
+                    Request(
+                        f"{base}/api/share/{created['shareId']}",
+                        method="DELETE",
+                        headers={"X-Share-Delete-Token": created["deleteToken"]},
+                    )
+                ) as resp:
+                    self.assertEqual(resp.status, 200)
+
+                with urlopen(
+                    Request(
+                        f"{base}/api/share",
+                        data=body,
+                        method="POST",
+                        headers={"Content-Type": "application/json"},
+                    )
+                ) as resp:
+                    self.assertEqual(resp.status, 201)
+            finally:
+                server.shutdown()
+                server.server_close()
+
+        # Total-bytes quota cap also enforces 507
+        with tempfile.TemporaryDirectory() as tmpdir:
+            server, base = self._start_server(
+                share_store_dir=tmpdir,
+                share_max_count=10,
+                share_max_total_bytes=400,
+            )
+            try:
+                big_body = json.dumps(
+                    {"project": {"name": "Large", "nodes": {"root": {"title": "x" * 350}}}}
+                ).encode("utf-8")
+                with self.assertRaises(HTTPError) as full_ctx:
+                    urlopen(
+                        Request(
+                            f"{base}/api/share",
+                            data=big_body,
+                            method="POST",
+                            headers={"Content-Type": "application/json"},
+                        )
+                    )
+                self.assertEqual(full_ctx.exception.code, 507)
+            finally:
+                server.shutdown()
+                server.server_close()
+
+    def test_rate_limiting_returns_429(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            server, base = self._start_server(
+                share_store_dir=tmpdir,
+                share_rate_limit_per_min=2,
+                native_start_rate_limit_per_min=2,
+            )
+            try:
+                share_body = json.dumps(
+                    {"project": {"name": "RL", "nodes": {"root": {"id": "root"}}}}
+                ).encode("utf-8")
+                for _ in range(2):
+                    with urlopen(
+                        Request(
+                            f"{base}/api/share",
+                            data=share_body,
+                            method="POST",
+                            headers={
+                                "Content-Type": "application/json",
+                                "X-Forwarded-For": "203.0.113.10, 10.0.0.1",
+                            },
+                        )
+                    ) as resp:
+                        self.assertEqual(resp.status, 201)
+
+                with self.assertRaises(HTTPError) as rl_ctx:
+                    urlopen(
+                        Request(
+                            f"{base}/api/share",
+                            data=share_body,
+                            method="POST",
+                            headers={
+                                "Content-Type": "application/json",
+                                "X-Forwarded-For": "203.0.113.10",
+                            },
+                        )
+                    )
+                self.assertEqual(rl_ctx.exception.code, 429)
+
+                # Different client IP in X-Forwarded-For has its own bucket
+                with urlopen(
+                    Request(
+                        f"{base}/api/share",
+                        data=share_body,
+                        method="POST",
+                        headers={
+                            "Content-Type": "application/json",
+                            "X-Forwarded-For": "203.0.113.20",
+                        },
+                    )
+                ) as resp:
+                    self.assertEqual(resp.status, 201)
+
+                # Native start endpoint rate limit
+                start_body = json.dumps({"platform": "android"}).encode("utf-8")
+                for _ in range(2):
+                    with urlopen(
+                        Request(
+                            f"{base}/auth/github/native/start",
+                            data=start_body,
+                            method="POST",
+                            headers={
+                                "Content-Type": "application/json",
+                                "X-Forwarded-For": "198.51.100.5",
+                            },
+                        )
+                    ) as resp:
+                        self.assertEqual(resp.status, 201)
+
+                with self.assertRaises(HTTPError) as native_rl_ctx:
+                    urlopen(
+                        Request(
+                            f"{base}/auth/github/native/start",
+                            data=start_body,
+                            method="POST",
+                            headers={
+                                "Content-Type": "application/json",
+                                "X-Forwarded-For": "198.51.100.5",
+                            },
+                        )
+                    )
+                self.assertEqual(native_rl_ctx.exception.code, 429)
+            finally:
+                server.shutdown()
+                server.server_close()
+
+    def test_share_index_prune_skips_reading_files(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            expired_id = "expired_idx_1"
+            active_id = "active_idx_02"
+            expired_path = os.path.join(tmpdir, f"{expired_id}.json")
+            active_path = os.path.join(tmpdir, f"{active_id}.json")
+            now = time.time()
+            with open(expired_path, "w", encoding="utf-8") as fh:
+                json.dump(
+                    {
+                        "shareId": expired_id,
+                        "expiresAtEpoch": now - 30,
+                        "project": {"nodes": {}},
+                    },
+                    fh,
+                )
+            with open(active_path, "w", encoding="utf-8") as fh:
+                json.dump(
+                    {
+                        "shareId": active_id,
+                        "expiresAtEpoch": now + 3600,
+                        "project": {"nodes": {}},
+                    },
+                    fh,
+                )
+            # Corrupt file is safely ignored during lazy indexing
+            corrupt_path = os.path.join(tmpdir, "corrupt_idx_3.json")
+            with open(corrupt_path, "w", encoding="utf-8") as fh:
+                fh.write("{not valid json")
+
+            store = ShareStore(tmpdir)
+            # Prime index once
+            with store._lock:
+                store._ensure_index_locked(os.path.abspath(tmpdir))
+            self.assertIn(expired_id, store._index)
+            self.assertIn(active_id, store._index)
+
+            # Pruning must use the in-memory index without calling open() on any JSON file
+            with mock.patch("builtins.open", side_effect=AssertionError("open() should not be called")):
+                with store._lock:
+                    store._prune_expired_locked(os.path.abspath(tmpdir), now, force=True)
+
+            self.assertFalse(os.path.exists(expired_path))
+            self.assertTrue(os.path.exists(active_path))
+            self.assertNotIn(expired_id, store._index)
+            self.assertIn(active_id, store._index)
 
 
 if __name__ == "__main__":

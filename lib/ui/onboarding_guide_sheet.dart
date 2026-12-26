@@ -1,15 +1,15 @@
 import 'dart:async';
 
 import 'package:aether_ui/aether_ui.dart';
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../models/ai_config.dart';
 import '../services/harness_bridge_service.dart';
-import '../services/harness_prompt_builder.dart';
 import '../state/mind_map_controller.dart';
 import 'exmind_brand_mark.dart';
 import 'exmind_tooltip.dart';
 import 'github_auth_dialog.dart';
+import 'harness_self_setup_card.dart';
 
 class _OnboardingStepMeta {
   const _OnboardingStepMeta({
@@ -130,24 +130,29 @@ class _OnboardingGuideSheetState extends State<OnboardingGuideSheet> {
   late final TextEditingController _aiBaseUrlField;
   late final TextEditingController _aiApiKeyField;
   late final TextEditingController _aiModelField;
+  final FocusNode _aiModelFocusNode = FocusNode(debugLabel: 'onboarding_ai_model');
+  String _editingModelId = '';
   bool _testingAi = false;
   String? _aiTestResult;
   bool _aiTestSuccess = false;
-
-  HarnessClientKind _selectedHarnessClient = HarnessClientKind.universal;
-  bool _copiedHarnessPrompt = false;
 
   @override
   void initState() {
     super.initState();
     final ai = widget.controller.aiConfig;
-    _aiBaseUrlField = TextEditingController(text: ai.baseUrl);
-    _aiApiKeyField = TextEditingController(text: ai.apiKey);
-    _aiModelField = TextEditingController(text: ai.model);
+    final activeProvider = ai.activeProvider;
+    final activeModel = ai.activeModel;
+    _editingModelId = activeModel.id;
+    _aiBaseUrlField = TextEditingController(text: activeProvider.baseUrl);
+    _aiApiKeyField = TextEditingController(text: activeProvider.apiKey);
+    _aiModelField = TextEditingController(text: activeModel.id);
+    _aiModelFocusNode.addListener(_onAiModelFocusChanged);
   }
 
   @override
   void dispose() {
+    _aiModelFocusNode.removeListener(_onAiModelFocusChanged);
+    _aiModelFocusNode.dispose();
     _scrollController.dispose();
     _aiBaseUrlField.dispose();
     _aiApiKeyField.dispose();
@@ -155,7 +160,16 @@ class _OnboardingGuideSheetState extends State<OnboardingGuideSheet> {
     super.dispose();
   }
 
+  void _onAiModelFocusChanged() {
+    if (!_aiModelFocusNode.hasFocus) {
+      _syncAiConfig(commitModel: true);
+    }
+  }
+
   void _goToStep(int index) {
+    if (_currentStep == 1) {
+      _syncAiConfig(commitModel: true);
+    }
     final safe = index.clamp(0, _steps.length - 1);
     if (safe == _currentStep) return;
     setState(() => _currentStep = safe);
@@ -165,6 +179,9 @@ class _OnboardingGuideSheetState extends State<OnboardingGuideSheet> {
   }
 
   void _finishOnboarding() {
+    if (_currentStep == 1) {
+      _syncAiConfig(commitModel: true);
+    }
     widget.onComplete?.call();
     widget.onClose();
   }
@@ -182,20 +199,90 @@ class _OnboardingGuideSheetState extends State<OnboardingGuideSheet> {
     }
   }
 
-  void _syncAiConfig() {
-    widget.controller.updateAiConfig(
-      widget.controller.aiConfig.copyWith(
-        baseUrl: _aiBaseUrlField.text,
-        apiKey: _aiApiKeyField.text,
-        model: _aiModelField.text,
-      ),
+  void _syncAiConfig({bool commitModel = false}) {
+    final ai = widget.controller.aiConfig;
+    final current = ai.activeProvider;
+    final nextModels = List<AiModelEntry>.from(current.models);
+    var targetModelId = _editingModelId;
+
+    if (commitModel) {
+      final typed = _aiModelField.text.trim();
+      if (typed.isNotEmpty) {
+        final existingIdx = nextModels.indexWhere((m) => m.id == typed);
+        if (existingIdx >= 0) {
+          targetModelId = typed;
+        } else {
+          var replaceIdx = nextModels.indexWhere(
+            (m) => m.id == _editingModelId,
+          );
+          if (replaceIdx < 0 && nextModels.isNotEmpty) {
+            replaceIdx = 0;
+          }
+          final caps = inferAiModelCapabilities(typed);
+          if (replaceIdx >= 0) {
+            nextModels[replaceIdx] = nextModels[replaceIdx].copyWith(
+              id: typed,
+              supportsVision: caps.supportsVision,
+              supportsReasoning: caps.supportsReasoning,
+            );
+          } else {
+            nextModels.add(
+              AiModelEntry(
+                id: typed,
+                supportsVision: caps.supportsVision,
+                supportsStreaming: true,
+                supportsReasoning: caps.supportsReasoning,
+              ),
+            );
+          }
+          targetModelId = typed;
+        }
+        _editingModelId = targetModelId;
+      }
+    }
+
+    final updated = current.copyWith(
+      baseUrl: _aiBaseUrlField.text.trim(),
+      apiKey: _aiApiKeyField.text.trim(),
+      models: List<AiModelEntry>.unmodifiable(nextModels),
     );
+    widget.controller.upsertAiProvider(updated, activate: true);
+    if (commitModel &&
+        targetModelId.isNotEmpty &&
+        widget.controller.aiConfig.activeModel.id != targetModelId) {
+      widget.controller.selectAiModel(updated.id, targetModelId);
+    }
   }
 
   void _applyAiPreset(AiProviderPreset preset) {
-    _aiBaseUrlField.text = preset.baseUrl;
+    final ai = widget.controller.aiConfig;
+    final current = ai.activeProvider;
+    final presetModels = preset.defaultModels.isNotEmpty
+        ? preset.defaultModels
+        : <AiModelEntry>[
+            () {
+              final caps = inferAiModelCapabilities(preset.defaultModel);
+              return AiModelEntry(
+                id: preset.defaultModel,
+                supportsVision: caps.supportsVision,
+                supportsStreaming: true,
+                supportsReasoning: caps.supportsReasoning,
+              );
+            }(),
+          ];
+    final nextApiKey = preset.requiresApiKey ? _aiApiKeyField.text.trim() : '';
+    final updated = current.copyWith(
+      name: preset.name,
+      baseUrl: preset.baseUrl,
+      apiKey: nextApiKey,
+      models: List<AiModelEntry>.unmodifiable(presetModels),
+    );
+    _aiBaseUrlField.text = updated.baseUrl;
+    _aiApiKeyField.text = updated.apiKey;
     _aiModelField.text = preset.defaultModel;
-    _syncAiConfig();
+    _editingModelId = preset.defaultModel;
+    widget.controller.upsertAiProvider(updated, activate: true);
+    widget.controller.selectAiModel(updated.id, preset.defaultModel);
     setState(() {
       _aiTestResult = null;
     });
@@ -203,7 +290,7 @@ class _OnboardingGuideSheetState extends State<OnboardingGuideSheet> {
 
   Future<void> _saveAndTestAi(BuildContext toastCtx) async {
     if (_testingAi) return;
-    _syncAiConfig();
+    _syncAiConfig(commitModel: true);
     setState(() {
       _testingAi = true;
       _aiTestResult = null;
@@ -235,22 +322,6 @@ class _OnboardingGuideSheetState extends State<OnboardingGuideSheet> {
     }
   }
 
-  Future<void> _copyHarnessPrompt(
-    BuildContext toastCtx,
-    String prompt,
-  ) async {
-    await Clipboard.setData(ClipboardData(text: prompt));
-    if (!mounted) return;
-    setState(() => _copiedHarnessPrompt = true);
-    if (toastCtx.mounted) {
-      _showToast(
-        toastCtx,
-        '已复制 ${_selectedHarnessClient.label} 自接入提示词，直接发送给本地 Agent 即可',
-        tone: AetherFeedbackTone.success,
-      );
-    }
-  }
-
   Future<void> _handleOpenGitHubAuth(BuildContext toastCtx) async {
     if (widget.onOpenGitHubAuth != null) {
       widget.onOpenGitHubAuth!();
@@ -278,9 +349,6 @@ class _OnboardingGuideSheetState extends State<OnboardingGuideSheet> {
 
   Color _chromeBg(AetherColorPalette colors, bool isDark) =>
       isDark ? colors.surfaceContainerLow : colors.surface;
-
-  Color _insetBg(AetherColorPalette colors, bool isDark) =>
-      isDark ? colors.surfaceContainerHigh : colors.surfaceContainerLow;
 
   Color _hairlineColor(ColorScheme scheme, bool isDark) =>
       scheme.onSurface.withValues(alpha: isDark ? 0.06 : 0.07);
@@ -948,7 +1016,7 @@ class _OnboardingGuideSheetState extends State<OnboardingGuideSheet> {
         AiProviderPreset.matchByBaseUrl(_aiBaseUrlField.text);
     final positive = _mutedPositiveColor(isDark);
     final isLocal = ctrl.aiConfig.isLocalEndpoint ||
-        (matchedPreset != null && !matchedPreset.needsApiKey);
+        (matchedPreset != null && !matchedPreset.requiresApiKey);
 
     Widget buildField({
       required String label,
@@ -991,10 +1059,11 @@ class _OnboardingGuideSheetState extends State<OnboardingGuideSheet> {
       field: AetherTextField(
         key: const ValueKey('onboarding_ai_model_input'),
         controller: _aiModelField,
+        focusNode: _aiModelFocusNode,
         hintText: 'deepseek-chat / qwen-plus',
         leadingIcon: AetherIcons.tune,
         size: AetherControlSize.small,
-        onChanged: (_) => _syncAiConfig(),
+        onSubmitted: (_) => _syncAiConfig(commitModel: true),
       ),
     );
 
@@ -1146,185 +1215,104 @@ class _OnboardingGuideSheetState extends State<OnboardingGuideSheet> {
     final mcpPort = ctrl.mcpActivePort > 0
         ? ctrl.mcpActivePort
         : ctrl.mcpConfiguredPort;
-    final prompt = HarnessPromptBuilder.buildSelfSetupPrompt(
-      client: _selectedHarnessClient,
-      mcpEndpointUrl: ctrl.mcpEndpointUrl,
-      hookBaseUrl: ctrl.hookBaseUrl,
-      mcpPort: mcpPort,
-      activeProjectName: ctrl.activeProject?.name,
-    );
 
-    return Builder(
-      builder: (toastCtx) => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: 12,
-        children: [
-          // 本地 MCP 状态横幅（桌面端显示实时端口状态，Web 端友好说明）
-          if (ctrl.supportsLocalMcpServer)
-            _buildSectionCard(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-              child: Row(
-                children: [
-                  Container(
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: ctrl.mcpServerState == HarnessServerState.running
-                          ? positive
-                          : colors.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      spacing: 2,
-                      children: [
-                        Text(
-                          ctrl.mcpServerState == HarnessServerState.running
-                              ? '本地 MCP 服务已就绪（监听端口 $mcpPort）'
-                              : (ctrl.mcpServerState == HarnessServerState.error
-                                  ? '本地 MCP 端口 $mcpPort 启动异常'
-                                  : '本地 MCP 服务尚未开启'),
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                            color: colors.onSurface,
-                          ),
-                        ),
-                        Text(
-                          ctrl.mcpServerError ?? ctrl.mcpEndpointUrl,
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontFamilyFallback: _monoFontFallback,
-                            color: colors.onSurfaceVariant,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (ctrl.mcpServerState != HarnessServerState.running)
-                    AetherButton(
-                      label: '立即启动',
-                      leadingIcon: AetherIcons.playArrow,
-                      variant: AetherButtonVariant.tonal,
-                      size: AetherControlSize.small,
-                      onPressed: () => unawaited(ctrl.setMcpServerEnabled(true)),
-                    ),
-                ],
-              ),
-            )
-          else
-            const AetherInlineAlert(
-              compact: true,
-              tone: AetherFeedbackTone.info,
-              message:
-                  '当前为网页端，浏览器无法提供 127.0.0.1 本机回环 MCP 服务；请在 ExMind 桌面端中启用本地 MCP，下方提示词也可先复制备用。',
-            ),
-          // 客户端选择 + 一键复制 + 实时预览卡片
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 12,
+      children: [
+        // 本地 MCP 状态横幅（桌面端显示实时端口状态，Web 端友好说明）
+        if (ctrl.supportsLocalMcpServer)
           _buildSectionCard(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: 12,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+            child: Row(
               children: [
-                Text(
-                  '选择你的本地 Agent / Harness',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                    color: colors.onSurface,
-                  ),
-                ),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final kind in HarnessClientKind.values)
-                      AetherTag(
-                        key: ValueKey('onboarding_harness_client_${kind.name}'),
-                        label: kind.shortLabel,
-                        checked: _selectedHarnessClient == kind,
-                        onPressed: () => setState(() {
-                          _selectedHarnessClient = kind;
-                          _copiedHarnessPrompt = false;
-                        }),
-                      ),
-                  ],
-                ),
-                Text(
-                  '${_selectedHarnessClient.description}（目标：${_selectedHarnessClient.configTargetHint}）',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    AetherButton(
-                      key: const ValueKey('onboarding_copy_harness_prompt_btn'),
-                      label: compact
-                          ? (_copiedHarnessPrompt
-                              ? '已复制自接入提示词'
-                              : '一键复制自接入提示词')
-                          : (_copiedHarnessPrompt
-                              ? '已复制提示词，发送给本地 Agent 即可'
-                              : '一键复制提示词，发给本地 Agent 即可自动配置'),
-                      leadingIcon: _copiedHarnessPrompt
-                          ? AetherIcons.check
-                          : AetherIcons.contentCopy,
-                      variant: AetherButtonVariant.filled,
-                      size: AetherControlSize.small,
-                      onPressed: () =>
-                          unawaited(_copyHarnessPrompt(toastCtx, prompt)),
-                    ),
-                    if (widget.onOpenMcpSettings != null)
-                      AetherButton(
-                        label: '本地 MCP 设置',
-                        leadingIcon: AetherIcons.hub,
-                        variant: AetherButtonVariant.outlined,
-                        tone: AetherTone.neutral,
-                        size: AetherControlSize.small,
-                        onPressed: widget.onOpenMcpSettings,
-                      ),
-                  ],
-                ),
                 Container(
-                  key: const ValueKey('onboarding_harness_prompt_preview'),
-                  width: double.infinity,
-                  constraints: const BoxConstraints(maxHeight: 175),
-                  padding: const EdgeInsets.all(12),
+                  width: 8,
+                  height: 8,
                   decoration: BoxDecoration(
-                    color: _insetBg(colors, isDark),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                      color: _hairlineColor(colors.scheme, isDark),
-                    ),
-                  ),
-                  child: SingleChildScrollView(
-                    child: SelectableText(
-                      prompt,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        height: 1.5,
-                        fontFamily: _monoFontFallback.first,
-                        fontFamilyFallback: _monoFontFallback,
-                        color: colors.onSurface,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
+                    shape: BoxShape.circle,
+                    color: ctrl.mcpServerState == HarnessServerState.running
+                        ? positive
+                        : colors.onSurfaceVariant,
                   ),
                 ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 2,
+                    children: [
+                      Text(
+                        ctrl.mcpServerState == HarnessServerState.running
+                            ? '本地 MCP 服务已就绪（监听端口 $mcpPort）'
+                            : (ctrl.mcpServerState == HarnessServerState.error
+                                ? '本地 MCP 端口 $mcpPort 启动异常'
+                                : '本地 MCP 服务尚未开启'),
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: colors.onSurface,
+                        ),
+                      ),
+                      Text(
+                        ctrl.mcpServerError ?? ctrl.mcpEndpointUrl,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontFamilyFallback: _monoFontFallback,
+                          color: colors.onSurfaceVariant,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (ctrl.mcpServerState != HarnessServerState.running)
+                  AetherButton(
+                    label: '立即启动',
+                    leadingIcon: AetherIcons.playArrow,
+                    variant: AetherButtonVariant.tonal,
+                    size: AetherControlSize.small,
+                    onPressed: () => unawaited(ctrl.setMcpServerEnabled(true)),
+                  ),
               ],
             ),
+          )
+        else
+          const AetherInlineAlert(
+            compact: true,
+            tone: AetherFeedbackTone.info,
+            message:
+                '当前为网页端，浏览器无法提供 127.0.0.1 本机回环 MCP 服务；请在 ExMind 桌面端中启用本地 MCP，下方提示词也可先复制备用。',
           ),
-        ],
-      ),
+        HarnessSelfSetupCard(
+          controller: ctrl,
+          keyPrefix: 'onboarding',
+          title: '选择你的本地 Agent / Harness',
+          description: null,
+          showClientDescription: true,
+          collapsiblePreview: false,
+          previewMaxHeight: 175,
+          previewBordered: true,
+          padding: const EdgeInsets.all(16),
+          spacing: 12,
+          tagSize: AetherControlSize.standard,
+          copyLabelBuilder: (copied) => compact
+              ? (copied ? '已复制自接入提示词' : '一键复制自接入提示词')
+              : (copied
+                  ? '已复制提示词，发送给本地 Agent 即可'
+                  : '一键复制提示词，发给本地 Agent 即可自动配置'),
+          trailingAction: widget.onOpenMcpSettings != null
+              ? AetherButton(
+                  label: '本地 MCP 设置',
+                  leadingIcon: AetherIcons.hub,
+                  variant: AetherButtonVariant.outlined,
+                  tone: AetherTone.neutral,
+                  size: AetherControlSize.small,
+                  onPressed: widget.onOpenMcpSettings,
+                )
+              : null,
+        ),
+      ],
     );
   }
 

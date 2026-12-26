@@ -186,8 +186,12 @@ class _IoGitHubOAuthHelper extends GitHubOAuthHelper {
         }
       }
 
-      process.stdout.transform(utf8.decoder).listen(handleChunk);
-      process.stderr.transform(utf8.decoder).listen(handleChunk);
+      process.stdout
+          .transform(const Utf8Decoder(allowMalformed: true))
+          .listen(handleChunk, onError: (_) {});
+      process.stderr
+          .transform(const Utf8Decoder(allowMalformed: true))
+          .listen(handleChunk, onError: (_) {});
 
       unawaited(
         process.exitCode.then((exitCode) async {

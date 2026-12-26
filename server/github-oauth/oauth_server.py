@@ -16,6 +16,7 @@ Security properties:
 from __future__ import annotations
 
 import base64
+from collections import deque
 import hashlib
 import hmac
 import html
@@ -97,6 +98,10 @@ class OAuthConfig:
         secure_cookie: bool = True,
         share_store_dir: str | None = None,
         share_max_bytes: int = 5 * 1024 * 1024,
+        share_max_count: int = 500,
+        share_max_total_bytes: int = 256 * 1024 * 1024,
+        share_rate_limit_per_min: int = 20,
+        native_start_rate_limit_per_min: int = 30,
         share_default_ttl_hours: int = 72,
         share_max_ttl_hours: int = 168,
     ) -> None:
@@ -114,6 +119,10 @@ class OAuthConfig:
             share_store_dir.strip() if share_store_dir is not None else default_dir.strip()
         ) or os.path.join(tempfile.gettempdir(), "exmind-shares")
         self.share_max_bytes = max(1024, int(share_max_bytes))
+        self.share_max_count = max(1, int(share_max_count))
+        self.share_max_total_bytes = max(1, int(share_max_total_bytes))
+        self.share_rate_limit_per_min = max(1, int(share_rate_limit_per_min))
+        self.native_start_rate_limit_per_min = max(1, int(native_start_rate_limit_per_min))
         self.share_default_ttl_hours = max(1, int(share_default_ttl_hours))
         self.share_max_ttl_hours = max(
             self.share_default_ttl_hours, int(share_max_ttl_hours)
@@ -203,6 +212,14 @@ class OAuthConfig:
             secure_cookie=secure_cookie,
             share_store_dir=os.environ.get("SHARE_STORE_DIR", "/var/lib/exmind-shares"),
             share_max_bytes=int(os.environ.get("SHARE_MAX_BYTES", str(5 * 1024 * 1024))),
+            share_max_count=int(os.environ.get("SHARE_MAX_COUNT", "500")),
+            share_max_total_bytes=int(
+                os.environ.get("SHARE_MAX_TOTAL_BYTES", str(256 * 1024 * 1024))
+            ),
+            share_rate_limit_per_min=int(os.environ.get("SHARE_RATE_LIMIT_PER_MIN", "20")),
+            native_start_rate_limit_per_min=int(
+                os.environ.get("NATIVE_START_RATE_LIMIT_PER_MIN", "30")
+            ),
             share_default_ttl_hours=int(os.environ.get("SHARE_DEFAULT_TTL_HOURS", "72")),
             share_max_ttl_hours=int(os.environ.get("SHARE_MAX_TTL_HOURS", "168")),
         )
@@ -379,6 +396,48 @@ class NativeOAuthSessionStore:
             )
 
 
+class ShareStorageFullError(Exception):
+    """Raised when the share store reaches its configured count or byte quota."""
+
+
+class _RateLimiter:
+    """Thread-safe sliding-window per-IP rate limiter with bounded memory."""
+
+    def __init__(self, max_requests: int, window_seconds: float = 60.0) -> None:
+        self.max_requests = max(1, int(max_requests))
+        self.window_seconds = max(1.0, float(window_seconds))
+        self._lock = threading.Lock()
+        self._hits: dict[str, deque[float]] = {}
+        self._last_prune_at = 0.0
+
+    def allow(self, key: str, *, now: float | None = None) -> bool:
+        ts = time.monotonic() if now is None else now
+        cutoff = ts - self.window_seconds
+        with self._lock:
+            if ts - self._last_prune_at >= self.window_seconds or len(self._hits) > 4096:
+                self._last_prune_at = ts
+                stale_keys = []
+                for k, dq in self._hits.items():
+                    while dq and dq[0] <= cutoff:
+                        dq.popleft()
+                    if not dq:
+                        stale_keys.append(k)
+                for k in stale_keys:
+                    self._hits.pop(k, None)
+
+            dq = self._hits.get(key)
+            if dq is None:
+                dq = deque()
+                self._hits[key] = dq
+            else:
+                while dq and dq[0] <= cutoff:
+                    dq.popleft()
+            if len(dq) >= self.max_requests:
+                return False
+            dq.append(ts)
+            return True
+
+
 class ShareStore:
     """Thread-safe filesystem store for temporary shared mind-map snapshots."""
 
@@ -388,13 +447,20 @@ class ShareStore:
         *,
         default_ttl_hours: int = 72,
         max_ttl_hours: int = 168,
+        max_count: int = 500,
+        max_total_bytes: int = 256 * 1024 * 1024,
     ) -> None:
         self._configured_dir = store_dir
         self._active_dir: str | None = None
         self.default_ttl_hours = max(1, int(default_ttl_hours))
         self.max_ttl_hours = max(self.default_ttl_hours, int(max_ttl_hours))
+        self.max_count = max(1, int(max_count))
+        self.max_total_bytes = max(1, int(max_total_bytes))
         self._lock = threading.Lock()
         self._last_prune_at = 0.0
+        self._indexed_dir: str | None = None
+        self._index: dict[str, tuple[float, int]] = {}
+        self._total_bytes = 0
 
     def _ensure_dir_locked(self) -> str:
         if self._active_dir is not None:
@@ -434,10 +500,11 @@ class ShareStore:
             return None
         return candidate
 
-    def _prune_expired_locked(self, directory: str, now: float) -> None:
-        if now - self._last_prune_at < SHARE_PRUNE_INTERVAL_SECONDS:
+    def _ensure_index_locked(self, directory: str) -> None:
+        if self._indexed_dir == directory:
             return
-        self._last_prune_at = now
+        index: dict[str, tuple[float, int]] = {}
+        total_bytes = 0
         try:
             with os.scandir(directory) as entries:
                 for entry in entries:
@@ -447,15 +514,49 @@ class ShareStore:
                     if not SHARE_ID_PATTERN.match(stem):
                         continue
                     try:
+                        size = entry.stat().st_size
                         with open(entry.path, "r", encoding="utf-8") as fh:
                             data = json.load(fh)
                         exp = data.get("expiresAtEpoch") if isinstance(data, dict) else None
-                        if isinstance(exp, (int, float)) and now > exp:
-                            os.unlink(entry.path)
+                        if isinstance(exp, (int, float)):
+                            index[stem] = (float(exp), size)
+                            total_bytes += size
                     except (OSError, ValueError):
                         continue
         except OSError:
+            pass
+        self._index = index
+        self._total_bytes = total_bytes
+        self._indexed_dir = directory
+
+    def _set_index_entry_locked(self, share_id: str, expires_epoch: float, size_bytes: int) -> None:
+        prev = self._index.pop(share_id, None)
+        if prev is not None:
+            self._total_bytes = max(0, self._total_bytes - prev[1])
+        self._index[share_id] = (expires_epoch, size_bytes)
+        self._total_bytes += size_bytes
+
+    def _remove_from_index_locked(self, share_id: str) -> None:
+        prev = self._index.pop(share_id, None)
+        if prev is not None:
+            self._total_bytes = max(0, self._total_bytes - prev[1])
+
+    def _prune_expired_locked(self, directory: str, now: float, *, force: bool = False) -> None:
+        self._ensure_index_locked(directory)
+        if not force and now - self._last_prune_at < SHARE_PRUNE_INTERVAL_SECONDS:
             return
+        self._last_prune_at = now
+        expired_ids = [
+            sid for sid, (exp, _size) in self._index.items() if now > exp
+        ]
+        for sid in expired_ids:
+            path = self._path_for_id(directory, sid)
+            if path is not None:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
+            self._remove_from_index_locked(sid)
 
     def create_share(
         self,
@@ -472,13 +573,15 @@ class ShareStore:
         expires_at = _format_utc_iso(expires_epoch)
         delete_token = secrets.token_urlsafe(24)
         delete_token_hash = hashlib.sha256(delete_token.encode("utf-8")).hexdigest()
-        project_bytes = len(
-            json.dumps(project, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        )
+        # Serialize project once and splice it into the envelope to avoid double encoding.
+        project_raw = json.dumps(
+            project, ensure_ascii=False, separators=(",", ":")
+        ).encode("utf-8")
+        project_bytes = len(project_raw)
 
         with self._lock:
             target_dir = self._ensure_dir_locked()
-            self._prune_expired_locked(target_dir, now)
+            self._ensure_index_locked(target_dir)
             share_id = ""
             dest_path = ""
             for _ in range(8):
@@ -491,18 +594,31 @@ class ShareStore:
             if not share_id or not dest_path:
                 raise OSError("Failed to allocate unique share ID")
 
-            record = {
+            meta = {
                 "shareId": share_id,
                 "title": title,
                 "createdAt": created_at,
                 "expiresAt": expires_at,
                 "expiresAtEpoch": expires_epoch,
                 "deleteTokenHash": delete_token_hash,
-                "project": project,
             }
-            payload_bytes = json.dumps(
-                record, ensure_ascii=False, separators=(",", ":")
-            ).encode("utf-8")
+            meta_prefix = json.dumps(
+                meta, ensure_ascii=False, separators=(",", ":")
+            )[:-1].encode("utf-8")
+            payload_bytes = meta_prefix + b',"project":' + project_raw + b"}"
+            record_size = len(payload_bytes)
+
+            near_or_over_cap = (
+                len(self._index) >= self.max_count
+                or self._total_bytes + record_size > self.max_total_bytes
+            )
+            self._prune_expired_locked(target_dir, now, force=near_or_over_cap)
+            if (
+                len(self._index) >= self.max_count
+                or self._total_bytes + record_size > self.max_total_bytes
+            ):
+                raise ShareStorageFullError("Share storage quota exceeded")
+
             fd, tmp_path = tempfile.mkstemp(
                 prefix=".tmp_share_", suffix=".json", dir=target_dir
             )
@@ -517,6 +633,7 @@ class ShareStore:
                 except OSError:
                     pass
                 raise
+            self._set_index_entry_locked(share_id, expires_epoch, record_size)
 
         return {
             "shareId": share_id,
@@ -542,6 +659,7 @@ class ShareStore:
                 )
             path = self._path_for_id(target_dir, share_id)
             if not path or not os.path.isfile(path):
+                self._remove_from_index_locked(share_id)
                 return (
                     HTTPStatus.NOT_FOUND,
                     {"ok": False, "error": "not_found", "message": "分享链接不存在或已被撤销"},
@@ -565,6 +683,7 @@ class ShareStore:
                     os.unlink(path)
                 except OSError:
                     pass
+                self._remove_from_index_locked(share_id)
                 return (
                     HTTPStatus.GONE,
                     {"ok": False, "error": "expired", "message": "分享链接已过期"},
@@ -596,6 +715,7 @@ class ShareStore:
                 )
             path = self._path_for_id(target_dir, share_id)
             if not path or not os.path.isfile(path):
+                self._remove_from_index_locked(share_id)
                 return (
                     HTTPStatus.NOT_FOUND,
                     {"ok": False, "error": "not_found", "message": "分享链接不存在或已被撤销"},
@@ -626,10 +746,12 @@ class ShareStore:
             try:
                 os.unlink(path)
             except FileNotFoundError:
+                self._remove_from_index_locked(share_id)
                 return (
                     HTTPStatus.NOT_FOUND,
                     {"ok": False, "error": "not_found", "message": "分享链接不存在或已被撤销"},
                 )
+            self._remove_from_index_locked(share_id)
             return (
                 HTTPStatus.OK,
                 {"ok": True, "shareId": share_id, "deleted": True},
@@ -689,33 +811,53 @@ def _render_result_html(
 (function() {{
   var payload = {safe_payload};
   var targetOrigin = ({safe_origin}).o;
-  var delivered = false;
+  var nonceKey = 'exmind_github_oauth_result_' + (payload.nonce || 'latest');
+  var primaryDelivered = false;
+  var usedFallbackStorage = false;
+  var clearFallback = function() {{
+    if (!usedFallbackStorage) return;
+    try {{ window.localStorage.removeItem(nonceKey); }} catch (_) {{}}
+  }};
   try {{
     if (typeof BroadcastChannel !== 'undefined') {{
       var ch = new BroadcastChannel('exmind_github_oauth');
       ch.postMessage(payload);
       setTimeout(function() {{ try {{ ch.close(); }} catch (_) {{}} }}, 300);
-      delivered = true;
+      primaryDelivered = true;
     }}
-  }} catch (_) {{}}
-  try {{
-    var nonceKey = 'exmind_github_oauth_result_' + (payload.nonce || 'latest');
-    window.localStorage.setItem(nonceKey, JSON.stringify(payload));
-    setTimeout(function() {{
-      try {{ window.localStorage.removeItem(nonceKey); }} catch (_) {{}}
-    }}, 15000);
-    delivered = true;
   }} catch (_) {{}}
   try {{
     if (window.opener && !window.opener.closed) {{
       window.opener.postMessage(payload, targetOrigin);
-      delivered = true;
+      primaryDelivered = true;
     }}
   }} catch (_) {{}}
-  if (payload.ok && delivered) {{
+  if (!primaryDelivered) {{
+    try {{
+      window.localStorage.setItem(nonceKey, JSON.stringify(payload));
+      usedFallbackStorage = true;
+      window.addEventListener('pagehide', clearFallback);
+      window.addEventListener('beforeunload', clearFallback);
+    }} catch (_) {{}}
+  }}
+  if (payload.ok && primaryDelivered) {{
     setTimeout(function() {{
       try {{ window.close(); }} catch (_) {{}}
     }}, 250);
+  }} else if (payload.ok && usedFallbackStorage) {{
+    var attempts = 0;
+    var waitForConsume = function() {{
+      attempts += 1;
+      var remaining = null;
+      try {{ remaining = window.localStorage.getItem(nonceKey); }} catch (_) {{}}
+      if (remaining === null || attempts >= 25) {{
+        clearFallback();
+        try {{ window.close(); }} catch (_) {{}}
+        return;
+      }}
+      setTimeout(waitForConsume, 150);
+    }};
+    setTimeout(waitForConsume, 150);
   }}
 }})();
 </script>"""
@@ -838,8 +980,14 @@ def build_handler_class(
         config.share_store_dir,
         default_ttl_hours=config.share_default_ttl_hours,
         max_ttl_hours=config.share_max_ttl_hours,
+        max_count=config.share_max_count,
+        max_total_bytes=config.share_max_total_bytes,
     )
     native_sessions = native_store or NativeOAuthSessionStore()
+    share_limiter = _RateLimiter(config.share_rate_limit_per_min, window_seconds=60.0)
+    native_start_limiter = _RateLimiter(
+        config.native_start_rate_limit_per_min, window_seconds=60.0
+    )
 
     class ExMindOAuthHandler(BaseHTTPRequestHandler):
         # Never log query strings (which contain temporary OAuth codes) or tokens.
@@ -853,8 +1001,22 @@ def build_handler_class(
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("X-Content-Type-Options", "nosniff")
 
+        def _client_ip(self) -> str:
+            peer = self.client_address[0] if self.client_address else ""
+            if peer in ("127.0.0.1", "::1"):
+                xff = self.headers.get("X-Forwarded-For", "").strip()
+                if xff:
+                    first = xff.split(",", 1)[0].strip()
+                    if first:
+                        return first
+            return peer or "unknown"
+
         def _send_share_cors_headers(self) -> None:
-            self.send_header("Access-Control-Allow-Origin", "*")
+            cors_origin = self._cors_origin_for_request()
+            if not cors_origin:
+                return
+            self.send_header("Access-Control-Allow-Origin", cors_origin)
+            self.send_header("Vary", "Origin")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
             self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Share-Delete-Token")
 
@@ -1009,6 +1171,17 @@ def build_handler_class(
             self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not_found"})
 
         def _handle_share_create(self) -> None:
+            if not share_limiter.allow(self._client_ip()):
+                self._send_json(
+                    HTTPStatus.TOO_MANY_REQUESTS,
+                    {
+                        "ok": False,
+                        "error": "rate_limited",
+                        "message": "创建分享过于频繁，请稍后再试",
+                    },
+                    allow_share_cors=True,
+                )
+                return
             raw_len = self.headers.get("Content-Length")
             if raw_len is None:
                 self._send_json(
@@ -1110,6 +1283,17 @@ def build_handler_class(
                     title=title,
                     ttl_hours=ttl_hours,
                 )
+            except ShareStorageFullError:
+                self._send_json(
+                    HTTPStatus.INSUFFICIENT_STORAGE,
+                    {
+                        "ok": False,
+                        "error": "storage_full",
+                        "message": "服务器分享存储空间已达上限，请稍后再试或撤销旧分享",
+                    },
+                    allow_share_cors=True,
+                )
+                return
             except OSError:
                 self._send_json(
                     HTTPStatus.INTERNAL_SERVER_ERROR,
@@ -1153,6 +1337,16 @@ def build_handler_class(
             return parsed if isinstance(parsed, dict) else None
 
         def _handle_native_start(self) -> None:
+            if not native_start_limiter.allow(self._client_ip()):
+                self._send_json(
+                    HTTPStatus.TOO_MANY_REQUESTS,
+                    {
+                        "ok": False,
+                        "error": "rate_limited",
+                        "message": "发起登录过于频繁，请稍后再试",
+                    },
+                )
+                return
             if not config.is_configured:
                 self._send_json(
                     HTTPStatus.SERVICE_UNAVAILABLE,

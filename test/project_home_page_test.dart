@@ -5,6 +5,8 @@ import 'package:exmind/models/node_chat.dart';
 import 'package:exmind/models/project_index.dart';
 import 'package:exmind/state/mind_map_controller.dart';
 import 'package:exmind/storage/storage_repository.dart';
+import 'package:exmind/theme/app_theme.dart';
+import 'package:exmind/ui/project_home_page.dart';
 import 'package:exmind/ui/project_preview_painter.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -256,6 +258,70 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('home_mobile_drawer_btn')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('home_ai_generate_btn')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('AetherDensity.touch 下主页搜索框零溢出（宽屏与窄屏）', (tester) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final storage = _InMemoryStorage();
+    final ctrl = MindMapController(
+      storage: storage,
+      persistAppearance: false,
+      enableLocalBridge: false,
+    );
+    await ctrl.initialize();
+    addTearDown(ctrl.dispose);
+
+    final aether = AppTheme.aetherData(
+      brightness: Brightness.light,
+      density: AetherDensity.touch,
+    );
+    final material = AppTheme.enhanceMaterialTheme(aether.toThemeData());
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: material,
+        home: AetherTheme(
+          data: aether,
+          child: AetherOverlayHost(
+            child: ProjectHomePage(
+              controller: ctrl,
+              onOpenProject: (_) async {},
+              onReturnToCanvas: () {},
+              onCreateProject: () async {},
+              onAiGenerateProject: () async {},
+              onImportLocalFile: () async {},
+              onExportProject: (_) async {},
+              onOpenDeliverablesHub: () {},
+              onOpenSettings: () {},
+              onOpenAiSettings: () {},
+              onOpenCloudSyncSettings: () {},
+              onOpenGitHubAuth: () {},
+              onCheckForUpdate: () {},
+              onOpenAbout: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 宽屏展开搜索框零溢出
+    await tester.tap(find.byKey(const ValueKey('home_search_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('home_search_field')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // 窄屏（680dp）搜索框零溢出
+    tester.view.physicalSize = const Size(680, 800);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('home_search_field')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

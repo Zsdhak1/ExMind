@@ -6,20 +6,21 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../models/ai_config.dart' hide AiProviderPreset;
-import '../models/ai_config.dart' as ai_models show AiProviderPreset;
+import '../models/ai_config.dart';
 import '../models/mind_node.dart';
 import '../services/app_release_update_service.dart';
 import '../services/github_oauth_helper.dart';
 import '../services/github_sync_service.dart';
 import '../services/harness_bridge_service.dart';
-import '../services/harness_prompt_builder.dart';
 import '../services/web_update_service.dart';
 import '../state/mind_map_controller.dart';
 import '../theme/app_theme.dart';
+import 'app_update_dialog.dart';
 import 'exmind_tooltip.dart';
 import 'github_auth_dialog.dart';
+import 'harness_self_setup_card.dart';
 import 'surface_tuning_panel.dart';
+import 'workbench_chrome.dart';
 
 /// 设置页左侧分类导航枚举。
 enum SettingsCategory {
@@ -149,9 +150,6 @@ class _SettingsPageState extends State<SettingsPage> {
 
   int _previewSegment = 1;
   int _mcpConfigTab = 0;
-  HarnessClientKind _selectedHarnessClient = HarnessClientKind.universal;
-  bool _showHarnessPromptPreview = false;
-  bool _copiedHarnessPrompt = false;
   bool _previewSwitch = true;
   double _previewSlider = .4;
   bool _testingAi = false;
@@ -378,20 +376,6 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  Future<void> _copyHarnessSelfSetupPrompt(
-    BuildContext toastCtx,
-    String prompt,
-  ) async {
-    await Clipboard.setData(ClipboardData(text: prompt));
-    if (!mounted) return;
-    setState(() => _copiedHarnessPrompt = true);
-    if (!toastCtx.mounted) return;
-    AetherToastManager.of(toastCtx).show(
-      '已复制 ${_selectedHarnessClient.label} 自接入提示词，粘贴给本地 Agent 即可自动配置',
-      tone: AetherFeedbackTone.success,
-    );
-  }
-
   void _simulateHarnessPush(BuildContext toastCtx) {
     final ctrl = widget.controller;
     final targetId = ctrl.selectedNodeId ?? ctrl.activeProject?.rootNodeId;
@@ -598,29 +582,21 @@ class _SettingsPageState extends State<SettingsPage> {
     final current = _resolveEditingProvider(ai);
     final isEditingActive = ai.activeProvider.id == current.id;
 
-    ai_models.AiProviderPreset? richPreset;
-    for (final item in ai_models.AiProviderPreset.presets) {
-      if (item.id == preset.id) {
-        richPreset = item;
-        break;
-      }
-    }
-    final presetModels =
-        (richPreset != null && richPreset.defaultModels.isNotEmpty)
-            ? richPreset.defaultModels
-            : <AiModelEntry>[
-                () {
-                  final caps = inferAiModelCapabilities(preset.defaultModel);
-                  return AiModelEntry(
-                    id: preset.defaultModel,
-                    supportsVision: caps.supportsVision,
-                    supportsStreaming: true,
-                    supportsReasoning: caps.supportsReasoning,
-                  );
-                }(),
-              ];
+    final presetModels = preset.defaultModels.isNotEmpty
+        ? preset.defaultModels
+        : <AiModelEntry>[
+            () {
+              final caps = inferAiModelCapabilities(preset.defaultModel);
+              return AiModelEntry(
+                id: preset.defaultModel,
+                supportsVision: caps.supportsVision,
+                supportsStreaming: true,
+                supportsReasoning: caps.supportsReasoning,
+              );
+            }(),
+          ];
 
-    final nextApiKey = preset.needsApiKey ? _aiApiKeyField.text.trim() : '';
+    final nextApiKey = preset.requiresApiKey ? _aiApiKeyField.text.trim() : '';
     final updated = current.copyWith(
       name: preset.name,
       baseUrl: preset.baseUrl,
@@ -1817,6 +1793,21 @@ class _SettingsPageState extends State<SettingsPage> {
                     label: '测试版 Beta',
                     tone: AetherTone.warning,
                     size: AetherControlSize.small,
+                  ),
+                if (nativeAvailable != null && nativeAvailable.notes.isNotEmpty)
+                  AetherButton(
+                    key: const ValueKey('settings_view_release_notes_btn'),
+                    label: '更新日志',
+                    variant: AetherButtonVariant.text,
+                    tone: AetherTone.neutral,
+                    size: AetherControlSize.small,
+                    onPressed: () => unawaited(
+                      showAppReleaseUpdateDialog(
+                        ctx,
+                        updater: nativeUpdater,
+                        beforeInstall: ctrl.flushSave,
+                      ),
+                    ),
                   ),
                 if (webAvailable != null)
                   AetherButton(
@@ -3324,11 +3315,10 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
               const SizedBox(height: 12),
             ],
-            _buildHarnessSelfSetupCard(
-              ctrl: ctrl,
-              colors: colors,
-              isDark: isDark,
-              toastCtx: toastCtx,
+            HarnessSelfSetupCard(
+              controller: ctrl,
+              keyPrefix: 'settings',
+              cardKey: const ValueKey('settings_harness_self_setup_card'),
             ),
             const SizedBox(height: 10),
             _buildSubSectionLabel('手动接入配置片段', colors),
@@ -3402,134 +3392,6 @@ class _SettingsPageState extends State<SettingsPage> {
           ],
         );
       },
-    );
-  }
-
-  Widget _buildHarnessSelfSetupCard({
-    required MindMapController ctrl,
-    required AetherColorPalette colors,
-    required bool isDark,
-    required BuildContext toastCtx,
-  }) {
-    final mcpPort = ctrl.mcpActivePort > 0
-        ? ctrl.mcpActivePort
-        : ctrl.mcpConfiguredPort;
-    final prompt = HarnessPromptBuilder.buildSelfSetupPrompt(
-      client: _selectedHarnessClient,
-      mcpEndpointUrl: ctrl.mcpEndpointUrl,
-      hookBaseUrl: ctrl.hookBaseUrl,
-      mcpPort: mcpPort,
-      activeProjectName: ctrl.activeProject?.name,
-    );
-
-    return _buildSectionCard(
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        key: const ValueKey('settings_harness_self_setup_card'),
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: 8,
-        children: [
-          Row(
-            children: [
-              AetherIcon(
-                AetherIcons.bolt,
-                size: 15,
-                color: colors.scheme.primary,
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  '零配置接入：复制提示词让本地 Harness 自行接入',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: colors.onSurface,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          Text(
-            '选择本地 AI 工具，复制提示词发给它即可自动写入 MCP 配置并完成自检。',
-            style: TextStyle(
-              fontSize: 11.5,
-              color: colors.onSurfaceVariant,
-            ),
-          ),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (final kind in HarnessClientKind.values)
-                AetherTag(
-                  key: ValueKey('settings_harness_client_${kind.name}'),
-                  label: kind.shortLabel,
-                  size: AetherControlSize.small,
-                  checked: _selectedHarnessClient == kind,
-                  onPressed: () => setState(() {
-                    _selectedHarnessClient = kind;
-                    _copiedHarnessPrompt = false;
-                  }),
-                ),
-            ],
-          ),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              AetherButton(
-                key: const ValueKey('settings_copy_harness_prompt_btn'),
-                label: _copiedHarnessPrompt ? '已复制自接入提示词' : '一键复制自接入提示词',
-                leadingIcon: _copiedHarnessPrompt
-                    ? AetherIcons.check
-                    : AetherIcons.contentCopy,
-                variant: AetherButtonVariant.filled,
-                size: AetherControlSize.small,
-                onPressed: () =>
-                    unawaited(_copyHarnessSelfSetupPrompt(toastCtx, prompt)),
-              ),
-              AetherButton(
-                key: const ValueKey('settings_toggle_harness_prompt_btn'),
-                label: _showHarnessPromptPreview ? '收起提示词预览' : '预览提示词',
-                leadingIcon: _showHarnessPromptPreview
-                    ? AetherIcons.expandLess
-                    : AetherIcons.expandMore,
-                variant: AetherButtonVariant.outlined,
-                tone: AetherTone.neutral,
-                size: AetherControlSize.small,
-                onPressed: () => setState(
-                  () => _showHarnessPromptPreview = !_showHarnessPromptPreview,
-                ),
-              ),
-            ],
-          ),
-          if (_showHarnessPromptPreview)
-            Container(
-              key: const ValueKey('settings_harness_prompt_preview'),
-              width: double.infinity,
-              constraints: const BoxConstraints(maxHeight: 220),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: _insetBg(colors, isDark),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: SingleChildScrollView(
-                child: SelectableText(
-                  prompt,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    height: 1.5,
-                    fontFamily: _monoFontFallback.first,
-                    fontFamilyFallback: _monoFontFallback,
-                    color: colors.onSurface,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
     );
   }
 
@@ -3798,6 +3660,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   controller: _ghTokenField,
                   leadingIcon: AetherIcons.key,
                   hintText: 'github_pat_... 或 ghp_...',
+                  password: true,
                   textInputAction: TextInputAction.done,
                   scrollPadding: const EdgeInsets.only(bottom: 96),
                   onChanged: (_) => _syncGitHubConfig(),
@@ -3894,107 +3757,11 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           if (conflict != null) ...[
             const SizedBox(height: 16),
-            if (compact)
-              Column(
-                key: const ValueKey('gh_conflict_card'),
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  AetherInlineAlert(
-                    tone: AetherFeedbackTone.warning,
-                    title: '检测到云端版本冲突 (SHA 不一致)',
-                    message: conflict.message,
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      if (conflict.remoteProject != null)
-                        AetherButton(
-                          key: const ValueKey('gh_accept_remote_btn'),
-                          label: '采用云端版本',
-                          variant: AetherButtonVariant.tonal,
-                          size: AetherControlSize.small,
-                          onPressed: () async {
-                            final ok = await ctrl.acceptRemoteConflictVersion();
-                            if (!toastCtx.mounted || !ok) return;
-                            AetherToastManager.of(toastCtx).show(
-                              '已采用云端最新版本',
-                              tone: AetherFeedbackTone.success,
-                            );
-                          },
-                        ),
-                      AetherButton(
-                        key: const ValueKey('gh_force_push_btn'),
-                        label: '强制以本地覆盖云端',
-                        variant: AetherButtonVariant.outlined,
-                        tone: AetherTone.danger,
-                        size: AetherControlSize.small,
-                        onPressed: () async {
-                          final res = await ctrl.pushActiveProjectToGitHub(
-                            forceOverwrite: true,
-                          );
-                          if (!toastCtx.mounted) return;
-                          AetherToastManager.of(toastCtx).show(
-                            res.message,
-                            tone: res.outcome == GitHubPushOutcome.synced
-                                ? AetherFeedbackTone.success
-                                : AetherFeedbackTone.danger,
-                          );
-                        },
-                      ),
-                    ],
-                  ),
-                ],
-              )
-            else
-              AetherInlineAlert(
-                key: const ValueKey('gh_conflict_card'),
-                tone: AetherFeedbackTone.warning,
-                title: '检测到云端版本冲突 (SHA 不一致)',
-                message: conflict.message,
-                action: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  spacing: 6,
-                  children: [
-                    if (conflict.remoteProject != null)
-                      AetherButton(
-                        key: const ValueKey('gh_accept_remote_btn'),
-                        label: '采用云端版本',
-                        variant: AetherButtonVariant.tonal,
-                        size: AetherControlSize.small,
-                        onPressed: () async {
-                          final ok = await ctrl.acceptRemoteConflictVersion();
-                          if (!toastCtx.mounted || !ok) return;
-                          AetherToastManager.of(toastCtx).show(
-                            '已采用云端最新版本',
-                            tone: AetherFeedbackTone.success,
-                          );
-                        },
-                      ),
-                    AetherButton(
-                      key: const ValueKey('gh_force_push_btn'),
-                      label: '强制以本地覆盖云端',
-                      variant: AetherButtonVariant.outlined,
-                      tone: AetherTone.danger,
-                      size: AetherControlSize.small,
-                      onPressed: () async {
-                        final res = await ctrl.pushActiveProjectToGitHub(
-                          forceOverwrite: true,
-                        );
-                        if (!toastCtx.mounted) return;
-                        AetherToastManager.of(toastCtx).show(
-                          res.message,
-                          tone: res.outcome == GitHubPushOutcome.synced
-                              ? AetherFeedbackTone.success
-                              : AetherFeedbackTone.danger,
-                        );
-                      },
-                    ),
-                  ],
-                ),
-              ),
+            GitHubSyncConflictBanner(
+              controller: ctrl,
+              conflict: conflict,
+              compact: compact,
+            ),
           ],
         ],
       ),

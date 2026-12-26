@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../canvas/markdown_node_content.dart';
 import '../models/mind_map_project.dart';
 import '../state/mind_map_controller.dart';
+import 'app_update_dialog.dart';
 import 'exmind_tooltip.dart';
 
 /// 点击交付物「定位到导图」时返回给工作台的跨项目跳转目标。
@@ -780,6 +781,10 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
                               color: scheme.onSurface,
                             ),
                             accentColor: scheme.primary,
+                            selectable: true,
+                            onTapLink: (url) => unawaited(
+                              openMarkdownExternalLink(context, url),
+                            ),
                           )
                         : SelectableText(
                             _outputMarkdown,
@@ -975,7 +980,7 @@ class _DeliverableCard extends StatelessWidget {
           if (item.note.trim().isNotEmpty) ...[
             const SizedBox(height: 8),
             Text(
-              item.note.trim(),
+              stripMarkdownToPlainText(item.note),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(

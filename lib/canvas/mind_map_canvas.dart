@@ -18,6 +18,7 @@ import '../ui/exmind_tooltip.dart';
 import 'annotations_painter.dart';
 import 'canvas_quick_bars.dart';
 import 'edge_painter.dart';
+import 'markdown_node_content.dart';
 import 'node_card.dart';
 import 'tree_layout_engine.dart';
 
@@ -46,6 +47,8 @@ class CanvasViewportController extends ChangeNotifier {
   Future<Uint8List?> Function({double pixelRatio})? _onCaptureScenePng;
   Rect? Function(String nodeId)? _onGetNodeGlobalRect;
   Rect? Function()? _onGetQuickBarGlobalRect;
+  bool Function(MdInlineFormat format)? _applyInlineFormatHandler;
+  bool Function()? _commitAndAddChildHandler;
 
   final ValueNotifier<int> _cameraMoveRevision = ValueNotifier<int>(0);
   final ValueNotifier<String?> _selectedEdgeChildId = ValueNotifier<String?>(null);
@@ -134,7 +137,39 @@ class CanvasViewportController extends ChangeNotifier {
     _onCaptureScenePng = null;
     _onGetNodeGlobalRect = null;
     _onGetQuickBarGlobalRect = null;
+    _applyInlineFormatHandler = null;
+    _commitAndAddChildHandler = null;
   }
+
+  /// 由当前处于行内编辑态的节点卡片注册，使移动端键盘辅助栏能直接操作实时输入控制器。
+  void attachActiveEditorHandlers({
+    bool Function(MdInlineFormat format)? applyInlineFormat,
+    bool Function()? commitAndAddChild,
+  }) {
+    _applyInlineFormatHandler = applyInlineFormat;
+    _commitAndAddChildHandler = commitAndAddChild;
+  }
+
+  /// 仅在回调仍匹配当前编辑器实例时注销，避免编辑节点切换时误清后继节点回调。
+  void detachActiveEditorHandlers({
+    bool Function(MdInlineFormat format)? applyInlineFormat,
+    bool Function()? commitAndAddChild,
+  }) {
+    if (applyInlineFormat != null &&
+        identical(_applyInlineFormatHandler, applyInlineFormat)) {
+      _applyInlineFormatHandler = null;
+    }
+    if (commitAndAddChild != null &&
+        identical(_commitAndAddChildHandler, commitAndAddChild)) {
+      _commitAndAddChildHandler = null;
+    }
+  }
+
+  bool applyInlineFormatToActiveEditor(MdInlineFormat format) =>
+      _applyInlineFormatHandler?.call(format) ?? false;
+
+  bool commitActiveEditAndAddChild() =>
+      _commitAndAddChildHandler?.call() ?? false;
 
   void _updateScale(double value) {
     if ((_scale - value).abs() < 0.001) return;
@@ -244,6 +279,7 @@ class MindMapCanvas extends StatefulWidget {
     this.topSafeClearance = 56.0,
     this.bottomSafeClearance = 68.0,
     this.hideFloatingQuickBars = false,
+    this.onContextMenuOpenChanged,
   });
 
   final MindMapController controller;
@@ -291,6 +327,9 @@ class MindMapCanvas extends StatefulWidget {
 
   /// 手机窄屏启用底部上下文拇指操作栏时隐藏节点/连线头顶的桌面小浮条，避免遮挡画布。
   final bool hideFloatingQuickBars;
+
+  /// 当空白画布右键菜单或节点共享右键菜单打开/全部关闭时回调外层。
+  final ValueChanged<bool>? onContextMenuOpenChanged;
 
   @override
   State<MindMapCanvas> createState() => _MindMapCanvasState();
@@ -474,6 +513,13 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
   DateTime? _lastBlankTapAt;
   Offset? _lastBlankTapLocal;
   final AetherOverlayController _blankMenuController = AetherOverlayController();
+  final AetherOverlayController _nodeMenuController = AetherOverlayController();
+  String? _contextMenuNodeId;
+  List<AetherMenuEntry> _nodeMenuItems = const <AetherMenuEntry>[];
+  bool _blankMenuOpen = false;
+  bool _nodeMenuOpen = false;
+  bool _reportedContextMenuOpen = false;
+  bool _switchingNodeMenu = false;
   Offset? _blankSecondaryDownGlobal;
   Offset? _blankMenuRelativeToRoot;
 
@@ -515,7 +561,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
   // M3：跨分支联系线拾取模式 & 弧度/起止端点实时拖拽状态
   String? _relationshipSourceId;
   bool get _isAddingRelationship => _relationshipSourceId != null;
-  String? _hoveredRelId;
+  final ValueNotifier<String?> _hoveredRelId = ValueNotifier<String?>(null);
   String? _draggingRelId;
   String? _draggingRelPart; // 'control' | 'start' | 'end'
   Offset? _draggingRelBaseOffset;
@@ -531,6 +577,126 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
 
   // 连线直接选中状态（以子节点 ID 唯一标识父子分支连线）
   String? _selectedEdgeChildId;
+
+  void _syncContextMenuOpenState() {
+    if (_switchingNodeMenu) return;
+    final isOpen = _blankMenuOpen || _nodeMenuOpen;
+    if (_reportedContextMenuOpen == isOpen) return;
+    _reportedContextMenuOpen = isOpen;
+    widget.onContextMenuOpenChanged?.call(isOpen);
+  }
+
+  void _handleBlankMenuChanged(bool open) {
+    _blankMenuOpen = open;
+    if (open && _nodeMenuController.isOpen) {
+      _switchingNodeMenu = true;
+      _nodeMenuController.close();
+      _switchingNodeMenu = false;
+    }
+    _syncContextMenuOpenState();
+  }
+
+  void _handleNodeMenuChanged(bool open) {
+    _nodeMenuOpen = open;
+    if (!open) {
+      _contextMenuNodeId = null;
+    } else if (_blankMenuController.isOpen) {
+      _switchingNodeMenu = true;
+      _blankMenuController.close();
+      _switchingNodeMenu = false;
+    }
+    _syncContextMenuOpenState();
+  }
+
+  void _openNodeContextMenu(String nodeId, Offset globalPosition) {
+    final project = widget.controller.activeProject;
+    if (project == null || !project.nodes.containsKey(nodeId)) return;
+    final items = _buildNodeContextMenuItems(project, nodeId);
+    setState(() {
+      _contextMenuNodeId = nodeId;
+      _nodeMenuItems = items;
+    });
+    if (_blankMenuController.isOpen) {
+      _switchingNodeMenu = true;
+      _blankMenuController.close();
+      _switchingNodeMenu = false;
+    }
+    if (_nodeMenuController.isOpen) {
+      _switchingNodeMenu = true;
+      _nodeMenuController.close();
+      _switchingNodeMenu = false;
+    }
+    _nodeMenuController.openAt(globalPosition);
+  }
+
+  void _resetTransientInteractionState({bool fromBuild = false}) {
+    final hadSelectedEdge = _selectedEdgeChildId != null;
+    final hadHoverRel = _hoveredRelId.value != null;
+    final hadConnecting = _connectingNodeIds.isNotEmpty ||
+        _connectPointerLocal.value != null ||
+        _connectHoverTargetId.value != null;
+    final hadResizePreview = _resizePreviewWorldRect.value != null ||
+        _resizePreviewLabel.value != null;
+
+    _selectedEdgeChildId = null;
+    _relationshipSourceId = null;
+    _connectingNodeIds = const <String>[];
+    _isConnectDragging = false;
+    _clearRelDragState();
+    _draggingNodeId = null;
+    _draggingNodeIds = const <String>[];
+    _dragPointerLocal = null;
+    _lastFreeGlobalPos = null;
+    _dropTarget = null;
+    _dragBlankBranchSide = null;
+    _resizingNodeId = null;
+    _resizeHandle = null;
+    _resizeStartLocal = null;
+    _resizeStartWorldRect = null;
+    _contextMenuNodeId = null;
+    _nodeMenuItems = const <AetherMenuEntry>[];
+
+    void syncSideEffects() {
+      if (hadSelectedEdge) {
+        widget.viewportController._updateSelectedEdgeChildId(
+          _selectedEdgeChildId,
+        );
+      }
+      if (hadConnecting) {
+        _connectPointerLocal.value = null;
+        _connectHoverTargetId.value = null;
+      }
+      if (hadResizePreview) {
+        _resizePreviewWorldRect.value = null;
+        _resizePreviewLabel.value = null;
+      }
+      if (hadHoverRel) {
+        _hoveredRelId.value = null;
+      }
+      if (_nodeMenuController.isOpen) {
+        _nodeMenuController.close();
+      }
+      if (_blankMenuController.isOpen) {
+        _blankMenuController.close();
+      }
+    }
+
+    if (fromBuild) {
+      if (hadSelectedEdge ||
+          hadConnecting ||
+          hadResizePreview ||
+          hadHoverRel ||
+          _nodeMenuController.isOpen ||
+          _blankMenuController.isOpen) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          syncSideEffects();
+        });
+      }
+    } else {
+      syncSideEffects();
+    }
+  }
 
   void _setSelectedEdgeChildId(String? nextId) {
     if (_selectedEdgeChildId == nextId) return;
@@ -643,6 +809,12 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
 
   @override
   void dispose() {
+    if (_reportedContextMenuOpen) {
+      _reportedContextMenuOpen = false;
+      widget.onContextMenuOpenChanged?.call(false);
+    }
+    _contextMenuNodeId = null;
+    _nodeMenuItems = const <AetherMenuEntry>[];
     _camera.removeListener(_handleCameraMoved);
     widget.viewportController._detach();
     _camera.dispose();
@@ -652,6 +824,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     _connectHoverTargetId.dispose();
     _resizePreviewWorldRect.dispose();
     _resizePreviewLabel.dispose();
+    _hoveredRelId.dispose();
     _isExternalFileDragging.dispose();
     _externalDropLocal.dispose();
     _externalDropHoverNodeId.dispose();
@@ -698,10 +871,16 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         Paint()..color = _lastCanvasBg,
       );
       canvas.drawImage(fgImage, Offset.zero, Paint());
-      final composed = await recorder.endRecording().toImage(
-            fgImage.width,
-            fgImage.height,
-          );
+      final picture = recorder.endRecording();
+      final ui.Image composed;
+      try {
+        composed = await picture.toImage(
+          fgImage.width,
+          fgImage.height,
+        );
+      } finally {
+        picture.dispose();
+      }
       try {
         final byteData =
             await composed.toByteData(format: ui.ImageByteFormat.png);
@@ -916,104 +1095,18 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     required void Function(String nextText, String? nextColorHex) onSave,
     required VoidCallback onDelete,
   }) async {
-    final textCtrl = TextEditingController(text: initialText);
-    String? selectedHex = initialColorHex;
-    const palette = <({String label, String? hex, Color color})>[
-      (label: '默认', hex: null, color: Color(0xFF3B6EF5)),
-      (label: '翠绿', hex: '#059669', color: Color(0xFF059669)),
-      (label: '琥珀', hex: '#D97706', color: Color(0xFFD97706)),
-      (label: '绯红', hex: '#DC2626', color: Color(0xFFDC2626)),
-      (label: '靛紫', hex: '#7C3AED', color: Color(0xFF7C3AED)),
-      (label: '石板', hex: '#64748B', color: Color(0xFF64748B)),
-    ];
-
     await showAetherDialog<void>(
       context: context,
       width: 360,
       adaptToBottomSheet: true,
       header: Text(dialogTitle),
-      builder: (dialogCtx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            AetherTextField(
-              controller: textCtrl,
-              autofocus: true,
-              label: '文字标签',
-              hintText: '输入说明文字',
-              size: AetherControlSize.small,
-              clearOnEscape: false,
-              onSubmitted: (_) {
-                onSave(textCtrl.text, selectedHex);
-                Navigator.of(dialogCtx).pop();
-              },
-            ),
-            const SizedBox(height: 14),
-            const Text('配色', style: TextStyle(fontSize: 12)),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              children: [
-                for (final item in palette)
-                  GestureDetector(
-                    onTap: () =>
-                        setDialogState(() => selectedHex = item.hex),
-                    child: Container(
-                      width: 24,
-                      height: 24,
-                      decoration: BoxDecoration(
-                        color: item.color,
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: selectedHex == item.hex
-                              ? Theme.of(ctx).colorScheme.onSurface
-                              : Colors.transparent,
-                          width: 2.2,
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 18),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              spacing: 8,
-              children: [
-                AetherButton(
-                  label: '删除',
-                  variant: AetherButtonVariant.text,
-                  tone: AetherTone.danger,
-                  size: AetherControlSize.small,
-                  onPressed: () {
-                    onDelete();
-                    Navigator.of(dialogCtx).pop();
-                  },
-                ),
-                AetherButton(
-                  label: '取消',
-                  variant: AetherButtonVariant.text,
-                  tone: AetherTone.neutral,
-                  size: AetherControlSize.small,
-                  onPressed: () => Navigator.of(dialogCtx).pop(),
-                ),
-                AetherButton(
-                  label: '保存',
-                  variant: AetherButtonVariant.filled,
-                  size: AetherControlSize.small,
-                  onPressed: () {
-                    onSave(textCtrl.text, selectedHex);
-                    Navigator.of(dialogCtx).pop();
-                  },
-                ),
-              ],
-            ),
-          ],
-        ),
+      builder: (_) => _AnnotationEditDialogBody(
+        initialText: initialText,
+        initialColorHex: initialColorHex,
+        onSave: onSave,
+        onDelete: onDelete,
       ),
     );
-    textCtrl.dispose();
   }
 
   void _beginNodeResize(
@@ -2081,6 +2174,412 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     });
   }
 
+  List<AetherMenuEntry> _buildNodeContextMenuItems(
+    MindMapProject project,
+    String nodeId,
+  ) {
+    final node = project.nodes[nodeId];
+    if (node == null) return const <AetherMenuEntry>[];
+    final isRoot = node.isRoot;
+    final isSelected = widget.controller.isNodeSelected(nodeId);
+    final selectedCount = widget.controller.selectedCount;
+    final hasCopiedStyle = widget.controller.hasCopiedNodeStyle;
+    return <AetherMenuEntry>[
+      if (node.isFloating) ...[
+        AetherMenuItem(
+          '连接到上一级...',
+          iconWidget: const ExMindGlyphIcon(ExMindGlyph.connectParent),
+          shortcut: 'Alt+L',
+          onPressed: () =>
+              _handleContextAction(nodeId, NodeContextAction.connectToParent),
+        ),
+        AetherMenuItem(
+          '快速连接到中心主题',
+          iconWidget: const ExMindGlyphIcon(ExMindGlyph.connectParent),
+          onPressed: () =>
+              _handleContextAction(nodeId, NodeContextAction.connectToRoot),
+        ),
+        const AetherMenuSeparator(),
+      ],
+      AetherMenuItem(
+        '新建子节点',
+        iconWidget: const ExMindGlyphIcon(ExMindGlyph.addChildNode),
+        shortcut: 'Tab',
+        onPressed: () =>
+            _handleContextAction(nodeId, NodeContextAction.addChild),
+      ),
+      AetherMenuItem(
+        '从模板插入子节点...',
+        icon: AetherIcons.dashboardCustomize,
+        shortcut: 'Ctrl+Shift+N',
+        onPressed: () =>
+            _handleContextAction(nodeId, NodeContextAction.insertFromTemplate),
+      ),
+      AetherMenuItem(
+        '插入图片子节点',
+        icon: AetherIcons.image,
+        onPressed: () =>
+            _handleContextAction(nodeId, NodeContextAction.insertImageChild),
+      ),
+      AetherMenuItem(
+        '插入文件子节点',
+        icon: AetherIcons.attachFile,
+        onPressed: () =>
+            _handleContextAction(nodeId, NodeContextAction.insertFileChild),
+      ),
+      if (node.supportsContentCollapse) ...[
+        const AetherMenuSeparator(),
+        if (node.kind == NodeKind.checklist ||
+            node.kind == NodeKind.code ||
+            node.kind == NodeKind.link ||
+            node.kind == NodeKind.metric ||
+            node.kind == NodeKind.callout)
+          AetherMenuItem(
+            '编辑${node.kind.label}内容',
+            icon: AetherIcons.edit,
+            onPressed: () =>
+                _handleContextAction(nodeId, NodeContextAction.editRichContent),
+          ),
+        AetherMenuItem(
+          node.isContentCollapsed ? '展开节点内容' : '收起节点内容',
+          icon: node.isContentCollapsed
+              ? AetherIcons.expandMore
+              : AetherIcons.expandLess,
+          shortcut: 'Alt+E',
+          onPressed: () => _handleContextAction(
+            nodeId,
+            NodeContextAction.toggleContentCollapse,
+          ),
+        ),
+        if (node.kind == NodeKind.file)
+          AetherMenuItem(
+            (node.payload?.fileDisplayMode ?? FileNodeDisplayMode.badgeCard) ==
+                    FileNodeDisplayMode.inlinePreview
+                ? '切换为文件卡片形态'
+                : '切换为文件内容预览',
+            icon: (node.payload?.fileDisplayMode ??
+                        FileNodeDisplayMode.badgeCard) ==
+                    FileNodeDisplayMode.inlinePreview
+                ? AetherIcons.visibilityOff
+                : AetherIcons.visibility,
+            shortcut: 'Alt+P',
+            onPressed: () => _handleContextAction(
+              nodeId,
+              NodeContextAction.toggleFileDisplayMode,
+            ),
+          ),
+        if (node.kind == NodeKind.image || node.kind == NodeKind.file)
+          AetherMenuItem(
+            '放大预览',
+            icon: AetherIcons.fullscreen,
+            onPressed: () => _handleContextAction(
+              nodeId,
+              NodeContextAction.openMediaLightbox,
+            ),
+          ),
+      ],
+      const AetherMenuSeparator(),
+      AetherMenuItem(
+        '转换节点类型...',
+        icon: AetherIcons.swapHoriz,
+        onPressed: () =>
+            _handleContextAction(nodeId, NodeContextAction.convertNodeKind),
+      ),
+      AetherMenuItem(
+        '保存为我的模板',
+        icon: AetherIcons.bookmark,
+        onPressed: () =>
+            _handleContextAction(nodeId, NodeContextAction.saveAsTemplate),
+      ),
+      if (!isRoot) ...[
+        AetherMenuItem(
+          '下方插入同级节点',
+          iconWidget: const ExMindGlyphIcon(ExMindGlyph.addSiblingBelow),
+          shortcut: 'Enter',
+          onPressed: () =>
+              _handleContextAction(nodeId, NodeContextAction.addSibling),
+        ),
+        AetherMenuItem(
+          '上方插入同级节点',
+          iconWidget: const ExMindGlyphIcon(ExMindGlyph.addSiblingAbove),
+          shortcut: 'Shift+Enter',
+          onPressed: () =>
+              _handleContextAction(nodeId, NodeContextAction.addSiblingAbove),
+        ),
+        AetherMenuItem(
+          '插入父节点',
+          iconWidget: const ExMindGlyphIcon(ExMindGlyph.insertParentNode),
+          shortcut: 'Shift+Tab',
+          onPressed: () =>
+              _handleContextAction(nodeId, NodeContextAction.insertParent),
+        ),
+        if (!node.isFloating)
+          AetherMenuItem(
+            '断开与上一级连接',
+            iconWidget: const ExMindGlyphIcon(ExMindGlyph.detachParent),
+            shortcut: 'Alt+Shift+L',
+            onPressed: () => _handleContextAction(
+              nodeId,
+              NodeContextAction.detachFromParent,
+            ),
+          ),
+      ],
+      AetherMenuItem(
+        '编辑正文 (Markdown)',
+        icon: AetherIcons.edit,
+        shortcut: 'F2',
+        onPressed: () => _handleContextAction(nodeId, NodeContextAction.rename),
+      ),
+      const AetherMenuSeparator(),
+      AetherMenuItem(
+        '复制节点/子树',
+        icon: AetherIcons.contentCopy,
+        shortcut: 'Ctrl+C',
+        onPressed: () => _handleContextAction(nodeId, NodeContextAction.copy),
+      ),
+      if (!isRoot)
+        AetherMenuItem(
+          '剪切节点/子树',
+          icon: AetherIcons.contentCut,
+          shortcut: 'Ctrl+X',
+          onPressed: () => _handleContextAction(nodeId, NodeContextAction.cut),
+        ),
+      AetherMenuItem(
+        '粘贴为子节点',
+        icon: AetherIcons.contentPaste,
+        shortcut: 'Ctrl+V',
+        onPressed: () => _handleContextAction(nodeId, NodeContextAction.paste),
+      ),
+      const AetherMenuSeparator(),
+      AetherMenuItem(
+        '节点样式',
+        icon: AetherIcons.palette,
+        onPressed: () =>
+            _handleContextAction(nodeId, NodeContextAction.editStyle),
+      ),
+      AetherMenuItem(
+        '复制样式',
+        icon: AetherIcons.formatPaint,
+        shortcut: 'Ctrl+Alt+C',
+        onPressed: () =>
+            _handleContextAction(nodeId, NodeContextAction.copyStyle),
+      ),
+      if (hasCopiedStyle)
+        AetherMenuItem(
+          '粘贴样式',
+          icon: AetherIcons.formatPaint,
+          shortcut: 'Ctrl+Alt+V',
+          onPressed: () =>
+              _handleContextAction(nodeId, NodeContextAction.pasteStyle),
+        ),
+      AetherMenuItem(
+        node.isTask ? '改为普通主题' : '改为可勾选任务',
+        icon: node.isTask
+            ? AetherIcons.radioButtonUnchecked
+            : AetherIcons.taskAlt,
+        onPressed: () =>
+            _handleContextAction(nodeId, NodeContextAction.toggleTask),
+      ),
+      AetherMenuItem(
+        node.isDeliverable ? '取消核心交付物' : '标记为核心交付物',
+        icon: AetherIcons.workspacePremium,
+        onPressed: () =>
+            _handleContextAction(nodeId, NodeContextAction.toggleDeliverable),
+      ),
+      AetherMenuItem(
+        '备注与文件附件',
+        icon: AetherIcons.stickyNote2,
+        onPressed: () =>
+            _handleContextAction(nodeId, NodeContextAction.editNote),
+      ),
+      const AetherMenuSeparator(),
+      AetherMenuItem(
+        '添加跨分支联系线...',
+        iconWidget: const ExMindGlyphIcon(ExMindGlyph.nodeRelationship),
+        shortcut: 'Ctrl+Shift+R',
+        onPressed: () =>
+            _handleContextAction(nodeId, NodeContextAction.addRelationship),
+      ),
+      AetherMenuItem(
+        '添加节点外框',
+        iconWidget: const ExMindGlyphIcon(ExMindGlyph.nodeBoundary),
+        shortcut: 'Ctrl+Shift+B',
+        onPressed: () =>
+            _handleContextAction(nodeId, NodeContextAction.addBoundary),
+      ),
+      if (!isRoot)
+        AetherMenuItem(
+          '添加分支概要',
+          iconWidget: const ExMindGlyphIcon(ExMindGlyph.branchSummary),
+          shortcut: 'Ctrl+Shift+S',
+          onPressed: () =>
+              _handleContextAction(nodeId, NodeContextAction.addSummary),
+        ),
+      const AetherMenuSeparator(),
+      AetherMenuItem(
+        'AI 拆解为子任务',
+        iconWidget: const ExMindGlyphIcon(ExMindGlyph.aiDecompose),
+        onPressed: () =>
+            _handleContextAction(nodeId, NodeContextAction.aiDecompose),
+      ),
+      if (node.kind == NodeKind.file ||
+          node.kind == NodeKind.image ||
+          node.attachments.isNotEmpty)
+        AetherMenuItem(
+          'AI 读取并提炼分支',
+          icon: AetherIcons.autoAwesome,
+          onPressed: () => _handleContextAction(
+            nodeId,
+            NodeContextAction.aiExtractFromDocument,
+          ),
+        ),
+      AetherMenuItem(
+        '围绕节点 AI 对话',
+        icon: AetherIcons.chatBubble,
+        onPressed: () => _handleContextAction(nodeId, NodeContextAction.aiChat),
+      ),
+      AetherMenuItem(
+        node.harness != null ? '查看 Harness 执行进度' : '关联外部 AI Harness',
+        iconWidget: const ExMindGlyphIcon(ExMindGlyph.mcpHarnessLink),
+        onPressed: () =>
+            _handleContextAction(nodeId, NodeContextAction.harnessLink),
+      ),
+      AetherMenuItem(
+        '复制节点 ID (MCP 联动)',
+        icon: AetherIcons.contentCopy,
+        onPressed: () =>
+            _handleContextAction(nodeId, NodeContextAction.copyNodeId),
+      ),
+      if (!isRoot)
+        AetherMenuItem(
+          '专注当前分支',
+          iconWidget: const ExMindGlyphIcon(ExMindGlyph.drillDownBranch),
+          shortcut: 'Ctrl+Shift+F',
+          onPressed: () =>
+              _handleContextAction(nodeId, NodeContextAction.drillDownBranch),
+        ),
+      if (node.hasChildren)
+        AetherMenuItem(
+          node.isCollapsed ? '展开分支' : '折叠分支',
+          icon: node.isCollapsed
+              ? AetherIcons.unfoldMore
+              : AetherIcons.unfoldLess,
+          onPressed: () =>
+              _handleContextAction(nodeId, NodeContextAction.toggleCollapse),
+        ),
+      if (node.isFreePositioned)
+        AetherMenuItem(
+          '恢复自动排版',
+          icon: AetherIcons.restartAlt,
+          onPressed: () =>
+              _handleContextAction(nodeId, NodeContextAction.resetToAutoLayout),
+        ),
+      if (!isRoot) ...[
+        const AetherMenuSeparator(),
+        AetherMenuItem(
+          '克隆副本',
+          icon: AetherIcons.contentCopy,
+          shortcut: 'Ctrl+D',
+          onPressed: () =>
+              _handleContextAction(nodeId, NodeContextAction.duplicateSubtree),
+        ),
+        AetherMenuItem(
+          '拆分为独立子图',
+          iconWidget: const ExMindGlyphIcon(ExMindGlyph.splitBranchSheet),
+          onPressed: () => _handleContextAction(
+            nodeId,
+            NodeContextAction.splitBranchToNewSheet,
+          ),
+        ),
+        if (isSelected && selectedCount >= 2)
+          AetherMenuItem(
+            '对齐与分布',
+            icon: AetherIcons.alignHorizontalLeft,
+            submenu: <AetherMenuEntry>[
+              AetherMenuItem(
+                '左对齐',
+                icon: AetherIcons.alignHorizontalLeft,
+                onPressed: () =>
+                    _handleContextAction(nodeId, NodeContextAction.alignLeft),
+              ),
+              AetherMenuItem(
+                '水平居中',
+                icon: AetherIcons.alignHorizontalCenter,
+                onPressed: () => _handleContextAction(
+                  nodeId,
+                  NodeContextAction.alignCenterX,
+                ),
+              ),
+              AetherMenuItem(
+                '右对齐',
+                icon: AetherIcons.alignHorizontalRight,
+                onPressed: () =>
+                    _handleContextAction(nodeId, NodeContextAction.alignRight),
+              ),
+              const AetherMenuSeparator(),
+              AetherMenuItem(
+                '顶对齐',
+                icon: AetherIcons.alignVerticalTop,
+                onPressed: () =>
+                    _handleContextAction(nodeId, NodeContextAction.alignTop),
+              ),
+              AetherMenuItem(
+                '垂直居中',
+                icon: AetherIcons.alignVerticalCenter,
+                onPressed: () => _handleContextAction(
+                  nodeId,
+                  NodeContextAction.alignCenterY,
+                ),
+              ),
+              AetherMenuItem(
+                '底对齐',
+                icon: AetherIcons.alignVerticalBottom,
+                onPressed: () =>
+                    _handleContextAction(nodeId, NodeContextAction.alignBottom),
+              ),
+              if (selectedCount >= 3) ...[
+                const AetherMenuSeparator(),
+                AetherMenuItem(
+                  '水平等距分布',
+                  icon: AetherIcons.horizontalDistribute,
+                  onPressed: () => _handleContextAction(
+                    nodeId,
+                    NodeContextAction.distributeHorizontal,
+                  ),
+                ),
+                AetherMenuItem(
+                  '垂直等距分布',
+                  icon: AetherIcons.verticalDistribute,
+                  onPressed: () => _handleContextAction(
+                    nodeId,
+                    NodeContextAction.distributeVertical,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        AetherMenuItem(
+          '仅移除当前节点',
+          iconWidget: const ExMindGlyphIcon(ExMindGlyph.removeKeepChildren),
+          shortcut: 'Ctrl+Backspace',
+          destructive: true,
+          onPressed: () => _handleContextAction(
+            nodeId,
+            NodeContextAction.removeKeepingChildren,
+          ),
+        ),
+        AetherMenuItem(
+          '删除节点及分支',
+          icon: AetherIcons.delete,
+          shortcut: 'Del',
+          destructive: true,
+          onPressed: () =>
+              _handleContextAction(nodeId, NodeContextAction.delete),
+        ),
+      ],
+    ];
+  }
+
   void _handleContextAction(String nodeId, NodeContextAction action) {
     final ctrl = widget.controller;
     switch (action) {
@@ -2244,6 +2743,12 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     }
 
     final layout = _layoutFor(project, scheme.primary);
+    final topBranchIndexMap = NodePalette.buildTopBranchIndexMap(project);
+    if (_contextMenuNodeId != null &&
+        !project.nodes.containsKey(_contextMenuNodeId!)) {
+      _contextMenuNodeId = null;
+      _nodeMenuItems = const <AetherMenuEntry>[];
+    }
 
     // 若已掌握视口尺寸且刚刚切换了项目/画布/专注根，在构建节点层前同步预对齐相机，
     // 彻底消除切画布时的 1 帧旧位置闪烁与次帧瞬间跳变。
@@ -2255,12 +2760,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       _fittedProjectId = project.id;
       _fittedSheetId = project.activeSheetId;
       _fittedDrillRootId = curDrillId;
-      if (_isConnectingToParent) {
-        _connectingNodeIds = const <String>[];
-        _isConnectDragging = false;
-        _connectPointerLocal.value = null;
-        _connectHoverTargetId.value = null;
-      }
+      _resetTransientInteractionState(fromBuild: true);
       _fitToScreenSilent(layout);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
@@ -2324,7 +2824,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
           _draggingRelPart == 'end' ? _draggingRelTargetAnchor : null,
       overrideFreeEndWorld:
           _draggingRelPart == 'end' ? _draggingRelFreeEndWorld : null,
-      highlightedRelId: _hoveredRelId,
+      highlightedRelId: null,
     );
 
     var expandedBounds = layout.bounds;
@@ -2428,6 +2928,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                     project,
                     entry.key,
                     scheme.primary,
+                    topBranchIndexMap: topBranchIndexMap,
                   ),
                   canvasStyle: cs,
                   numberLabel: layout.numberLabels[entry.key],
@@ -2510,6 +3011,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                   onCancelEdit: widget.controller.stopEditing,
                   onContextAction: (action) =>
                       _handleContextAction(entry.key, action),
+                  onOpenContextMenu: (globalPos) =>
+                      _openNodeContextMenu(entry.key, globalPos),
                   onTapHarness: widget.onTapHarnessChip == null
                       ? null
                       : () => widget.onTapHarnessChip!(entry.key),
@@ -2537,16 +3040,6 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                   onRelocateMedia: widget.onRelocateNodeMedia == null
                       ? null
                       : () => widget.onRelocateNodeMedia!(entry.key),
-                  onResizeRichWidth: (nextW) {
-                    final n = project.nodes[entry.key];
-                    if (n == null) return;
-                    final p = n.payload ?? NodePayload();
-                    widget.controller.updateNodePayload(
-                      entry.key,
-                      p.copyWith(displayWidth: nextW),
-                      recordUndo: false,
-                    );
-                  },
                   onToggleChecklistItem: (itemId) => widget.controller
                       .toggleChecklistItem(entry.key, itemId),
                   onEditRichContent: widget.onEditRichNodeContent == null
@@ -2582,6 +3075,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                     project,
                     editId,
                     scheme.primary,
+                    topBranchIndexMap: topBranchIndexMap,
                   ),
                   canvasStyle: cs,
                   numberLabel: layout.numberLabels[editId],
@@ -2616,10 +3110,28 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                     widget.controller.renameNode(editId, text);
                     widget.controller.addChildNode(editId, startEdit: true);
                   },
+                  onAttachEditorHandlers: ({
+                    applyInlineFormat,
+                    commitAndAddChild,
+                  }) =>
+                      widget.viewportController.attachActiveEditorHandlers(
+                    applyInlineFormat: applyInlineFormat,
+                    commitAndAddChild: commitAndAddChild,
+                  ),
+                  onDetachEditorHandlers: ({
+                    applyInlineFormat,
+                    commitAndAddChild,
+                  }) =>
+                      widget.viewportController.detachActiveEditorHandlers(
+                    applyInlineFormat: applyInlineFormat,
+                    commitAndAddChild: commitAndAddChild,
+                  ),
                   onAdjustFontSize: (delta) =>
                       widget.controller.adjustNodeFontSize(editId, delta),
                   onContextAction: (action) =>
                       _handleContextAction(editId, action),
+                  onOpenContextMenu: (globalPos) =>
+                      _openNodeContextMenu(editId, globalPos),
                   onTapHarness: widget.onTapHarnessChip == null
                       ? null
                       : () => widget.onTapHarnessChip!(editId),
@@ -2664,6 +3176,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                   project,
                   entry.key,
                   scheme.primary,
+                  topBranchIndexMap: topBranchIndexMap,
                 );
                 final dimmed =
                     hasFocusFilter && !effectiveFocusedIds.contains(entry.key);
@@ -2779,11 +3292,24 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
             Positioned.fill(
               child: IgnorePointer(
                 child: RepaintBoundary(
-                  child: CustomPaint(
-                    painter: MindRelationshipsPainter(
-                      relationships: resolvedRelationships,
-                      worldOrigin: worldOrigin,
-                    ),
+                  child: ValueListenableBuilder<String?>(
+                    valueListenable: _hoveredRelId,
+                    builder: (context, hoveredId, _) {
+                      final relsForPaint = hoveredId == null
+                          ? resolvedRelationships
+                          : <ResolvedRelationshipGeometry>[
+                              for (final r in resolvedRelationships)
+                                r.relationship.id == hoveredId
+                                    ? r.copyWithHighlight(true)
+                                    : r,
+                            ];
+                      return CustomPaint(
+                        painter: MindRelationshipsPainter(
+                          relationships: relsForPaint,
+                          worldOrigin: worldOrigin,
+                        ),
+                      );
+                    },
                   ),
                 ),
               ),
@@ -2917,11 +3443,10 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                           _draggingRelPart == 'start'
                       ? SystemMouseCursors.grabbing
                       : SystemMouseCursors.grab,
-                  onEnter: (_) =>
-                      setState(() => _hoveredRelId = r.relationship.id),
+                  onEnter: (_) => _hoveredRelId.value = r.relationship.id,
                   onExit: (_) {
-                    if (_hoveredRelId == r.relationship.id) {
-                      setState(() => _hoveredRelId = null);
+                    if (_hoveredRelId.value == r.relationship.id) {
+                      _hoveredRelId.value = null;
                     }
                   },
                   child: GestureDetector(
@@ -2958,19 +3483,26 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                     ),
                     onPanCancel: () => setState(_clearRelDragState),
                     child: Center(
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 110),
-                        width: r.isHighlighted ? 12 : 9,
-                        height: r.isHighlighted ? 12 : 9,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: r.isHighlighted
-                              ? Colors.white
-                              : Colors.transparent,
-                          border: r.isHighlighted
-                              ? Border.all(color: r.color, width: 2.2)
-                              : null,
-                        ),
+                      child: ValueListenableBuilder<String?>(
+                        valueListenable: _hoveredRelId,
+                        builder: (context, hoveredId, _) {
+                          final isHl = r.isHighlighted ||
+                              hoveredId == r.relationship.id;
+                          return AnimatedContainer(
+                            duration: const Duration(milliseconds: 110),
+                            width: isHl ? 12 : 9,
+                            height: isHl ? 12 : 9,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: isHl
+                                  ? Colors.white
+                                  : Colors.transparent,
+                              border: isHl
+                                  ? Border.all(color: r.color, width: 2.2)
+                                  : null,
+                            ),
+                          );
+                        },
                       ),
                     ),
                   ),
@@ -2990,11 +3522,10 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                           _draggingRelPart == 'end'
                       ? SystemMouseCursors.grabbing
                       : SystemMouseCursors.grab,
-                  onEnter: (_) =>
-                      setState(() => _hoveredRelId = r.relationship.id),
+                  onEnter: (_) => _hoveredRelId.value = r.relationship.id,
                   onExit: (_) {
-                    if (_hoveredRelId == r.relationship.id) {
-                      setState(() => _hoveredRelId = null);
+                    if (_hoveredRelId.value == r.relationship.id) {
+                      _hoveredRelId.value = null;
                     }
                   },
                   child: GestureDetector(
@@ -3031,19 +3562,26 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                     ),
                     onPanCancel: () => setState(_clearRelDragState),
                     child: Center(
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 110),
-                        width: r.isHighlighted ? 13 : 10,
-                        height: r.isHighlighted ? 13 : 10,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: r.isHighlighted
-                              ? r.color.withValues(alpha: 0.22)
-                              : Colors.transparent,
-                          border: r.isHighlighted
-                              ? Border.all(color: r.color, width: 1.8)
-                              : null,
-                        ),
+                      child: ValueListenableBuilder<String?>(
+                        valueListenable: _hoveredRelId,
+                        builder: (context, hoveredId, _) {
+                          final isHl = r.isHighlighted ||
+                              hoveredId == r.relationship.id;
+                          return AnimatedContainer(
+                            duration: const Duration(milliseconds: 110),
+                            width: isHl ? 13 : 10,
+                            height: isHl ? 13 : 10,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: isHl
+                                  ? r.color.withValues(alpha: 0.22)
+                                  : Colors.transparent,
+                              border: isHl
+                                  ? Border.all(color: r.color, width: 1.8)
+                                  : null,
+                            ),
+                          );
+                        },
                       ),
                     ),
                   ),
@@ -3061,11 +3599,10 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
               child: Center(
                 child: MouseRegion(
                   cursor: SystemMouseCursors.grab,
-                  onEnter: (_) =>
-                      setState(() => _hoveredRelId = r.relationship.id),
+                  onEnter: (_) => _hoveredRelId.value = r.relationship.id,
                   onExit: (_) {
-                    if (_hoveredRelId == r.relationship.id) {
-                      setState(() => _hoveredRelId = null);
+                    if (_hoveredRelId.value == r.relationship.id) {
+                      _hoveredRelId.value = null;
                     }
                   },
                   child: GestureDetector(
@@ -3292,10 +3829,27 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
               // 空白画布交互：
               // - 鼠标：单击取消选中，双击新建自由主题，左键拖动框选，右键短按弹画布菜单/长拖平移；
               // - 触控：单指拖动平移画布，双指捏合缩放，双击新建自由主题，长按弹出画布菜单。
+              Positioned(
+                left: 0,
+                top: 0,
+                width: 0,
+                height: 0,
+                child: IgnorePointer(
+                  child: AetherMenu(
+                    controller: _nodeMenuController,
+                    width: 256,
+                    adaptToMobileSheet: true,
+                    onChanged: _handleNodeMenuChanged,
+                    items: _nodeMenuItems,
+                    trigger: (_, _) => const SizedBox.shrink(),
+                  ),
+                ),
+              ),
               Positioned.fill(
                 child: AetherMenu(
                   controller: _blankMenuController,
                   adaptToMobileSheet: true,
+                  onChanged: _handleBlankMenuChanged,
                   items: _buildBlankContextMenuItems(),
                   trigger: (_, _) => GestureDetector(
                     behavior: HitTestBehavior.opaque,
@@ -4339,12 +4893,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
           _fittedProjectId = project.id;
           _fittedSheetId = project.activeSheetId;
           _fittedDrillRootId = curDrillId;
-          if (_isConnectingToParent) {
-            _connectingNodeIds = const <String>[];
-            _isConnectDragging = false;
-            _connectPointerLocal.value = null;
-            _connectHoverTargetId.value = null;
-          }
+          _resetTransientInteractionState(fromBuild: true);
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) _fitToScreen();
           });
@@ -4817,12 +5366,140 @@ class _ResizeGhostPreviewPainter extends CustomPainter {
         canvas,
         Offset(pillRect.left + 7, pillRect.top + 3),
       );
+      tp.dispose();
     }
   }
 
   @override
   bool shouldRepaint(covariant _ResizeGhostPreviewPainter oldDelegate) {
     return oldDelegate.color != color;
+  }
+}
+
+/// 注解编辑弹窗内容体：自行持有并释放输入控制器，确保退场动画完成后再 dispose。
+class _AnnotationEditDialogBody extends StatefulWidget {
+  const _AnnotationEditDialogBody({
+    required this.initialText,
+    required this.initialColorHex,
+    required this.onSave,
+    required this.onDelete,
+  });
+
+  final String initialText;
+  final String? initialColorHex;
+  final void Function(String nextText, String? nextColorHex) onSave;
+  final VoidCallback onDelete;
+
+  @override
+  State<_AnnotationEditDialogBody> createState() =>
+      _AnnotationEditDialogBodyState();
+}
+
+class _AnnotationEditDialogBodyState extends State<_AnnotationEditDialogBody> {
+  static const _palette = <({String label, String? hex, Color color})>[
+    (label: '默认', hex: null, color: Color(0xFF3B6EF5)),
+    (label: '翠绿', hex: '#059669', color: Color(0xFF059669)),
+    (label: '琥珀', hex: '#D97706', color: Color(0xFFD97706)),
+    (label: '绯红', hex: '#DC2626', color: Color(0xFFDC2626)),
+    (label: '靛紫', hex: '#7C3AED', color: Color(0xFF7C3AED)),
+    (label: '石板', hex: '#64748B', color: Color(0xFF64748B)),
+  ];
+
+  late final TextEditingController _textCtrl;
+  late String? _selectedHex;
+
+  @override
+  void initState() {
+    super.initState();
+    _textCtrl = TextEditingController(text: widget.initialText);
+    _selectedHex = widget.initialColorHex;
+  }
+
+  @override
+  void dispose() {
+    _textCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        AetherTextField(
+          controller: _textCtrl,
+          autofocus: true,
+          label: '文字标签',
+          hintText: '输入说明文字',
+          size: AetherControlSize.small,
+          clearOnEscape: false,
+          onSubmitted: (_) {
+            widget.onSave(_textCtrl.text, _selectedHex);
+            Navigator.of(context).pop();
+          },
+        ),
+        const SizedBox(height: 14),
+        const Text('配色', style: TextStyle(fontSize: 12)),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final item in _palette)
+              GestureDetector(
+                onTap: () => setState(() => _selectedHex = item.hex),
+                child: Container(
+                  width: 24,
+                  height: 24,
+                  decoration: BoxDecoration(
+                    color: item.color,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: _selectedHex == item.hex
+                          ? Theme.of(context).colorScheme.onSurface
+                          : Colors.transparent,
+                      width: 2.2,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 18),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          spacing: 8,
+          children: [
+            AetherButton(
+              label: '删除',
+              variant: AetherButtonVariant.text,
+              tone: AetherTone.danger,
+              size: AetherControlSize.small,
+              onPressed: () {
+                widget.onDelete();
+                Navigator.of(context).pop();
+              },
+            ),
+            AetherButton(
+              label: '取消',
+              variant: AetherButtonVariant.text,
+              tone: AetherTone.neutral,
+              size: AetherControlSize.small,
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+            AetherButton(
+              label: '保存',
+              variant: AetherButtonVariant.filled,
+              size: AetherControlSize.small,
+              onPressed: () {
+                widget.onSave(_textCtrl.text, _selectedHex);
+                Navigator.of(context).pop();
+              },
+            ),
+          ],
+        ),
+      ],
+    );
   }
 }
 

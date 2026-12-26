@@ -31,6 +31,7 @@ import '../state/mind_map_controller.dart';
 import '../state/onboarding_controller.dart';
 import '../theme/node_palette.dart';
 import 'ai_assistant_widgets.dart';
+import 'app_update_dialog.dart';
 import 'canvas_find_bar.dart';
 import 'deliverables_hub_page.dart';
 import 'exmind_brand_mark.dart';
@@ -208,6 +209,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   String? _lastReportedProjectName;
   Timer? _resizeHitReportTimer;
   bool _isProjectMenuOpen = false;
+  bool _isCanvasContextMenuOpen = false;
   bool _showInspector = false;
   int _inspectorTabIndex = 0;
   int _focusNoteRequestToken = 0;
@@ -252,6 +254,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
             topSafeClearance: clearance.top,
             bottomSafeClearance: clearance.bottom,
             hideFloatingQuickBars: clearance.hideFloatingQuickBars,
+            onContextMenuOpenChanged: (open) =>
+                _isCanvasContextMenuOpen = open,
             onEditNote: (id) => _openInspectorFor(id, tabIndex: 2),
             onEditStyle: (id) => _openInspectorFor(id, tabIndex: 0),
             onAiDecompose: (id) => unawaited(_runAiDecomposeFor(id)),
@@ -748,6 +752,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     }
 
     if (_isProjectMenuOpen ||
+        _isCanvasContextMenuOpen ||
         _paletteController.isOpen ||
         widget.controller.isEditing ||
         _isTextInputFocused()) {
@@ -1831,9 +1836,18 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     if (!mounted) return;
     _maybeAutoStartFirstRunOnboarding();
 
-    if (_onboardingController.activeMode != _lastOnboardingMode) {
-      _lastOnboardingMode = _onboardingController.activeMode;
+    final prevMode = _lastOnboardingMode;
+    final nextMode = _onboardingController.activeMode;
+    if (nextMode != prevMode) {
+      _lastOnboardingMode = nextMode;
       _scheduleHitRegionsReport();
+      final wasBlockingPop = prevMode == OnboardingMode.productTour ||
+          prevMode == OnboardingMode.featureSpotlight;
+      final isBlockingPop = nextMode == OnboardingMode.productTour ||
+          nextMode == OnboardingMode.featureSpotlight;
+      if (wasBlockingPop != isBlockingPop) {
+        setState(() {});
+      }
     }
 
     if (_onboardingController.completionToastRevision !=
@@ -2897,7 +2911,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
           AetherCommandItem(
             extractPlainFirstLine(node.title),
             group: '节点定位',
-            subtitle: node.hasNote ? node.note.replaceAll('\n', ' ') : '',
+            subtitle: node.hasNote ? stripMarkdownToPlainText(node.note) : '',
             keywords: node.title,
             icon: node.isRoot
                 ? AetherIcons.hub
@@ -2992,7 +3006,9 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         group: '快捷操作',
         keywords: 'theme dark light 深色 浅色 主题',
         icon: isDark ? AetherIcons.lightMode : AetherIcons.darkMode,
-        onPressed: ctrl.toggleThemeMode,
+        onPressed: () => ctrl.setThemeMode(
+          isDark ? ThemeMode.light : ThemeMode.dark,
+        ),
       ),
       AetherCommandItem(
         ctrl.layoutMode == LayoutMode.auto ? '切换到自由拖动模式' : '切换到自动排版模式',
@@ -3422,211 +3438,72 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   }
 
   Future<void> _showNativeUpdateDialog() async {
-    final updater = AppReleaseUpdateService.instance;
-    await showAetherDialog<void>(
-      context: context,
-      width: 460,
-      adaptToBottomSheet: true,
-      header: const Row(
-        children: [
-          ExMindBrandMark(size: 22),
-          SizedBox(width: 8),
-          Text('发现 ExMind 新版本'),
-        ],
-      ),
-      builder: (dialogCtx) => ListenableBuilder(
-        listenable: updater,
-        builder: (_, _) {
-          final colors = AetherTheme.colorsOf(dialogCtx);
-          final release = updater.availableRelease;
-          final asset = release?.matchedAsset;
-          final pct = (updater.downloadProgress * 100).round();
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: 12,
-            children: [
-              Row(
-                children: [
-                  AetherTag(
-                    label: updater.currentVersion.displayLabel,
-                    tone: AetherTone.neutral,
-                    size: AetherControlSize.small,
-                  ),
-                  const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 8),
-                    child: Text('→'),
-                  ),
-                  AetherTag(
-                    label: release?.displayLabel ?? '最新版',
-                    tone: release?.isPrerelease == true
-                        ? AetherTone.warning
-                        : AetherTone.primary,
-                    size: AetherControlSize.small,
-                    outlined: false,
-                  ),
-                  if (release?.isPrerelease == true) ...[
-                    const SizedBox(width: 6),
-                    const AetherTag(
-                      label: '测试版 Beta',
-                      tone: AetherTone.warning,
-                      size: AetherControlSize.small,
-                    ),
-                  ],
-                  const Spacer(),
-                  if (asset != null && asset.sizeBytes > 0)
-                    Text(
-                      AppReleaseUpdateService.formatBytes(asset.sizeBytes),
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: colors.onSurfaceVariant,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                ],
-              ),
-              if (release?.isPrerelease == true)
-                const AetherInlineAlert(
-                  compact: true,
-                  tone: AetherFeedbackTone.warning,
-                  message:
-                      '此更新来自测试版（Beta）通道，可能包含尚在验证的不稳定改动；后续切回正式版通道后不支持自动降级，需等待不低于当前版本的正式版发布。',
-                ),
-              if (release != null && release.notes.isNotEmpty)
-                Container(
-                  constraints: const BoxConstraints(maxHeight: 180),
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: colors.surfaceContainerLow,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                      color: colors.scheme.outlineVariant
-                          .withValues(alpha: 0.45),
-                    ),
-                  ),
-                  child: SingleChildScrollView(
-                    child: SelectableText(
-                      release.notes,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        height: 1.5,
-                        color: colors.onSurface,
-                      ),
-                    ),
-                  ),
-                ),
-              if (asset != null)
-                Text(
-                  '适配安装包：${asset.name}',
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-              if (updater.isDownloading) ...[
-                AetherProgressBar(
-                  value: updater.totalBytes > 0
-                      ? updater.downloadProgress
-                      : null,
-                ),
-                Text(
-                  updater.phase == AppUpdatePhase.verifying
-                      ? (updater.statusMessage ?? '正在校验安装包完整性...')
-                      : '已下载 ${AppReleaseUpdateService.formatBytes(updater.downloadedBytes)}'
-                          '${updater.totalBytes > 0 ? ' / ${AppReleaseUpdateService.formatBytes(updater.totalBytes)} ($pct%)' : ''}',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: colors.onSurfaceVariant,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ] else if (updater.lastError != null)
-                Text(
-                  updater.lastError!,
-                  style: TextStyle(fontSize: 12, color: colors.error),
-                )
-              else if (updater.statusMessage != null)
-                Text(
-                  updater.statusMessage!,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                spacing: 8,
-                children: [
-                  AetherButton(
-                    label: 'GitHub 发布页',
-                    variant: AetherButtonVariant.text,
-                    tone: AetherTone.neutral,
-                    size: AetherControlSize.small,
-                    onPressed: () => unawaited(updater.openReleasePage()),
-                  ),
-                  const Spacer(),
-                  if (updater.isDownloading)
-                    AetherButton(
-                      label: '取消下载',
-                      variant: AetherButtonVariant.outlined,
-                      tone: AetherTone.neutral,
-                      size: AetherControlSize.small,
-                      onPressed: updater.cancelDownload,
-                    )
-                  else ...[
-                    AetherButton(
-                      label: '稍后再说',
-                      variant: AetherButtonVariant.tonal,
-                      tone: AetherTone.neutral,
-                      size: AetherControlSize.small,
-                      onPressed: () => Navigator.of(dialogCtx).pop(),
-                    ),
-                    if (asset != null)
-                      AetherButton(
-                        label: updater.isInstalling
-                            ? '正在应用...'
-                            : (updater.isReadyToInstall
-                                ? (updater.isWindows ? '立即重启安装' : '立即安装 APK')
-                                : (updater.isWindows
-                                    ? '下载并自动更新'
-                                    : '下载并安装')),
-                        leadingIcon: AetherIcons.download,
-                        variant: AetherButtonVariant.filled,
-                        size: AetherControlSize.small,
-                        onPressed: updater.isInstalling
-                            ? null
-                            : () async {
-                                final res = await updater.downloadAndInstall(
-                                  beforeInstall: widget.controller.flushSave,
-                                );
-                                if (!dialogCtx.mounted) return;
-                                if (!res.started) {
-                                  AetherToastManager.of(dialogCtx).show(
-                                    res.message,
-                                    tone: AetherFeedbackTone.warning,
-                                  );
-                                }
-                              },
-                      ),
-                  ],
-                ],
-              ),
-            ],
-          );
-        },
-      ),
+    await showAppReleaseUpdateDialog(
+      context,
+      updater: AppReleaseUpdateService.instance,
+      beforeInstall: widget.controller.flushSave,
     );
   }
 
   Future<void> _signOutCloudSync() async {
-    final cur = widget.controller.githubSyncConfig;
-    widget.controller.updateGitHubSyncConfig(
-      cur.copyWith(enabled: false, token: ''),
-    );
+    widget.controller.signOutGitHubSync();
     if (!mounted) return;
     AetherToastManager.of(context).show(
       '已退出 GitHub 云端同步账号',
       tone: AetherFeedbackTone.info,
+    );
+  }
+
+  ({
+    bool isPhoneMode,
+    bool isOverlayDrawerMode,
+    double leftOffset,
+    double rightOffset,
+    double topRightInset,
+    double availTopW,
+    double availBottomW,
+    bool isTopSingleRow,
+    bool isTopUltraNarrow,
+    bool isBottomStacked,
+    bool isBottomCompactRight,
+  }) _computeSidebarInsets({
+    required BoxConstraints box,
+    required EdgeInsets safePad,
+    required bool hasWindow,
+  }) {
+    final isPhoneMode = box.maxWidth < 600.0 && box.maxHeight >= 160.0;
+    final isOverlayDrawerMode = box.maxWidth < 680.0;
+    final rt = isOverlayDrawerMode
+        ? 0.0
+        : _rightPanelController.value.clamp(0.0, 1.0);
+    final lt = isOverlayDrawerMode
+        ? 0.0
+        : _leftPanelController.value.clamp(0.0, 1.0);
+    final rightOffset = _rightPanelController.width * rt;
+    final leftOffset = _leftPanelController.width * lt;
+    final minTopRight = hasWindow ? 148.0 : (safePad.right + 16.0);
+    final candidateTopRight = rightOffset + safePad.right + 16.0;
+    final topRightInset =
+        candidateTopRight > minTopRight ? candidateTopRight : minTopRight;
+    final availTopW =
+        (box.maxWidth - (leftOffset + safePad.left + 16.0) - topRightInset)
+            .clamp(0.0, double.infinity);
+    final availBottomW = (box.maxWidth -
+            (leftOffset + safePad.left + 16.0) -
+            (rightOffset + safePad.right + 16.0))
+        .clamp(0.0, double.infinity);
+    return (
+      isPhoneMode: isPhoneMode,
+      isOverlayDrawerMode: isOverlayDrawerMode,
+      leftOffset: leftOffset,
+      rightOffset: rightOffset,
+      topRightInset: topRightInset,
+      availTopW: availTopW,
+      availBottomW: availBottomW,
+      isTopSingleRow: availTopW >= 780.0,
+      isTopUltraNarrow: availTopW < 460.0,
+      isBottomStacked: availBottomW < 450.0,
+      isBottomCompactRight: availBottomW < 640.0,
     );
   }
 
@@ -3644,7 +3521,13 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         children: [
           ExMindBrandMark(size: 22),
           SizedBox(width: 8),
-          Text('关于 ExMind'),
+          Expanded(
+            child: Text(
+              '关于 ExMind',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
         ],
       ),
       builder: (dialogCtx) => ListenableBuilder(
@@ -3745,10 +3628,23 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                   ],
                 ),
               ),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
+              Wrap(
+                alignment: WrapAlignment.end,
                 spacing: 8,
+                runSpacing: 8,
                 children: [
+                  if (nativeAvailable != null &&
+                      nativeAvailable.notes.isNotEmpty)
+                    AetherButton(
+                      label: '查看更新日志',
+                      variant: AetherButtonVariant.text,
+                      tone: AetherTone.neutral,
+                      size: AetherControlSize.small,
+                      onPressed: () {
+                        Navigator.of(dialogCtx).pop();
+                        unawaited(_showNativeUpdateDialog());
+                      },
+                    ),
                   if (hasAnyUpdate)
                     AetherButton(
                       label: anyBusy ? '更新中...' : '立即更新',
@@ -4439,16 +4335,101 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                     mobileDrawerMaxW,
                                   )
                                 : _defaultInspectorWidth;
+                            final isTouch =
+                                AetherTheme.metricsOf(context).density ==
+                                    AetherDensity.touch;
                             final undoneTodoCount = project == null
                                 ? 0
-                                : project.nodes.values
-                                    .where((n) => n.isTask && !n.isDone)
-                                    .length;
+                                : project.nodes.values.fold<int>(0, (sum, n) {
+                                    var count = sum;
+                                    if (n.isTask && !n.isDone) count++;
+                                    if (n.kind == NodeKind.checklist) {
+                                      final items = n.payload?.checklistItems ??
+                                          const <NodeChecklistItem>[];
+                                      count += items
+                                          .where((item) => !item.isDone)
+                                          .length;
+                                    }
+                                    return count;
+                                  });
                             final hasMobileBottomSheetOpen =
                                 isMobilePhoneScreen &&
                                     (_showInspector ||
                                         _showLeftSidebar ||
                                         _showFloatingTodoSidebar);
+                            final hoistedCanvas = Builder(
+                              builder: (ctx) {
+                                final isDark =
+                                    Theme.of(ctx).brightness == Brightness.dark;
+                                final cs = project?.canvasStyle;
+                                final schemePalette = cs == null
+                                    ? null
+                                    : NodePalette.schemeById(cs.colorSchemeId);
+                                final backdropBg = (cs == null
+                                        ? null
+                                        : NodePalette.parseHex(
+                                            cs.backgroundColorHex,
+                                          )) ??
+                                    (schemePalette == null
+                                        ? colors.surface
+                                        : (isDark
+                                            ? schemePalette.canvasBgDark
+                                            : schemePalette.canvasBgLight));
+
+                                return AnimatedBuilder(
+                                  animation: _sheetTransitionAnim,
+                                  child: _stableCanvas,
+                                  builder: (context, canvasChild) {
+                                    final active =
+                                        _sheetTransitionAnim.isAnimating;
+                                    final t = active
+                                        ? _sheetTransitionAnim.value
+                                            .clamp(0.0, 1.0)
+                                        : 1.0;
+                                    final slideT =
+                                        Curves.easeOutCubic.transform(t);
+                                    const travel = 54.0;
+                                    final dir = _sheetTransitionDirection;
+
+                                    // 单层轻量化横向动感高斯模糊：仅前 ~135ms 生效，后段彻底关闭滤镜锐利着陆
+                                    final blurPhase = active
+                                        ? (1.0 - (t / 0.62)).clamp(0.0, 1.0)
+                                        : 0.0;
+                                    final blurCurve = blurPhase * blurPhase;
+                                    final inSigmaX = 4.5 * blurCurve;
+                                    final inSigmaY = 1.4 * blurCurve;
+                                    final inOpacity =
+                                        active ? (0.24 + 0.76 * slideT) : 1.0;
+
+                                    return ClipRect(
+                                      child: ColoredBox(
+                                        color: backdropBg,
+                                        child: Transform.translate(
+                                          offset: active
+                                              ? Offset(
+                                                  dir * travel * (1.0 - slideT),
+                                                  0,
+                                                )
+                                              : Offset.zero,
+                                          child: Opacity(
+                                            opacity: inOpacity,
+                                            child: ImageFiltered(
+                                              enabled: inSigmaX > 0.15,
+                                              imageFilter: ui.ImageFilter.blur(
+                                                sigmaX: inSigmaX,
+                                                sigmaY: inSigmaY,
+                                                tileMode: ui.TileMode.clamp,
+                                              ),
+                                              child: canvasChild!,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                );
+                              },
+                            );
                             return Stack(
                           children: [
                             // 1–5. 随左右侧栏平移让位的无限画布与全部浮岛（手机端 < 600dp 采用极简单行顶栏 + 底部上下文拇指栏 + 非模态持久化底部面板）
@@ -4457,46 +4438,28 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                 builder: (context, viewportBox) =>
                                     ListenableBuilder(
                                   listenable: _sidebarsListenable,
-                                  builder: (context, _) {
-                                    final isPhoneMode =
-                                        viewportBox.maxWidth < 600.0 &&
-                                            viewportBox.maxHeight >= 160.0;
+                                  child: hoistedCanvas,
+                                  builder: (context, canvasChild) {
+                                    final insets = _computeSidebarInsets(
+                                      box: viewportBox,
+                                      safePad: safePad,
+                                      hasWindow: window != null,
+                                    );
+                                    final isPhoneMode = insets.isPhoneMode;
                                     final isOverlayDrawerMode =
-                                        viewportBox.maxWidth < 680.0;
-                                    final rt = isOverlayDrawerMode
-                                        ? 0.0
-                                        : _rightPanelController.value
-                                            .clamp(0.0, 1.0);
-                                    final lt = isOverlayDrawerMode
-                                        ? 0.0
-                                        : _leftPanelController.value
-                                            .clamp(0.0, 1.0);
-                                    final rightOffset =
-                                        _rightPanelController.width * rt;
-                                    final leftOffset =
-                                        _leftPanelController.width * lt;
+                                        insets.isOverlayDrawerMode;
+                                    final rightOffset = insets.rightOffset;
+                                    final leftOffset = insets.leftOffset;
                                     final topSafe = safePad.top;
                                     final bottomSafe = safePad.bottom;
                                     final leftSafe = safePad.left;
                                     final rightSafe = safePad.right;
-                                    final minTopRight = window != null
-                                        ? 148.0
-                                        : (rightSafe + 16.0);
-                                    final topRightInset =
-                                        rightOffset + rightSafe + 16.0 >
-                                                minTopRight
-                                            ? rightOffset + rightSafe + 16.0
-                                            : minTopRight;
-                                    final availTopW = (viewportBox.maxWidth -
-                                            (leftOffset + leftSafe + 16.0) -
-                                            topRightInset)
-                                        .clamp(0.0, double.infinity);
-                                    final availBottomW = (viewportBox.maxWidth -
-                                            (leftOffset + leftSafe + 16.0) -
-                                            (rightOffset + rightSafe + 16.0))
-                                        .clamp(0.0, double.infinity);
-                                    final isTopSingleRow = availTopW >= 780.0;
-                                    final isTopUltraNarrow = availTopW < 460.0;
+                                    final topRightInset = insets.topRightInset;
+                                    final availBottomW = insets.availBottomW;
+                                    final isTopSingleRow =
+                                        insets.isTopSingleRow;
+                                    final isTopUltraNarrow =
+                                        insets.isTopUltraNarrow;
                                     final topOverlaysY = isPhoneMode
                                         ? (topSafe + 60.0)
                                         : topSafe +
@@ -4505,9 +4468,9 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                                 ? 96.0
                                                 : 56.0);
                                     final isBottomStacked =
-                                        availBottomW < 450.0;
+                                        insets.isBottomStacked;
                                     final isBottomCompactRight =
-                                        availBottomW < 640.0;
+                                        insets.isBottomCompactRight;
                                     final bottomReserveForTodo = isPhoneMode
                                         ? (bottomSafe + 74.0)
                                         : bottomSafe +
@@ -4560,103 +4523,12 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                       child: KeyedSubtree(
                                         key: _anchorCanvasKey,
                                         child: Transform.translate(
-                                        offset: Offset(
-                                          (leftOffset - rightOffset) * 0.5,
-                                          0,
+                                          offset: Offset(
+                                            (leftOffset - rightOffset) * 0.5,
+                                            0,
+                                          ),
+                                          child: canvasChild!,
                                         ),
-                                        child: Builder(
-                                          builder: (ctx) {
-                                            final isDark =
-                                                Theme.of(ctx).brightness ==
-                                                    Brightness.dark;
-                                            final cs = project?.canvasStyle;
-                                            final schemePalette = cs == null
-                                                ? null
-                                                : NodePalette.schemeById(
-                                                    cs.colorSchemeId,
-                                                  );
-                                            final backdropBg = (cs == null
-                                                    ? null
-                                                    : NodePalette.parseHex(
-                                                        cs.backgroundColorHex,
-                                                      )) ??
-                                                (schemePalette == null
-                                                    ? colors.surface
-                                                    : (isDark
-                                                        ? schemePalette
-                                                            .canvasBgDark
-                                                        : schemePalette
-                                                            .canvasBgLight));
-
-                                            return AnimatedBuilder(
-                                              animation: _sheetTransitionAnim,
-                                              child: _stableCanvas,
-                                              builder: (context, canvasChild) {
-                                                final active =
-                                                    _sheetTransitionAnim
-                                                        .isAnimating;
-                                                final t = active
-                                                    ? _sheetTransitionAnim.value
-                                                        .clamp(0.0, 1.0)
-                                                    : 1.0;
-                                                final slideT = Curves
-                                                    .easeOutCubic
-                                                    .transform(t);
-                                                const travel = 54.0;
-                                                final dir =
-                                                    _sheetTransitionDirection;
-
-                                                // 单层轻量化横向动感高斯模糊：仅前 ~135ms 生效，后段彻底关闭滤镜锐利着陆
-                                                final blurPhase = active
-                                                    ? (1.0 - (t / 0.62))
-                                                        .clamp(0.0, 1.0)
-                                                    : 0.0;
-                                                final blurCurve =
-                                                    blurPhase * blurPhase;
-                                                final inSigmaX =
-                                                    4.5 * blurCurve;
-                                                final inSigmaY =
-                                                    1.4 * blurCurve;
-                                                final inOpacity = active
-                                                    ? (0.24 + 0.76 * slideT)
-                                                    : 1.0;
-
-                                                return ClipRect(
-                                                  child: ColoredBox(
-                                                    color: backdropBg,
-                                                    child: Transform.translate(
-                                                      offset: active
-                                                          ? Offset(
-                                                              dir *
-                                                                  travel *
-                                                                  (1.0 -
-                                                                      slideT),
-                                                              0,
-                                                            )
-                                                          : Offset.zero,
-                                                      child: Opacity(
-                                                        opacity: inOpacity,
-                                                        child: ImageFiltered(
-                                                          enabled:
-                                                              inSigmaX > 0.15,
-                                                          imageFilter: ui
-                                                              .ImageFilter.blur(
-                                                            sigmaX: inSigmaX,
-                                                            sigmaY: inSigmaY,
-                                                            tileMode: ui
-                                                                .TileMode.clamp,
-                                                          ),
-                                                          child: canvasChild!,
-                                                        ),
-                                                      ),
-                                                    ),
-                                                  ),
-                                                );
-                                              },
-                                            );
-                                          },
-                                        ),
-                                      ),
                                       ),
                                     ),
                                     // 2. Windows 顶部 52px 透明拖拽/双击最大化带（位于浮岛下方、画布上方）
@@ -4716,7 +4588,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                         top: topSafe + 6,
                                         left: leftOffset + leftSafe + 16,
                                         right: topRightInset,
-                                        height: 40,
+                                        height: isTouch ? null : 40,
                                         child: Row(
                                           children: [
                                             Flexible(
@@ -4753,7 +4625,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                         top: topSafe + 6,
                                         left: leftOffset + leftSafe + 16,
                                         right: topRightInset,
-                                        height: 40,
+                                        height: isTouch ? null : 40,
                                         child: Row(
                                           children: [
                                             Flexible(
@@ -4790,7 +4662,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                         top: topSafe + 50,
                                         left: leftOffset + leftSafe + 16,
                                         right: rightOffset + rightSafe + 16,
-                                        height: 36,
+                                        height: isTouch ? null : 36,
                                         child: Center(
                                           child: SingleChildScrollView(
                                             scrollDirection: Axis.horizontal,
@@ -5659,39 +5531,11 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                   ListenableBuilder(
                                 listenable: _sidebarsListenable,
                                 builder: (context, _) {
-                                  final isOverlayDrawerMode =
-                                      overlayBox.maxWidth < 680.0;
-                                  final rt = isOverlayDrawerMode
-                                      ? 0.0
-                                      : _rightPanelController.value
-                                          .clamp(0.0, 1.0);
-                                  final lt = isOverlayDrawerMode
-                                      ? 0.0
-                                      : _leftPanelController.value
-                                          .clamp(0.0, 1.0);
-                                  final rightOffset =
-                                      _rightPanelController.width * rt;
-                                  final leftOffset =
-                                      _leftPanelController.width * lt;
-                                  final minTopRight = window != null
-                                      ? 148.0
-                                      : (safePad.right + 16.0);
-                                  final topRightInset =
-                                      rightOffset + safePad.right + 16.0 >
-                                              minTopRight
-                                          ? rightOffset + safePad.right + 16.0
-                                          : minTopRight;
-                                  final availTopW = (overlayBox.maxWidth -
-                                          (leftOffset + safePad.left + 16.0) -
-                                          topRightInset)
-                                      .clamp(0.0, double.infinity);
-                                  final availBottomW = (overlayBox.maxWidth -
-                                          (leftOffset + safePad.left + 16.0) -
-                                          (rightOffset + safePad.right + 16.0))
-                                      .clamp(0.0, double.infinity);
-                                  final isTopSingleRow = availTopW >= 780.0;
-                                  final isBottomStacked = availBottomW < 450.0;
-
+                                  final insets = _computeSidebarInsets(
+                                    box: overlayBox,
+                                    safePad: safePad,
+                                    hasWindow: window != null,
+                                  );
                                   return OnboardingOverlayLayer(
                                     controller: _onboardingController,
                                     resolveAnchorGlobalRect:
@@ -5719,20 +5563,23 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                     bottomSafe: safePad.bottom,
                                     leftSafe: safePad.left,
                                     rightSafe: safePad.right,
-                                    topToolbarReserve:
-                                        (!_immersiveMode && !isTopSingleRow)
-                                            ? 96.0
-                                            : 56.0,
-                                    leftReserve: leftOffset,
-                                    rightReserve: rightOffset,
+                                    topToolbarReserve: (!_immersiveMode &&
+                                            !insets.isTopSingleRow)
+                                        ? 96.0
+                                        : 56.0,
+                                    leftReserve: insets.leftOffset,
+                                    rightReserve: insets.rightOffset,
                                     bottomRightPillReserve:
-                                        isBottomStacked ? 104.0 : 56.0,
+                                        insets.isBottomStacked ? 104.0 : 56.0,
                                     suppressOverlays: _showHomePage ||
                                         _renderedCenterOverlay != null ||
-                                        (keyboardOpen && isOverlayDrawerMode) ||
-                                        (isOverlayDrawerMode &&
+                                        (keyboardOpen &&
+                                            insets.isOverlayDrawerMode) ||
+                                        (insets.isOverlayDrawerMode &&
                                             (_showLeftSidebar ||
-                                                _showInspector)),
+                                                _showInspector)) ||
+                                        (isMobilePhoneScreen &&
+                                            _showFloatingTodoSidebar),
                                   );
                                 },
                               ),

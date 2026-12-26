@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:exmind/models/mind_map_project.dart';
 import 'package:exmind/models/node_chat.dart';
@@ -373,11 +374,11 @@ void main() {
 
       // 创建项目 A（并在其中加第二张画布）与项目 B（当前活动项目）
       final projAId = controller.activeProject!.id;
-      final projARootId = controller.activeProject!.rootNodeId;
       final sheet2Id = controller.addSheet(title: '架构图')!;
       expect(sheet2Id, isNotEmpty);
-      controller.addChildNode(projARootId);
-      final sheet2ChildId = controller.activeProject!.nodes[projARootId]!.childrenIds.first;
+      final sheet2RootId = controller.activeProject!.rootNodeId;
+      controller.addChildNode(sheet2RootId);
+      final sheet2ChildId = controller.activeProject!.nodes[sheet2RootId]!.childrenIds.first;
       await controller.flushSave();
 
       await controller.createProject('项目B（当前视图）');
@@ -498,7 +499,7 @@ void main() {
         callTool(22, 'update_harness_todos', <String, dynamic>{
           'projectId': projAId,
           'sheetId': sheet2Id,
-          'nodeId': projARootId,
+          'nodeId': sheet2RootId,
           'sessionId': 'conv-a2',
           'todos': <Map<String, dynamic>>[
             <String, dynamic>{'title': 'A2任务', 'isDone': false, 'status': 'in_progress'},
@@ -604,6 +605,57 @@ void main() {
       expect(combinedSse, contains('event: change'));
 
       await sseSub.cancel();
+      await controller.stopLocalMcpServer();
+    });
+
+    test('拒绝非本机 Host（无 Origin 防 DNS Rebinding）且慢速 POST 不阻塞 /health', () async {
+      final storage = _MemStorage();
+      final controller = MindMapController(
+        storage: storage,
+        persistAppearance: false,
+        enableLocalBridge: false,
+      );
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      await controller.startLocalMcpServer(port: 0);
+      final port = controller.mcpActivePort;
+
+      // 1. 构造无 Origin 但 Host 为 evil.example 的原始 HTTP 请求 -> 必须返回 403
+      final rebindSocket = await Socket.connect('127.0.0.1', port);
+      addTearDown(rebindSocket.destroy);
+      rebindSocket.write(
+        'GET /health HTTP/1.1\r\n'
+        'Host: evil.example:$port\r\n'
+        'Connection: close\r\n\r\n',
+      );
+      await rebindSocket.flush();
+      final rebindReply =
+          await utf8.decoder.bind(rebindSocket).join().timeout(
+                const Duration(seconds: 3),
+              );
+      expect(rebindReply, startsWith('HTTP/1.1 403'));
+      expect(rebindReply, contains('Forbidden non-local host'));
+
+      // 2. 挂起一个仅发送部分请求体的 POST 连接，验证并发 GET /health 立即返回 200
+      final stalledSocket = await Socket.connect('127.0.0.1', port);
+      addTearDown(stalledSocket.destroy);
+      stalledSocket.write(
+        'POST /mcp HTTP/1.1\r\n'
+        'Host: 127.0.0.1:$port\r\n'
+        'Content-Type: application/json\r\n'
+        'Content-Length: 100\r\n\r\n'
+        '{',
+      );
+      await stalledSocket.flush();
+
+      final client = http.Client();
+      addTearDown(client.close);
+      final healthRes = await client
+          .get(Uri.parse('http://127.0.0.1:$port/health'))
+          .timeout(const Duration(seconds: 2));
+      expect(healthRes.statusCode, 200);
+      stalledSocket.destroy();
+
       await controller.stopLocalMcpServer();
     });
   });

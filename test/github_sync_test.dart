@@ -695,4 +695,268 @@ void main() {
     expect(ctrl.githubSyncConfig.token, 'gho_android_widget_token_888');
     expect(tester.takeException(), isNull);
   });
+
+  group('GitHub Sync 回归测试 (#7)', () {
+    test('>1 MB /contents/ 空 content 自动回退 /git/blobs/<sha>', () async {
+      final largeProject = MindMapProject.createEmpty(
+        id: 'proj_big',
+        name: '超大导图项目',
+      );
+      final blobB64 = base64Encode(utf8.encode(jsonEncode(largeProject.toJson())));
+      var blobFetchCount = 0;
+
+      final mockClient = MockClient((req) async {
+        final path = req.url.path;
+        if (req.method == 'GET' &&
+            path == '/repos/alice/exmind-vault/contents/exmind-data/projects') {
+          return http.Response(
+            jsonEncode(<Map<String, dynamic>>[
+              <String, dynamic>{
+                'name': 'proj_big.json',
+                'path': 'exmind-data/projects/proj_big.json',
+                'sha': 'sha_big_1',
+              },
+            ]),
+            200,
+          );
+        }
+        if (req.method == 'GET' &&
+            path ==
+                '/repos/alice/exmind-vault/contents/exmind-data/projects/proj_big.json') {
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'sha': 'sha_big_1',
+              'content': '',
+            }),
+            200,
+          );
+        }
+        if (req.method == 'GET' &&
+            path == '/repos/alice/exmind-vault/git/blobs/sha_big_1') {
+          blobFetchCount++;
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'sha': 'sha_big_1',
+              'encoding': 'base64',
+              'content': '$blobB64\n',
+            }),
+            200,
+          );
+        }
+        return http.Response('Not Found', 404);
+      });
+
+      final service = GitHubSyncService(client: mockClient);
+      const cfg = GitHubSyncConfig(
+        enabled: true,
+        owner: 'alice',
+        repo: 'exmind-vault',
+        token: 'ghp_tok',
+      );
+
+      final pulled = await service.pullAllProjects(cfg);
+      expect(pulled, hasLength(1));
+      expect(pulled.first.project.id, 'proj_big');
+      expect(pulled.first.remoteSha, 'sha_big_1');
+      expect(blobFetchCount, 1);
+
+      // pushProject 同样支持 >1 MB blob 回退检测冲突
+      final conflictRes = await service.pushProject(
+        cfg,
+        largeProject.copyWith(name: '本地改动'),
+        knownRemoteSha: 'sha_old',
+      );
+      expect(conflictRes.outcome, GitHubPushOutcome.conflict);
+      expect(conflictRes.projectId, 'proj_big');
+      expect(conflictRes.remoteSha, 'sha_big_1');
+      expect(conflictRes.remoteProject?.name, '超大导图项目');
+      expect(blobFetchCount, 2);
+    });
+
+    test('HTTP 409 重新拉取最新远端 SHA 与项目内容', () async {
+      final staleProject = MindMapProject.createEmpty(id: 'proj_c', name: '旧远端');
+      final freshProject = MindMapProject.createEmpty(id: 'proj_c', name: '最新远端');
+      var getCount = 0;
+
+      final mockClient = MockClient((req) async {
+        if (req.method == 'GET' &&
+            req.url.path ==
+                '/repos/alice/exmind-vault/contents/exmind-data/projects/proj_c.json') {
+          getCount++;
+          final isRefetch = getCount >= 2;
+          final proj = isRefetch ? freshProject : staleProject;
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'sha': isRefetch ? 'sha_fresh_409' : 'sha_stale_1',
+              'content': base64Encode(utf8.encode(jsonEncode(proj.toJson()))),
+            }),
+            200,
+          );
+        }
+        if (req.method == 'PUT') {
+          return http.Response('{"message":"Conflict"}', 409);
+        }
+        return http.Response('Not Found', 404);
+      });
+
+      final service = GitHubSyncService(client: mockClient);
+      final res = await service.pushProject(
+        const GitHubSyncConfig(
+          enabled: true,
+          owner: 'alice',
+          repo: 'exmind-vault',
+          token: 'ghp_tok',
+        ),
+        staleProject.copyWith(name: '本地版本'),
+        knownRemoteSha: 'sha_stale_1',
+      );
+      expect(res.outcome, GitHubPushOutcome.conflict);
+      expect(res.projectId, 'proj_c');
+      expect(res.remoteSha, 'sha_fresh_409');
+      expect(res.remoteProject?.name, '最新远端');
+      expect(getCount, 2);
+    });
+
+    test('pullProjectsFromGitHub 为未同步的本地冲突项目创建备份副本', () async {
+      final storage = _MemStorage();
+      final localId = 'proj_shared_default';
+      final localProj = MindMapProject.createEmpty(
+        id: localId,
+        name: '本地定制路线图',
+      ).copyWith(updatedAt: DateTime.utc(2026, 12, 26, 1));
+      final remoteProj = MindMapProject.createEmpty(
+        id: localId,
+        name: '云端路线图',
+      ).copyWith(updatedAt: DateTime.utc(2026, 12, 26, 2));
+
+      await storage.saveProject(localProj);
+      await storage.saveIndex(
+        ProjectIndex(
+          lastActiveProjectId: localId,
+          projects: <ProjectSummary>[
+            ProjectSummary(
+              id: localId,
+              name: localProj.name,
+              updatedAt: localProj.updatedAt,
+              nodeCount: localProj.nodes.length,
+            ),
+          ],
+        ),
+      );
+
+      final mockClient = MockClient((req) async {
+        if (req.method == 'GET' &&
+            req.url.path == '/repos/alice/exmind-vault/contents/exmind-data/projects') {
+          return http.Response(
+            jsonEncode(<Map<String, dynamic>>[
+              <String, dynamic>{
+                'name': '$localId.json',
+                'path': 'exmind-data/projects/$localId.json',
+                'sha': 'sha_remote_1',
+              },
+            ]),
+            200,
+          );
+        }
+        if (req.method == 'GET' &&
+            req.url.path ==
+                '/repos/alice/exmind-vault/contents/exmind-data/projects/$localId.json') {
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'sha': 'sha_remote_1',
+              'content': base64Encode(utf8.encode(jsonEncode(remoteProj.toJson()))),
+            }),
+            200,
+          );
+        }
+        return http.Response('Not Found', 404);
+      });
+
+      final ctrl = MindMapController(
+        storage: storage,
+        githubSyncService: GitHubSyncService(client: mockClient),
+        persistAppearance: false,
+      );
+      await ctrl.initialize();
+      addTearDown(ctrl.dispose);
+
+      ctrl.updateGitHubSyncConfig(
+        const GitHubSyncConfig(
+          enabled: true,
+          owner: 'alice',
+          repo: 'exmind-vault',
+          token: 'ghp_tok',
+        ),
+      );
+
+      final count = await ctrl.pullProjectsFromGitHub();
+      expect(count, 1);
+      expect(ctrl.activeProject!.name, '云端路线图');
+      expect(ctrl.projects.length, 2);
+      expect(
+        ctrl.projects.any((p) => p.name == '本地定制路线图（本地备份）'),
+        isTrue,
+      );
+      expect(
+        storage.projects.values.any((p) => p.name == '本地定制路线图（本地备份）'),
+        isTrue,
+      );
+    });
+
+    test('跨项目 forceOverwrite 被拦截，不覆盖无关活动项目', () async {
+      final storage = _MemStorage();
+      var putCalled = false;
+      final mockClient = MockClient((req) async {
+        if (req.method == 'PUT') {
+          putCalled = true;
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'content': <String, dynamic>{'sha': 'sha_new'},
+            }),
+            200,
+          );
+        }
+        if (req.method == 'GET') {
+          final remoteA = MindMapProject.createEmpty(id: 'proj_a', name: '云端 A');
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'sha': 'sha_conflict_a',
+              'content': base64Encode(utf8.encode(jsonEncode(remoteA.toJson()))),
+            }),
+            200,
+          );
+        }
+        return http.Response('Not Found', 404);
+      });
+
+      final ctrl = MindMapController(
+        storage: storage,
+        githubSyncService: GitHubSyncService(client: mockClient),
+        persistAppearance: false,
+      );
+      await ctrl.initialize();
+      addTearDown(ctrl.dispose);
+
+      ctrl.updateGitHubSyncConfig(
+        const GitHubSyncConfig(
+          enabled: true,
+          owner: 'alice',
+          repo: 'exmind-vault',
+          token: 'ghp_tok',
+        ),
+      );
+
+      // 在项目 A 上触发冲突
+      final conflict = await ctrl.pushActiveProjectToGitHub();
+      expect(conflict.outcome, GitHubPushOutcome.conflict);
+      expect(conflict.projectId, ctrl.activeProject!.id);
+
+      // 切换到项目 B 并尝试 forceOverwrite -> 必须拒绝
+      await ctrl.createProject('项目 B');
+      final blocked = await ctrl.pushActiveProjectToGitHub(forceOverwrite: true);
+      expect(blocked.outcome, GitHubPushOutcome.failed);
+      expect(blocked.message, contains('冲突项目'));
+      expect(putCalled, isFalse);
+    });
+  });
 }

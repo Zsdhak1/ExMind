@@ -4,61 +4,16 @@ import 'package:aether_ui/aether_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// 在两个 [AetherColorPalette] 之间按 [t]（0..1）平滑插值全部色板与语义色角色。
-///
-/// 覆盖 `ColorScheme` 的全部中性阶、主/辅/强调色，以及 `AetherSemanticColors`
-/// 的 info / success / warning / danger 四组语义色。
-AetherColorPalette lerpAetherColorPalette(
-  AetherColorPalette a,
-  AetherColorPalette b,
-  double t,
-) {
-  if (t <= 0.0 || identical(a, b)) return a;
-  if (t >= 1.0) return b;
-  return AetherColorPalette(
-    scheme: ColorScheme.lerp(a.scheme, b.scheme, t),
-    semantic: a.semantic.lerp(b.semantic, t),
-    diagnostics: t < 0.5 ? a.diagnostics : b.diagnostics,
-  );
-}
-
-/// 在两个 [AetherThemeData] 之间按 [t]（0..1）平滑插值连续参数（种子色、对比度）
-/// 并同步切换离散令牌（明暗极性、密度、变体）。
-///
-/// 当连续参数未发生变化（例如仅切换浅色/深色）时，直接复用已有实例，避免在动画帧中
-/// 重复触发 `AetherPaletteEngine` 计算或抖动 LRU 缓存。
-AetherThemeData lerpAetherThemeData(
-  AetherThemeData a,
-  AetherThemeData b,
-  double t,
-) {
-  if (t <= 0.0 || identical(a, b)) return a;
-  if (t >= 1.0) return b;
-  final base = t < 0.5 ? a : b;
-  final seed = Color.lerp(a.seedColor, b.seedColor, t) ?? base.seedColor;
-  final contrast =
-      (ui.lerpDouble(a.contrastLevel, b.contrastLevel, t) ?? base.contrastLevel)
-          .clamp(0.0, 1.0);
-  if (seed == base.seedColor && (contrast - base.contrastLevel).abs() < 1e-6) {
-    return base;
-  }
-  return base.copyWith(
-    seedColor: seed,
-    contrastLevel: contrast,
-  );
-}
-
 /// 丝滑明暗与强调色主题过渡外壳：
 ///
-/// 1. 使用单一 [AnimationController] 驱动相锁的 [ThemeData.lerp] 与
-///    [lerpAetherColorPalette]，保证 Material 体系与 Aether 色板同相逐帧过渡；
-/// 2. 在深浅切换与强调色切换瞬间，通过轻量 GPU 渲染层快照叠加平滑淡出（`RawImage`
-///    直接绑定透明动画，零 `saveLayer` 开销），使依赖 `AetherTheme.colorsOf` 的
-///    AUI 控件与依赖 `brightness` 分支的无限画布底色同样呈丝滑像素级溶变，且不引起
-///    全树高频重建或 `t = 0.5` 跳变；
+/// 1. 在深浅切换与强调色切换瞬间，通过轻量 GPU 渲染层快照叠加平滑淡出（`RawImage`
+///    直接绑定透明动画，零 `saveLayer` 开销），底层静态切换至目标主题，零逐帧
+///    `AnimatedBuilder` + `ThemeData.lerp` 开销；
+/// 2. 仅在无快照回退路径（关闭快照或窗口缩放导致快照失效）下，才启用
+///    `AnimatedBuilder` + [ThemeData.lerp] 逐帧过渡；
 /// 3. 保持 `child` 在 `Stack` 中的槽位恒定，永不卸载重建 `WorkbenchPage` 或
-///    `MindMapCanvas`；支持动画中途反复快速切换无缝接续、视口缩放自动回退，以及
-///    `reduceMotion` 下 0ms 立即生效且零残留计时器。
+///    `MindMapCanvas`；支持动画中途反复快速切换无缝接续，以及 `reduceMotion`
+///    下 0ms 立即生效且零残留计时器。
 class ThemeTransitionShell extends StatefulWidget {
   const ThemeTransitionShell({
     super.key,
@@ -90,30 +45,6 @@ class ThemeTransitionShell extends StatefulWidget {
   /// 是否启用 GPU 渲染层跨主题平滑溶变快照（默认开启）。
   final bool enableSnapshotCrossFade;
 
-  /// 读取当前过渡帧的实时插值 [AetherColorPalette]（不存在壳层时返回 `null`）。
-  static AetherColorPalette? maybePaletteOf(BuildContext context) =>
-      context
-          .dependOnInheritedWidgetOfExactType<_ThemeTransitionScope>()
-          ?.palette;
-
-  /// 读取当前过渡帧的实时插值 [AetherColorPalette]，回退到 [AetherTheme.colorsOf]。
-  static AetherColorPalette paletteOf(BuildContext context) =>
-      maybePaletteOf(context) ?? AetherTheme.colorsOf(context);
-
-  /// 读取当前过渡进度（0.0..1.0，静止时为 1.0）。
-  static double progressOf(BuildContext context) =>
-      context
-          .dependOnInheritedWidgetOfExactType<_ThemeTransitionScope>()
-          ?.progress ??
-      1.0;
-
-  /// 当前是否正处于主题过渡动画中。
-  static bool isTransitioningOf(BuildContext context) =>
-      context
-          .dependOnInheritedWidgetOfExactType<_ThemeTransitionScope>()
-          ?.isTransitioning ??
-      false;
-
   @override
   State<ThemeTransitionShell> createState() => _ThemeTransitionShellState();
 }
@@ -122,6 +53,9 @@ class _ThemeTransitionShellState extends State<ThemeTransitionShell>
     with SingleTickerProviderStateMixin {
   final GlobalKey _snapshotBoundaryKey = GlobalKey(
     debugLabel: 'theme_transition_snapshot',
+  );
+  final GlobalKey _childSlotKey = GlobalKey(
+    debugLabel: 'theme_transition_child',
   );
 
   late final AnimationController _controller;
@@ -132,9 +66,6 @@ class _ThemeTransitionShellState extends State<ThemeTransitionShell>
   late AetherThemeData _endAether;
   late AetherThemeData _activeAether;
   AetherThemeData? _previousTargetAether;
-
-  late AetherColorPalette _beginPalette;
-  late AetherColorPalette _endPalette;
 
   late ThemeData _beginMaterial;
   late ThemeData _endMaterial;
@@ -152,8 +83,6 @@ class _ThemeTransitionShellState extends State<ThemeTransitionShell>
     _beginAether = widget.aetherData;
     _endAether = widget.aetherData;
     _activeAether = widget.aetherData;
-    _beginPalette = widget.aetherData.colors;
-    _endPalette = widget.aetherData.colors;
     _beginMaterial = widget.materialTheme;
     _endMaterial = widget.materialTheme;
 
@@ -217,11 +146,9 @@ class _ThemeTransitionShellState extends State<ThemeTransitionShell>
     if (!colorChanged) {
       _endAether = widget.aetherData;
       _endMaterial = widget.materialTheme;
-      _endPalette = widget.aetherData.colors;
       if (!_controller.isAnimating) {
         _beginAether = _endAether;
         _beginMaterial = _endMaterial;
-        _beginPalette = _endPalette;
         _activeAether = _endAether;
       } else if (layoutMetricsChanged) {
         _clearSnapshot();
@@ -239,15 +166,9 @@ class _ThemeTransitionShellState extends State<ThemeTransitionShell>
     // 采集动画中途当前插值状态作为新起点，确保反复快速切换零跳变。
     final currentT =
         _controller.isAnimating ? _curvedAnimation.value.clamp(0.0, 1.0) : 1.0;
-    final currentMaterial = _resolveMaterialAt(
-      currentT,
-      alignBrightnessToEnd: false,
-    );
-    final currentPalette = lerpAetherColorPalette(
-      _beginPalette,
-      _endPalette,
-      currentT,
-    );
+    final currentMaterial = _outgoingSnapshot != null
+        ? _endMaterial
+        : _resolveMaterialAt(currentT);
     final currentAether =
         _controller.isAnimating ? _activeAether : _endAether;
 
@@ -275,8 +196,6 @@ class _ThemeTransitionShellState extends State<ThemeTransitionShell>
     _previousTargetAether = prevTarget;
     _beginMaterial = currentMaterial;
     _endMaterial = widget.materialTheme;
-    _beginPalette = currentPalette;
-    _endPalette = widget.aetherData.colors;
     _beginAether = currentAether;
     _endAether = widget.aetherData;
     _hasFlippedFallbackAether = false;
@@ -349,8 +268,6 @@ class _ThemeTransitionShellState extends State<ThemeTransitionShell>
     _endAether = aether;
     _activeAether = aether;
     _previousTargetAether = null;
-    _beginPalette = aether.colors;
-    _endPalette = aether.colors;
     _beginMaterial = material;
     _endMaterial = material;
     _hasFlippedFallbackAether = false;
@@ -378,7 +295,6 @@ class _ThemeTransitionShellState extends State<ThemeTransitionShell>
     final hadSnapshot = _outgoingSnapshot != null;
     final needsAetherSync = !identical(_activeAether, _endAether);
     _beginAether = _endAether;
-    _beginPalette = _endPalette;
     _beginMaterial = _endMaterial;
     _previousTargetAether = null;
     _hasFlippedFallbackAether = false;
@@ -456,21 +372,10 @@ class _ThemeTransitionShellState extends State<ThemeTransitionShell>
     });
   }
 
-  ThemeData _resolveMaterialAt(
-    double t, {
-    required bool alignBrightnessToEnd,
-  }) {
+  ThemeData _resolveMaterialAt(double t) {
     if (t <= 0.0) return _beginMaterial;
     if (t >= 1.0) return _endMaterial;
-    final lerped = ThemeData.lerp(_beginMaterial, _endMaterial, t);
-    if (alignBrightnessToEnd && lerped.brightness != _endMaterial.brightness) {
-      return lerped.copyWith(
-        colorScheme: lerped.colorScheme.copyWith(
-          brightness: _endMaterial.brightness,
-        ),
-      );
-    }
-    return lerped;
+    return ThemeData.lerp(_beginMaterial, _endMaterial, t);
   }
 
   @override
@@ -479,37 +384,38 @@ class _ThemeTransitionShellState extends State<ThemeTransitionShell>
     final showSnapshot = snapshot != null && _controller.isAnimating;
     final textDirection =
         Directionality.maybeOf(context) ?? TextDirection.ltr;
+    final useFallbackLerp = !widget.enableSnapshotCrossFade ||
+        (_controller.isAnimating && snapshot == null);
+
+    final keyedChild = KeyedSubtree(
+      key: _childSlotKey,
+      child: widget.child,
+    );
+    final Widget themedChild = useFallbackLerp
+        ? AnimatedBuilder(
+            animation: _controller,
+            child: keyedChild,
+            builder: (context, stableChild) {
+              final isAnimating = _controller.isAnimating;
+              final curvedT = isAnimating
+                  ? _curvedAnimation.value.clamp(0.0, 1.0)
+                  : 1.0;
+              final material =
+                  isAnimating ? _resolveMaterialAt(curvedT) : _endMaterial;
+              return Theme(
+                data: material,
+                child: stableChild!,
+              );
+            },
+          )
+        : Theme(
+            data: _endMaterial,
+            child: keyedChild,
+          );
 
     final liveTree = AetherTheme(
       data: _activeAether,
-      child: AnimatedBuilder(
-        animation: _controller,
-        child: widget.child,
-        builder: (context, stableChild) {
-          final isAnimating = _controller.isAnimating;
-          final curvedT = isAnimating
-              ? _curvedAnimation.value.clamp(0.0, 1.0)
-              : 1.0;
-          final palette = isAnimating
-              ? lerpAetherColorPalette(_beginPalette, _endPalette, curvedT)
-              : _endPalette;
-          final material = isAnimating
-              ? _resolveMaterialAt(
-                  curvedT,
-                  alignBrightnessToEnd: _outgoingSnapshot != null,
-                )
-              : _endMaterial;
-          return _ThemeTransitionScope(
-            palette: palette,
-            progress: curvedT,
-            isTransitioning: isAnimating,
-            child: Theme(
-              data: material,
-              child: stableChild!,
-            ),
-          );
-        },
-      ),
+      child: themedChild,
     );
 
     return _ThemeSnapshotBoundary(
@@ -540,25 +446,6 @@ class _ThemeTransitionShellState extends State<ThemeTransitionShell>
       ),
     );
   }
-}
-
-class _ThemeTransitionScope extends InheritedWidget {
-  const _ThemeTransitionScope({
-    required this.palette,
-    required this.progress,
-    required this.isTransitioning,
-    required super.child,
-  });
-
-  final AetherColorPalette palette;
-  final double progress;
-  final bool isTransitioning;
-
-  @override
-  bool updateShouldNotify(_ThemeTransitionScope oldWidget) =>
-      !identical(palette, oldWidget.palette) ||
-      progress != oldWidget.progress ||
-      isTransitioning != oldWidget.isTransitioning;
 }
 
 class _ThemeSnapshotBoundary extends SingleChildRenderObjectWidget {

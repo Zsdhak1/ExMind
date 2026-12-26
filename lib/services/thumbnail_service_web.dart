@@ -443,6 +443,14 @@ class WebThumbnailService extends BaseThumbnailService {
       await cache
           .put(_browserCacheRequestUrl(cacheKey).toJS, response)
           .toDart;
+      const maxEntries = 200;
+      final keys = (await cache.keys().toDart).toDart;
+      if (keys.length > maxEntries) {
+        final excess = keys.length - maxEntries;
+        for (var i = 0; i < excess; i++) {
+          await cache.delete(keys[i]).toDart;
+        }
+      }
     } catch (_) {
       // 受限浏览器上下文（非 HTTPS 或隐私模式）静默降级
     }

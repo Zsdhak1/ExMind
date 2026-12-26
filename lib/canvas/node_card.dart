@@ -8,7 +8,6 @@ import 'package:material_ui/material_ui.dart';
 import '../models/mind_map_project.dart';
 import '../models/mind_node.dart';
 import '../theme/node_palette.dart';
-import '../ui/exmind_glyphs.dart';
 import '../ui/exmind_tooltip.dart';
 import 'functional_node_bodies.dart';
 import 'markdown_node_content.dart';
@@ -96,9 +95,12 @@ class NodeCard extends StatefulWidget {
     required this.onCommitEdit,
     required this.onCancelEdit,
     this.onCommitAndAddChild,
+    this.onAttachEditorHandlers,
+    this.onDetachEditorHandlers,
     this.onAdjustFontSize,
     this.editReplaceInitialText,
     required this.onContextAction,
+    this.onOpenContextMenu,
     this.onTapHarness,
     this.onToggleContentCollapsed,
     this.onSetFileDisplayMode,
@@ -106,7 +108,6 @@ class NodeCard extends StatefulWidget {
     this.onOpenFileExternal,
     this.onOpenMediaLightbox,
     this.onRelocateMedia,
-    this.onResizeRichWidth,
     this.onToggleChecklistItem,
     this.onEditRichContent,
     this.onOpenLinkExternal,
@@ -146,9 +147,18 @@ class NodeCard extends StatefulWidget {
   final ValueChanged<String> onCommitEdit;
   final VoidCallback onCancelEdit;
   final ValueChanged<String>? onCommitAndAddChild;
+  final void Function({
+    bool Function(MdInlineFormat format)? applyInlineFormat,
+    bool Function()? commitAndAddChild,
+  })? onAttachEditorHandlers;
+  final void Function({
+    bool Function(MdInlineFormat format)? applyInlineFormat,
+    bool Function()? commitAndAddChild,
+  })? onDetachEditorHandlers;
   final ValueChanged<int>? onAdjustFontSize;
   final String? editReplaceInitialText;
   final ValueChanged<NodeContextAction> onContextAction;
+  final ValueChanged<Offset>? onOpenContextMenu;
   final VoidCallback? onTapHarness;
   final VoidCallback? onToggleContentCollapsed;
   final ValueChanged<FileNodeDisplayMode>? onSetFileDisplayMode;
@@ -157,7 +167,6 @@ class NodeCard extends StatefulWidget {
   final VoidCallback? onOpenFileExternal;
   final VoidCallback? onOpenMediaLightbox;
   final VoidCallback? onRelocateMedia;
-  final ValueChanged<double?>? onResizeRichWidth;
   final ValueChanged<String>? onToggleChecklistItem;
   final VoidCallback? onEditRichContent;
   final VoidCallback? onOpenLinkExternal;
@@ -178,7 +187,8 @@ class _NodeCardState extends State<NodeCard> {
 
   TextEditingController? _textController;
   FocusNode? _focusNode;
-  final AetherOverlayController _menuController = AetherOverlayController();
+  bool Function(MdInlineFormat format)? _activeApplyInlineFormat;
+  bool Function()? _activeCommitAndAddChild;
   bool _editFinalized = false;
   bool _handledSelectOnDown = false;
   DateTime? _lastTapAt;
@@ -368,6 +378,32 @@ class _NodeCardState extends State<NodeCard> {
     });
     _textController = controller;
     _focusNode = focusNode;
+    bool applyInlineFormat(MdInlineFormat format) {
+      if (!mounted || !widget.isEditing || _editFinalized) return false;
+      if (!identical(_textController, controller)) return false;
+      controller.value = applyInlineMarkdownToTextSelection(
+        controller.value,
+        format,
+      );
+      return true;
+    }
+
+    bool commitAndAddChild() {
+      if (!mounted || !widget.isEditing || _editFinalized) return false;
+      if (!identical(_textController, controller)) return false;
+      if (widget.onCommitAndAddChild == null) return false;
+      _editFinalized = true;
+      final text = controller.text;
+      widget.onCommitAndAddChild!(text);
+      return true;
+    }
+
+    _activeApplyInlineFormat = applyInlineFormat;
+    _activeCommitAndAddChild = commitAndAddChild;
+    widget.onAttachEditorHandlers?.call(
+      applyInlineFormat: applyInlineFormat,
+      commitAndAddChild: commitAndAddChild,
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _focusNode != null && !_focusNode!.hasFocus) {
         _focusNode!.requestFocus();
@@ -376,6 +412,16 @@ class _NodeCardState extends State<NodeCard> {
   }
 
   void _teardownEditor() {
+    final applyInline = _activeApplyInlineFormat;
+    final commitAddChild = _activeCommitAndAddChild;
+    _activeApplyInlineFormat = null;
+    _activeCommitAndAddChild = null;
+    if (applyInline != null || commitAddChild != null) {
+      widget.onDetachEditorHandlers?.call(
+        applyInlineFormat: applyInline,
+        commitAndAddChild: commitAddChild,
+      );
+    }
     _textController?.dispose();
     _focusNode?.dispose();
     _textController = null;
@@ -399,371 +445,6 @@ class _NodeCardState extends State<NodeCard> {
   void dispose() {
     _teardownEditor();
     super.dispose();
-  }
-
-  List<AetherMenuEntry> _buildContextMenuItems() {
-    final isRoot = widget.node.isRoot;
-    return <AetherMenuEntry>[
-      if (widget.node.isFloating) ...[
-        AetherMenuItem(
-          '连接到上一级...',
-          iconWidget: const ExMindGlyphIcon(ExMindGlyph.connectParent),
-          shortcut: 'Alt+L',
-          onPressed: () =>
-              widget.onContextAction(NodeContextAction.connectToParent),
-        ),
-        AetherMenuItem(
-          '快速连接到中心主题',
-          iconWidget: const ExMindGlyphIcon(ExMindGlyph.connectParent),
-          onPressed: () =>
-              widget.onContextAction(NodeContextAction.connectToRoot),
-        ),
-        const AetherMenuSeparator(),
-      ],
-      AetherMenuItem(
-        '新建子节点',
-        iconWidget: const ExMindGlyphIcon(ExMindGlyph.addChildNode),
-        shortcut: 'Tab',
-        onPressed: () => widget.onContextAction(NodeContextAction.addChild),
-      ),
-      AetherMenuItem(
-        '从模板插入子节点...',
-        icon: AetherIcons.dashboardCustomize,
-        shortcut: 'Ctrl+Shift+N',
-        onPressed: () =>
-            widget.onContextAction(NodeContextAction.insertFromTemplate),
-      ),
-      AetherMenuItem(
-        '插入图片子节点',
-        icon: AetherIcons.image,
-        onPressed: () =>
-            widget.onContextAction(NodeContextAction.insertImageChild),
-      ),
-      AetherMenuItem(
-        '插入文件子节点',
-        icon: AetherIcons.attachFile,
-        onPressed: () =>
-            widget.onContextAction(NodeContextAction.insertFileChild),
-      ),
-      if (widget.node.supportsContentCollapse) ...[
-        const AetherMenuSeparator(),
-        if (widget.node.kind == NodeKind.checklist ||
-            widget.node.kind == NodeKind.code ||
-            widget.node.kind == NodeKind.link ||
-            widget.node.kind == NodeKind.metric ||
-            widget.node.kind == NodeKind.callout)
-          AetherMenuItem(
-            '编辑${widget.node.kind.label}内容',
-            icon: AetherIcons.edit,
-            onPressed: () =>
-                widget.onContextAction(NodeContextAction.editRichContent),
-          ),
-        AetherMenuItem(
-          widget.node.isContentCollapsed ? '展开节点内容' : '收起节点内容',
-          icon: widget.node.isContentCollapsed
-              ? AetherIcons.expandMore
-              : AetherIcons.expandLess,
-          shortcut: 'Alt+E',
-          onPressed: () =>
-              widget.onContextAction(NodeContextAction.toggleContentCollapse),
-        ),
-        if (widget.node.kind == NodeKind.file)
-          AetherMenuItem(
-            (widget.node.payload?.fileDisplayMode ??
-                        FileNodeDisplayMode.badgeCard) ==
-                    FileNodeDisplayMode.inlinePreview
-                ? '切换为文件卡片形态'
-                : '切换为文件内容预览',
-            icon: (widget.node.payload?.fileDisplayMode ??
-                        FileNodeDisplayMode.badgeCard) ==
-                    FileNodeDisplayMode.inlinePreview
-                ? AetherIcons.visibilityOff
-                : AetherIcons.visibility,
-            shortcut: 'Alt+P',
-            onPressed: () =>
-                widget.onContextAction(NodeContextAction.toggleFileDisplayMode),
-          ),
-        if (widget.node.kind == NodeKind.image ||
-            widget.node.kind == NodeKind.file)
-          AetherMenuItem(
-            '放大预览',
-            icon: AetherIcons.fullscreen,
-            onPressed: () =>
-                widget.onContextAction(NodeContextAction.openMediaLightbox),
-          ),
-      ],
-      const AetherMenuSeparator(),
-      AetherMenuItem(
-        '转换节点类型...',
-        icon: AetherIcons.swapHoriz,
-        onPressed: () =>
-            widget.onContextAction(NodeContextAction.convertNodeKind),
-      ),
-      AetherMenuItem(
-        '保存为我的模板',
-        icon: AetherIcons.bookmark,
-        onPressed: () =>
-            widget.onContextAction(NodeContextAction.saveAsTemplate),
-      ),
-      if (!isRoot) ...[
-        AetherMenuItem(
-          '下方插入同级节点',
-          iconWidget: const ExMindGlyphIcon(ExMindGlyph.addSiblingBelow),
-          shortcut: 'Enter',
-          onPressed: () => widget.onContextAction(NodeContextAction.addSibling),
-        ),
-        AetherMenuItem(
-          '上方插入同级节点',
-          iconWidget: const ExMindGlyphIcon(ExMindGlyph.addSiblingAbove),
-          shortcut: 'Shift+Enter',
-          onPressed: () =>
-              widget.onContextAction(NodeContextAction.addSiblingAbove),
-        ),
-        AetherMenuItem(
-          '插入父节点',
-          iconWidget: const ExMindGlyphIcon(ExMindGlyph.insertParentNode),
-          shortcut: 'Shift+Tab',
-          onPressed: () =>
-              widget.onContextAction(NodeContextAction.insertParent),
-        ),
-        if (!widget.node.isFloating)
-          AetherMenuItem(
-            '断开与上一级连接',
-            iconWidget: const ExMindGlyphIcon(ExMindGlyph.detachParent),
-            shortcut: 'Alt+Shift+L',
-            onPressed: () =>
-                widget.onContextAction(NodeContextAction.detachFromParent),
-          ),
-      ],
-      AetherMenuItem(
-        '编辑正文 (Markdown)',
-        icon: AetherIcons.edit,
-        shortcut: 'F2',
-        onPressed: () => widget.onContextAction(NodeContextAction.rename),
-      ),
-      const AetherMenuSeparator(),
-      AetherMenuItem(
-        '复制节点/子树',
-        icon: AetherIcons.contentCopy,
-        shortcut: 'Ctrl+C',
-        onPressed: () => widget.onContextAction(NodeContextAction.copy),
-      ),
-      if (!isRoot)
-        AetherMenuItem(
-          '剪切节点/子树',
-          icon: AetherIcons.contentCut,
-          shortcut: 'Ctrl+X',
-          onPressed: () => widget.onContextAction(NodeContextAction.cut),
-        ),
-      AetherMenuItem(
-        '粘贴为子节点',
-        icon: AetherIcons.contentPaste,
-        shortcut: 'Ctrl+V',
-        onPressed: () => widget.onContextAction(NodeContextAction.paste),
-      ),
-      const AetherMenuSeparator(),
-      AetherMenuItem(
-        '节点样式',
-        icon: AetherIcons.palette,
-        onPressed: () => widget.onContextAction(NodeContextAction.editStyle),
-      ),
-      AetherMenuItem(
-        '复制样式',
-        icon: AetherIcons.formatPaint,
-        shortcut: 'Ctrl+Alt+C',
-        onPressed: () => widget.onContextAction(NodeContextAction.copyStyle),
-      ),
-      if (widget.hasCopiedStyle)
-        AetherMenuItem(
-          '粘贴样式',
-          icon: AetherIcons.formatPaint,
-          shortcut: 'Ctrl+Alt+V',
-          onPressed: () => widget.onContextAction(NodeContextAction.pasteStyle),
-        ),
-      AetherMenuItem(
-        widget.node.isTask ? '改为普通主题' : '改为可勾选任务',
-        icon: widget.node.isTask
-            ? AetherIcons.radioButtonUnchecked
-            : AetherIcons.taskAlt,
-        onPressed: () => widget.onContextAction(NodeContextAction.toggleTask),
-      ),
-      AetherMenuItem(
-        widget.node.isDeliverable ? '取消核心交付物' : '标记为核心交付物',
-        icon: AetherIcons.workspacePremium,
-        onPressed: () =>
-            widget.onContextAction(NodeContextAction.toggleDeliverable),
-      ),
-      AetherMenuItem(
-        '备注与文件附件',
-        icon: AetherIcons.stickyNote2,
-        onPressed: () => widget.onContextAction(NodeContextAction.editNote),
-      ),
-      const AetherMenuSeparator(),
-      AetherMenuItem(
-        '添加跨分支联系线...',
-        iconWidget: const ExMindGlyphIcon(ExMindGlyph.nodeRelationship),
-        shortcut: 'Ctrl+Shift+R',
-        onPressed: () =>
-            widget.onContextAction(NodeContextAction.addRelationship),
-      ),
-      AetherMenuItem(
-        '添加节点外框',
-        iconWidget: const ExMindGlyphIcon(ExMindGlyph.nodeBoundary),
-        shortcut: 'Ctrl+Shift+B',
-        onPressed: () => widget.onContextAction(NodeContextAction.addBoundary),
-      ),
-      if (!isRoot)
-        AetherMenuItem(
-          '添加分支概要',
-          iconWidget: const ExMindGlyphIcon(ExMindGlyph.branchSummary),
-          shortcut: 'Ctrl+Shift+S',
-          onPressed: () => widget.onContextAction(NodeContextAction.addSummary),
-        ),
-      const AetherMenuSeparator(),
-      AetherMenuItem(
-        'AI 拆解为子任务',
-        iconWidget: const ExMindGlyphIcon(ExMindGlyph.aiDecompose),
-        onPressed: () => widget.onContextAction(NodeContextAction.aiDecompose),
-      ),
-      if (widget.node.kind == NodeKind.file ||
-          widget.node.kind == NodeKind.image ||
-          widget.node.attachments.isNotEmpty)
-        AetherMenuItem(
-          'AI 读取并提炼分支',
-          icon: AetherIcons.autoAwesome,
-          onPressed: () =>
-              widget.onContextAction(NodeContextAction.aiExtractFromDocument),
-        ),
-      AetherMenuItem(
-        '围绕节点 AI 对话',
-        icon: AetherIcons.chatBubble,
-        onPressed: () => widget.onContextAction(NodeContextAction.aiChat),
-      ),
-      AetherMenuItem(
-        widget.node.harness != null ? '查看 Harness 执行进度' : '关联外部 AI Harness',
-        iconWidget: const ExMindGlyphIcon(ExMindGlyph.mcpHarnessLink),
-        onPressed: () => widget.onContextAction(NodeContextAction.harnessLink),
-      ),
-      AetherMenuItem(
-        '复制节点 ID (MCP 联动)',
-        icon: AetherIcons.contentCopy,
-        onPressed: () => widget.onContextAction(NodeContextAction.copyNodeId),
-      ),
-      if (!isRoot)
-        AetherMenuItem(
-          '专注当前分支',
-          iconWidget: const ExMindGlyphIcon(ExMindGlyph.drillDownBranch),
-          shortcut: 'Ctrl+Shift+F',
-          onPressed: () =>
-              widget.onContextAction(NodeContextAction.drillDownBranch),
-        ),
-      if (widget.node.hasChildren)
-        AetherMenuItem(
-          widget.node.isCollapsed ? '展开分支' : '折叠分支',
-          icon: widget.node.isCollapsed
-              ? AetherIcons.unfoldMore
-              : AetherIcons.unfoldLess,
-          onPressed: () =>
-              widget.onContextAction(NodeContextAction.toggleCollapse),
-        ),
-      if (widget.node.isFreePositioned)
-        AetherMenuItem(
-          '恢复自动排版',
-          icon: AetherIcons.restartAlt,
-          onPressed: () =>
-              widget.onContextAction(NodeContextAction.resetToAutoLayout),
-        ),
-      if (!isRoot) ...[
-        const AetherMenuSeparator(),
-        AetherMenuItem(
-          '克隆副本',
-          icon: AetherIcons.contentCopy,
-          shortcut: 'Ctrl+D',
-          onPressed: () =>
-              widget.onContextAction(NodeContextAction.duplicateSubtree),
-        ),
-        AetherMenuItem(
-          '拆分为独立子图',
-          iconWidget: const ExMindGlyphIcon(ExMindGlyph.splitBranchSheet),
-          onPressed: () =>
-              widget.onContextAction(NodeContextAction.splitBranchToNewSheet),
-        ),
-        if (widget.isSelected && widget.selectedCount >= 2)
-          AetherMenuItem(
-            '对齐与分布',
-            icon: AetherIcons.alignHorizontalLeft,
-            submenu: <AetherMenuEntry>[
-              AetherMenuItem(
-                '左对齐',
-                icon: AetherIcons.alignHorizontalLeft,
-                onPressed: () =>
-                    widget.onContextAction(NodeContextAction.alignLeft),
-              ),
-              AetherMenuItem(
-                '水平居中',
-                icon: AetherIcons.alignHorizontalCenter,
-                onPressed: () =>
-                    widget.onContextAction(NodeContextAction.alignCenterX),
-              ),
-              AetherMenuItem(
-                '右对齐',
-                icon: AetherIcons.alignHorizontalRight,
-                onPressed: () =>
-                    widget.onContextAction(NodeContextAction.alignRight),
-              ),
-              const AetherMenuSeparator(),
-              AetherMenuItem(
-                '顶对齐',
-                icon: AetherIcons.alignVerticalTop,
-                onPressed: () =>
-                    widget.onContextAction(NodeContextAction.alignTop),
-              ),
-              AetherMenuItem(
-                '垂直居中',
-                icon: AetherIcons.alignVerticalCenter,
-                onPressed: () =>
-                    widget.onContextAction(NodeContextAction.alignCenterY),
-              ),
-              AetherMenuItem(
-                '底对齐',
-                icon: AetherIcons.alignVerticalBottom,
-                onPressed: () =>
-                    widget.onContextAction(NodeContextAction.alignBottom),
-              ),
-              if (widget.selectedCount >= 3) ...[
-                const AetherMenuSeparator(),
-                AetherMenuItem(
-                  '水平等距分布',
-                  icon: AetherIcons.horizontalDistribute,
-                  onPressed: () => widget
-                      .onContextAction(NodeContextAction.distributeHorizontal),
-                ),
-                AetherMenuItem(
-                  '垂直等距分布',
-                  icon: AetherIcons.verticalDistribute,
-                  onPressed: () => widget
-                      .onContextAction(NodeContextAction.distributeVertical),
-                ),
-              ],
-            ],
-          ),
-        AetherMenuItem(
-          '仅移除当前节点',
-          iconWidget: const ExMindGlyphIcon(ExMindGlyph.removeKeepChildren),
-          shortcut: 'Ctrl+Backspace',
-          destructive: true,
-          onPressed: () =>
-              widget.onContextAction(NodeContextAction.removeKeepingChildren),
-        ),
-        AetherMenuItem(
-          '删除节点及分支',
-          icon: AetherIcons.delete,
-          shortcut: 'Del',
-          destructive: true,
-          onPressed: () => widget.onContextAction(NodeContextAction.delete),
-        ),
-      ],
-    ];
   }
 
   @override
@@ -1127,12 +808,7 @@ class _NodeCardState extends State<NodeCard> {
       ),
     );
 
-    final cardStack = AetherMenu(
-      controller: _menuController,
-      width: 256,
-      adaptToMobileSheet: true,
-      items: _buildContextMenuItems(),
-      trigger: (_, _) => Stack(
+    final cardStack = Stack(
         clipBehavior: Clip.none,
         children: [
           Listener(
@@ -1160,7 +836,7 @@ class _NodeCardState extends State<NodeCard> {
                       if (!widget.isSelected) {
                         widget.onTap();
                       }
-                      _menuController.openAt(details.globalPosition);
+                      widget.onOpenContextMenu?.call(details.globalPosition);
                     },
               onSecondaryTapDown: (details) {
                 _secondaryDownGlobalPos = details.globalPosition;
@@ -1170,7 +846,7 @@ class _NodeCardState extends State<NodeCard> {
                 _secondaryDownGlobalPos = null;
                 if (origin == null ||
                     (details.globalPosition - origin).distance < 6.0) {
-                  _menuController.openAt(details.globalPosition);
+                  widget.onOpenContextMenu?.call(details.globalPosition);
                 }
               },
               onSecondaryTapCancel: () => _secondaryDownGlobalPos = null,
@@ -1389,7 +1065,6 @@ class _NodeCardState extends State<NodeCard> {
               ),
             ),
         ],
-      ),
     );
 
     final harness = widget.node.harness;

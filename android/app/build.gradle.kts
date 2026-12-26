@@ -1,3 +1,4 @@
+import java.io.File
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.util.Properties
@@ -14,6 +15,13 @@ val keystorePropertiesFile = rootProject.file("key.properties").takeIf { it.isFi
 val hasReleaseKeystore = keystorePropertiesFile.exists()
 if (hasReleaseKeystore) {
     keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
+}
+val releaseKeyFile = if (hasReleaseKeystore) {
+    keystoreProperties.getProperty("storeFile")?.let { rawStore ->
+        File(rawStore).takeIf(File::isAbsolute) ?: File(keystorePropertiesFile.parentFile, rawStore)
+    }
+} else {
+    null
 }
 
 android {
@@ -37,7 +45,7 @@ android {
     signingConfigs {
         create("release") {
             if (hasReleaseKeystore) {
-                storeFile = keystoreProperties.getProperty("storeFile")?.let { rootProject.file(it) }
+                storeFile = releaseKeyFile
                 storePassword = keystoreProperties.getProperty("storePassword")
                 keyAlias = keystoreProperties.getProperty("keyAlias")
                 keyPassword = keystoreProperties.getProperty("keyPassword")
@@ -74,7 +82,6 @@ flutter {
 
 // 所有 APK 和 AAB 共用同一发布证书，调试构建无需发布密钥。
 val expectedDigest = rootProject.file("release-cert.sha256").readText().trim()
-val releaseKeyFile = keystoreProperties.getProperty("storeFile")?.let { rootProject.file(it) }
 val verifyReleaseCertificate = tasks.register("verifyReleaseCertificate") {
     doLast {
         val keyFile = releaseKeyFile

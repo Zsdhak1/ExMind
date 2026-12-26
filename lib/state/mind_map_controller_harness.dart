@@ -172,7 +172,10 @@ extension MindMapControllerHarness on MindMapController {
     }).toList();
 
     final root = updatedNodes[targetSheet.rootNodeId];
+    final isPrimarySheet =
+        targetSheet.id == project.resolvedSheets.first.id;
     final renamed = isActiveSheet &&
+        isPrimarySheet &&
         root != null &&
         root.title != project.nodes[project.rootNodeId]?.title;
     final nextProject = project.copyWith(
@@ -220,7 +223,7 @@ extension MindMapControllerHarness on MindMapController {
       );
     }).toList();
     _index = _index.copyWith(projects: updatedList);
-    await _storage.saveIndex(_index);
+    await _saveIndexSerialized(_index);
     _bumpRevisionAndPublish(
       eventType,
       projectId: nextProject.id,
@@ -682,7 +685,7 @@ extension MindMapControllerHarness on MindMapController {
   /// 静默更新节点 Harness 状态（走自动防抖存盘，不刷爆用户的 Undo 历史栈）。
   void _applyLiveHarnessMutation(String nodeId, MindNode updatedNode) {
     final project = _activeProject;
-    if (project == null) return;
+    if (project == null || isViewingSharedProject) return;
     final now = DateTime.now().toUtc();
     final updatedNodes = Map<String, MindNode>.from(project.nodes)
       ..[nodeId] = updatedNode;
@@ -714,7 +717,9 @@ extension MindMapControllerHarness on MindMapController {
   }) {
     final project = _activeProject;
     final targetId = _resolveHarnessTargetNodeId(nodeId);
-    if (project == null || targetId == null) return false;
+    if (project == null || targetId == null || isViewingSharedProject) {
+      return false;
+    }
     final node = project.nodes[targetId];
     if (node == null) return false;
 
@@ -860,7 +865,12 @@ extension MindMapControllerHarness on MindMapController {
   void unbindHarness(String nodeId) {
     final project = _activeProject;
     final node = project?.nodes[nodeId];
-    if (project == null || node == null || node.harness == null) return;
+    if (project == null ||
+        node == null ||
+        node.harness == null ||
+        isViewingSharedProject) {
+      return;
+    }
     final now = DateTime.now().toUtc();
     final updatedNodes = Map<String, MindNode>.from(project.nodes)
       ..[nodeId] = node.copyWith(harness: null, updatedAt: now);
@@ -934,7 +944,11 @@ extension MindMapControllerHarness on MindMapController {
         };
       }
       if (isViewingSharedProject && project.id == _activeProject?.id) {
-        return {'ok': false, 'code': 'READ_ONLY', 'error': '不能写入分享预览'};
+        return {
+          'ok': false,
+          'code': 'READ_ONLY',
+          'error': '当前正在预览分享导图，禁止写入',
+        };
       }
       if (expectedRev != null) {
         final currentProjectRev = projectRevisionOf(project.id);

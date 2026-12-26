@@ -1,11 +1,9 @@
-import 'dart:async';
 import 'dart:js_interop';
-
-import 'package:web/web.dart' as web;
 
 import 'attachment_service.dart';
 import 'media_preview_service.dart';
 import 'thumbnail_service.dart';
+import 'web_file_picker_helper.dart';
 
 MediaPreviewService createPlatformMediaPreviewService() =>
     WebMediaPreviewService();
@@ -24,7 +22,7 @@ class WebMediaPreviewService implements MediaPreviewService {
 
   @override
   Future<List<PickedImageFile>> pickImageFiles() async {
-    final files = await _pickBrowserFiles(accept: 'image/*', multiple: true);
+    final files = await pickBrowserFiles(accept: 'image/*', multiple: true);
     if (files.isEmpty) return const <PickedImageFile>[];
 
     final out = <PickedImageFile>[];
@@ -116,68 +114,5 @@ class WebMediaPreviewService implements MediaPreviewService {
       status: FilePreviewStatus.unsupported,
       message: '网页端暂不支持直接读取本地磁盘预览，请使用桌面端查看或点击备用链接',
     );
-  }
-
-  Future<List<web.File>> _pickBrowserFiles({
-    required String accept,
-    required bool multiple,
-  }) {
-    final completer = Completer<List<web.File>>();
-    final input = web.HTMLInputElement()
-      ..type = 'file'
-      ..accept = accept
-      ..multiple = multiple;
-    input.style.display = 'none';
-    web.document.body?.append(input);
-
-    var finished = false;
-    Timer? focusFallbackTimer;
-    late final JSFunction onChange;
-    late final JSFunction onCancel;
-    late final JSFunction onWindowFocus;
-
-    void finish(List<web.File> result) {
-      if (finished) return;
-      finished = true;
-      focusFallbackTimer?.cancel();
-      input.removeEventListener('change', onChange);
-      input.removeEventListener('cancel', onCancel);
-      web.window.removeEventListener('focus', onWindowFocus);
-      input.remove();
-      if (!completer.isCompleted) completer.complete(result);
-    }
-
-    List<web.File> readInputFiles() {
-      final list = input.files;
-      if (list == null || list.length == 0) return const <web.File>[];
-      final res = <web.File>[];
-      for (var i = 0; i < list.length; i++) {
-        final f = list.item(i);
-        if (f != null) res.add(f);
-      }
-      return res;
-    }
-
-    onChange = ((web.Event _) {
-      finish(readInputFiles());
-    }).toJS;
-
-    onCancel = ((web.Event _) {
-      finish(const <web.File>[]);
-    }).toJS;
-
-    onWindowFocus = ((web.Event _) {
-      focusFallbackTimer?.cancel();
-      focusFallbackTimer = Timer(const Duration(milliseconds: 650), () {
-        finish(readInputFiles());
-      });
-    }).toJS;
-
-    input.addEventListener('change', onChange);
-    input.addEventListener('cancel', onCancel);
-    web.window.addEventListener('focus', onWindowFocus);
-    input.click();
-
-    return completer.future;
   }
 }

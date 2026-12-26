@@ -139,4 +139,20 @@ void main() {
     expect(find.text('边缘高光'), findsNothing);
     expect(find.text('阴影浓度'), findsOneWidget);
   });
+
+  test('resetAppearanceSettings 会一并重置 surfaceTuning', () {
+    final c = MindMapController(
+      storage: InMemoryStorageRepository(),
+      persistAppearance: false,
+    );
+    addTearDown(c.dispose);
+    c.setSurfaceTuning(
+      SurfaceTuning.defaults
+          .change(SurfaceSetting.pull, .77)
+          .select(AetherSurfacePreset.standard),
+    );
+    expect(c.surfaceTuning.value, isNot(SurfaceTuning.defaults));
+    c.resetAppearanceSettings();
+    expect(c.surfaceTuning.value, SurfaceTuning.defaults);
+  });
 }
