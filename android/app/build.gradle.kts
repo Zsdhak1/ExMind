@@ -1,3 +1,5 @@
+import java.security.KeyStore
+import java.security.MessageDigest
 import java.util.Properties
 
 plugins {
@@ -7,7 +9,8 @@ plugins {
 }
 
 val keystoreProperties = Properties()
-val keystorePropertiesFile = rootProject.file("key.properties")
+val keystorePropertiesFile = rootProject.file("key.properties").takeIf { it.isFile }
+    ?: file(System.getProperty("user.home") + "/.android/exmind/key.properties")
 val hasReleaseKeystore = keystorePropertiesFile.exists()
 if (hasReleaseKeystore) {
     keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
@@ -32,9 +35,9 @@ android {
     }
 
     signingConfigs {
-        if (hasReleaseKeystore) {
-            create("release") {
-                storeFile = rootProject.file(keystoreProperties.getProperty("storeFile"))
+        create("release") {
+            if (hasReleaseKeystore) {
+                storeFile = keystoreProperties.getProperty("storeFile")?.let { rootProject.file(it) }
                 storePassword = keystoreProperties.getProperty("storePassword")
                 keyAlias = keystoreProperties.getProperty("keyAlias")
                 keyPassword = keystoreProperties.getProperty("keyPassword")
@@ -44,12 +47,7 @@ android {
 
     buildTypes {
         release {
-            // 若 CI 或本地提供了 android/key.properties 则采用正式签名，否则回退 debug 签名确保开箱可构建安装。
-            signingConfig = if (hasReleaseKeystore) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
-            }
+            signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = false
             isShrinkResources = false
             proguardFiles(
@@ -72,4 +70,27 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+// 所有 APK 和 AAB 共用同一发布证书，调试构建无需发布密钥。
+val expectedDigest = rootProject.file("release-cert.sha256").readText().trim()
+val releaseKeyFile = keystoreProperties.getProperty("storeFile")?.let { rootProject.file(it) }
+val verifyReleaseCertificate = tasks.register("verifyReleaseCertificate") {
+    doLast {
+        val keyFile = releaseKeyFile
+        check(keyFile != null && keyFile.isFile &&
+            listOf("storePassword", "keyAlias", "keyPassword").all {
+                !keystoreProperties.getProperty(it).isNullOrBlank()
+            }) { "Missing Android release signing credentials. See android/key.properties or ~/.android/exmind/key.properties." }
+        val store = KeyStore.getInstance(keyFile, keystoreProperties.getProperty("storePassword").toCharArray())
+        val alias = keystoreProperties.getProperty("keyAlias")
+        check(store.isKeyEntry(alias)) { "Missing Android release key alias" }
+        val digest = MessageDigest.getInstance("SHA-256").digest(store.getCertificate(alias).encoded)
+            .joinToString("") { "%02x".format(it) }
+        check(digest == expectedDigest) { "Unexpected Android release certificate SHA-256: $digest" }
+    }
+}
+
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    dependsOn(verifyReleaseCertificate)
 }

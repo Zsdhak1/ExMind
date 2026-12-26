@@ -87,6 +87,10 @@
 - **Windows**：提供标准安装程序（`*-windows-x64-setup.exe`）与免安装便携压缩包（`*-windows-x64.zip`）
 - **Android**：提供分架构与通用 APK 安装包
 
+早期 Android 测试包（包括原版 beta.4 和 beta.5）使用临时证书。遇到签名冲突时，先逐个项目「导出完整 JSON 备份」到下载目录，另存附件原件，确认备份可读后再卸载旧版。安装使用固定发布证书的版本并导入备份。此后建议沿用同一架构的安装包升级，避免从分架构包切换到版本号较低的通用包。
+
+开发者可用 `flutter run` 调试。发布构建优先读取 `android/key.properties`，其次读取 `~/.android/exmind/key.properties`。请使用原发布密钥，配置 `storeFile`（绝对路径或相对 `android/`）、`storePassword`、`keyAlias` 和 `keyPassword`。用 `gradlew :app:verifyReleaseCertificate` 在 Android 工程中核对证书。请将密钥和密码加密备份，切勿提交到仓库。更换 `android/release-cert.sha256` 无法让旧安装接受新证书。
+
 ### 版本更新通道
 客户端支持应用内自动检查更新，默认仅接收正式版；如需抢先体验新功能，可在「偏好设置」中手动开启测试版（Beta）更新通道，并可随时切回正式版。
 

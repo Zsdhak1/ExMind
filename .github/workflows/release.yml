@@ -168,7 +168,7 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Configure optional Android Release Keystore
+      - name: Configure required Android release signing
         shell: bash
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -177,18 +177,18 @@ jobs:
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          if [[ -n "${KEYSTORE_B64:-}" && -n "${KEYSTORE_PASS:-}" && -n "${KEY_ALIAS:-}" && -n "${KEY_PASS:-}" ]]; then
-            echo "${KEYSTORE_B64}" | base64 --decode > android/release-keystore.jks
-            cat > android/key.properties <<EOF
+          umask 077
+          : "${KEYSTORE_B64:?Missing ANDROID_KEYSTORE_BASE64}"
+          : "${KEYSTORE_PASS:?Missing ANDROID_KEYSTORE_PASSWORD}"
+          : "${KEY_ALIAS:?Missing ANDROID_KEY_ALIAS}"
+          : "${KEY_PASS:?Missing ANDROID_KEY_PASSWORD}"
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > android/release-keystore.jks
+          cat > android/key.properties <<EOF
           storeFile=release-keystore.jks
           storePassword=${KEYSTORE_PASS}
           keyAlias=${KEY_ALIAS}
           keyPassword=${KEY_PASS}
           EOF
-            echo "Configured Android release keystore from repository secrets."
-          else
-            echo "No ANDROID_KEYSTORE_BASE64 secret set; falling back to default release signing."
-          fi
 
       - name: Install dependencies
         run: flutter pub get
@@ -244,6 +244,17 @@ jobs:
           fi
 
           ls -lh "${OUT}"
+
+      - name: Verify Android APK signatures
+        shell: bash
+        run: |
+          set -euo pipefail
+          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)"
+          expected="$(tr -d '[:space:]' < android/release-cert.sha256)"
+          for apk in dist/android/*.apk; do
+            actual="$("$signer" verify --print-certs "$apk" | sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p')"
+            [[ "$actual" == "$expected" ]] || { echo "::error::Unexpected signer for $apk"; exit 1; }
+          done
 
       - name: Upload Android artifacts
         uses: actions/upload-artifact@v4
