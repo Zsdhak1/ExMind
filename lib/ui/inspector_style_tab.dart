@@ -37,6 +37,8 @@ class _InspectorStyleTabState extends State<InspectorStyleTab> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final colors = AetherTheme.colorsOf(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final ctrl = widget.controller;
     final node = widget.node;
     final project = ctrl.activeProject;
@@ -117,26 +119,20 @@ class _InspectorStyleTabState extends State<InspectorStyleTab> {
 
     final isTouch =
         AetherTheme.metricsOf(context).density == AetherDensity.touch;
-    final rowGap = isTouch ? 8.0 : 6.0;
+    const rowGap = 8.0;
 
     return LayoutBuilder(
       builder: (context, constraints) {
         final isNarrow = constraints.maxWidth < 420;
         final touchOrNarrow = isTouch || isNarrow;
-        final gridGap = isTouch ? 8.0 : 6.0;
+        const gridGap = 8.0;
 
         return ListView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
           children: [
             // 选中节点摘要 + 次级主题语义预设
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-              decoration: BoxDecoration(
-                color: isMultiSelect
-                    ? scheme.primaryContainer.withValues(alpha: 0.45)
-                    : scheme.surfaceContainerHighest.withValues(alpha: 0.42),
-                borderRadius: BorderRadius.circular(10),
-              ),
+            InspectorSurfaceCard(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               child: Row(
                 children: [
                   Container(
@@ -144,7 +140,7 @@ class _InspectorStyleTabState extends State<InspectorStyleTab> {
                     height: 8,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: isMultiSelect ? scheme.primary : resolvedAccent,
+                      color: isMultiSelect ? colors.primary : resolvedAccent,
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -158,6 +154,7 @@ class _InspectorStyleTabState extends State<InspectorStyleTab> {
                       style: const TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w600,
+                        fontFeatures: [FontFeature.tabularFigures()],
                       ),
                     ),
                   ),
@@ -168,77 +165,87 @@ class _InspectorStyleTabState extends State<InspectorStyleTab> {
               const SizedBox(height: 8),
               Row(
                 children: [
-                  for (final preset in const [
+                  for (final entry in [
                     (
                       p: TopicQuickPreset.extremelyImportant,
                       label: '极重要',
-                      color: Color(0xFF7C3AED),
+                      dot: isDark
+                          ? const Color(0xFF9C84DF)
+                          : const Color(0xFF6D4CB8),
                     ),
                     (
                       p: TopicQuickPreset.important,
                       label: '重要',
-                      color: Color(0xFF9D174D),
+                      dot: isDark
+                          ? const Color(0xFFD27B9B)
+                          : const Color(0xFF9E4466),
                     ),
                     (
                       p: TopicQuickPreset.crossedOut,
                       label: '删去',
-                      color: Color(0xFF6B7280),
+                      dot: null,
                     ),
                     (
                       p: TopicQuickPreset.defaultStyle,
                       label: '默认',
-                      color: Color(0xFF2563EB),
+                      dot: colors.primary,
                     ),
-                  ]) ...[
+                  ].indexed) ...[
+                    if (entry.$1 > 0) const SizedBox(width: 6),
                     Expanded(
-                      child: Padding(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: isTouch ? 3 : 2,
-                        ),
-                        child: AetherCard(
-                          compact: true,
-                          variant: AetherCardVariant.outlined,
-                          magneticHover: false,
-                          elevateOnHover: false,
-                          borderRadius: BorderRadius.circular(7),
-                          padding: const EdgeInsets.all(1),
-                          onPressed: () =>
-                              ctrl.applyTopicQuickPreset(node.id, preset.p),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(6),
-                            child: ColoredBox(
-                              color: preset.p == TopicQuickPreset.crossedOut
-                                  ? Colors.transparent
-                                  : preset.color.withValues(alpha: 0.14),
-                              child: ConstrainedBox(
-                                constraints: BoxConstraints(
-                                  minHeight: isTouch ? 36 : 28,
-                                ),
-                                child: Padding(
-                                  padding: EdgeInsets.symmetric(
-                                    horizontal: 2,
-                                    vertical: isTouch ? 8 : 5,
-                                  ),
-                                  child: Center(
+                      child: AetherCard(
+                        compact: true,
+                        variant: AetherCardVariant.filled,
+                        magneticHover: false,
+                        elevateOnHover: false,
+                        borderRadius: BorderRadius.circular(8),
+                        padding: EdgeInsets.zero,
+                        onPressed: () =>
+                            ctrl.applyTopicQuickPreset(node.id, entry.$2.p),
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            minHeight: isTouch ? 36 : 30,
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 4,
+                            ),
+                            child: Center(
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (entry.$2.dot != null) ...[
+                                    Container(
+                                      width: 6,
+                                      height: 6,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: entry.$2.dot,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 4),
+                                  ],
+                                  Flexible(
                                     child: Text(
-                                      preset.label,
+                                      entry.$2.label,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
-                                        fontSize: isTouch ? 12 : 11,
-                                        fontWeight: FontWeight.w600,
-                                        color: preset.p ==
+                                        fontSize: isTouch ? 12 : 11.5,
+                                        fontWeight: FontWeight.w500,
+                                        color: entry.$2.p ==
                                                 TopicQuickPreset.crossedOut
-                                            ? scheme.onSurfaceVariant
-                                            : preset.color,
-                                        decoration: preset.p ==
+                                            ? colors.onSurfaceVariant
+                                            : colors.onSurface,
+                                        decoration: entry.$2.p ==
                                                 TopicQuickPreset.crossedOut
                                             ? TextDecoration.lineThrough
                                             : null,
                                       ),
                                     ),
                                   ),
-                                ),
+                                ],
                               ),
                             ),
                           ),
@@ -249,7 +256,7 @@ class _InspectorStyleTabState extends State<InspectorStyleTab> {
                 ],
               ),
             ],
-            const SizedBox(height: 10),
+            const SizedBox(height: 12),
 
             // ── 1. 形状 / 填充 / 边框 / 宽度 ──
             InspectorCollapsibleSection(
@@ -286,7 +293,9 @@ class _InspectorStyleTabState extends State<InspectorStyleTab> {
                           return AetherCard(
                             compact: true,
                             selected: selected,
-                            variant: AetherCardVariant.outlined,
+                            variant: selected
+                                ? AetherCardVariant.outlined
+                                : AetherCardVariant.filled,
                             magneticHover: false,
                             elevateOnHover: false,
                             borderRadius: BorderRadius.circular(8),
@@ -427,7 +436,7 @@ class _InspectorStyleTabState extends State<InspectorStyleTab> {
                     },
                   ),
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 8),
                 InspectorAetherSwitchRow(
                   label: '固定宽度',
                   fontSize: 12,
@@ -437,7 +446,7 @@ class _InspectorStyleTabState extends State<InspectorStyleTab> {
                   ),
                 ),
                 if (node.style.fixedWidth != null) ...[
-                  const SizedBox(height: 4),
+                  const SizedBox(height: 8),
                   InspectorLabeledRow(
                     label: '宽度',
                     child: AetherSpinBox(
@@ -688,7 +697,7 @@ class _InspectorStyleTabState extends State<InspectorStyleTab> {
                     ],
                   ),
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 8),
                 InspectorAetherSwitchRow(
                   label: '线条按层级渐细',
                   fontSize: 12,
@@ -730,9 +739,10 @@ class _InspectorStyleTabState extends State<InspectorStyleTab> {
                     width: double.infinity,
                     child: AetherButton(
                       label: '应用到并列主题',
-                      variant: AetherButtonVariant.outlined,
+                      variant: AetherButtonVariant.tonal,
                       tone: AetherTone.neutral,
                       size: AetherControlSize.small,
+                      pill: false,
                       onPressed: () {
                         ctrl.applyNumberingToSiblings(node.id);
                         AetherToastManager.of(context).show(
@@ -762,7 +772,9 @@ class _InspectorStyleTabState extends State<InspectorStyleTab> {
                         child: AetherCard(
                           compact: true,
                           selected: node.style.emoji == emoji,
-                          variant: AetherCardVariant.outlined,
+                          variant: node.style.emoji == emoji
+                              ? AetherCardVariant.outlined
+                              : AetherCardVariant.filled,
                           magneticHover: false,
                           elevateOnHover: false,
                           borderRadius: BorderRadius.circular(8),
@@ -813,7 +825,7 @@ class _InspectorStyleTabState extends State<InspectorStyleTab> {
               child: AetherButton(
                 label: '重设样式',
                 leadingIcon: AetherIcons.restartAlt,
-                variant: AetherButtonVariant.outlined,
+                variant: AetherButtonVariant.text,
                 tone: AetherTone.neutral,
                 size: AetherControlSize.small,
                 pill: false,

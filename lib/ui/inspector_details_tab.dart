@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:aether_ui/aether_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -6,6 +8,7 @@ import '../models/mind_node.dart';
 import '../services/attachment_service.dart';
 import '../state/mind_map_controller.dart';
 import '../theme/node_palette.dart';
+import 'app_update_dialog.dart';
 import 'exmind_tooltip.dart';
 import 'harness_widgets.dart';
 import 'inspector_shared.dart';
@@ -39,12 +42,15 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
   int _lastHandledFocusNoteToken = 0;
   bool _noteHasFocus = false;
   final AttachmentService _attachmentService = createAttachmentService();
-  bool _previewNote = false;
+  late bool _previewNote;
+  late bool _lastControllerPreviewNote;
   bool _pickingFile = false;
 
   @override
   void initState() {
     super.initState();
+    _lastControllerPreviewNote = widget.controller.inspectorNotePreview;
+    _previewNote = _lastControllerPreviewNote;
     _titleController = TextEditingController(text: widget.node.title);
     _noteController = AetherTextFieldController(text: widget.node.note);
     _titleFocus.addListener(() {
@@ -56,6 +62,7 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
   @override
   void didUpdateWidget(covariant InspectorDetailsTab oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final controllerPreview = widget.controller.inspectorNotePreview;
     if (oldWidget.node.id != widget.node.id) {
       // 切换节点前先捕获旧节点未保存的正文/备注，避免丢稿
       _schedulePendingCommit(
@@ -66,7 +73,8 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
       );
       _titleController.text = widget.node.title;
       _noteController.text = widget.node.note;
-      _previewNote = false;
+      _lastControllerPreviewNote = controllerPreview;
+      _previewNote = controllerPreview;
       _noteHasFocus = false;
     } else {
       if (!_titleFocus.hasFocus && _titleController.text != widget.node.title) {
@@ -74,6 +82,10 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
       }
       if (!_noteHasFocus && _noteController.text != widget.node.note) {
         _noteController.text = widget.node.note;
+      }
+      if (controllerPreview != _lastControllerPreviewNote) {
+        _lastControllerPreviewNote = controllerPreview;
+        _previewNote = controllerPreview;
       }
     }
     if (widget.focusNoteRequestToken != oldWidget.focusNoteRequestToken) {
@@ -338,124 +350,219 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final colors = AetherTheme.colorsOf(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final node = widget.node;
     final progress = widget.controller.computeTaskProgress(node.id);
     final project = widget.controller.activeProject;
     final accent = project == null
-        ? scheme.primary
-        : NodePalette.resolveBranchColor(project, node.id, scheme.primary);
+        ? colors.primary
+        : NodePalette.resolveBranchColor(project, node.id, colors.primary);
 
     final isTouch =
         AetherTheme.metricsOf(context).density == AetherDensity.touch;
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
       children: [
-        const InspectorSectionLabel('任务与交付物'),
-        const SizedBox(height: 6),
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 4),
-          child: Row(
+        const InspectorSectionHeader(title: '任务与交付物'),
+        const SizedBox(height: 8),
+        InspectorSurfaceCard(
+          padding: EdgeInsets.zero,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              AetherIcon(
-                AetherIcons.taskAlt,
-                size: 15,
-                color: node.isTask ? scheme.primary : scheme.onSurfaceVariant,
+              Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                child: Row(
+                  children: [
+                    AetherIcon(
+                      AetherIcons.taskAlt,
+                      size: 15,
+                      color: node.isTask
+                          ? colors.primary
+                          : colors.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        '可勾选任务',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                    AetherSwitch(
+                      value: node.isTask,
+                      onChanged: (_) => widget.controller.toggleTask(node.id),
+                      size: AetherControlSize.small,
+                    ),
+                  ],
+                ),
               ),
-              const SizedBox(width: 6),
-              const Expanded(
-                child: Text('可勾选任务', style: TextStyle(fontSize: 13)),
+              if (node.isTask)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(35, 2, 12, 10),
+                  child: Row(
+                    children: [
+                      AetherCheckBox(
+                        value: node.isDone,
+                        label: '已完成',
+                        size: AetherControlSize.small,
+                        onChanged: (_) => widget.controller.toggleDone(node.id),
+                      ),
+                    ],
+                  ),
+                ),
+              if (progress.hasTasks)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 2, 12, 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Text(
+                            '子任务进度',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: colors.onSurfaceVariant,
+                            ),
+                          ),
+                          const Spacer(),
+                          Text(
+                            '${progress.done} / ${progress.total}',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w500,
+                              color: colors.onSurface,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(2),
+                        child: SizedBox(
+                          height: 3,
+                          width: double.infinity,
+                          child: Stack(
+                            children: [
+                              ColoredBox(
+                                color: colors.onSurface.withValues(
+                                  alpha: isDark ? 0.08 : 0.07,
+                                ),
+                                child: const SizedBox.expand(),
+                              ),
+                              FractionallySizedBox(
+                                widthFactor: progress.total <= 0
+                                    ? 0.0
+                                    : (progress.done / progress.total)
+                                        .clamp(0.0, 1.0),
+                                child: ColoredBox(
+                                  color: colors.primary,
+                                  child: const SizedBox.expand(),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              const AetherDivider(insetStart: 12, insetEnd: 12),
+              Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                child: Row(
+                  children: [
+                    AetherIcon(
+                      AetherIcons.workspacePremium,
+                      size: 15,
+                      color: node.isDeliverable
+                          ? colors.primary
+                          : colors.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        '核心交付物',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                    AetherSwitch(
+                      key: const ValueKey('deliverable_switch'),
+                      value: node.isDeliverable,
+                      onChanged: (_) =>
+                          widget.controller.toggleDeliverable(node.id),
+                      size: AetherControlSize.small,
+                    ),
+                  ],
+                ),
               ),
-              AetherSwitch(
-                value: node.isTask,
-                onChanged: (_) => widget.controller.toggleTask(node.id),
-                size: AetherControlSize.small,
-              ),
-            ],
-          ),
-        ),
-        if (node.isTask)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: AetherCheckBox(
-              value: node.isDone,
-              label: '已完成',
-              size: AetherControlSize.small,
-              onChanged: (_) => widget.controller.toggleDone(node.id),
-            ),
-          ),
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 4),
-          child: Row(
-            children: [
-              AetherIcon(
-                AetherIcons.workspacePremium,
-                size: 15,
-                color: node.isDeliverable
-                    ? scheme.primary
-                    : scheme.onSurfaceVariant,
-              ),
-              const SizedBox(width: 6),
-              const Expanded(
-                child: Text('核心交付物', style: TextStyle(fontSize: 13)),
-              ),
-              AetherSwitch(
-                key: const ValueKey('deliverable_switch'),
-                value: node.isDeliverable,
-                onChanged: (_) => widget.controller.toggleDeliverable(node.id),
-                size: AetherControlSize.small,
-              ),
-            ],
-          ),
-        ),
-        if (progress.hasTasks)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Text(
-              '子任务进度：${progress.done} / ${progress.total}',
-              style: TextStyle(
-                fontSize: 12,
-                color: scheme.onSurfaceVariant,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-          ),
-        Row(
-          children: [
-            const Expanded(
-              child: Text(
-                '截止日期',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 12.5),
-              ),
-            ),
-            const SizedBox(width: 8),
-            AetherButton(
-              key: const ValueKey('due_date_picker_btn'),
-              label: node.dueDate ?? '设置日期',
-              leadingIcon: AetherIcons.calendarToday,
-              variant: AetherButtonVariant.outlined,
-              tone: node.dueDate != null
-                  ? AetherTone.primary
-                  : AetherTone.neutral,
-              size: AetherControlSize.small,
-              onPressed: _pickDueDate,
-            ),
-            if (node.dueDate != null) ...[
-              const SizedBox(width: 4),
-              ExMindTooltip(
-                message: '清除截止日期',
-                child: AetherIconButton(
-                  icon: AetherIcons.close,
-                  semanticLabel: '清除截止日期',
-                  size: AetherControlSize.small,
-                  onPressed: () => _updateDueDate(null),
+              const AetherDivider(insetStart: 12, insetEnd: 12),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 6, 8, 6),
+                child: Row(
+                  children: [
+                    AetherIcon(
+                      AetherIcons.calendarToday,
+                      size: 15,
+                      color: node.dueDate != null
+                          ? colors.primary
+                          : colors.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        '截止日期',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    AetherButton(
+                      key: const ValueKey('due_date_picker_btn'),
+                      label: node.dueDate ?? '未设置',
+                      variant: node.dueDate != null
+                          ? AetherButtonVariant.tonal
+                          : AetherButtonVariant.text,
+                      tone: node.dueDate != null
+                          ? AetherTone.primary
+                          : AetherTone.neutral,
+                      size: AetherControlSize.small,
+                      onPressed: _pickDueDate,
+                    ),
+                    if (node.dueDate != null) ...[
+                      const SizedBox(width: 2),
+                      ExMindTooltip(
+                        message: '清除截止日期',
+                        child: AetherIconButton(
+                          icon: AetherIcons.close,
+                          semanticLabel: '清除截止日期',
+                          size: AetherControlSize.small,
+                          onPressed: () => _updateDueDate(null),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
             ],
-          ],
+          ),
         ),
         const SizedBox(height: 16),
 
@@ -463,7 +570,7 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
           title: '自定义属性',
           props: node.customProps,
           presetKeys: const <String>['指标', '负责人', '优先级', '版本'],
-          emptyHint: '可添加量化指标、技术栈或优先级等键值属性，生成 STAR 总结时会自动引用',
+          emptyHint: '添加量化指标、负责人或版本等键值属性',
           onUpsert: (k, v, {previousKey}) =>
               widget.controller.setNodeCustomProp(
                 node.id,
@@ -482,199 +589,295 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
         ),
         const SizedBox(height: 16),
 
-        Row(
-          children: [
-            Expanded(
-              child: InspectorSectionLabel(
-                node.attachments.isEmpty
-                    ? '文件附件'
-                    : '文件附件 (${node.attachments.length})',
+        InspectorSectionHeader(
+          title: node.attachments.isEmpty
+              ? '文件附件'
+              : '文件附件 (${node.attachments.length})',
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ExMindTooltip(
+                message: '添加在线链接或手动粘贴路径',
+                child: AetherIconButton(
+                  icon: AetherIcons.link,
+                  semanticLabel: '添加链接或路径',
+                  size: AetherControlSize.small,
+                  onPressed: _promptAddManualAttachment,
+                ),
               ),
-            ),
-            const SizedBox(width: 6),
-            ExMindTooltip(
-              message: '添加在线链接或手动粘贴路径',
-              child: AetherIconButton(
-                icon: AetherIcons.link,
-                semanticLabel: '添加链接或路径',
+              const SizedBox(width: 2),
+              AetherButton(
+                label: '添加文件',
+                leadingIcon: AetherIcons.attachFile,
+                variant: AetherButtonVariant.text,
+                tone: AetherTone.neutral,
                 size: AetherControlSize.small,
-                onPressed: _promptAddManualAttachment,
+                loading: _pickingFile,
+                onPressed: _pickLocalFiles,
               ),
-            ),
-            const SizedBox(width: 4),
-            AetherButton(
-              label: '添加文件',
-              leadingIcon: AetherIcons.attachFile,
-              variant: AetherButtonVariant.outlined,
-              tone: AetherTone.neutral,
-              size: AetherControlSize.small,
-              loading: _pickingFile,
-              onPressed: _pickLocalFiles,
-            ),
-          ],
+            ],
+          ),
         ),
         const SizedBox(height: 8),
-        if (node.attachments.isEmpty)
-          AetherInlineAlert(
-            tone: AetherFeedbackTone.info,
-            message: _attachmentService.supportsLocalFiles
-                ? '可挂载本机文档、代码或资料，点击用默认程序打开'
-                : '网页端支持挂载在线参考链接（本机文件需在桌面端打开）',
-          )
-        else
-          AetherCard(
-            compact: true,
-            variant: AetherCardVariant.filled,
-            padding: const EdgeInsets.all(4),
-            child: Column(
-              children: [
-                for (var i = 0; i < node.attachments.length; i++) ...[
-                  if (i > 0)
-                    const AetherDivider(insetStart: 10, insetEnd: 10),
-                  AetherListItem(
-                    title: node.attachments[i].name,
-                    subtitle: node.attachments[i].localPath ??
-                        node.attachments[i].webFallbackUrl,
-                    leading: AetherIcon(
-                      _iconForAttachment(node.attachments[i]),
-                      size: 16,
-                      color: scheme.primary,
-                    ),
-                    trailing: Row(
+        InspectorSurfaceCard(
+          padding: EdgeInsets.zero,
+          child: node.attachments.isEmpty
+              ? Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  child: Row(
+                    children: [
+                      AetherIcon(
+                        AetherIcons.attachFile,
+                        size: 14,
+                        color: colors.onSurfaceVariant.withValues(alpha: 0.65),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _attachmentService.supportsLocalFiles
+                              ? '挂载本机文档、代码或在线链接'
+                              : '添加在线参考链接',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color:
+                                colors.onSurfaceVariant.withValues(alpha: 0.78),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              : Column(
+                  children: [
+                    for (var i = 0; i < node.attachments.length; i++) ...[
+                      if (i > 0)
+                        const AetherDivider(insetStart: 12, insetEnd: 12),
+                      AetherListItem(
+                        title: node.attachments[i].name,
+                        subtitle: node.attachments[i].localPath ??
+                            node.attachments[i].webFallbackUrl,
+                        leading: AetherIcon(
+                          _iconForAttachment(node.attachments[i]),
+                          size: 15,
+                          color: colors.onSurfaceVariant,
+                        ),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (_attachmentService.supportsLocalFiles &&
+                                node.attachments[i].localPath != null)
+                              ExMindTooltip(
+                                message: '在文件夹中定位',
+                                child: AetherIconButton(
+                                  icon: AetherIcons.folderOpen,
+                                  semanticLabel: '在文件夹中定位',
+                                  size: AetherControlSize.small,
+                                  onPressed: () => _revealAttachment(
+                                    node.attachments[i].localPath!,
+                                  ),
+                                ),
+                              ),
+                            ExMindTooltip(
+                              message: '移除附件',
+                              child: AetherIconButton(
+                                icon: AetherIcons.close,
+                                semanticLabel: '移除附件',
+                                size: AetherControlSize.small,
+                                onPressed: () => widget.controller
+                                    .removeNodeAttachment(
+                                  node.id,
+                                  node.attachments[i].id,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        onPressed: () => _openAttachment(node.attachments[i]),
+                      ),
+                    ],
+                  ],
+                ),
+        ),
+        const SizedBox(height: 16),
+
+        const InspectorSectionHeader(
+          title: '节点正文',
+          trailing: _MonoBadge('Markdown'),
+        ),
+        const SizedBox(height: 8),
+        InspectorSurfaceCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                decoration: BoxDecoration(
+                  color: colors.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: AetherToolbarButtonScope(
+                  flat: true,
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        if (_attachmentService.supportsLocalFiles &&
-                            node.attachments[i].localPath != null)
-                          ExMindTooltip(
-                            message: '在文件夹中定位',
-                            child: AetherIconButton(
-                              icon: AetherIcons.folderOpen,
-                              semanticLabel: '在文件夹中定位',
-                              size: AetherControlSize.small,
-                              onPressed: () => _revealAttachment(
-                                node.attachments[i].localPath!,
+                        _MdToolbarButton(
+                          tooltip: '粗体',
+                          icon: AetherIcons.formatBold,
+                          onPressed: () =>
+                              _insertMarkdownSnippet('**', '**', '文字'),
+                        ),
+                        _MdToolbarButton(
+                          tooltip: '斜体',
+                          icon: AetherIcons.formatItalic,
+                          onPressed: () =>
+                              _insertMarkdownSnippet('*', '*', '文字'),
+                        ),
+                        _MdToolbarButton(
+                          tooltip: '下划线',
+                          icon: AetherIcons.formatUnderlined,
+                          onPressed: () =>
+                              _insertMarkdownSnippet('<u>', '</u>', '文字'),
+                        ),
+                        _MdToolbarButton(
+                          tooltip: '行内代码',
+                          icon: AetherIcons.code,
+                          onPressed: () =>
+                              _insertMarkdownSnippet('`', '`', 'code'),
+                        ),
+                        _MdToolbarButton(
+                          tooltip: '高亮',
+                          icon: AetherIcons.formatPaint,
+                          onPressed: () =>
+                              _insertMarkdownSnippet('==', '==', '重点'),
+                        ),
+                        Container(
+                          width: 1,
+                          height: 14,
+                          margin: const EdgeInsets.symmetric(horizontal: 4),
+                          color: colors.onSurface.withValues(alpha: 0.1),
+                        ),
+                        _MdToolbarButton(
+                          tooltip: '标题',
+                          icon: AetherIcons.formatSize,
+                          onPressed: () =>
+                              _insertMarkdownSnippet('# ', '', '标题'),
+                        ),
+                        _MdToolbarButton(
+                          tooltip: '列表',
+                          icon: AetherIcons.viewList,
+                          onPressed: () =>
+                              _insertMarkdownSnippet('\n- ', '', '要点'),
+                        ),
+                        _MdToolbarButton(
+                          tooltip: '待办',
+                          icon: AetherIcons.checkBox,
+                          onPressed: () =>
+                              _insertMarkdownSnippet('\n- [ ] ', '', '子项'),
+                        ),
+                        _MdToolbarButton(
+                          tooltip: '引用',
+                          iconWidget: SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CustomPaint(
+                              painter: _QuoteGlyphPainter(
+                                color: colors.onSurfaceVariant,
                               ),
                             ),
                           ),
-                        ExMindTooltip(
-                          message: '移除附件',
-                          child: AetherIconButton(
-                            icon: AetherIcons.close,
-                            semanticLabel: '移除附件',
-                            size: AetherControlSize.small,
-                            onPressed: () => widget.controller
-                                .removeNodeAttachment(
-                              node.id,
-                              node.attachments[i].id,
-                            ),
-                          ),
+                          onPressed: () =>
+                              _insertMarkdownSnippet('\n> ', '', '引用'),
                         ),
                       ],
                     ),
-                    onPressed: () => _openAttachment(node.attachments[i]),
                   ),
-                ],
-              ],
-            ),
-          ),
-        const SizedBox(height: 16),
-
-        const InspectorSectionLabel('节点正文 (Markdown)'),
-        const SizedBox(height: 6),
-        Wrap(
-          spacing: isTouch ? 6 : 4,
-          runSpacing: isTouch ? 6 : 4,
-          children: [
-            _MdChip('粗体', () => _insertMarkdownSnippet('**', '**', '文字')),
-            _MdChip('斜体', () => _insertMarkdownSnippet('*', '*', '文字')),
-            _MdChip('下划线', () => _insertMarkdownSnippet('<u>', '</u>', '文字')),
-            _MdChip('代码', () => _insertMarkdownSnippet('`', '`', 'code')),
-            _MdChip('高亮', () => _insertMarkdownSnippet('==', '==', '重点')),
-            _MdChip('标题', () => _insertMarkdownSnippet('# ', '', '标题')),
-            _MdChip('列表', () => _insertMarkdownSnippet('\n- ', '', '要点')),
-            _MdChip('待办', () => _insertMarkdownSnippet('\n- [ ] ', '', '子项')),
-            _MdChip('引用', () => _insertMarkdownSnippet('\n> ', '', '引用')),
-          ],
-        ),
-        const SizedBox(height: 8),
-        AetherTextField(
-          controller: _titleController,
-          focusNode: _titleFocus,
-          minLines: 2,
-          maxLines: 6,
-          size: AetherControlSize.small,
-          keyboardType: TextInputType.multiline,
-          textInputAction: TextInputAction.newline,
-          scrollPadding: const EdgeInsets.only(bottom: 96),
-          hintText: '直接写 Markdown（如 **加粗**、`代码`、- 列表）',
-          onChanged: (value) {
-            if (value.trim().isNotEmpty) {
-              widget.controller.renameNode(node.id, value);
-            }
-          },
-        ),
-        const SizedBox(height: 6),
-        Text(
-          '双击卡片可就地编辑：Enter 保存 · Shift+Enter 换行',
-          style: TextStyle(
-            fontSize: 10.5,
-            color: scheme.onSurfaceVariant.withValues(alpha: 0.8),
-          ),
-        ),
-        const SizedBox(height: 18),
-
-        Row(
-          children: [
-            const Expanded(child: InspectorSectionLabel('上下文备注')),
-            const SizedBox(width: 8),
-            SizedBox(
-              width: isTouch ? 136 : 124,
-              child: AetherSegmentedControl<bool>(
+                ),
+              ),
+              const SizedBox(height: 8),
+              AetherTextField(
+                controller: _titleController,
+                focusNode: _titleFocus,
+                minLines: 2,
+                maxLines: 6,
                 size: AetherControlSize.small,
-                value: _previewNote,
-                segments: const [
-                  AetherSegment<bool>(value: false, label: '编辑'),
-                  AetherSegment<bool>(value: true, label: '预览'),
-                ],
-                onChanged: (preview) {
-                  if (preview) {
-                    _commitNote();
-                    _noteHasFocus = false;
+                keyboardType: TextInputType.multiline,
+                textInputAction: TextInputAction.newline,
+                scrollPadding: const EdgeInsets.only(bottom: 96),
+                hintText: '输入节点内容，支持 **加粗**、`代码`、列表',
+                onChanged: (value) {
+                  if (value.trim().isNotEmpty) {
+                    widget.controller.renameNode(node.id, value);
                   }
-                  setState(() => _previewNote = preview);
                 },
               ),
+              const SizedBox(height: 8),
+              Text(
+                '双击画布卡片可就地编辑 · Ctrl+Enter 换行',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: colors.onSurfaceVariant.withValues(alpha: 0.72),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+
+        InspectorSectionHeader(
+          title: '上下文备注',
+          trailing: SizedBox(
+            width: isTouch ? 136 : 124,
+            child: AetherSegmentedControl<bool>(
+              key: const ValueKey('inspector_note_mode_segmented'),
+              size: AetherControlSize.small,
+              value: _previewNote,
+              segments: const [
+                AetherSegment<bool>(value: false, label: '编辑'),
+                AetherSegment<bool>(value: true, label: '预览'),
+              ],
+              onChanged: (preview) {
+                if (preview) {
+                  _commitNote();
+                  _noteHasFocus = false;
+                }
+                widget.controller.setInspectorNotePreview(preview);
+                setState(() {
+                  _lastControllerPreviewNote = preview;
+                  _previewNote = preview;
+                });
+              },
             ),
-          ],
+          ),
         ),
         const SizedBox(height: 8),
         if (_previewNote)
-          Container(
-            width: double.infinity,
-            constraints: const BoxConstraints(minHeight: 110),
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: scheme.surfaceContainerHighest.withValues(alpha: 0.3),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: scheme.outlineVariant.withValues(alpha: 0.6),
-              ),
-            ),
+          InspectorSurfaceCard(
+            key: const ValueKey('inspector_note_preview_box'),
+            minHeight: 112,
             child: _noteController.text.trim().isEmpty
                 ? Text(
-                    '暂无备注内容',
+                    '暂无备注',
                     style: TextStyle(
                       fontSize: 12,
-                      color: scheme.onSurfaceVariant,
+                      color: colors.onSurfaceVariant.withValues(alpha: 0.75),
                     ),
                   )
                 : MarkdownNodeContent(
                     source: _noteController.text,
                     baseStyle: TextStyle(
                       fontSize: 12.5,
-                      color: scheme.onSurface,
+                      height: 1.55,
+                      color: colors.onSurface,
                     ),
                     accentColor: accent,
+                    selectable: true,
+                    onTapLink: (url) =>
+                        unawaited(openMarkdownExternalLink(context, url)),
                   ),
           )
         else
@@ -697,7 +900,7 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
                   showCounter: false,
                   textInputAction: TextInputAction.newline,
                   scrollPadding: const EdgeInsets.only(bottom: 96),
-                  hintText: '写下想法、要点或给 AI 的上下文...',
+                  hintText: '写下想法、背景或参考要点...',
                   onChanged: (_) => _commitNote(),
                 ),
               ),
@@ -781,19 +984,92 @@ class _AddAttachmentDialogState extends State<_AddAttachmentDialog> {
   }
 }
 
-class _MdChip extends StatelessWidget {
-  const _MdChip(this.label, this.onTap);
+class _MonoBadge extends StatelessWidget {
+  const _MonoBadge(this.text);
 
-  final String label;
-  final VoidCallback onTap;
+  final String text;
 
   @override
   Widget build(BuildContext context) {
-    return AetherTag(
-      label: label,
-      size: AetherControlSize.small,
-      outlined: true,
-      onPressed: onTap,
+    final colors = AetherTheme.colorsOf(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: colors.onSurface.withValues(alpha: 0.06),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 10.5,
+          fontWeight: FontWeight.w500,
+          letterSpacing: 0.2,
+          color: colors.onSurfaceVariant.withValues(alpha: 0.85),
+        ),
+      ),
     );
   }
+}
+
+class _MdToolbarButton extends StatelessWidget {
+  const _MdToolbarButton({
+    required this.tooltip,
+    this.icon,
+    this.iconWidget,
+    required this.onPressed,
+  }) : assert(icon != null || iconWidget != null);
+
+  final String tooltip;
+  final AetherIconName? icon;
+  final Widget? iconWidget;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return ExMindTooltip(
+      message: tooltip,
+      child: AetherIconButton(
+        icon: icon,
+        iconWidget: iconWidget,
+        semanticLabel: tooltip,
+        size: AetherControlSize.small,
+        canRequestFocus: false,
+        onPressed: onPressed,
+      ),
+    );
+  }
+}
+
+class _QuoteGlyphPainter extends CustomPainter {
+  const _QuoteGlyphPainter({required this.color});
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.6
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(
+      Offset(size.width * 0.16, size.height * 0.2),
+      Offset(size.width * 0.16, size.height * 0.8),
+      paint,
+    );
+    canvas.drawLine(
+      Offset(size.width * 0.44, size.height * 0.34),
+      Offset(size.width * 0.86, size.height * 0.34),
+      paint,
+    );
+    canvas.drawLine(
+      Offset(size.width * 0.44, size.height * 0.64),
+      Offset(size.width * 0.74, size.height * 0.64),
+      paint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _QuoteGlyphPainter oldDelegate) =>
+      oldDelegate.color != color;
 }

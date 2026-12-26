@@ -8,6 +8,7 @@ import '../models/mind_node.dart';
 import '../services/harness_bridge_service.dart';
 import '../state/mind_map_controller.dart';
 import 'exmind_tooltip.dart';
+import 'inspector_shared.dart';
 
 class CodexThreadLink extends StatelessWidget {
   const CodexThreadLink({
@@ -185,13 +186,31 @@ class NodeHarnessSection extends StatelessWidget {
     );
   }
 
-  Color _statusColor(String status) {
+  ({Color fg, Color bg}) _statusPalette(
+    String status,
+    AetherColorPalette colors,
+    bool isDark,
+  ) {
     return switch (status) {
-      'running' => const Color(0xFF10B981),
-      'waiting' => const Color(0xFFD97706),
-      'done' => const Color(0xFF059669),
-      'error' => const Color(0xFFDC2626),
-      _ => const Color(0xFF64748B),
+      'running' || 'done' => (
+          fg: isDark ? const Color(0xFF34D399) : const Color(0xFF047857),
+          bg: (isDark ? const Color(0xFF10B981) : const Color(0xFF059669))
+              .withValues(alpha: isDark ? 0.12 : 0.08),
+        ),
+      'waiting' => (
+          fg: isDark ? const Color(0xFFFBBF24) : const Color(0xFFB45309),
+          bg: (isDark ? const Color(0xFFF59E0B) : const Color(0xFFD97706))
+              .withValues(alpha: isDark ? 0.12 : 0.08),
+        ),
+      'error' => (
+          fg: isDark ? const Color(0xFFFB7185) : const Color(0xFFBE123C),
+          bg: (isDark ? const Color(0xFFF43F5E) : const Color(0xFFE11D48))
+              .withValues(alpha: isDark ? 0.12 : 0.08),
+        ),
+      _ => (
+          fg: colors.onSurfaceVariant,
+          bg: colors.onSurface.withValues(alpha: 0.06),
+        ),
     };
   }
 
@@ -217,110 +236,126 @@ class NodeHarnessSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = AetherTheme.colorsOf(context);
-    final scheme = colors.scheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final binding = node.harness;
+    final statusTone = binding == null
+        ? null
+        : _statusPalette(binding.status, colors, isDark);
+    final mcpReady = controller.supportsLocalMcpServer &&
+        controller.mcpServerState == HarnessServerState.running;
+    final mcpDotColor = controller.supportsLocalMcpServer
+        ? (mcpReady
+            ? (isDark ? const Color(0xFF34D399) : const Color(0xFF047857))
+            : (isDark ? const Color(0xFFFBBF24) : const Color(0xFFB45309)))
+        : colors.onSurfaceVariant.withValues(alpha: 0.65);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            Text(
-              '外部 AI Harness',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: scheme.onSurface,
+        InspectorSectionHeader(
+          title: '外部 AI Harness',
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ExMindTooltip(
+                message: '复制节点 ID（用于会话绑定）',
+                child: AetherIconButton(
+                  icon: AetherIcons.contentCopy,
+                  semanticLabel: '复制节点 ID',
+                  size: AetherControlSize.small,
+                  onPressed: () => unawaited(_copyNodeId(context)),
+                ),
               ),
-            ),
-            const Spacer(),
-            ExMindTooltip(
-              message: '复制节点 ID（告诉 Antigravity / Codex 绑定到本节点）',
-              child: AetherIconButton(
-                icon: AetherIcons.contentCopy,
-                semanticLabel: '复制节点 ID',
-                size: AetherControlSize.small,
-                onPressed: () => unawaited(_copyNodeId(context)),
+              ExMindTooltip(
+                message: '本地 MCP 服务设置',
+                child: AetherIconButton(
+                  icon: AetherIcons.settings,
+                  semanticLabel: '本地 MCP 与 Hook 服务设置',
+                  size: AetherControlSize.small,
+                  onPressed: onOpenMcpSettings,
+                ),
               ),
-            ),
-            ExMindTooltip(
-              message: '本地 MCP 与 Hook 服务设置',
-              child: AetherIconButton(
-                icon: AetherIcons.settings,
-                semanticLabel: '本地 MCP 与 Hook 服务设置',
-                size: AetherControlSize.small,
-                onPressed: onOpenMcpSettings,
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
         const SizedBox(height: 8),
         if (binding == null)
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: 8,
-            children: [
-              AetherInlineAlert(
-                tone: controller.supportsLocalMcpServer
-                    ? (controller.mcpServerState == HarnessServerState.running
-                        ? AetherFeedbackTone.success
-                        : AetherFeedbackTone.warning)
-                    : AetherFeedbackTone.info,
-                message: controller.supportsLocalMcpServer
-                    ? (controller.mcpServerState == HarnessServerState.running
-                        ? '本地 MCP 已就绪（:${controller.mcpActivePort}），支持 Antigravity / Codex CLI / DeepSeek Harness 自动回传进度。'
-                        : '本地 MCP 服务未启动，可在设置页开启或先手动绑定会话。')
-                    : '网页端以只读快照展示桌面端同步来的外部 AI 进度。',
-              ),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  AetherButton(
-                    label: '关联会话',
-                    leadingIcon: AetherIcons.hub,
-                    variant: AetherButtonVariant.tonal,
-                    size: AetherControlSize.small,
-                    onPressed: () => unawaited(_openBindDialog(context)),
-                  ),
-                  AetherButton(
-                    label: '复制节点 ID',
-                    leadingIcon: AetherIcons.contentCopy,
-                    variant: AetherButtonVariant.outlined,
-                    tone: AetherTone.neutral,
-                    size: AetherControlSize.small,
-                    onPressed: () => unawaited(_copyNodeId(context)),
-                  ),
-                ],
-              ),
-            ],
+          InspectorSurfaceCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 6,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        color: mcpDotColor,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        controller.supportsLocalMcpServer
+                            ? (mcpReady
+                                ? '本地 MCP 已就绪 · :${controller.mcpActivePort}'
+                                : '本地 MCP 未启动')
+                            : '网页端仅展示同步快照',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: colors.onSurfaceVariant,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    AetherButton(
+                      label: '关联会话',
+                      leadingIcon: AetherIcons.hub,
+                      variant: AetherButtonVariant.tonal,
+                      size: AetherControlSize.small,
+                      onPressed: () => unawaited(_openBindDialog(context)),
+                    ),
+                    AetherButton(
+                      label: '复制节点 ID',
+                      leadingIcon: AetherIcons.contentCopy,
+                      variant: AetherButtonVariant.text,
+                      tone: AetherTone.neutral,
+                      size: AetherControlSize.small,
+                      onPressed: () => unawaited(_copyNodeId(context)),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           )
         else
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: scheme.surfaceContainerHighest.withValues(alpha: 0.36),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: scheme.onSurface.withValues(alpha: 0.06),
-              ),
-            ),
+          InspectorSurfaceCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               spacing: 8,
               children: [
-                // 头部：状态点 + Harness 来源 + 状态文字 + 更新时间
+                // 头部：状态圆点 + 来源名 + 低饱和状态标签 + 更新时间
                 Row(
                   children: [
                     Container(
-                      width: 8,
-                      height: 8,
+                      width: 6,
+                      height: 6,
                       decoration: BoxDecoration(
-                        color: _statusColor(binding.status),
+                        color: statusTone!.fg,
                         shape: BoxShape.circle,
                       ),
                     ),
-                    const SizedBox(width: 6),
+                    const SizedBox(width: 8),
                     Expanded(
                       child: Text(
                         binding.harnessName,
@@ -328,22 +363,41 @@ class NodeHarnessSection extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 12.5,
-                          fontWeight: FontWeight.w700,
+                          fontWeight: FontWeight.w600,
                           color: colors.onSurface,
                         ),
                       ),
                     ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: statusTone.bg,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        _statusText(binding.status),
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                          color: statusTone.fg,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
                     Text(
-                      _statusText(binding.status),
+                      _formatUpdatedAt(binding.updatedAt),
                       style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: _statusColor(binding.status),
+                        fontSize: 10.5,
+                        color: colors.onSurfaceVariant.withValues(alpha: 0.78),
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
                   ],
                 ),
-                // 对话标题 + 会话标识与快照时间
+                // 对话标题 + 等宽会话 ID
                 if (controller.supportsHarnessJumpBack &&
                     HarnessBridgeService.codexThreadUri(binding) != null)
                   CodexThreadLink(
@@ -356,52 +410,46 @@ class NodeHarnessSection extends StatelessWidget {
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w500,
                       color: colors.onSurface,
                     ),
                   ),
-                Row(
-                  children: [
-                    if (binding.sessionId.isNotEmpty)
-                      Expanded(
-                        child: Text(
-                          'ID：${binding.sessionId}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 10,
-                            color: colors.onSurfaceVariant,
-                          ),
-                        ),
-                      ),
-                    Text(
-                      _formatUpdatedAt(binding.updatedAt),
-                      style: TextStyle(
-                        fontSize: 10,
-                        color: colors.onSurfaceVariant.withValues(alpha: 0.8),
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
+                if (binding.sessionId.isNotEmpty)
+                  Text(
+                    'ID ${binding.sessionId}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontFamily: 'Consolas',
+                      fontFamilyFallback: const [
+                        'JetBrains Mono',
+                        'Courier New',
+                        'MiSans',
+                        'monospace',
+                      ],
+                      color: colors.onSurfaceVariant.withValues(alpha: 0.72),
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
-                  ],
-                ),
+                  ),
                 if ((binding.summary ?? '').trim().isNotEmpty)
                   Text(
                     binding.summary!.trim(),
                     maxLines: 3,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 11.5,
-                      height: 1.4,
-                      color: colors.onSurface,
+                      fontSize: 12,
+                      height: 1.45,
+                      color: colors.onSurface.withValues(alpha: 0.88),
                     ),
                   ),
                 // 克制展示：最多展开到当前任务执行 TodoList
-                if (binding.todos.isNotEmpty) ...[
+                if (binding.todos.isNotEmpty)
                   Container(
-                    padding: const EdgeInsets.all(8),
+                    padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
-                      color: colors.surface.withValues(alpha: 0.65),
+                      color: colors.surfaceContainerLow,
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Column(
@@ -410,27 +458,58 @@ class NodeHarnessSection extends StatelessWidget {
                       children: [
                         Row(
                           children: [
-                            Text(
-                              '执行清单 (TodoList)',
-                              style: TextStyle(
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w600,
-                                color: colors.onSurfaceVariant,
+                            Expanded(
+                              child: Text(
+                                '执行清单 (TodoList)',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: colors.onSurfaceVariant,
+                                ),
                               ),
                             ),
-                            const Spacer(),
+                            const SizedBox(width: 8),
                             Text(
                               '${binding.doneTodoCount}/${binding.totalTodoCount}',
                               style: TextStyle(
-                                fontSize: 10.5,
+                                fontSize: 11,
                                 fontWeight: FontWeight.w600,
-                                color: _statusColor(binding.status),
+                                color: statusTone.fg,
                                 fontFeatures: const [
                                   FontFeature.tabularFigures(),
                                 ],
                               ),
                             ),
                           ],
+                        ),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(2),
+                          child: SizedBox(
+                            height: 3,
+                            width: double.infinity,
+                            child: Stack(
+                              children: [
+                                ColoredBox(
+                                  color: colors.onSurface
+                                      .withValues(alpha: isDark ? 0.08 : 0.07),
+                                  child: const SizedBox.expand(),
+                                ),
+                                FractionallySizedBox(
+                                  widthFactor: binding.totalTodoCount <= 0
+                                      ? 0.0
+                                      : (binding.doneTodoCount /
+                                              binding.totalTodoCount)
+                                          .clamp(0.0, 1.0),
+                                  child: ColoredBox(
+                                    color: statusTone.fg,
+                                    child: const SizedBox.expand(),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
                         for (final todo in binding.todos)
                           Row(
@@ -446,10 +525,13 @@ class NodeHarnessSection extends StatelessWidget {
                                           : AetherIcons.radioButtonUnchecked),
                                   size: 13,
                                   color: todo.isDone || todo.status == 'done'
-                                      ? const Color(0xFF10B981)
+                                      ? (isDark
+                                          ? const Color(0xFF34D399)
+                                          : const Color(0xFF047857))
                                       : (todo.status == 'in_progress'
                                           ? colors.primary
-                                          : colors.onSurfaceVariant),
+                                          : colors.onSurfaceVariant
+                                              .withValues(alpha: 0.72)),
                                 ),
                               ),
                               const SizedBox(width: 6),
@@ -458,7 +540,7 @@ class NodeHarnessSection extends StatelessWidget {
                                   todo.title,
                                   style: TextStyle(
                                     fontSize: 11.5,
-                                    height: 1.35,
+                                    height: 1.4,
                                     decoration:
                                         todo.isDone || todo.status == 'done'
                                             ? TextDecoration.lineThrough
@@ -474,11 +556,11 @@ class NodeHarnessSection extends StatelessWidget {
                       ],
                     ),
                   ),
-                ],
                 // 反向跳转现场 + 编辑 + 解绑
                 Wrap(
                   spacing: 6,
                   runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     AetherButton(
                       label: controller.supportsHarnessJumpBack
@@ -503,7 +585,7 @@ class NodeHarnessSection extends StatelessWidget {
                     AetherButton(
                       label: '编辑',
                       leadingIcon: AetherIcons.edit,
-                      variant: AetherButtonVariant.outlined,
+                      variant: AetherButtonVariant.text,
                       tone: AetherTone.neutral,
                       size: AetherControlSize.small,
                       onPressed: () => unawaited(_openBindDialog(context)),

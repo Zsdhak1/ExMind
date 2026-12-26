@@ -20,25 +20,18 @@ class InspectorCollapsibleSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const SizedBox(height: 6),
-        const AetherDivider(),
-        const SizedBox(height: 4),
-        AetherExpander(
-          title: title,
-          expanded: expanded,
-          onChanged: (_) => onToggle(),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(4, 6, 4, 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: children,
-            ),
-          ),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: AetherExpander(
+        title: title,
+        expanded: expanded,
+        paddingSize: 12,
+        onChanged: (_) => onToggle(),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: children,
         ),
-      ],
+      ),
     );
   }
 }
@@ -61,18 +54,18 @@ class InspectorLabeledRow extends StatelessWidget {
     return Row(
       children: [
         SizedBox(
-          width: isTouch ? 40 : 34,
+          width: isTouch ? 44 : 40,
           child: Text(
             label,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              fontSize: isTouch ? 12 : 11.5,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
+              fontSize: isTouch ? 12.5 : 12,
+              color: AetherTheme.colorsOf(context).onSurfaceVariant,
             ),
           ),
         ),
-        SizedBox(width: isTouch ? 8 : 6),
+        const SizedBox(width: 8),
         Expanded(child: child),
       ],
     );
@@ -122,6 +115,41 @@ class InspectorColorTile extends StatelessWidget {
   }
 }
 
+/// 检查器内统一中性 L1 表面容器（去色偏、极弱描边、12px 同心圆角）。
+class InspectorSurfaceCard extends StatelessWidget {
+  const InspectorSurfaceCard({
+    super.key,
+    required this.child,
+    this.padding = const EdgeInsets.all(12),
+    this.minHeight,
+  });
+
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+  final double? minHeight;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AetherTheme.colorsOf(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final box = Container(
+      width: double.infinity,
+      constraints:
+          minHeight == null ? null : BoxConstraints(minHeight: minHeight!),
+      padding: padding,
+      decoration: BoxDecoration(
+        color: isDark ? colors.surfaceContainer : colors.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: colors.onSurface.withValues(alpha: isDark ? 0.06 : 0.07),
+        ),
+      ),
+      child: child,
+    );
+    return box;
+  }
+}
+
 /// 检查器内区块小标题。
 class InspectorSectionLabel extends StatelessWidget {
   const InspectorSectionLabel(this.text, {super.key});
@@ -130,14 +158,46 @@ class InspectorSectionLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = AetherTheme.colorsOf(context);
     return Text(
       text,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: TextStyle(
         fontSize: 12,
-        fontWeight: FontWeight.w700,
-        color: Theme.of(context).colorScheme.onSurfaceVariant,
+        fontWeight: FontWeight.w600,
+        letterSpacing: 0.1,
+        color: colors.onSurfaceVariant,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ),
+    );
+  }
+}
+
+/// 检查器内统一区块标题行（统一字号字重、基线对齐与右侧轻量操作区）。
+class InspectorSectionHeader extends StatelessWidget {
+  const InspectorSectionHeader({
+    super.key,
+    required this.title,
+    this.trailing,
+  });
+
+  final String title;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 28),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Expanded(child: InspectorSectionLabel(title)),
+          if (trailing != null) ...[
+            const SizedBox(width: 8),
+            trailing!,
+          ],
+        ],
       ),
     );
   }
@@ -163,7 +223,7 @@ class InspectorAetherSwitchRow extends StatelessWidget {
     final isTouch =
         AetherTheme.metricsOf(context).density == AetherDensity.touch;
     return Padding(
-      padding: EdgeInsets.symmetric(vertical: isTouch ? 6 : 4),
+      padding: EdgeInsets.symmetric(vertical: isTouch ? 8 : 6),
       child: Row(
         children: [
           Expanded(
@@ -229,128 +289,147 @@ class InspectorCustomPropsSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final colors = AetherTheme.colorsOf(context);
+    final entries = props.entries.toList(growable: false);
     final availablePresets =
         presetKeys.where((k) => !props.containsKey(k)).toList();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: InspectorSectionLabel(
-                props.isEmpty ? title : '$title (${props.length})',
-              ),
-            ),
-            const SizedBox(width: 8),
-            AetherButton(
-              label: '添加属性',
-              leadingIcon: AetherIcons.add,
-              variant: AetherButtonVariant.outlined,
-              tone: AetherTone.neutral,
-              size: AetherControlSize.small,
-              onPressed: () => _openEditorDialog(context),
-            ),
-          ],
-        ),
-        if (availablePresets.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              for (final preset in availablePresets)
-                AetherTag(
-                  label: '+ $preset',
-                  size: AetherControlSize.small,
-                  outlined: true,
-                  onPressed: () =>
-                      _openEditorDialog(context, initialKey: preset),
-                ),
-            ],
+        InspectorSectionHeader(
+          title: entries.isEmpty ? title : '$title (${entries.length})',
+          trailing: AetherButton(
+            label: '添加属性',
+            leadingIcon: AetherIcons.add,
+            variant: AetherButtonVariant.text,
+            tone: AetherTone.neutral,
+            size: AetherControlSize.small,
+            onPressed: () => _openEditorDialog(context),
           ),
-        ],
+        ),
         const SizedBox(height: 8),
-        if (props.isEmpty)
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: scheme.surfaceContainerHighest.withValues(alpha: 0.34),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Text(
-              emptyHint,
-              style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
-            ),
-          )
-        else
-          Column(
-            spacing: 8,
+        InspectorSurfaceCard(
+          padding: EdgeInsets.zero,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              for (final entry in props.entries)
-                AetherCard(
-                  compact: true,
-                  variant: AetherCardVariant.filled,
-                  elevateOnHover: false,
-                  magneticHover: false,
-                  borderRadius: BorderRadius.circular(8),
-                  padding: const EdgeInsets.fromLTRB(10, 6, 4, 6),
-                  onPressed: () => _openEditorDialog(
-                    context,
-                    initialKey: entry.key,
-                    initialValue: entry.value,
+              if (entries.isEmpty)
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    12,
+                    10,
+                    12,
+                    availablePresets.isNotEmpty ? 8 : 10,
                   ),
-                  child: Row(
+                  child: Text(
+                    emptyHint,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      height: 1.45,
+                      color: colors.onSurfaceVariant.withValues(alpha: 0.78),
+                    ),
+                  ),
+                )
+              else
+                for (var i = 0; i < entries.length; i++) ...[
+                  if (i > 0)
+                    const AetherDivider(insetStart: 12, insetEnd: 12),
+                  Material(
+                    type: MaterialType.transparency,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: () => _openEditorDialog(
+                        context,
+                        initialKey: entries[i].key,
+                        initialValue: entries[i].value,
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              flex: 2,
+                              child: Text(
+                                entries[i].key,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                  color: colors.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              flex: 3,
+                              child: Text(
+                                entries[i].value.isEmpty
+                                    ? '待填写'
+                                    : entries[i].value,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.right,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w500,
+                                  color: entries[i].value.isEmpty
+                                      ? colors.onSurfaceVariant
+                                          .withValues(alpha: 0.65)
+                                      : colors.onSurface,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 2),
+                            ExMindTooltip(
+                              message: '删除属性',
+                              child: AetherIconButton(
+                                icon: AetherIcons.close,
+                                semanticLabel: '删除属性 ${entries[i].key}',
+                                size: AetherControlSize.small,
+                                onPressed: () => onRemove(entries[i].key),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              if (availablePresets.isNotEmpty) ...[
+                if (entries.isNotEmpty)
+                  const AetherDivider(insetStart: 12, insetEnd: 12),
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    12,
+                    entries.isEmpty ? 0 : 8,
+                    12,
+                    12,
+                  ),
+                  child: Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
                     children: [
-                      AetherIcon(
-                        AetherIcons.tag,
-                        size: 13.5,
-                        color: scheme.primary,
-                      ),
-                      const SizedBox(width: 6),
-                      Flexible(
-                        flex: 2,
-                        child: Text(
-                          entry.key,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
-                            color: scheme.onSurface,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        flex: 3,
-                        child: Text(
-                          entry.value.isEmpty ? '（待填写）' : entry.value,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: TextAlign.right,
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color: scheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ),
-                      ExMindTooltip(
-                        message: '删除属性',
-                        child: AetherIconButton(
-                          icon: AetherIcons.close,
-                          semanticLabel: '删除属性 ${entry.key}',
+                      for (final preset in availablePresets)
+                        AetherTag(
+                          label: '+ $preset',
                           size: AetherControlSize.small,
-                          onPressed: () => onRemove(entry.key),
+                          tone: AetherTone.neutral,
+                          outlined: false,
+                          onPressed: () =>
+                              _openEditorDialog(context, initialKey: preset),
                         ),
-                      ),
                     ],
                   ),
                 ),
+              ],
             ],
           ),
+        ),
       ],
     );
   }

@@ -9,8 +9,10 @@ import 'package:exmind/models/project_index.dart';
 import 'package:exmind/state/mind_map_controller.dart';
 import 'package:exmind/storage/storage_repository.dart';
 import 'package:exmind/theme/app_theme.dart';
+import 'package:exmind/ui/node_inspector.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class _MemStorage implements ProjectStorageRepository {
   ProjectIndex _index = ProjectIndex();
@@ -325,6 +327,250 @@ void main() {
       expect(ctrl.activeProject!.nodes['n1']!.isNoteExpanded, isFalse);
       expect(ctrl.editingNodeId, isNull);
       expect(noteBoxFinder, findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('上下文备注编辑/预览模式持久化与恢复测试', () {
+    setUp(() {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+    });
+
+    testWidgets('切换节点、切换检查器页签及重启控制器后仍记住并恢复上次选择的模式',
+        (tester) async {
+      await tester.binding.setSurfaceSize(const Size(420, 760));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final storage = _MemStorage();
+      final project = MindMapProject(
+        id: 'proj_note_mode',
+        name: '模式记忆测试',
+        rootNodeId: 'root',
+        nodes: <String, MindNode>{
+          'root': MindNode(
+            id: 'root',
+            title: '通信协议',
+            childrenIds: const <String>['n1', 'n2'],
+          ),
+          'n1': MindNode(
+            id: 'n1',
+            parentId: 'root',
+            title: '节点一',
+            note: '''
+## 指令清单
+- `KeyboardMouseControl`（**75Hz 上行**）
+- 标识符 `cmd_id` 保持下划线
+
+| 指令 | 编号 |
+|:---|:---:|
+| `CustomControl` | `0x0311` |
+''',
+          ),
+          'n2': MindNode(
+            id: 'n2',
+            parentId: 'root',
+            title: '节点二',
+            note: '**第二个节点** 的 `CustomByteBlock` 说明',
+          ),
+        },
+      );
+      await storage.saveProject(project);
+      await storage.saveIndex(
+        ProjectIndex(
+          lastActiveProjectId: project.id,
+          projects: <ProjectSummary>[
+            ProjectSummary(
+              id: project.id,
+              name: project.name,
+              updatedAt: project.updatedAt,
+              nodeCount: project.nodes.length,
+            ),
+          ],
+        ),
+      );
+
+      final ctrl = MindMapController(
+        storage: storage,
+        persistAppearance: true,
+        enableLocalBridge: false,
+      );
+      await ctrl.initialize();
+      addTearDown(ctrl.dispose);
+
+      ctrl.selectNode('n1');
+      final aether = AppTheme.aetherData(brightness: Brightness.dark);
+      var currentTab = 2;
+      var focusToken = 0;
+
+      Widget buildInspectorHost(MindMapController c) => MaterialApp(
+            theme: AppTheme.enhanceMaterialTheme(aether.toThemeData()),
+            home: AetherTheme(
+              data: aether,
+              child: AetherOverlayHost(
+                child: Scaffold(
+                  body: StatefulBuilder(
+                    builder: (ctx, setState) => ListenableBuilder(
+                      listenable: c,
+                      builder: (_, _) => NodeInspector(
+                        controller: c,
+                        tabIndex: currentTab,
+                        focusNoteRequestToken: focusToken,
+                        onTabChanged: (t) => setState(() => currentTab = t),
+                        onClose: () {},
+                        onOpenAiSettings: () {},
+                        onOpenMcpSettings: () {},
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+
+      await tester.pumpWidget(buildInspectorHost(ctrl));
+      await tester.pumpAndSettle();
+
+      // 初始为编辑态
+      expect(ctrl.inspectorNotePreview, isFalse);
+      expect(
+        find.byKey(const ValueKey('inspector_note_preview_box')),
+        findsNothing,
+      );
+
+      // 切换到「预览」
+      final segFinder = find.byKey(const ValueKey('inspector_note_mode_segmented'));
+      final detailsScroll = find
+          .descendant(
+            of: find.byType(NodeInspector),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.scrollUntilVisible(
+        segFinder,
+        240,
+        scrollable: detailsScroll,
+      );
+      await tester.ensureVisible(segFinder);
+      await tester.pumpAndSettle();
+      await tester.tap(find.descendant(of: segFinder, matching: find.text('预览')));
+      await tester.pumpAndSettle();
+
+      expect(ctrl.inspectorNotePreview, isTrue);
+      final previewBox = find.byKey(const ValueKey('inspector_note_preview_box'));
+      expect(previewBox, findsOneWidget);
+      expect(
+        find.descendant(of: previewBox, matching: find.byType(Table)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: previewBox,
+          matching: find.textContaining('KeyboardMouseControl', findRichText: true),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: previewBox,
+          matching: find.textContaining('cmd_id', findRichText: true),
+        ),
+        findsOneWidget,
+      );
+
+      // 切换节点 n1 -> n2：保持「预览」不重置！
+      ctrl.selectNode('n2');
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('inspector_note_preview_box')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('inspector_note_preview_box')),
+          matching: find.textContaining('CustomByteBlock', findRichText: true),
+        ),
+        findsOneWidget,
+      );
+
+      // 切换检视器页签（样式 -> 详情）：保持「预览」不重置
+      await tester.tap(find.text('样式'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('详情'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('inspector_note_preview_box')),
+        240,
+        scrollable: find
+            .descendant(
+              of: find.byType(NodeInspector),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      expect(
+        find.byKey(const ValueKey('inspector_note_preview_box')),
+        findsOneWidget,
+      );
+
+      // 触发聚焦备注（模拟 Ctrl+Alt+M）：临时进入编辑且不篡改持久化偏好
+      focusToken++;
+      await tester.pumpWidget(buildInspectorHost(ctrl));
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('inspector_note_preview_box')),
+        findsNothing,
+      );
+      expect(ctrl.inspectorNotePreview, isTrue);
+
+      // 等待防抖落盘完成（> 260ms）
+      await tester.pump(const Duration(milliseconds: 400));
+
+      // 模拟重启应用：新控制器应从 SharedPreferences 恢复「预览」模式
+      final ctrl2 = MindMapController(
+        storage: storage,
+        persistAppearance: true,
+        enableLocalBridge: false,
+      );
+      await ctrl2.initialize();
+      addTearDown(ctrl2.dispose);
+      expect(ctrl2.inspectorNotePreview, isTrue);
+
+      ctrl2.selectNode('n1');
+      focusToken = 0;
+      await tester.pumpWidget(buildInspectorHost(ctrl2));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        segFinder,
+        240,
+        scrollable: find
+            .descendant(
+              of: find.byType(NodeInspector),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tester.ensureVisible(segFinder);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('inspector_note_preview_box')),
+        findsOneWidget,
+      );
+
+      // 切回「编辑」并验证再次重启恢复为「编辑」
+      await tester.tap(find.descendant(of: segFinder, matching: find.text('编辑')));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(ctrl2.inspectorNotePreview, isFalse);
+
+      final ctrl3 = MindMapController(
+        storage: storage,
+        persistAppearance: true,
+        enableLocalBridge: false,
+      );
+      await ctrl3.initialize();
+      addTearDown(ctrl3.dispose);
+      expect(ctrl3.inspectorNotePreview, isFalse);
       expect(tester.takeException(), isNull);
     });
   });

@@ -12,7 +12,9 @@ import '../models/mind_node.dart';
 import '../models/node_chat.dart';
 import '../services/ai_document_reader_service.dart';
 import '../state/mind_map_controller.dart';
+import 'app_update_dialog.dart';
 import 'exmind_tooltip.dart';
+import 'inspector_shared.dart';
 
 /// 右侧检查器第四页：节点级多模态 AI 助手（跨服务商模型切换 + 思考强度 + 透明上下文来源 +
 /// 流式 Markdown 气泡 + 思维链折叠 + 节点引用定位 + 结构化导图提案预览与应用）。
@@ -483,6 +485,7 @@ class _NodeAiChatTabState extends State<NodeAiChatTab> {
         final ctrl = widget.controller;
         final colors = AetherTheme.colorsOf(context);
         final scheme = colors.scheme;
+        final isDark = scheme.brightness == Brightness.dark;
         final activeNode =
             ctrl.activeProject?.nodes[widget.node.id] ?? widget.node;
         final config = ctrl.aiConfig;
@@ -503,17 +506,17 @@ class _NodeAiChatTabState extends State<NodeAiChatTab> {
             messages.lastIndexWhere((m) => m.role == 'assistant');
 
         final topControlPanel = Container(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
           decoration: BoxDecoration(
             border: Border(
               bottom: BorderSide(
-                color: colors.outlineVariant.withValues(alpha: 0.55),
+                color: colors.onSurface.withValues(alpha: isDark ? 0.06 : 0.07),
               ),
             ),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: 7,
+            spacing: 8,
             children: [
               // Row 1: 节点标题 + 清空对话
               Row(
@@ -650,7 +653,8 @@ class _NodeAiChatTabState extends State<NodeAiChatTab> {
                           ? '正在提炼分支...'
                           : '读取并提炼分支',
                       leadingIcon: AetherIcons.autoAwesome,
-                      variant: AetherButtonVariant.outlined,
+                      variant: AetherButtonVariant.tonal,
+                      tone: AetherTone.neutral,
                       size: AetherControlSize.small,
                       onPressed:
                           isDecomposing ? null : _handleExtractDocumentBranch,
@@ -669,6 +673,7 @@ class _NodeAiChatTabState extends State<NodeAiChatTab> {
                       style: TextStyle(
                         fontSize: 11,
                         color: colors.onSurfaceVariant,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
                     if (hasLinkSource)
@@ -732,13 +737,13 @@ class _NodeAiChatTabState extends State<NodeAiChatTab> {
                 if (bundle.images.isNotEmpty && !config.activeSupportsVision)
                   Container(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 5,
+                      horizontal: 10,
+                      vertical: 6,
                     ),
                     decoration: BoxDecoration(
                       color:
                           colors.surfaceContainerHigh.withValues(alpha: 0.72),
-                      borderRadius: BorderRadius.circular(6),
+                      borderRadius: BorderRadius.circular(8),
                     ),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -767,14 +772,43 @@ class _NodeAiChatTabState extends State<NodeAiChatTab> {
                   ),
               ],
               if (!ctrl.isAiConfigured)
-                AetherInlineAlert(
-                  tone: AetherFeedbackTone.warning,
-                  message: '尚未配置 AI 密钥，填好后即可对话与拆解',
-                  action: AetherButton(
-                    label: '去配置',
-                    variant: AetherButtonVariant.text,
-                    size: AetherControlSize.small,
-                    onPressed: widget.onOpenAiSettings,
+                InspectorSurfaceCard(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 6,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: isDark
+                              ? const Color(0xFFD99A4E)
+                              : const Color(0xFFB4691E),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '尚未配置 AI 密钥',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      AetherButton(
+                        label: '去配置',
+                        variant: AetherButtonVariant.text,
+                        size: AetherControlSize.small,
+                        onPressed: widget.onOpenAiSettings,
+                      ),
+                    ],
                   ),
                 ),
             ],
@@ -803,7 +837,7 @@ class _NodeAiChatTabState extends State<NodeAiChatTab> {
             Expanded(
               child: messages.isEmpty && !isSending
                   ? ListView(
-                      padding: const EdgeInsets.fromLTRB(12, 12, 12, 14),
+                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
                       children: [
                         Text(
                           '围绕「${plainTitle.isEmpty ? '当前节点' : plainTitle}」向 AI 提问，会自动结合所选范围、备注与已勾选附件。',
@@ -830,7 +864,8 @@ class _NodeAiChatTabState extends State<NodeAiChatTab> {
                             for (final prompt in quickPrompts)
                               AetherTag(
                                 label: prompt,
-                                outlined: true,
+                                tone: AetherTone.neutral,
+                                outlined: false,
                                 onPressed: isSending
                                     ? null
                                     : () => _handleSend(prompt),
@@ -841,9 +876,9 @@ class _NodeAiChatTabState extends State<NodeAiChatTab> {
                     )
                   : ListView.separated(
                       controller: _scrollController,
-                      padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
                       itemCount: messages.length + (isSending ? 1 : 0),
-                      separatorBuilder: (_, _) => const SizedBox(height: 10),
+                      separatorBuilder: (_, _) => const SizedBox(height: 12),
                       itemBuilder: (context, index) {
                         if (index >= messages.length) {
                           if (streamingDraft != null) {
@@ -922,28 +957,35 @@ class _NodeAiChatTabState extends State<NodeAiChatTab> {
             ),
             // 底部输入与发送/停止区
             Container(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
               decoration: BoxDecoration(
                 border: Border(
                   top: BorderSide(
-                    color: colors.outlineVariant.withValues(alpha: 0.55),
+                    color: colors.onSurface
+                        .withValues(alpha: isDark ? 0.06 : 0.07),
                   ),
                 ),
               ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: 6,
+                spacing: 8,
                 children: [
                   if (_editingMessageId != null)
                     Container(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
+                        horizontal: 10,
                         vertical: 4,
                       ),
                       decoration: BoxDecoration(
-                        color: colors.primaryContainer.withValues(alpha: 0.45),
+                        color: isDark
+                            ? colors.surfaceContainer
+                            : colors.surface,
                         borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: colors.onSurface
+                              .withValues(alpha: isDark ? 0.06 : 0.07),
+                        ),
                       ),
                       child: Row(
                         children: [
@@ -1087,10 +1129,10 @@ class _CompactPickerPillState extends State<_CompactPickerPill> {
     final isDark = colors.scheme.brightness == Brightness.dark;
     final bg = widget.highlighted
         ? colors.primaryContainer.withValues(alpha: isDark ? 0.42 : 0.68)
-        : colors.surfaceContainerHigh.withValues(alpha: isDark ? 0.72 : 0.85);
+        : (isDark ? colors.surfaceContainer : colors.surface);
     final border = widget.highlighted
-        ? colors.primary.withValues(alpha: 0.45)
-        : colors.outlineVariant.withValues(alpha: 0.75);
+        ? colors.primary.withValues(alpha: 0.28)
+        : colors.onSurface.withValues(alpha: isDark ? 0.08 : 0.09);
     final fg =
         widget.highlighted ? colors.onPrimaryContainer : colors.onSurface;
     final radius = BorderRadius.circular(8);
@@ -1114,7 +1156,7 @@ class _CompactPickerPillState extends State<_CompactPickerPill> {
           color: fg,
           borderRadius: radius,
           child: Container(
-            height: isTouch ? 36 : 26,
+            height: isTouch ? 36 : 28,
             padding: EdgeInsets.only(
               left: isTouch ? 10 : 8,
               right: isTouch ? 7 : 5,
@@ -1202,15 +1244,11 @@ class _StreamingAssistantBubbleState extends State<_StreamingAssistantBubble> {
     final hasReasoning = draft.reasoning.trim().isNotEmpty;
     final hasContent = draft.content.trim().isNotEmpty;
 
-    return AetherCard(
-      variant: AetherCardVariant.outlined,
-      compact: true,
-      magneticHover: false,
-      elevateOnHover: false,
-      padding: const EdgeInsets.fromLTRB(11, 9, 11, 9),
+    return InspectorSurfaceCard(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: 7,
+        spacing: 8,
         children: [
           Row(
             children: [
@@ -1236,6 +1274,7 @@ class _StreamingAssistantBubbleState extends State<_StreamingAssistantBubble> {
                   style: TextStyle(
                     fontSize: 10.5,
                     color: colors.onSurfaceVariant,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
             ],
@@ -1258,6 +1297,9 @@ class _StreamingAssistantBubbleState extends State<_StreamingAssistantBubble> {
                 color: colors.onSurface,
               ),
               accentColor: colors.primary,
+              selectable: true,
+              onTapLink: (url) =>
+                  unawaited(openMarkdownExternalLink(context, url)),
             )
           else
             Text(
@@ -1291,6 +1333,7 @@ class _CollapsibleReasoningBlock extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = AetherTheme.colorsOf(context);
+    final isDark = colors.scheme.brightness == Brightness.dark;
     final trimmed = reasoning.trim();
 
     return Container(
@@ -1298,8 +1341,7 @@ class _CollapsibleReasoningBlock extends StatelessWidget {
         color: colors.surfaceContainerHigh.withValues(alpha: 0.68),
         borderRadius: BorderRadius.circular(8),
         border: Border.all(
-          color: colors.outlineVariant.withValues(alpha: 0.55),
-          width: 0.8,
+          color: colors.onSurface.withValues(alpha: isDark ? 0.06 : 0.07),
         ),
       ),
       child: Column(
@@ -1331,6 +1373,7 @@ class _CollapsibleReasoningBlock extends StatelessWidget {
                           fontSize: 11,
                           fontWeight: FontWeight.w500,
                           color: colors.onSurfaceVariant,
+                          fontFeatures: const [FontFeature.tabularFigures()],
                         ),
                       ),
                     ),
@@ -1349,13 +1392,17 @@ class _CollapsibleReasoningBlock extends StatelessWidget {
           if (expanded)
             Padding(
               padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-              child: SelectableText(
-                trimmed,
-                style: TextStyle(
+              child: MarkdownNodeContent(
+                source: trimmed,
+                baseStyle: TextStyle(
                   fontSize: 11.5,
                   height: 1.45,
                   color: colors.onSurfaceVariant,
                 ),
+                accentColor: colors.primary,
+                selectable: true,
+                onTapLink: (url) =>
+                    unawaited(openMarkdownExternalLink(context, url)),
               ),
             ),
         ],
@@ -1463,14 +1510,14 @@ class _ChatBubbleState extends State<_ChatBubble> {
                 child: Container(
                   constraints: BoxConstraints(maxWidth: maxBubbleW),
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 11,
+                    horizontal: 12,
                     vertical: 8,
                   ),
                   decoration: BoxDecoration(
                     color: colors.primary.withValues(
                       alpha: isDark ? 0.22 : 0.12,
                     ),
-                    borderRadius: BorderRadius.circular(10),
+                    borderRadius: BorderRadius.circular(12),
                     border: widget.isEditing
                         ? Border.all(color: colors.primary, width: 1.2)
                         : null,
@@ -1534,12 +1581,8 @@ class _ChatBubbleState extends State<_ChatBubble> {
     final proposal = message.actionProposal;
     final hasProposal = proposal != null && proposal.hasActions;
 
-    return AetherCard(
-      variant: AetherCardVariant.outlined,
-      compact: true,
-      magneticHover: false,
-      elevateOnHover: false,
-      padding: const EdgeInsets.fromLTRB(11, 9, 11, 8),
+    return InspectorSurfaceCard(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         spacing: 8,
@@ -1592,6 +1635,7 @@ class _ChatBubbleState extends State<_ChatBubble> {
                           style: TextStyle(
                             fontSize: 10.5,
                             color: colors.onSurfaceVariant,
+                            fontFeatures: const [FontFeature.tabularFigures()],
                           ),
                         ),
                       ],
@@ -1615,6 +1659,9 @@ class _ChatBubbleState extends State<_ChatBubble> {
               color: colors.onSurface,
             ),
             accentColor: colors.primary,
+            selectable: true,
+            onTapLink: (url) =>
+                unawaited(openMarkdownExternalLink(context, url)),
           ),
           if (citations.isNotEmpty)
             Wrap(
@@ -1628,7 +1675,7 @@ class _ChatBubbleState extends State<_ChatBubble> {
                     leadingIcon: AetherIcons.myLocation,
                     size: AetherControlSize.small,
                     tone: AetherTone.primary,
-                    outlined: true,
+                    outlined: false,
                     onPressed: () => widget.onFocusNode(cite.id),
                   ),
               ],
@@ -1641,53 +1688,64 @@ class _ChatBubbleState extends State<_ChatBubble> {
               onApply: widget.onApplyProposal,
             ),
           Wrap(
-            spacing: 5,
-            runSpacing: 5,
-            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 6,
+            runSpacing: 6,
             children: [
               AetherTag(
                 label: '转为子节点',
                 leadingIcon: AetherIcons.subdirectoryArrowRight,
                 size: AetherControlSize.small,
-                outlined: true,
+                tone: AetherTone.neutral,
+                outlined: false,
                 onPressed: widget.onConvertNodes,
               ),
               AetherTag(
                 label: '转为待办任务',
                 leadingIcon: AetherIcons.taskAlt,
                 size: AetherControlSize.small,
-                outlined: true,
+                tone: AetherTone.neutral,
+                outlined: false,
                 onPressed: widget.onConvertTasks,
               ),
-              ExMindTooltip(
-                message: '复制回复',
-                child: AetherIconButton(
-                  icon: AetherIcons.contentCopy,
-                  semanticLabel: '复制 AI 回复',
-                  size: AetherControlSize.small,
-                  onPressed: widget.onCopy,
-                ),
-              ),
-              if (widget.canRegenerate && widget.onRegenerate != null)
+            ],
+          ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 2,
+              runSpacing: 2,
+              children: [
                 ExMindTooltip(
-                  message: '重新生成',
+                  message: '复制回复',
                   child: AetherIconButton(
-                    icon: AetherIcons.refresh,
-                    semanticLabel: '重新生成回复',
+                    icon: AetherIcons.contentCopy,
+                    semanticLabel: '复制 AI 回复',
                     size: AetherControlSize.small,
-                    onPressed: widget.onRegenerate,
+                    onPressed: widget.onCopy,
                   ),
                 ),
-              ExMindTooltip(
-                message: '删除消息',
-                child: AetherIconButton(
-                  icon: AetherIcons.delete,
-                  semanticLabel: '删除 AI 回复',
-                  size: AetherControlSize.small,
-                  onPressed: widget.onDelete,
+                if (widget.canRegenerate && widget.onRegenerate != null)
+                  ExMindTooltip(
+                    message: '重新生成',
+                    child: AetherIconButton(
+                      icon: AetherIcons.refresh,
+                      semanticLabel: '重新生成回复',
+                      size: AetherControlSize.small,
+                      onPressed: widget.onRegenerate,
+                    ),
+                  ),
+                ExMindTooltip(
+                  message: '删除消息',
+                  child: AetherIconButton(
+                    icon: AetherIcons.delete,
+                    semanticLabel: '删除 AI 回复',
+                    size: AetherControlSize.small,
+                    onPressed: widget.onDelete,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ],
       ),
@@ -1725,9 +1783,8 @@ class _ActionProposalCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(8),
         border: Border.all(
           color: proposal.applied
-              ? colors.outlineVariant.withValues(alpha: 0.7)
-              : colors.primary.withValues(alpha: 0.35),
-          width: 0.9,
+              ? colors.onSurface.withValues(alpha: isDark ? 0.06 : 0.07)
+              : colors.primary.withValues(alpha: 0.28),
         ),
       ),
       child: Column(
@@ -1776,6 +1833,7 @@ class _ActionProposalCard extends StatelessWidget {
                 fontSize: 11,
                 fontWeight: FontWeight.w500,
                 color: colors.onSurfaceVariant,
+                fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
             for (final child in proposal.addChildren.take(4))
@@ -1806,7 +1864,7 @@ class _ActionProposalCard extends StatelessWidget {
           if (proposal.appendNote != null &&
               proposal.appendNote!.trim().isNotEmpty)
             Text(
-              '• 追加备注：${proposal.appendNote!.trim()}',
+              '• 追加备注：${stripMarkdownToPlainText(proposal.appendNote!)}',
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
