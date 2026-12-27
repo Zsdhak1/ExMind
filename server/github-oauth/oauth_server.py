@@ -34,7 +34,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable
 from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qs, unquote, urlencode, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse
 from urllib.request import Request, urlopen
 
 GITHUB_AUTHORIZE_URL = "https://github.com/login/oauth/authorize"
@@ -49,6 +49,66 @@ NONCE_PATTERN = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
 NATIVE_SESSION_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{16,96}$")
 SHARE_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{6,32}$")
 SHARE_PRUNE_INTERVAL_SECONDS = 60.0
+SAFE_INLINE_FILE_MIMES = frozenset(
+    {
+        "application/pdf",
+        "image/png",
+        "image/jpeg",
+        "image/webp",
+        "image/gif",
+        "text/plain",
+        "text/markdown",
+        "application/json",
+        "text/csv",
+    }
+)
+DEFAULT_MIME_BY_EXT = {
+    ".pdf": "application/pdf",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".txt": "text/plain",
+    ".md": "text/markdown",
+    ".markdown": "text/markdown",
+    ".json": "application/json",
+    ".csv": "text/csv",
+}
+
+
+def _sanitize_share_file_name(raw_name: str) -> str:
+    decoded = unquote(raw_name or "").replace("\\", "/").strip()
+    if "/" in decoded:
+        decoded = decoded.rsplit("/", 1)[-1]
+    cleaned = re.sub(r"[\x00-\x1f\x7f<>:\"/\\|?*]+", "_", decoded).strip()
+    while ".." in cleaned:
+        cleaned = cleaned.replace("..", "_")
+    cleaned = cleaned.strip(". ")
+    if not cleaned:
+        return "file.bin"
+    if len(cleaned) <= 180:
+        return cleaned
+    dot = cleaned.rfind(".")
+    if 0 < dot and len(cleaned) - dot <= 16:
+        ext = cleaned[dot:]
+        return f"{cleaned[:180 - len(ext)]}{ext}"
+    return cleaned[:180]
+
+
+def _normalize_share_mime(raw_mime: str, file_name: str) -> str:
+    base = (raw_mime or "").split(";", 1)[0].strip().lower()
+    if base and re.match(r"^[a-z0-9.+-]+/[a-z0-9.+-]+$", base):
+        if base == "text/x-markdown":
+            return "text/markdown"
+        return base
+    dot = file_name.rfind(".")
+    if dot >= 0:
+        ext = file_name[dot:].lower()
+        inferred = DEFAULT_MIME_BY_EXT.get(ext)
+        if inferred:
+            return inferred
+    return "application/octet-stream"
 
 TokenExchanger = Callable[[str, str, str, str], dict[str, Any]]
 
@@ -104,6 +164,11 @@ class OAuthConfig:
         native_start_rate_limit_per_min: int = 30,
         share_default_ttl_hours: int = 72,
         share_max_ttl_hours: int = 168,
+        share_file_store_dir: str | None = None,
+        share_file_max_bytes: int = 15 * 1024 * 1024,
+        share_file_max_count: int = 300,
+        share_file_max_total_bytes: int = 512 * 1024 * 1024,
+        share_file_rate_limit_per_min: int = 30,
     ) -> None:
         self.client_id = client_id.strip()
         self.client_secret = client_secret.strip()
@@ -127,6 +192,19 @@ class OAuthConfig:
         self.share_max_ttl_hours = max(
             self.share_default_ttl_hours, int(share_max_ttl_hours)
         )
+        default_file_dir = os.environ.get("SHARE_FILE_STORE_DIR", "").strip()
+        resolved_file_dir = (
+            share_file_store_dir.strip()
+            if share_file_store_dir is not None
+            else default_file_dir
+        )
+        self.share_file_store_dir = resolved_file_dir or os.path.join(
+            self.share_store_dir, "files"
+        )
+        self.share_file_max_bytes = max(1024, int(share_file_max_bytes))
+        self.share_file_max_count = max(1, int(share_file_max_count))
+        self.share_file_max_total_bytes = max(1, int(share_file_max_total_bytes))
+        self.share_file_rate_limit_per_min = max(1, int(share_file_rate_limit_per_min))
 
     @property
     def is_configured(self) -> bool:
@@ -222,6 +300,17 @@ class OAuthConfig:
             ),
             share_default_ttl_hours=int(os.environ.get("SHARE_DEFAULT_TTL_HOURS", "72")),
             share_max_ttl_hours=int(os.environ.get("SHARE_MAX_TTL_HOURS", "168")),
+            share_file_store_dir=os.environ.get("SHARE_FILE_STORE_DIR", "").strip() or None,
+            share_file_max_bytes=int(
+                os.environ.get("SHARE_FILE_MAX_BYTES", str(15 * 1024 * 1024))
+            ),
+            share_file_max_count=int(os.environ.get("SHARE_FILE_MAX_COUNT", "300")),
+            share_file_max_total_bytes=int(
+                os.environ.get("SHARE_FILE_MAX_TOTAL_BYTES", str(512 * 1024 * 1024))
+            ),
+            share_file_rate_limit_per_min=int(
+                os.environ.get("SHARE_FILE_RATE_LIMIT_PER_MIN", "30")
+            ),
         )
 
 
@@ -702,6 +791,35 @@ class ShareStore:
                 },
             )
 
+    def head_share(self, share_id: str) -> tuple[int, int]:
+        if not SHARE_ID_PATTERN.match(share_id):
+            return (HTTPStatus.BAD_REQUEST, 0)
+        with self._lock:
+            target_dir = self._existing_dir_locked()
+            if not target_dir:
+                return (HTTPStatus.NOT_FOUND, 0)
+            path = self._path_for_id(target_dir, share_id)
+            if not path or not os.path.isfile(path):
+                self._remove_from_index_locked(share_id)
+                return (HTTPStatus.NOT_FOUND, 0)
+            try:
+                size_bytes = os.path.getsize(path)
+                with open(path, "r", encoding="utf-8") as fh:
+                    record = json.load(fh)
+            except (OSError, ValueError):
+                return (HTTPStatus.NOT_FOUND, 0)
+            if not isinstance(record, dict):
+                return (HTTPStatus.NOT_FOUND, 0)
+            exp = record.get("expiresAtEpoch")
+            if not isinstance(exp, (int, float)) or time.time() > exp:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
+                self._remove_from_index_locked(share_id)
+                return (HTTPStatus.GONE, 0)
+            return (HTTPStatus.OK, size_bytes)
+
     def delete_share(self, share_id: str, delete_token: str) -> tuple[int, dict[str, Any]]:
         if not SHARE_ID_PATTERN.match(share_id):
             return (
@@ -757,6 +875,348 @@ class ShareStore:
             return (
                 HTTPStatus.OK,
                 {"ok": True, "shareId": share_id, "deleted": True},
+            )
+
+
+class ShareFileStore:
+    """File-backed temporary online file relay store with TTL, quota, and safe MIME policy."""
+
+    def __init__(
+        self,
+        store_dir: str,
+        *,
+        default_ttl_hours: int = 72,
+        max_ttl_hours: int = 168,
+        max_count: int = 300,
+        max_total_bytes: int = 512 * 1024 * 1024,
+    ) -> None:
+        self._store_dir = store_dir
+        self._default_ttl_hours = max(1, int(default_ttl_hours))
+        self._max_ttl_hours = max(self._default_ttl_hours, int(max_ttl_hours))
+        self._max_count = max(1, int(max_count))
+        self._max_total_bytes = max(1, int(max_total_bytes))
+        self._lock = threading.Lock()
+        self._index: dict[str, tuple[float, int]] = {}
+        self._total_bytes = 0
+        self._index_ready = False
+        self._last_prune_at = 0.0
+
+    def _ensure_dir(self) -> str:
+        target = os.path.abspath(self._store_dir)
+        os.makedirs(target, mode=0o700, exist_ok=True)
+        return target
+
+    def _paths_for_id(self, directory: str, file_id: str) -> tuple[str, str] | None:
+        if not SHARE_ID_PATTERN.match(file_id):
+            return None
+        meta_path = os.path.abspath(os.path.join(directory, f"{file_id}.meta.json"))
+        bin_path = os.path.abspath(os.path.join(directory, f"{file_id}.bin"))
+        if (
+            os.path.commonpath([directory, meta_path]) != directory
+            or os.path.commonpath([directory, bin_path]) != directory
+        ):
+            return None
+        return meta_path, bin_path
+
+    def _ensure_index_locked(self, target_dir: str) -> None:
+        if self._index_ready:
+            return
+        self._index.clear()
+        self._total_bytes = 0
+        try:
+            with os.scandir(target_dir) as it:
+                for entry in it:
+                    if not entry.is_file() or not entry.name.endswith(".meta.json"):
+                        continue
+                    file_id = entry.name[: -len(".meta.json")]
+                    if not SHARE_ID_PATTERN.match(file_id):
+                        continue
+                    try:
+                        with open(entry.path, "r", encoding="utf-8") as fh:
+                            meta = json.load(fh)
+                        exp = float(meta.get("expiresEpoch", 0))
+                        size = int(meta.get("sizeBytes", 0))
+                    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+                        exp = 0.0
+                        size = 0
+                    self._index[file_id] = (exp, max(0, size))
+                    self._total_bytes += max(0, size)
+        except OSError:
+            pass
+        self._index_ready = True
+
+    def _set_index_locked(self, file_id: str, expires_epoch: float, size_bytes: int) -> None:
+        prev = self._index.pop(file_id, None)
+        if prev is not None:
+            self._total_bytes = max(0, self._total_bytes - prev[1])
+        safe_size = max(0, size_bytes)
+        self._index[file_id] = (expires_epoch, safe_size)
+        self._total_bytes += safe_size
+
+    def _remove_index_locked(self, file_id: str) -> None:
+        prev = self._index.pop(file_id, None)
+        if prev is not None:
+            self._total_bytes = max(0, self._total_bytes - prev[1])
+
+    def _unlink_pair(self, directory: str, file_id: str) -> None:
+        paths = self._paths_for_id(directory, file_id)
+        if paths is None:
+            return
+        for p in paths:
+            try:
+                os.unlink(p)
+            except OSError:
+                pass
+
+    def _prune_expired_locked(self, target_dir: str, now: float, *, force: bool = False) -> None:
+        if not force and now - self._last_prune_at < SHARE_PRUNE_INTERVAL_SECONDS:
+            return
+        self._last_prune_at = now
+        expired = [fid for fid, (exp, _) in self._index.items() if exp <= now]
+        for fid in expired:
+            self._unlink_pair(target_dir, fid)
+            self._remove_index_locked(fid)
+
+    def create_file(
+        self,
+        *,
+        raw_bytes: bytes,
+        file_name: str,
+        mime_type: str,
+        ttl_hours: int | None,
+    ) -> dict[str, Any]:
+        safe_name = _sanitize_share_file_name(file_name)
+        safe_mime = _normalize_share_mime(mime_type, safe_name)
+        ttl = self._default_ttl_hours if ttl_hours is None else max(
+            1, min(self._max_ttl_hours, int(ttl_hours))
+        )
+        now = time.time()
+        expires_epoch = now + ttl * 3600
+        delete_token = secrets.token_urlsafe(24)
+        delete_token_hash = hashlib.sha256(delete_token.encode("utf-8")).hexdigest()
+        size_bytes = len(raw_bytes)
+
+        with self._lock:
+            target_dir = self._ensure_dir()
+            self._ensure_index_locked(target_dir)
+            self._prune_expired_locked(target_dir, now)
+
+            if (
+                len(self._index) >= self._max_count
+                or self._total_bytes + size_bytes > self._max_total_bytes
+            ):
+                self._prune_expired_locked(target_dir, now, force=True)
+
+            while self._index and (
+                len(self._index) >= self._max_count
+                or self._total_bytes + size_bytes > self._max_total_bytes
+            ):
+                oldest_id = min(self._index.items(), key=lambda item: item[1][0])[0]
+                self._unlink_pair(target_dir, oldest_id)
+                self._remove_index_locked(oldest_id)
+
+            file_id = ""
+            meta_path = ""
+            bin_path = ""
+            for _ in range(12):
+                candidate = _b64u_encode(secrets.token_bytes(9))
+                paths = self._paths_for_id(target_dir, candidate)
+                if paths is not None and not os.path.exists(paths[0]):
+                    file_id = candidate
+                    meta_path, bin_path = paths
+                    break
+            if not file_id:
+                raise RuntimeError("failed to allocate file id")
+
+            meta = {
+                "fileId": file_id,
+                "fileName": safe_name,
+                "mimeType": safe_mime,
+                "sizeBytes": size_bytes,
+                "createdAt": _format_utc_iso(now),
+                "expiresAt": _format_utc_iso(expires_epoch),
+                "expiresEpoch": expires_epoch,
+                "deleteTokenHash": delete_token_hash,
+            }
+            meta_bytes = json.dumps(meta, ensure_ascii=False).encode("utf-8")
+
+            tmp_bin = ""
+            tmp_meta = ""
+            try:
+                fd_b, tmp_bin = tempfile.mkstemp(
+                    prefix=".tmp_fbin_", suffix=".bin", dir=target_dir
+                )
+                with os.fdopen(fd_b, "wb") as fh:
+                    fh.write(raw_bytes)
+                fd_m, tmp_meta = tempfile.mkstemp(
+                    prefix=".tmp_fmeta_", suffix=".json", dir=target_dir
+                )
+                with os.fdopen(fd_m, "wb") as fh:
+                    fh.write(meta_bytes)
+                os.replace(tmp_bin, bin_path)
+                tmp_bin = ""
+                os.replace(tmp_meta, meta_path)
+                tmp_meta = ""
+            finally:
+                for leftover in (tmp_bin, tmp_meta):
+                    if leftover:
+                        try:
+                            os.unlink(leftover)
+                        except OSError:
+                            pass
+
+            self._set_index_locked(file_id, expires_epoch, size_bytes)
+            return {
+                "fileId": file_id,
+                "fileName": safe_name,
+                "mimeType": safe_mime,
+                "sizeBytes": size_bytes,
+                "createdAt": meta["createdAt"],
+                "expiresAt": meta["expiresAt"],
+                "deleteToken": delete_token,
+            }
+
+    def get_file(
+        self, file_id: str
+    ) -> tuple[int, dict[str, Any] | None, bytes | dict[str, Any]]:
+        if not SHARE_ID_PATTERN.match(file_id):
+            return (
+                HTTPStatus.BAD_REQUEST,
+                None,
+                {"ok": False, "error": "invalid_file_id", "message": "文件 ID 格式不正确"},
+            )
+        with self._lock:
+            target_dir = self._ensure_dir()
+            self._ensure_index_locked(target_dir)
+            paths = self._paths_for_id(target_dir, file_id)
+            if paths is None:
+                return (
+                    HTTPStatus.BAD_REQUEST,
+                    None,
+                    {"ok": False, "error": "invalid_file_id", "message": "文件 ID 格式不正确"},
+                )
+            meta_path, bin_path = paths
+            if not os.path.exists(meta_path) or not os.path.exists(bin_path):
+                self._remove_index_locked(file_id)
+                return (
+                    HTTPStatus.NOT_FOUND,
+                    None,
+                    {"ok": False, "error": "not_found", "message": "文件不存在或已被撤销"},
+                )
+            try:
+                with open(meta_path, "r", encoding="utf-8") as fh:
+                    meta = json.load(fh)
+            except (OSError, json.JSONDecodeError):
+                return (
+                    HTTPStatus.NOT_FOUND,
+                    None,
+                    {"ok": False, "error": "not_found", "message": "文件元信息已损坏"},
+                )
+            expires_epoch = float(meta.get("expiresEpoch", 0))
+            if expires_epoch <= time.time():
+                self._unlink_pair(target_dir, file_id)
+                self._remove_index_locked(file_id)
+                return (
+                    HTTPStatus.GONE,
+                    None,
+                    {"ok": False, "error": "expired", "message": "在线文件链接已过期"},
+                )
+            try:
+                with open(bin_path, "rb") as fh:
+                    raw = fh.read()
+            except OSError:
+                self._unlink_pair(target_dir, file_id)
+                self._remove_index_locked(file_id)
+                return (
+                    HTTPStatus.NOT_FOUND,
+                    None,
+                    {"ok": False, "error": "not_found", "message": "文件数据不存在"},
+                )
+            return HTTPStatus.OK, meta, raw
+
+    def head_file(self, file_id: str) -> tuple[int, dict[str, Any] | None]:
+        if not SHARE_ID_PATTERN.match(file_id):
+            return HTTPStatus.BAD_REQUEST, None
+        with self._lock:
+            target_dir = self._ensure_dir()
+            self._ensure_index_locked(target_dir)
+            paths = self._paths_for_id(target_dir, file_id)
+            if paths is None:
+                return HTTPStatus.BAD_REQUEST, None
+            meta_path, bin_path = paths
+            if not os.path.exists(meta_path) or not os.path.exists(bin_path):
+                self._remove_index_locked(file_id)
+                return HTTPStatus.NOT_FOUND, None
+            try:
+                with open(meta_path, "r", encoding="utf-8") as fh:
+                    meta = json.load(fh)
+            except (OSError, json.JSONDecodeError):
+                return HTTPStatus.NOT_FOUND, None
+            expires_epoch = float(meta.get("expiresEpoch", 0))
+            if expires_epoch <= time.time():
+                self._unlink_pair(target_dir, file_id)
+                self._remove_index_locked(file_id)
+                return HTTPStatus.GONE, None
+            try:
+                meta["sizeBytes"] = os.path.getsize(bin_path)
+            except OSError:
+                self._unlink_pair(target_dir, file_id)
+                self._remove_index_locked(file_id)
+                return HTTPStatus.NOT_FOUND, None
+            return HTTPStatus.OK, meta
+
+    def delete_file(self, file_id: str, delete_token: str) -> tuple[int, dict[str, Any]]:
+        if not SHARE_ID_PATTERN.match(file_id):
+            return (
+                HTTPStatus.BAD_REQUEST,
+                {"ok": False, "error": "invalid_file_id", "message": "文件 ID 格式不正确"},
+            )
+        with self._lock:
+            target_dir = self._ensure_dir()
+            self._ensure_index_locked(target_dir)
+            paths = self._paths_for_id(target_dir, file_id)
+            if paths is None:
+                return (
+                    HTTPStatus.BAD_REQUEST,
+                    {"ok": False, "error": "invalid_file_id", "message": "文件 ID 格式不正确"},
+                )
+            meta_path, _ = paths
+            if not os.path.exists(meta_path):
+                self._remove_index_locked(file_id)
+                return (
+                    HTTPStatus.NOT_FOUND,
+                    {"ok": False, "error": "not_found", "message": "文件不存在或已被撤销"},
+                )
+            try:
+                with open(meta_path, "r", encoding="utf-8") as fh:
+                    meta = json.load(fh)
+            except (OSError, json.JSONDecodeError):
+                self._unlink_pair(target_dir, file_id)
+                self._remove_index_locked(file_id)
+                return (
+                    HTTPStatus.NOT_FOUND,
+                    {"ok": False, "error": "not_found", "message": "文件不存在或已被撤销"},
+                )
+            expected_hash = (
+                str(meta.get("deleteTokenHash", ""))
+                if isinstance(meta, dict)
+                else ""
+            )
+            actual_hash = hashlib.sha256(delete_token.encode("utf-8")).hexdigest()
+            if (
+                not delete_token
+                or not expected_hash
+                or not hmac.compare_digest(expected_hash, actual_hash)
+            ):
+                return (
+                    HTTPStatus.FORBIDDEN,
+                    {"ok": False, "error": "forbidden", "message": "撤销令牌无效"},
+                )
+            self._unlink_pair(target_dir, file_id)
+            self._remove_index_locked(file_id)
+            return (
+                HTTPStatus.OK,
+                {"ok": True, "fileId": file_id, "deleted": True},
             )
 
 
@@ -976,6 +1436,7 @@ def build_handler_class(
     config: OAuthConfig,
     exchanger: TokenExchanger = default_exchange_code,
     share_store: ShareStore | None = None,
+    share_file_store: ShareFileStore | None = None,
     native_store: NativeOAuthSessionStore | None = None,
 ) -> type[BaseHTTPRequestHandler]:
     store = share_store or ShareStore(
@@ -985,8 +1446,18 @@ def build_handler_class(
         max_count=config.share_max_count,
         max_total_bytes=config.share_max_total_bytes,
     )
+    file_store = share_file_store or ShareFileStore(
+        config.share_file_store_dir,
+        default_ttl_hours=config.share_default_ttl_hours,
+        max_ttl_hours=config.share_max_ttl_hours,
+        max_count=config.share_file_max_count,
+        max_total_bytes=config.share_file_max_total_bytes,
+    )
     native_sessions = native_store or NativeOAuthSessionStore()
     share_limiter = _RateLimiter(config.share_rate_limit_per_min, window_seconds=60.0)
+    share_file_limiter = _RateLimiter(
+        config.share_file_rate_limit_per_min, window_seconds=60.0
+    )
     native_start_limiter = _RateLimiter(
         config.native_start_rate_limit_per_min, window_seconds=60.0
     )
@@ -1019,8 +1490,15 @@ def build_handler_class(
                 return
             self.send_header("Access-Control-Allow-Origin", cors_origin)
             self.send_header("Vary", "Origin")
-            self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Share-Delete-Token")
+            self.send_header("Access-Control-Allow-Methods", "GET, HEAD, POST, DELETE, OPTIONS")
+            self.send_header(
+                "Access-Control-Allow-Headers",
+                "Content-Type, X-Share-Delete-Token, X-File-Name, X-File-Mime, X-Share-Ttl-Hours",
+            )
+            self.send_header(
+                "Access-Control-Expose-Headers",
+                "Content-Disposition, Content-Type",
+            )
 
         @staticmethod
         def _is_share_path(path: str) -> bool:
@@ -1110,6 +1588,9 @@ def build_handler_class(
 
         def do_POST(self) -> None:
             parsed = urlparse(self.path)
+            if parsed.path == "/api/share/files":
+                self._handle_share_file_upload()
+                return
             if parsed.path == "/api/share":
                 self._handle_share_create()
                 return
@@ -1123,17 +1604,66 @@ def build_handler_class(
 
         def do_DELETE(self) -> None:
             parsed = urlparse(self.path)
-            if not parsed.path.startswith("/api/share/"):
-                self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not_found"})
-                return
             query = parse_qs(parsed.query, keep_blank_values=False)
-            share_id = unquote(parsed.path[len("/api/share/"):])
             delete_token = (
                 self.headers.get("X-Share-Delete-Token", "").strip()
                 or (query.get("deleteToken") or [""])[0].strip()
             )
+            if parsed.path.startswith("/api/share/files/"):
+                file_id = unquote(parsed.path[len("/api/share/files/"):])
+                status, payload = file_store.delete_file(file_id, delete_token)
+                self._send_json(status, payload, allow_share_cors=True)
+                return
+            if not parsed.path.startswith("/api/share/"):
+                self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not_found"})
+                return
+            share_id = unquote(parsed.path[len("/api/share/"):])
             status, payload = store.delete_share(share_id, delete_token)
             self._send_json(status, payload, allow_share_cors=True)
+
+        def do_HEAD(self) -> None:
+            parsed = urlparse(self.path)
+            path = parsed.path
+            if path.startswith("/api/share/files/"):
+                file_id = unquote(path[len("/api/share/files/"):])
+                status, meta = file_store.head_file(file_id)
+                self.send_response(status)
+                if status == HTTPStatus.OK and meta is not None:
+                    mime_type = str(
+                        meta.get("mimeType", "application/octet-stream")
+                    ).lower()
+                    content_type = (
+                        mime_type
+                        if mime_type in SAFE_INLINE_FILE_MIMES
+                        else "application/octet-stream"
+                    )
+                    self.send_header("Content-Type", content_type)
+                    self.send_header(
+                        "Content-Length", str(int(meta.get("sizeBytes", 0)))
+                    )
+                else:
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.send_header("Content-Length", "0")
+                self._send_common_security_headers()
+                self._send_share_cors_headers()
+                self.end_headers()
+                return
+
+            if path.startswith("/api/share/"):
+                share_id = unquote(path[len("/api/share/"):])
+                status, size_bytes = store.head_share(share_id)
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(size_bytes if status == HTTPStatus.OK else 0))
+                self._send_common_security_headers()
+                self._send_share_cors_headers()
+                self.end_headers()
+                return
+
+            self.send_response(HTTPStatus.NOT_FOUND)
+            self.send_header("Content-Length", "0")
+            self._send_common_security_headers()
+            self.end_headers()
 
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
@@ -1164,6 +1694,11 @@ def build_handler_class(
                 self._handle_callback(query)
                 return
 
+            if path.startswith("/api/share/files/"):
+                file_id = unquote(path[len("/api/share/files/"):])
+                self._handle_share_file_get(file_id, query)
+                return
+
             if path.startswith("/api/share/"):
                 share_id = unquote(path[len("/api/share/"):])
                 status, payload = store.get_share(share_id)
@@ -1171,6 +1706,170 @@ def build_handler_class(
                 return
 
             self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not_found"})
+
+        def _handle_share_file_upload(self) -> None:
+            if not share_file_limiter.allow(self._client_ip()):
+                self._send_json(
+                    HTTPStatus.TOO_MANY_REQUESTS,
+                    {
+                        "ok": False,
+                        "error": "rate_limited",
+                        "message": "上传文件过于频繁，请稍后再试",
+                    },
+                    allow_share_cors=True,
+                )
+                return
+            raw_len = self.headers.get("Content-Length", "").strip()
+            if not raw_len:
+                self._send_json(
+                    HTTPStatus.LENGTH_REQUIRED,
+                    {
+                        "ok": False,
+                        "error": "missing_content_length",
+                        "message": "缺少 Content-Length 请求头",
+                    },
+                    allow_share_cors=True,
+                )
+                return
+            try:
+                content_length = int(raw_len)
+            except ValueError:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {
+                        "ok": False,
+                        "error": "invalid_content_length",
+                        "message": "Content-Length 格式不正确",
+                    },
+                    allow_share_cors=True,
+                )
+                return
+            if content_length <= 0:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {
+                        "ok": False,
+                        "error": "empty_file",
+                        "message": "上传内容不能为空",
+                    },
+                    allow_share_cors=True,
+                )
+                return
+            if content_length > config.share_file_max_bytes:
+                limit_mb = config.share_file_max_bytes // (1024 * 1024)
+                self._send_json(
+                    HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                    {
+                        "ok": False,
+                        "error": "payload_too_large",
+                        "message": f"单个在线文件超过 {limit_mb} MB 上限",
+                    },
+                    allow_share_cors=True,
+                )
+                return
+
+            raw_bytes = self.rfile.read(content_length)
+            if len(raw_bytes) != content_length:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {
+                        "ok": False,
+                        "error": "incomplete_upload",
+                        "message": "上传数据不完整，请重试",
+                    },
+                    allow_share_cors=True,
+                )
+                return
+
+            raw_name = self.headers.get("X-File-Name", "file.bin")
+            raw_mime = self.headers.get("X-File-Mime", "") or self.headers.get(
+                "Content-Type", ""
+            )
+            ttl_raw = self.headers.get("X-Share-Ttl-Hours", "").strip()
+            ttl_hours: int | None = None
+            if ttl_raw:
+                try:
+                    ttl_hours = int(ttl_raw)
+                except ValueError:
+                    ttl_hours = None
+
+            try:
+                created = file_store.create_file(
+                    raw_bytes=raw_bytes,
+                    file_name=raw_name,
+                    mime_type=raw_mime,
+                    ttl_hours=ttl_hours,
+                )
+            except Exception:
+                self._send_json(
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                    {
+                        "ok": False,
+                        "error": "store_failed",
+                        "message": "保存临时文件失败，请稍后重试",
+                    },
+                    allow_share_cors=True,
+                )
+                return
+
+            file_id = created["fileId"]
+            base = config.public_base_url or ""
+            view_url = f"{base}/api/share/files/{file_id}"
+            download_url = f"{view_url}?download=1"
+            self._send_json(
+                HTTPStatus.CREATED,
+                {
+                    "ok": True,
+                    **created,
+                    "viewUrl": view_url,
+                    "downloadUrl": download_url,
+                },
+                allow_share_cors=True,
+            )
+
+        def _handle_share_file_get(
+            self, file_id: str, query: dict[str, list[str]]
+        ) -> None:
+            status, meta, data_or_err = file_store.get_file(file_id)
+            if status != HTTPStatus.OK or meta is None or not isinstance(data_or_err, bytes):
+                payload = (
+                    data_or_err
+                    if isinstance(data_or_err, dict)
+                    else {"ok": False, "error": "not_found", "message": "文件不存在"}
+                )
+                self._send_json(status, payload, allow_share_cors=True)
+                return
+
+            force_download = (query.get("download") or [""])[0].strip() in ("1", "true")
+            file_name = _sanitize_share_file_name(str(meta.get("fileName", "file.bin")))
+            mime_type = str(meta.get("mimeType", "application/octet-stream")).lower()
+            can_inline = not force_download and mime_type in SAFE_INLINE_FILE_MIMES
+            encoded_name = quote(file_name, safe="")
+
+            self.send_response(HTTPStatus.OK)
+            if can_inline:
+                self.send_header("Content-Type", mime_type)
+                self.send_header(
+                    "Content-Disposition",
+                    f"inline; filename*=UTF-8''{encoded_name}",
+                )
+                self.send_header(
+                    "Content-Security-Policy",
+                    "default-src 'none'; sandbox",
+                )
+            else:
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header(
+                    "Content-Disposition",
+                    f"attachment; filename*=UTF-8''{encoded_name}",
+                )
+            self.send_header("Content-Length", str(len(data_or_err)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Cache-Control", "private, max-age=300")
+            self._send_share_cors_headers()
+            self.end_headers()
+            self.wfile.write(data_or_err)
 
         def _handle_share_create(self) -> None:
             if not share_limiter.allow(self._client_ip()):

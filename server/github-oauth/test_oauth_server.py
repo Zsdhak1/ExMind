@@ -32,6 +32,7 @@ class OAuthServerTest(unittest.TestCase):
         share_max_total_bytes=256 * 1024 * 1024,
         share_rate_limit_per_min=20,
         native_start_rate_limit_per_min=30,
+        share_file_max_bytes=15 * 1024 * 1024,
     ):
         cfg = OAuthConfig(
             client_id=client_id,
@@ -48,6 +49,7 @@ class OAuthServerTest(unittest.TestCase):
             share_max_total_bytes=share_max_total_bytes,
             share_rate_limit_per_min=share_rate_limit_per_min,
             native_start_rate_limit_per_min=native_start_rate_limit_per_min,
+            share_file_max_bytes=share_file_max_bytes,
         )
         kw = {}
         if exchanger is not None:
@@ -198,6 +200,7 @@ class OAuthServerTest(unittest.TestCase):
                         )
                         self.assertEqual(resp.headers["Vary"], "Origin")
                         self.assertIn("POST", resp.headers["Access-Control-Allow-Methods"])
+                        self.assertIn("HEAD", resp.headers["Access-Control-Allow-Methods"])
                         self.assertIn("DELETE", resp.headers["Access-Control-Allow-Methods"])
                         self.assertIn(
                             "X-Share-Delete-Token",
@@ -809,6 +812,286 @@ class OAuthServerTest(unittest.TestCase):
         for i in range(4200):
             self.assertTrue(limiter.allow(f"198.51.100.{i}", now=100.0))
         self.assertLessEqual(len(limiter._hits), 4096)
+
+    def test_share_file_upload_safe_inline_and_dangerous_attachment(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            server, base = self._start_server(
+                share_store_dir=tmpdir,
+                share_file_max_bytes=2048,
+            )
+            try:
+                # 1. Safe PDF -> inline + sandbox CSP
+                pdf_bytes = b"%PDF-1.4\nhello exmind\n%%EOF"
+                with urlopen(
+                    Request(
+                        f"{base}/api/share/files",
+                        data=pdf_bytes,
+                        method="POST",
+                        headers={
+                            "Content-Type": "application/octet-stream",
+                            "X-File-Name": "..%2Fdocs%2Fspec.pdf",
+                            "X-File-Mime": "application/pdf",
+                            "Origin": "https://exmind.hljup.cn",
+                        },
+                    )
+                ) as resp:
+                    self.assertEqual(resp.status, 201)
+                    created = json.loads(resp.read().decode("utf-8"))
+                file_id = created["fileId"]
+                delete_token = created["deleteToken"]
+                self.assertEqual(created["fileName"], "spec.pdf")
+                self.assertIn(f"/api/share/files/{file_id}", created["viewUrl"])
+
+                with urlopen(f"{base}/api/share/files/{file_id}") as resp:
+                    self.assertEqual(resp.status, 200)
+                    self.assertEqual(resp.headers["Content-Type"], "application/pdf")
+                    self.assertTrue(
+                        resp.headers["Content-Disposition"].startswith("inline;")
+                    )
+                    self.assertEqual(
+                        resp.headers["Content-Security-Policy"],
+                        "default-src 'none'; sandbox",
+                    )
+                    self.assertEqual(resp.headers["X-Content-Type-Options"], "nosniff")
+                    self.assertEqual(resp.read(), pdf_bytes)
+
+                # 2. Force download with ?download=1
+                with urlopen(f"{base}/api/share/files/{file_id}?download=1") as resp:
+                    self.assertEqual(
+                        resp.headers["Content-Type"], "application/octet-stream"
+                    )
+                    self.assertTrue(
+                        resp.headers["Content-Disposition"].startswith("attachment;")
+                    )
+
+                # 3. Dangerous HTML / SVG -> forced attachment + octet-stream
+                for bad_name, bad_mime, payload in [
+                    ("evil.html", "text/html", b"<script>alert(1)</script>"),
+                    ("xss.svg", "image/svg+xml", b"<svg onload=alert(1)></svg>"),
+                ]:
+                    with urlopen(
+                        Request(
+                            f"{base}/api/share/files",
+                            data=payload,
+                            method="POST",
+                            headers={
+                                "Content-Type": "application/octet-stream",
+                                "X-File-Name": bad_name,
+                                "X-File-Mime": bad_mime,
+                            },
+                        )
+                    ) as resp:
+                        bad_meta = json.loads(resp.read().decode("utf-8"))
+                    with urlopen(
+                        f"{base}/api/share/files/{bad_meta['fileId']}"
+                    ) as resp:
+                        self.assertEqual(
+                            resp.headers["Content-Type"], "application/octet-stream"
+                        )
+                        self.assertTrue(
+                            resp.headers["Content-Disposition"].startswith(
+                                "attachment;"
+                            )
+                        )
+                        self.assertEqual(resp.read(), payload)
+
+                # 4. Oversize upload -> 413
+                with self.assertRaises(HTTPError) as big_ctx:
+                    urlopen(
+                        Request(
+                            f"{base}/api/share/files",
+                            data=b"x" * 3000,
+                            method="POST",
+                            headers={
+                                "Content-Type": "application/octet-stream",
+                                "X-File-Name": "big.bin",
+                            },
+                        )
+                    )
+                self.assertEqual(big_ctx.exception.code, 413)
+
+                # 5. Revoke wrong token -> 403, right token -> 200, then GET -> 404
+                with self.assertRaises(HTTPError) as bad_tok_ctx:
+                    urlopen(
+                        Request(
+                            f"{base}/api/share/files/{file_id}",
+                            method="DELETE",
+                            headers={"X-Share-Delete-Token": "wrong"},
+                        )
+                    )
+                self.assertEqual(bad_tok_ctx.exception.code, 403)
+
+                with urlopen(
+                    Request(
+                        f"{base}/api/share/files/{file_id}",
+                        method="DELETE",
+                        headers={"X-Share-Delete-Token": delete_token},
+                    )
+                ) as resp:
+                    self.assertEqual(resp.status, 200)
+
+                with self.assertRaises(HTTPError) as gone_ctx:
+                    urlopen(f"{base}/api/share/files/{file_id}")
+                self.assertEqual(gone_ctx.exception.code, 404)
+
+                # 6. Expired metadata -> 410
+                expired_id = "expired_file_1"
+                meta_path = os.path.join(tmpdir, "files", f"{expired_id}.meta.json")
+                bin_path = os.path.join(tmpdir, "files", f"{expired_id}.bin")
+                os.makedirs(os.path.dirname(meta_path), exist_ok=True)
+                with open(bin_path, "wb") as fh:
+                    fh.write(b"old")
+                with open(meta_path, "w", encoding="utf-8") as fh:
+                    json.dump(
+                        {
+                            "fileId": expired_id,
+                            "fileName": "old.txt",
+                            "mimeType": "text/plain",
+                            "sizeBytes": 3,
+                            "expiresEpoch": time.time() - 60,
+                            "deleteTokenHash": "abc",
+                        },
+                        fh,
+                    )
+                with self.assertRaises(HTTPError) as exp_ctx:
+                    urlopen(f"{base}/api/share/files/{expired_id}")
+                self.assertEqual(exp_ctx.exception.code, 410)
+            finally:
+                server.shutdown()
+                server.server_close()
+
+    def test_head_share_and_file_probes(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            server, base = self._start_server(share_store_dir=tmpdir)
+            try:
+                # 1. Create a share snapshot and verify HEAD 200 (empty body, positive Content-Length, CORS)
+                sample_project = {
+                    "id": "proj_head",
+                    "name": "探测导图",
+                    "rootNodeId": "root",
+                    "nodes": {
+                        "root": {"id": "root", "title": "根节点", "childrenIds": []}
+                    },
+                }
+                with urlopen(
+                    Request(
+                        f"{base}/api/share",
+                        data=json.dumps(
+                            {"project": sample_project, "title": "探测导图", "ttlHours": 24}
+                        ).encode("utf-8"),
+                        method="POST",
+                        headers={"Content-Type": "application/json"},
+                    )
+                ) as resp:
+                    created_share = json.loads(resp.read().decode("utf-8"))
+                share_id = created_share["shareId"]
+
+                with urlopen(
+                    Request(
+                        f"{base}/api/share/{share_id}",
+                        method="HEAD",
+                        headers={"Origin": "https://exmind.hljup.cn"},
+                    )
+                ) as resp:
+                    self.assertEqual(resp.status, 200)
+                    self.assertGreater(int(resp.headers["Content-Length"]), 0)
+                    self.assertEqual(
+                        resp.headers["Access-Control-Allow-Origin"],
+                        "https://exmind.hljup.cn",
+                    )
+                    self.assertEqual(resp.read(), b"")
+
+                # Missing share -> HEAD 404
+                with self.assertRaises(HTTPError) as miss_share_ctx:
+                    urlopen(Request(f"{base}/api/share/missing_id_123", method="HEAD"))
+                self.assertEqual(miss_share_ctx.exception.code, 404)
+
+                # Expired share -> HEAD 410 and unlinks file
+                exp_share_id = "exp_head_share"
+                exp_share_path = os.path.join(tmpdir, f"{exp_share_id}.json")
+                with open(exp_share_path, "w", encoding="utf-8") as fh:
+                    json.dump(
+                        {
+                            "shareId": exp_share_id,
+                            "title": "过期",
+                            "expiresAtEpoch": time.time() - 5,
+                            "deleteTokenHash": "abc",
+                            "project": {"nodes": {}},
+                        },
+                        fh,
+                    )
+                with self.assertRaises(HTTPError) as exp_share_ctx:
+                    urlopen(Request(f"{base}/api/share/{exp_share_id}", method="HEAD"))
+                self.assertEqual(exp_share_ctx.exception.code, 410)
+                self.assertFalse(os.path.exists(exp_share_path))
+
+                # 2. Upload a temp file and verify HEAD 200 / 404 / 410
+                file_bytes = b"%PDF-1.4\nhello world\n"
+                with urlopen(
+                    Request(
+                        f"{base}/api/share/files",
+                        data=file_bytes,
+                        method="POST",
+                        headers={
+                            "Content-Type": "application/octet-stream",
+                            "X-File-Name": "probe.pdf",
+                            "X-File-Mime": "application/pdf",
+                        },
+                    )
+                ) as resp:
+                    created_file = json.loads(resp.read().decode("utf-8"))
+                file_id = created_file["fileId"]
+
+                with urlopen(
+                    Request(
+                        f"{base}/api/share/files/{file_id}",
+                        method="HEAD",
+                        headers={"Origin": "https://exmind.hljup.cn"},
+                    )
+                ) as resp:
+                    self.assertEqual(resp.status, 200)
+                    self.assertEqual(resp.headers["Content-Type"], "application/pdf")
+                    self.assertEqual(int(resp.headers["Content-Length"]), len(file_bytes))
+                    self.assertEqual(
+                        resp.headers["Access-Control-Allow-Origin"],
+                        "https://exmind.hljup.cn",
+                    )
+                    self.assertEqual(resp.read(), b"")
+
+                with self.assertRaises(HTTPError) as miss_file_ctx:
+                    urlopen(
+                        Request(f"{base}/api/share/files/missing_file_1", method="HEAD")
+                    )
+                self.assertEqual(miss_file_ctx.exception.code, 404)
+
+                exp_file_id = "exp_head_file1"
+                meta_path = os.path.join(tmpdir, "files", f"{exp_file_id}.meta.json")
+                bin_path = os.path.join(tmpdir, "files", f"{exp_file_id}.bin")
+                os.makedirs(os.path.dirname(meta_path), exist_ok=True)
+                with open(bin_path, "wb") as fh:
+                    fh.write(b"old-data")
+                with open(meta_path, "w", encoding="utf-8") as fh:
+                    json.dump(
+                        {
+                            "fileId": exp_file_id,
+                            "fileName": "old.pdf",
+                            "mimeType": "application/pdf",
+                            "sizeBytes": 8,
+                            "expiresEpoch": time.time() - 5,
+                            "deleteTokenHash": "abc",
+                        },
+                        fh,
+                    )
+                with self.assertRaises(HTTPError) as exp_file_ctx:
+                    urlopen(
+                        Request(f"{base}/api/share/files/{exp_file_id}", method="HEAD")
+                    )
+                self.assertEqual(exp_file_ctx.exception.code, 410)
+                self.assertFalse(os.path.exists(meta_path))
+                self.assertFalse(os.path.exists(bin_path))
+            finally:
+                server.shutdown()
+                server.server_close()
 
 
 if __name__ == "__main__":
