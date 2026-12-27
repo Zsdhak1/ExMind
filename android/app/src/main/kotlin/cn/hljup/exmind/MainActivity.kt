@@ -273,13 +273,19 @@ class MainActivity : FlutterActivity() {
             }
             val subdir = pendingPickSubdir
             val targetDir = File(filesDir, subdir)
+            if (ioExecutor.isShutdown) {
+                if (!isDestroyed && !isFinishing) cb.success(emptyList<Map<String, String>>())
+                return
+            }
             ioExecutor.execute {
                 targetDir.mkdirs()
                 val out = mutableListOf<Map<String, String>>()
                 for (uri in uris) {
                     copyUriToPrivateFile(uri, targetDir)?.let { out.add(it) }
                 }
-                runOnUiThread { cb.success(out) }
+                runOnUiThread {
+                    if (!isDestroyed && !isFinishing) cb.success(out)
+                }
             }
             return
         }
@@ -294,20 +300,30 @@ class MainActivity : FlutterActivity() {
                 cb.success(null)
                 return
             }
+            if (ioExecutor.isShutdown) {
+                if (!isDestroyed && !isFinishing) cb.success(null)
+                return
+            }
             ioExecutor.execute {
                 try {
                     val os = contentResolver.openOutputStream(targetUri)
                     if (os == null) {
-                        runOnUiThread { cb.success(null) }
+                        runOnUiThread {
+                            if (!isDestroyed && !isFinishing) cb.success(null)
+                        }
                         return@execute
                     }
                     os.use { outStream ->
                         File(srcPath).inputStream().use { it.copyTo(outStream) }
                     }
                     val displayName = queryDisplayName(targetUri) ?: targetUri.toString()
-                    runOnUiThread { cb.success(displayName) }
+                    runOnUiThread {
+                        if (!isDestroyed && !isFinishing) cb.success(displayName)
+                    }
                 } catch (_: Exception) {
-                    runOnUiThread { cb.success(null) }
+                    runOnUiThread {
+                        if (!isDestroyed && !isFinishing) cb.success(null)
+                    }
                 }
             }
         }

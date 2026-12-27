@@ -218,18 +218,6 @@ class IoHarnessBridgeService implements HarnessBridgeService {
         response.persistentConnection = false;
       }
       await _writeJson(response, statusCode, payload);
-    } on StateError {
-      try {
-        await response.close();
-      } catch (_) {}
-    } on HttpException {
-      try {
-        await response.close();
-      } catch (_) {}
-    } on SocketException {
-      try {
-        await response.close();
-      } catch (_) {}
     } catch (_) {
       try {
         await response.close();
@@ -876,33 +864,12 @@ if ($proc) {
   }
 
   Future<void> _launchUri(String uri) async {
-    if (Platform.isWindows) {
-      final res = await Process.run(
-        'powershell',
-        const <String>[
-          '-NoProfile',
-          '-NonInteractive',
-          '-Command',
-          r'Start-Process -FilePath $env:EXMIND_URI',
-        ],
-        environment: <String, String>{'EXMIND_URI': uri},
-      );
-      if (res.exitCode != 0) {
-        throw ProcessException(
-          'powershell',
-          const <String>['Start-Process'],
-          res.stderr.toString(),
-          res.exitCode,
-        );
-      }
-    } else if (Platform.isMacOS) {
-      await Process.start('open', <String>[uri], mode: ProcessStartMode.detached);
-    } else {
-      await Process.start(
-        'xdg-open',
-        <String>[uri],
-        mode: ProcessStartMode.detached,
-      );
+    final ok = await launchUrl(
+      Uri.parse(uri),
+      mode: LaunchMode.externalApplication,
+    );
+    if (!ok) {
+      throw StateError('无法打开目标链接：$uri');
     }
   }
 }

@@ -1558,6 +1558,63 @@ void main() {
         throwsA(isA<FormatException>()),
       );
       expect(await File('$bigStage${sep}payload.bin').exists(), isFalse);
+
+      // 5. 伪造较小 uncompressedSize 头绕过预检时，流式限额仍拦截并清理半成品
+      final forgedBytes = Uint8List.fromList(
+        await File(bigZip).readAsBytes(),
+      );
+      // Local file header (offset 22..25) 与 Central Directory header 的 uncompressedSize 字段均改为 16
+      void patchSize(int sig) {
+        for (var i = 0; i <= forgedBytes.length - 4; i++) {
+          final v = forgedBytes[i] |
+              (forgedBytes[i + 1] << 8) |
+              (forgedBytes[i + 2] << 16) |
+              (forgedBytes[i + 3] << 24);
+          if (v == sig) {
+            final sizeOffset = sig == 0x04034b50 ? i + 22 : i + 24;
+            if (sizeOffset + 4 <= forgedBytes.length) {
+              forgedBytes[sizeOffset] = 16;
+              forgedBytes[sizeOffset + 1] = 0;
+              forgedBytes[sizeOffset + 2] = 0;
+              forgedBytes[sizeOffset + 3] = 0;
+            }
+          }
+        }
+      }
+
+      patchSize(0x04034b50);
+      patchSize(0x02014b50);
+      final forgedZip = '${root.path}${sep}forged.zip';
+      await File(forgedZip).writeAsBytes(forgedBytes, flush: true);
+      final forgedStage = '${root.path}${sep}forged_stage';
+      await expectLater(
+        unpackZipSafelyToDirectory(forgedZip, forgedStage, maxTotalBytes: 64),
+        throwsA(isA<FormatException>()),
+      );
+      expect(await File('$forgedStage${sep}payload.bin').exists(), isFalse);
+
+      // 6. 损坏的 CRC 校验必须被 verify: true 拦截而非静默写出
+      final corruptBytes = Uint8List.fromList(
+        await File(validZip).readAsBytes(),
+      );
+      for (var i = 0; i <= corruptBytes.length - 4; i++) {
+        final v = corruptBytes[i] |
+            (corruptBytes[i + 1] << 8) |
+            (corruptBytes[i + 2] << 16) |
+            (corruptBytes[i + 3] << 24);
+        if (v == 0x04034b50) {
+          corruptBytes[i + 14] ^= 0xFF;
+          break;
+        }
+      }
+      final corruptZip = '${root.path}${sep}corrupt.zip';
+      await File(corruptZip).writeAsBytes(corruptBytes, flush: true);
+      final corruptStage = '${root.path}${sep}corrupt_stage';
+      await expectLater(
+        unpackZipSafelyToDirectory(corruptZip, corruptStage),
+        throwsA(isA<Object>()),
+      );
+      expect(await File('$corruptStage${sep}notes..txt').exists(), isFalse);
     });
   });
 }

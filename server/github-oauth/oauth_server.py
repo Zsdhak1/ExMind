@@ -414,7 +414,7 @@ class _RateLimiter:
         ts = time.monotonic() if now is None else now
         cutoff = ts - self.window_seconds
         with self._lock:
-            if ts - self._last_prune_at >= self.window_seconds or len(self._hits) > 4096:
+            if ts - self._last_prune_at >= self.window_seconds:
                 self._last_prune_at = ts
                 stale_keys = []
                 for k, dq in self._hits.items():
@@ -427,6 +427,8 @@ class _RateLimiter:
 
             dq = self._hits.get(key)
             if dq is None:
+                while len(self._hits) >= 4096:
+                    self._hits.pop(next(iter(self._hits)))
                 dq = deque()
                 self._hits[key] = dq
             else:
@@ -1219,19 +1221,7 @@ def build_handler_class(
                 )
                 return
 
-            raw_body = self.rfile.read(min(content_length, config.share_max_bytes + 1))
-            if len(raw_body) > config.share_max_bytes:
-                self.close_connection = True
-                self._send_json(
-                    HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
-                    {
-                        "ok": False,
-                        "error": "payload_too_large",
-                        "message": "导图体积超过 5 MB 限制",
-                    },
-                    allow_share_cors=True,
-                )
-                return
+            raw_body = self.rfile.read(content_length)
 
             try:
                 body = json.loads(raw_body.decode("utf-8"))

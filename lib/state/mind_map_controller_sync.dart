@@ -394,7 +394,7 @@ extension MindMapControllerGitHubSync on MindMapController {
       _drillDownRootId = null;
       _pendingAiReview = null;
       _updateIndexSummaryFor(remoteProject);
-      await _saveIndexSerialized(_index);
+      await _saveIndexSerialized();
       _setSingleSelectionInternal(remoteProject.rootNodeId);
     });
     _githubSyncConfig = _githubSyncConfig.copyWith(
@@ -472,10 +472,10 @@ extension MindMapControllerGitHubSync on MindMapController {
               updatedAt: backup.updatedAt,
               nodeCount: backup.nodes.length,
             );
-            _projectPreviewCache[backupId] = (
+            _projectPreviewCache.put(backupId, (
               updatedAt: backup.updatedAt,
               project: backup,
-            );
+            ));
             backupCount++;
           }
 
@@ -492,7 +492,7 @@ extension MindMapControllerGitHubSync on MindMapController {
             isStarred: prev?.isStarred ?? false,
             trashedAt: prev?.trashedAt,
           );
-          _projectPreviewCache[p.id] = (updatedAt: p.updatedAt, project: p);
+          _projectPreviewCache.put(p.id, (updatedAt: p.updatedAt, project: p));
           if (_activeProject?.id == p.id) {
             _saveTimer?.cancel();
             _saveTimer = null;
@@ -515,7 +515,7 @@ extension MindMapControllerGitHubSync on MindMapController {
       }
 
       _index = _index.copyWith(projects: summaryMap.values.toList());
-      await _saveIndexSerialized(_index);
+      await _saveIndexSerialized();
       _pendingSyncConflict = nextPendingConflict;
 
       final details = <String>[];

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:collection';
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -230,8 +229,8 @@ class MindMapController extends ChangeNotifier {
       <String, AiStreamingDraft>{};
   final Map<String, AiCancellationToken> _aiCancelTokens =
       <String, AiCancellationToken>{};
-  final Map<String, AiContextBundle> _aiContextPreviewCache =
-      _LruCacheMap<String, AiContextBundle>(maxEntries: 16);
+  final BoundedLruCache<String, AiContextBundle> _aiContextPreviewCache =
+      BoundedLruCache<String, AiContextBundle>(maxEntries: 16);
   AiContextScope _aiContextScope = AiContextScope.nodeOnly;
   bool _aiFetchWebLinks = false;
   final Set<String> _aiExcludedSourceIds = <String>{};
@@ -253,9 +252,9 @@ class MindMapController extends ChangeNotifier {
   final Map<String, ({DateTime updatedAt, List<DeliverableSummaryItem> items})>
       _nonActiveDeliverablesCache =
       <String, ({DateTime updatedAt, List<DeliverableSummaryItem> items})>{};
-  final Map<String, ({DateTime updatedAt, MindMapProject project})>
+  final BoundedLruCache<String, ({DateTime updatedAt, MindMapProject project})>
       _projectPreviewCache =
-      _LruCacheMap<String, ({DateTime updatedAt, MindMapProject project})>(
+      BoundedLruCache<String, ({DateTime updatedAt, MindMapProject project})>(
         maxEntries: 24,
       );
   bool _mcpEnabled = true;
@@ -352,7 +351,7 @@ class MindMapController extends ChangeNotifier {
   AiStreamingDraft? nodeChatStreamingDraft(String nodeId) =>
       _aiStreamingDrafts[_activeChatKey(nodeId)];
   AiContextBundle? cachedAiContextBundle(String nodeId) =>
-      _aiContextPreviewCache[_activeChatKey(nodeId)];
+      _aiContextPreviewCache.get(_activeChatKey(nodeId));
   bool get isViewingSharedProject => _sharedPreviewShareId != null;
   String? get sharedPreviewShareId => _sharedPreviewShareId;
   DateTime? get sharedPreviewExpiresAt => _sharedPreviewExpiresAt;
@@ -501,10 +500,10 @@ class MindMapController extends ChangeNotifier {
     final backupDirty = _sharedPreviewBackupDirty;
     if (persistBackupIfDirty && backupDirty && backupProject != null) {
       await _storage.saveProject(backupProject);
-      _projectPreviewCache[backupProject.id] = (
+      _projectPreviewCache.put(backupProject.id, (
         updatedAt: backupProject.updatedAt,
         project: backupProject,
-      );
+      ));
       final updatedList = _index.projects.map((summary) {
         if (summary.id != backupProject.id) return summary;
         return summary.copyWith(
@@ -517,7 +516,7 @@ class MindMapController extends ChangeNotifier {
         lastActiveProjectId: backupProject.id,
         projects: updatedList,
       );
-      await _saveIndexSerialized(_index);
+      await _saveIndexSerialized();
     }
     _clearSharedPreviewState();
     _saveTimer?.cancel();
@@ -673,10 +672,10 @@ class MindMapController extends ChangeNotifier {
   }) async {
     await _leaveSharedPreviewIfNeeded();
     await _storage.saveProject(project);
-    _projectPreviewCache[project.id] = (
+    _projectPreviewCache.put(project.id, (
       updatedAt: project.updatedAt,
       project: project,
-    );
+    ));
     final summary = ProjectSummary(
       id: project.id,
       name: project.name,
@@ -693,7 +692,7 @@ class MindMapController extends ChangeNotifier {
           switchToIt ? project.id : _index.lastActiveProjectId,
       projects: updatedProjects,
     );
-    await _saveIndexSerialized(_index);
+    await _saveIndexSerialized();
     if (switchToIt) {
       _activeProject = project;
       _setSingleSelectionInternal(project.rootNodeId);
@@ -711,10 +710,10 @@ class MindMapController extends ChangeNotifier {
   Future<MindMapProject?> loadProjectSnapshot(String projectId) async {
     final active = _activeProject;
     if (active != null && active.id == projectId) {
-      _projectPreviewCache[projectId] = (
+      _projectPreviewCache.put(projectId, (
         updatedAt: active.updatedAt,
         project: active,
-      );
+      ));
       return active;
     }
     ProjectSummary? summary;
@@ -724,22 +723,22 @@ class MindMapController extends ChangeNotifier {
         break;
       }
     }
-    final cached = _projectPreviewCache[projectId];
+    final cached = _projectPreviewCache.get(projectId);
     if (cached != null &&
         (summary == null || cached.updatedAt == summary.updatedAt)) {
       return cached.project;
     }
     final loaded = await _storage.loadProject(projectId);
     if (loaded != null) {
-      _projectPreviewCache[projectId] = (
+      _projectPreviewCache.put(projectId, (
         updatedAt: summary?.updatedAt ?? loaded.updatedAt,
         project: loaded,
-      );
+      ));
     }
     return loaded;
   }
 
-  /// 串行化对 `index.json` 的写入，防止并发后台写入覆盖索引。
+  /// 串行化对 `index.json` 的写入，并在持锁时始终写入最新 `_index` 快照。
   Future<T> _withIndexWriteLock<T>(Future<T> Function() action) async {
     final previous = _indexWriteLock;
     final completer = Completer<void>();
@@ -753,8 +752,8 @@ class MindMapController extends ChangeNotifier {
     }
   }
 
-  Future<void> _saveIndexSerialized(ProjectIndex index) =>
-      _withIndexWriteLock(() => _storage.saveIndex(index));
+  Future<void> _saveIndexSerialized() =>
+      _withIndexWriteLock(() => _storage.saveIndex(_index));
 
   Future<void> switchProject(String projectId) async {
     if (_activeProject?.id == projectId) return;
@@ -776,10 +775,10 @@ class MindMapController extends ChangeNotifier {
       throw StateError(lastSaveError ?? '当前项目尚未保存，无法切换');
     }
     _activeProject = loaded;
-    _projectPreviewCache[projectId] = (
+    _projectPreviewCache.put(projectId, (
       updatedAt: loaded.updatedAt,
       project: loaded,
-    );
+    ));
     _setSingleSelectionInternal(loaded.rootNodeId);
     editingNodeId = null;
     editingReplaceInitialText = null;
@@ -802,7 +801,7 @@ class MindMapController extends ChangeNotifier {
       lastActiveProjectId: projectId,
       projects: updatedProjects,
     );
-    await _saveIndexSerialized(_index);
+    await _saveIndexSerialized();
     _bumpRevisionAndPublish(
       'project_switched',
       projectId: loaded.id,
@@ -834,7 +833,7 @@ class MindMapController extends ChangeNotifier {
             return p;
           }).toList();
           _index = _index.copyWith(projects: restored);
-          await _saveIndexSerialized(_index);
+          await _saveIndexSerialized();
           notifyListeners();
         }
         return;
@@ -886,7 +885,7 @@ class MindMapController extends ChangeNotifier {
     }).toList();
     if (!changed) return;
     _index = _index.copyWith(projects: updated);
-    await _saveIndexSerialized(_index);
+    await _saveIndexSerialized();
     notifyListeners();
   }
 
@@ -956,7 +955,7 @@ class MindMapController extends ChangeNotifier {
         updatedAt: now,
       );
       await _storage.saveProject(renamed);
-      _projectPreviewCache[projectId] = (updatedAt: now, project: renamed);
+      _projectPreviewCache.put(projectId, (updatedAt: now, project: renamed));
       final updatedList = _index.projects.map((p) {
         if (p.id != projectId) return p;
         return p.copyWith(
@@ -966,13 +965,14 @@ class MindMapController extends ChangeNotifier {
         );
       }).toList();
       _index = _index.copyWith(projects: updatedList);
-      await _saveIndexSerialized(_index);
+      await _saveIndexSerialized();
       notifyListeners();
     });
   }
 
-  /// 将项目移入回收站（可随时恢复；若移入的是当前活动项目则自动切往其余活跃项目）。
+  /// 将项目移入回收站（可随时恢复；若移入的是当前活动项目或分享预览临时项目则自动切往其余活跃项目）。
   Future<void> moveProjectToTrash(String projectId) async {
+    if (!_index.projects.any((p) => p.id == projectId)) return;
     await _leaveSharedPreviewIfNeeded();
     await flushSave();
     final now = DateTime.now().toUtc();
@@ -996,7 +996,8 @@ class MindMapController extends ChangeNotifier {
       return;
     }
 
-    final needSwitch = _activeProject?.id == projectId;
+    final needSwitch = _activeProject?.id == projectId ||
+        !remainingActive.any((p) => p.id == _activeProject?.id);
     final nextId = needSwitch
         ? remainingActive.first.id
         : (_activeProject?.id ?? remainingActive.first.id);
@@ -1004,7 +1005,7 @@ class MindMapController extends ChangeNotifier {
       lastActiveProjectId: nextId,
       projects: updatedAll,
     );
-    await _saveIndexSerialized(_index);
+    await _saveIndexSerialized();
 
     if (needSwitch) {
       final loaded = await _storage.loadProject(nextId);
@@ -1030,7 +1031,7 @@ class MindMapController extends ChangeNotifier {
     }).toList();
     if (!changed) return;
     _index = _index.copyWith(projects: updated);
-    await _saveIndexSerialized(_index);
+    await _saveIndexSerialized();
     notifyListeners();
   }
 
@@ -1077,16 +1078,18 @@ class MindMapController extends ChangeNotifier {
         return;
       }
 
-      final nextId = _activeProject?.id == projectId
+      final needSwitch = _activeProject?.id == projectId ||
+          !remainingActive.any((p) => p.id == _activeProject?.id);
+      final nextId = needSwitch
           ? remainingActive.first.id
           : (_activeProject?.id ?? remainingActive.first.id);
       _index = _index.copyWith(
         lastActiveProjectId: nextId,
         projects: remaining,
       );
-      await _saveIndexSerialized(_index);
+      await _saveIndexSerialized();
 
-      if (_activeProject?.id == projectId) {
+      if (needSwitch) {
         final loaded = await _storage.loadProject(nextId);
         _activeProject = loaded;
         _setSingleSelectionInternal(loaded?.rootNodeId);
@@ -1357,57 +1360,90 @@ class MindMapController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void undo() {
-    if (_undoStack.isEmpty || _activeProject == null) return;
-    final current = _activeProject!;
-    final previous = _undoStack.removeLast();
-    if (previous.activeSheetId != current.activeSheetId) {
-      _swapSheetUndoStacks(current.activeSheetId, previous.activeSheetId);
+  MindMapProject _mergeSheetHistorySnapshot(
+    MindMapProject current,
+    MindMapProject target,
+  ) {
+    if (target.activeSheetId != current.activeSheetId) return target;
+    final currentSheets = current.resolvedSheets;
+    final targetSheets = target.resolvedSheets;
+    if (currentSheets.length <= 1 && targetSheets.length <= 1) return target;
+    final currentIdx =
+        currentSheets.indexWhere((s) => s.id == current.activeSheetId);
+    final targetIdx =
+        targetSheets.indexWhere((s) => s.id == target.activeSheetId);
+    if (currentIdx < 0 || targetIdx < 0) return target;
+    final currentSheet = currentSheets[currentIdx];
+    final targetSheet = targetSheets[targetIdx];
+    final activeChanged = currentSheet.title != targetSheet.title ||
+        current.rootNodeId != target.rootNodeId ||
+        current.layoutMode != target.layoutMode ||
+        current.canvasStyle != target.canvasStyle ||
+        current.nodes != target.nodes ||
+        current.relationships != target.relationships ||
+        current.boundaries != target.boundaries ||
+        current.summaries != target.summaries;
+    if (!activeChanged) return target;
+    final mergedSheets = List<MindCanvasSheet>.from(currentSheets);
+    mergedSheets[currentIdx] = targetSheet;
+    return current.copyWith(
+      rootNodeId: target.rootNodeId,
+      layoutMode: target.layoutMode,
+      canvasStyle: target.canvasStyle,
+      nodes: target.nodes,
+      relationships: target.relationships,
+      boundaries: target.boundaries,
+      summaries: target.summaries,
+      sheets: mergedSheets,
+      updatedAt: target.updatedAt,
+    );
+  }
+
+  void _applyHistorySnapshot(
+    MindMapProject current,
+    MindMapProject rawTarget,
+    List<MindMapProject> oppositeStack,
+  ) {
+    if (rawTarget.activeSheetId != current.activeSheetId) {
+      _swapSheetUndoStacks(current.activeSheetId, rawTarget.activeSheetId);
     }
-    _redoStack.add(current);
-    _activeProject = previous;
+    oppositeStack.add(current);
+    final merged = _mergeSheetHistorySnapshot(current, rawTarget);
+    _activeProject = merged;
     _pendingAiReview = null;
     editingNodeId = null;
     editingReplaceInitialText = null;
     if (_drillDownRootId != null &&
-        !previous.nodes.containsKey(_drillDownRootId)) {
+        !merged.nodes.containsKey(_drillDownRootId)) {
       _drillDownRootId = null;
     }
-    if (selectedNodeId != null && !previous.nodes.containsKey(selectedNodeId)) {
-      _setSingleSelectionInternal(previous.rootNodeId);
+    if (selectedNodeId != null && !merged.nodes.containsKey(selectedNodeId)) {
+      _setSingleSelectionInternal(merged.rootNodeId);
     } else {
-      _selectedNodeIds.removeWhere((id) => !previous.nodes.containsKey(id));
+      _selectedNodeIds.removeWhere((id) => !merged.nodes.containsKey(id));
     }
-    _updateIndexSummaryFor(previous);
+    _updateIndexSummaryFor(merged);
     _scheduleSave();
     _bumpRevisionAndPublish('project_updated');
     notifyListeners();
   }
 
+  void undo() {
+    if (_undoStack.isEmpty || _activeProject == null) return;
+    _applyHistorySnapshot(
+      _activeProject!,
+      _undoStack.removeLast(),
+      _redoStack,
+    );
+  }
+
   void redo() {
     if (_redoStack.isEmpty || _activeProject == null) return;
-    final current = _activeProject!;
-    final next = _redoStack.removeLast();
-    if (next.activeSheetId != current.activeSheetId) {
-      _swapSheetUndoStacks(current.activeSheetId, next.activeSheetId);
-    }
-    _undoStack.add(current);
-    _activeProject = next;
-    _pendingAiReview = null;
-    editingNodeId = null;
-    editingReplaceInitialText = null;
-    if (_drillDownRootId != null && !next.nodes.containsKey(_drillDownRootId)) {
-      _drillDownRootId = null;
-    }
-    if (selectedNodeId != null && !next.nodes.containsKey(selectedNodeId)) {
-      _setSingleSelectionInternal(next.rootNodeId);
-    } else {
-      _selectedNodeIds.removeWhere((id) => !next.nodes.containsKey(id));
-    }
-    _updateIndexSummaryFor(next);
-    _scheduleSave();
-    _bumpRevisionAndPublish('project_updated');
-    notifyListeners();
+    _applyHistorySnapshot(
+      _activeProject!,
+      _redoStack.removeLast(),
+      _undoStack,
+    );
   }
 
   /// 递归汇总某个节点下所有子孙任务的完成进度（与排版引擎共用同一套算法）。
@@ -1590,10 +1626,10 @@ class MindMapController extends ChangeNotifier {
 
   void _updateIndexSummaryFor(MindMapProject project) {
     if (isViewingSharedProject) return;
-    _projectPreviewCache[project.id] = (
+    _projectPreviewCache.put(project.id, (
       updatedAt: project.updatedAt,
       project: project,
-    );
+    ));
     final updatedList = _index.projects.map((summary) {
       if (summary.id != project.id) return summary;
       return summary.copyWith(
@@ -1659,11 +1695,10 @@ class MindMapController extends ChangeNotifier {
           _activeProject != null &&
           !isViewingSharedProject) {
         final projectToSave = _activeProject!;
-        final indexToSave = _index;
         _hasDirtyChanges = false;
         try {
           await _storage.saveProject(projectToSave);
-          await _saveIndexSerialized(indexToSave);
+          await _saveIndexSerialized();
           lastSaveError = null;
           lastSavedAt = DateTime.now();
           if (scheduleAutoSync) {
@@ -1722,38 +1757,4 @@ class MindMapController extends ChangeNotifier {
     uiScaleListenable.dispose();
     super.dispose();
   }
-}
-
-/// 有界 LRU 缓存表：读取命中时将键移至末尾，写入超出容量时淘汰最久未使用项。
-class _LruCacheMap<K, V> extends MapBase<K, V> {
-  _LruCacheMap({required this.maxEntries}) : assert(maxEntries > 0);
-
-  final int maxEntries;
-  final LinkedHashMap<K, V> _entries = LinkedHashMap<K, V>();
-
-  @override
-  V? operator [](Object? key) {
-    if (!_entries.containsKey(key)) return null;
-    final value = _entries.remove(key) as V;
-    _entries[key as K] = value;
-    return value;
-  }
-
-  @override
-  void operator []=(K key, V value) {
-    _entries.remove(key);
-    _entries[key] = value;
-    while (_entries.length > maxEntries) {
-      _entries.remove(_entries.keys.first);
-    }
-  }
-
-  @override
-  void clear() => _entries.clear();
-
-  @override
-  Iterable<K> get keys => _entries.keys;
-
-  @override
-  V? remove(Object? key) => _entries.remove(key);
 }

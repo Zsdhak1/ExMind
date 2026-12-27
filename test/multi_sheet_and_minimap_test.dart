@@ -123,6 +123,28 @@ void main() {
     ctrl.undo(); // 撤销画布 2 addChildNode
     expect(ctrl.activeProject!.nodes.length, 1);
 
+    // 2b. 反向撤销保护：画布 1 编辑 -> 画布 2 编辑 + 新建画布 3 -> 切回画布 1 撤销/重做，不抹掉画布 2/3
+    ctrl.switchSheet(sheet2Id);
+    final s2KeepChild = ctrl.addChildNode(sheet2RootId, startEdit: false)!;
+    ctrl.renameNode(s2KeepChild, '画布2保留节点');
+    final sheet3Id = ctrl.addSheet(title: '画布3')!;
+    ctrl.switchSheet(sheet1Id);
+    ctrl.undo(); // 撤销画布 1 renameNode
+    expect(ctrl.activeProject!.nodes[s1Child]!.title, isNot('画布1专属节点'));
+    expect(
+      ctrl.activeProject!.resolvedSheets.map((s) => s.id),
+      containsAll(<String>[sheet1Id, sheet2Id, sheet3Id]),
+    );
+    final s2AfterUndo = ctrl.activeProject!.resolvedSheets
+        .firstWhere((s) => s.id == sheet2Id);
+    expect(s2AfterUndo.nodes[s2KeepChild]?.title, '画布2保留节点');
+    ctrl.redo(); // 重做画布 1 renameNode，仍保留画布 2/3
+    expect(ctrl.activeProject!.nodes[s1Child]!.title, '画布1专属节点');
+    expect(
+      ctrl.activeProject!.resolvedSheets.map((s) => s.id),
+      containsAll(<String>[sheet1Id, sheet2Id, sheet3Id]),
+    );
+
     ctrl.switchSheet(sheet1Id);
     expect(ctrl.activeProject!.nodes.length, s1CountBefore);
     expect(ctrl.activeProject!.nodes.containsKey(s1Child), isTrue);

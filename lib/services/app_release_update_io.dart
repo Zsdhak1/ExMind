@@ -7,6 +7,7 @@ import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'android_platform_bridge.dart';
 import 'app_release_update_service.dart';
@@ -130,7 +131,7 @@ Future<void> unpackZipSafelyToDirectory(
   final input = InputFileStream(zipPath);
   var totalExtracted = 0;
   try {
-    final archive = ZipDecoder().decodeStream(input);
+    final archive = ZipDecoder().decodeStream(input, verify: true);
     for (final entry in archive.files) {
       if (entry.isSymbolicLink) {
         throw FormatException('更新包包含不允许的符号链接：${entry.name}');
@@ -163,7 +164,7 @@ Future<void> unpackZipSafelyToDirectory(
       }
 
       if (entry.isFile) {
-        if (entry.size > maxTotalBytes - totalExtracted) {
+        if (entry.size < 0 || entry.size > maxTotalBytes - totalExtracted) {
           throw FormatException('更新包解压总体积超过上限（${maxTotalBytes ~/ (1024 * 1024)} MB）');
         }
         final outFile = File(outPath);
@@ -179,6 +180,9 @@ Future<void> unpackZipSafelyToDirectory(
           entry.writeContent(boundedOut, freeMemory: true);
           boundedOut.flush();
           totalExtracted = boundedOut.totalBytes;
+        } on ArchiveLimitException catch (e) {
+          failed = true;
+          throw FormatException(e.message);
         } catch (_) {
           failed = true;
           rethrow;
@@ -215,7 +219,9 @@ class _BoundedOutputFileStream extends OutputStream {
 
   void _consume(int count) {
     if (count < 0 || _totalBytes + count > maxTotalBytes) {
-      throw FormatException('更新包解压总体积超过上限（${maxTotalBytes ~/ (1024 * 1024)} MB）');
+      throw ArchiveLimitException(
+        '更新包解压总体积超过上限（${maxTotalBytes ~/ (1024 * 1024)} MB）',
+      );
     }
     _totalBytes += count;
   }
@@ -573,25 +579,10 @@ class _IoAppReleasePlatformDelegate implements AppReleasePlatformDelegate {
     if (Platform.isAndroid) {
       return AndroidPlatformBridge.openExternalUrl(uri.toString());
     }
-    if (Platform.isWindows) {
-      try {
-        final res = await Process.run(
-          'powershell',
-          <String>[
-            '-NoProfile',
-            '-NonInteractive',
-            '-Command',
-            r'Start-Process -FilePath $env:EXMIND_OPEN_URL',
-          ],
-          environment: <String, String>{
-            'EXMIND_OPEN_URL': uri.toString(),
-          },
-        );
-        return res.exitCode == 0;
-      } catch (_) {
-        return false;
-      }
+    try {
+      return await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      return false;
     }
-    return false;
   }
 }

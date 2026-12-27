@@ -522,6 +522,8 @@ class BoundedLruCache<K, V> {
     }
   }
 
+  V? remove(K key) => _map.remove(key);
+
   void clear() => _map.clear();
 }
 

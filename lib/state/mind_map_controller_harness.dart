@@ -210,10 +210,10 @@ extension MindMapControllerHarness on MindMapController {
 
     // 后台非活动项目：直接持久化并刷新缓存，绝不覆盖 lastActiveProjectId。
     await _storage.saveProject(nextProject);
-    _projectPreviewCache[nextProject.id] = (
+    _projectPreviewCache.put(nextProject.id, (
       updatedAt: nextProject.updatedAt,
       project: nextProject,
-    );
+    ));
     final updatedList = _index.projects.map((summary) {
       if (summary.id != nextProject.id) return summary;
       return summary.copyWith(
@@ -223,7 +223,7 @@ extension MindMapControllerHarness on MindMapController {
       );
     }).toList();
     _index = _index.copyWith(projects: updatedList);
-    await _saveIndexSerialized(_index);
+    await _saveIndexSerialized();
     _bumpRevisionAndPublish(
       eventType,
       projectId: nextProject.id,

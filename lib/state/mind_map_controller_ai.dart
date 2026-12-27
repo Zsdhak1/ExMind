@@ -662,8 +662,10 @@ extension MindMapControllerAi on MindMapController {
       estimatedChars: finalText.length,
       includedNodeCount: includedNodeCount,
     );
-    _aiContextPreviewCache[MindMapController.chatStorageKey(project.id, nodeId)] =
-        bundle;
+    _aiContextPreviewCache.put(
+      MindMapController.chatStorageKey(project.id, nodeId),
+      bundle,
+    );
     return bundle;
   }
 

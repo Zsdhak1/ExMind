@@ -864,5 +864,16 @@ void main() {
         false,
       );
     });
+
+    test('readWebLinkText 直接拦截指向本机回环地址的请求', () async {
+      final reader = IoAiDocumentReaderService();
+      final res = await reader.readWebLinkText(
+        sourceId: 'src_loopback',
+        nodeId: 'root',
+        url: 'http://127.0.0.1:47831/health',
+      );
+      expect(res.status, AiReadSourceStatus.error);
+      expect(res.note, isNotEmpty);
+    });
   });
 }

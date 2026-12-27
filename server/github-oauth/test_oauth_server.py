@@ -802,6 +802,14 @@ class OAuthServerTest(unittest.TestCase):
             self.assertNotIn(expired_id, store._index)
             self.assertIn(active_id, store._index)
 
+    def test_rate_limiter_evicts_and_bounds_above_4096_active_keys(self):
+        from oauth_server import _RateLimiter
+
+        limiter = _RateLimiter(max_requests=10, window_seconds=60.0)
+        for i in range(4200):
+            self.assertTrue(limiter.allow(f"198.51.100.{i}", now=100.0))
+        self.assertLessEqual(len(limiter._hits), 4096)
+
 
 if __name__ == "__main__":
     unittest.main()
