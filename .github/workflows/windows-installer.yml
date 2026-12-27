@@ -163,8 +163,48 @@ jobs:
             throw "Rollback backup directory was not cleaned up: $($rollbackDirs.Name -join ', ')"
           }
 
+          # Verify rollback path when a target file is exclusively locked during replacement.
+          $failSource = Join-Path $root 'source_fail'
+          New-Item -ItemType Directory -Path (Join-Path $failSource 'data\flutter_assets') -Force | Out-Null
+          Set-Content -Path (Join-Path $failSource 'exmind.exe') -Value 'BROKEN_NEW_EXE' -NoNewline
+          Set-Content -Path (Join-Path $failSource 'data\flutter_assets\AssetManifest.bin') -Value 'BROKEN_NEW_ASSET' -NoNewline
+          $lockHandle = [System.IO.File]::Open(
+            (Join-Path $targetDir 'exmind.exe'),
+            [System.IO.FileMode]::Open,
+            [System.IO.FileAccess]::ReadWrite,
+            [System.IO.FileShare]::None
+          )
+          try {
+            $failProc = Start-Process -FilePath $updaterExe -ArgumentList @(
+              '--source', $failSource,
+              '--target', $targetDir,
+              '--exe', (Join-Path $targetDir 'exmind.exe'),
+              '--cleanup', $cleanupDir,
+              '--log', $logPath,
+              '--no-relaunch',
+              '--silent-errors'
+            ) -Wait -PassThru
+            if ($failProc.ExitCode -eq 0) {
+              throw 'exmind_updater.exe unexpectedly succeeded while target exmind.exe was exclusively locked'
+            }
+          } finally {
+            $lockHandle.Dispose()
+          }
+          $rolledExe = Get-Content -LiteralPath (Join-Path $targetDir 'exmind.exe') -Raw
+          if ($rolledExe -ne 'NEW_EXE_PAYLOAD') {
+            throw "Target exmind.exe was not preserved after failure (actual: '$rolledExe')"
+          }
+          $rolledAsset = Get-Content -LiteralPath (Join-Path $targetDir 'data\flutter_assets\AssetManifest.bin') -Raw
+          if ($rolledAsset -ne 'NEW_ASSET') {
+            throw "Target flutter_assets/AssetManifest.bin was not rolled back (actual: '$rolledAsset')"
+          }
+          $rollbackDirsAfter = @(Get-ChildItem -LiteralPath $targetDir -Force -Directory -Filter '.__exmind_rollback_*')
+          if ($rollbackDirsAfter.Count -gt 0) {
+            throw "Rollback backup directory remained after rollback: $($rollbackDirsAfter.Name -join ', ')"
+          }
+
           Remove-Item -LiteralPath $root -Recurse -Force
-          Write-Host 'exmind_updater.exe smoke test succeeded.'
+          Write-Host 'exmind_updater.exe smoke test (replace + rollback) succeeded.'
 
       - name: Ensure Inno Setup 6 (ISCC) is installed
         shell: pwsh

@@ -44,19 +44,23 @@ jobs:
       - name: Resolve version and build metadata
         id: meta
         shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          INPUT_DRAFT: ${{ inputs.draft }}
         run: |
           set -euo pipefail
           if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
-            RAW_VER="${{ inputs.version }}"
+            RAW_VER="${INPUT_VERSION}"
             RAW_VER="${RAW_VER//[[:space:]]/}"
             VERSION="${RAW_VER#[vV]}"
             TAG="v${VERSION}"
-            if [[ "${VERSION}" == *"-"* ]] || [[ "${{ inputs.prerelease }}" == "true" ]]; then
+            if [[ "${VERSION}" == *"-"* ]] || [[ "${INPUT_PRERELEASE}" == "true" ]]; then
               PRERELEASE="true"
             else
               PRERELEASE="false"
             fi
-            DRAFT="${{ inputs.draft }}"
+            DRAFT="${INPUT_DRAFT}"
           else
             TAG="${GITHUB_REF_NAME}"
             RAW_VER="${TAG//[[:space:]]/}"
@@ -370,6 +374,7 @@ jobs:
         env:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          RELEASE_PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
           RELEASE_BUILD_ID: ${{ needs.prepare.outputs.build_id }}
           RELEASE_BUILT_AT: ${{ needs.prepare.outputs.built_at }}
           RELEASE_REPO: ${{ github.repository }}
@@ -411,7 +416,7 @@ jobs:
           manifest = {
               "version": version,
               "tag": tag,
-              "prerelease": "-" in version,
+              "prerelease": os.environ["RELEASE_PRERELEASE"] == "true",
               "buildId": build_id,
               "builtAt": built_at,
               "htmlUrl": f"https://github.com/{repo}/releases/tag/{tag}",
