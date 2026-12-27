@@ -18,6 +18,10 @@ exmind.hljup.cn {
 		reverse_proxy 127.0.0.1:8788
 	}
 
+	handle /api/releases* {
+		reverse_proxy 127.0.0.1:8788
+	}
+
 	handle /assets/* {
 		root * /srv/exmind-web
 

@@ -11,7 +11,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 from http.server import ThreadingHTTPServer
 from unittest import mock
 
-from oauth_server import OAuthConfig, ShareStore, build_handler_class
+from oauth_server import OAuthConfig, ReleaseCacheStore, ShareStore, build_handler_class
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -33,6 +33,8 @@ class OAuthServerTest(unittest.TestCase):
         share_rate_limit_per_min=20,
         native_start_rate_limit_per_min=30,
         share_file_max_bytes=15 * 1024 * 1024,
+        release_fetcher=None,
+        release_cache=None,
     ):
         cfg = OAuthConfig(
             client_id=client_id,
@@ -54,6 +56,10 @@ class OAuthServerTest(unittest.TestCase):
         kw = {}
         if exchanger is not None:
             kw["exchanger"] = exchanger
+        if release_fetcher is not None:
+            kw["release_fetcher"] = release_fetcher
+        if release_cache is not None:
+            kw["release_cache"] = release_cache
         server = ThreadingHTTPServer(("127.0.0.1", 0), build_handler_class(cfg, **kw))
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -1092,6 +1098,118 @@ class OAuthServerTest(unittest.TestCase):
             finally:
                 server.shutdown()
                 server.server_close()
+
+    def test_release_cache_proxy_hit_304_stale_and_latest(self):
+        fake_now = [100.0]
+        calls = []
+        mode = {"status": 200, "releases": [
+            {
+                "tag_name": "v1.0.1-beta.8",
+                "name": "ExMind v1.0.1-beta.8",
+                "body": "beta notes",
+                "published_at": "2026-12-27T13:20:00Z",
+                "html_url": "https://github.com/Zsdhak1/ExMind/releases/tag/v1.0.1-beta.8",
+                "prerelease": True,
+                "draft": False,
+                "assets": [
+                    {
+                        "name": "ExMind-v1.0.1-beta.8-windows-x64.zip",
+                        "browser_download_url": "https://github.com/Zsdhak1/ExMind/releases/download/v1.0.1-beta.8/ExMind-v1.0.1-beta.8-windows-x64.zip",
+                        "size": 22000000,
+                        "digest": "sha256:abc123",
+                        "uploader": {"login": "should-be-trimmed"},
+                    }
+                ],
+            }
+        ], "etag": '"up_etag_1"'}
+
+        def fake_fetcher(repo, etag, token):
+            calls.append((repo, etag))
+            if mode["status"] == 304:
+                return 304, None, mode["etag"]
+            if mode["status"] == 200:
+                return 200, mode["releases"], mode["etag"]
+            return mode["status"], None, None
+
+        cache = ReleaseCacheStore(
+            "Zsdhak1/ExMind",
+            ttl_seconds=180,
+            fetcher=fake_fetcher,
+            clock=lambda: fake_now[0],
+        )
+        server, base = self._start_server(release_cache=cache)
+        try:
+            # 1. First call fetches upstream (miss) and trims unused fields
+            with urlopen(f"{base}/api/releases?per_page=5") as resp:
+                self.assertEqual(resp.status, 200)
+                self.assertEqual(resp.headers["X-ExMind-Cache"], "miss")
+                etag = resp.headers["ETag"]
+                data = json.loads(resp.read().decode("utf-8"))
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(len(data), 1)
+            self.assertEqual(data[0]["tag_name"], "v1.0.1-beta.8")
+            self.assertNotIn("uploader", data[0]["assets"][0])
+
+            # 2. Second call within TTL hits cache without calling upstream
+            with urlopen(f"{base}/api/releases?per_page=5") as resp:
+                self.assertEqual(resp.status, 200)
+                self.assertEqual(resp.headers["X-ExMind-Cache"], "hit")
+            self.assertEqual(len(calls), 1)
+
+            # 3. Matching If-None-Match returns 304 with empty body
+            with self.assertRaises(HTTPError) as not_mod_ctx:
+                urlopen(
+                    Request(
+                        f"{base}/api/releases?per_page=5",
+                        headers={"If-None-Match": etag},
+                    )
+                )
+            self.assertEqual(not_mod_ctx.exception.code, 304)
+
+            # 4. /api/releases/latest returns 404 when only prereleases exist
+            with self.assertRaises(HTTPError) as latest_404_ctx:
+                urlopen(f"{base}/api/releases/latest")
+            self.assertEqual(latest_404_ctx.exception.code, 404)
+
+            # 5. After TTL expires, upstream 304 revalidates cache cleanly
+            fake_now[0] += 200.0
+            mode["status"] = 304
+            with urlopen(f"{base}/api/releases") as resp:
+                self.assertEqual(resp.status, 200)
+                self.assertEqual(resp.headers["X-ExMind-Cache"], "revalidated")
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(calls[1][1], '"up_etag_1"')
+
+            # 6. After TTL expires again, upstream 502 serves stale cache
+            fake_now[0] += 200.0
+            mode["status"] = 502
+            with urlopen(f"{base}/api/releases") as resp:
+                self.assertEqual(resp.status, 200)
+                self.assertEqual(resp.headers["X-ExMind-Cache"], "stale")
+
+            # 7. Fresh stable release makes /api/releases/latest return 200
+            fake_now[0] += 200.0
+            mode["status"] = 200
+            mode["etag"] = '"up_etag_2"'
+            mode["releases"].append(
+                {
+                    "tag_name": "v1.0.0",
+                    "name": "ExMind v1.0.0",
+                    "body": "stable",
+                    "published_at": "2026-12-20T00:00:00Z",
+                    "html_url": "https://github.com/Zsdhak1/ExMind/releases/tag/v1.0.0",
+                    "prerelease": False,
+                    "draft": False,
+                    "assets": [],
+                }
+            )
+            with urlopen(f"{base}/api/releases/latest") as resp:
+                self.assertEqual(resp.status, 200)
+                latest_data = json.loads(resp.read().decode("utf-8"))
+            self.assertEqual(latest_data["tag_name"], "v1.0.0")
+        finally:
+            server.shutdown()
+            server.server_close()
 
 
 if __name__ == "__main__":

@@ -1617,4 +1617,159 @@ void main() {
       expect(await File('$corruptStage${sep}notes..txt').exists(), isFalse);
     });
   });
+
+  group('Release 缓存代理、ETag 304 与 GitHub 限流兜底测试', () {
+    test('优先请求 exmind.hljup.cn 代理，绝不发送 Token，并支持 If-None-Match 304 复用',
+        () async {
+      final seenRequests = <http.Request>[];
+      final mock = MockClient((req) async {
+        seenRequests.add(req);
+        if (seenRequests.length == 1) {
+          return http.Response.bytes(
+            utf8.encode(jsonEncode(<Map<String, dynamic>>[
+              <String, dynamic>{
+                'tag_name': 'v1.0.2-beta.1',
+                'name': 'ExMind v1.0.2-beta.1',
+                'prerelease': true,
+                'draft': false,
+                'assets': <Map<String, dynamic>>[
+                  <String, dynamic>{
+                    'name': 'ExMind-v1.0.2-beta.1-windows-x64.zip',
+                    'browser_download_url':
+                        'https://example.com/ExMind-v1.0.2-beta.1-windows-x64.zip',
+                    'size': 1024,
+                  },
+                ],
+              },
+            ])),
+            200,
+            headers: const <String, String>{
+              'content-type': 'application/json; charset=utf-8',
+              'etag': '"proxy_etag_1"',
+            },
+          );
+        }
+        return http.Response('', 304);
+      });
+
+      final service = AppReleaseUpdateService(
+        currentVersion: const AppVersionInfo(
+          version: '1.0.1-beta.8',
+          buildId: 'test-build-8',
+        ),
+        httpClient: mock,
+        platformDelegate: _FakePlatformDelegate(isWindows: true),
+        initialIncludeBeta: true,
+        persistPreferences: false,
+        authTokenProvider: () => 'gho_never_leak_to_proxy',
+      );
+      addTearDown(service.dispose);
+
+      expect(await service.checkForUpdate(), isTrue);
+      expect(seenRequests.single.url.host, 'exmind.hljup.cn');
+      expect(seenRequests.single.url.path, '/api/releases');
+      expect(seenRequests.single.headers['Authorization'], isNull);
+      expect(service.availableRelease?.tagName, 'v1.0.2-beta.1');
+
+      expect(await service.checkForUpdate(), isTrue);
+      expect(seenRequests.last.headers['If-None-Match'], '"proxy_etag_1"');
+      expect(service.availableRelease?.tagName, 'v1.0.2-beta.1');
+    });
+
+    test('代理 502 回退 api.github.com 并附带 Token，401 时匿名重试', () async {
+      final seen = <({String host, String? auth})>[];
+      var githubCalls = 0;
+      final mock = MockClient((req) async {
+        seen.add((host: req.url.host, auth: req.headers['Authorization']));
+        if (req.url.host == 'exmind.hljup.cn') {
+          return http.Response('Bad Gateway', 502);
+        }
+        githubCalls++;
+        if (githubCalls == 1) {
+          return http.Response('{"message":"Bad credentials"}', 401);
+        }
+        return http.Response.bytes(
+          utf8.encode(jsonEncode(<Map<String, dynamic>>[
+            <String, dynamic>{
+              'tag_name': 'v1.0.2-beta.2',
+              'prerelease': true,
+              'draft': false,
+              'assets': <Map<String, dynamic>>[
+                <String, dynamic>{
+                  'name': 'ExMind-v1.0.2-beta.2-windows-x64.zip',
+                  'browser_download_url':
+                      'https://example.com/ExMind-v1.0.2-beta.2-windows-x64.zip',
+                  'size': 2048,
+                },
+              ],
+            },
+          ])),
+          200,
+          headers: const <String, String>{
+            'content-type': 'application/json; charset=utf-8',
+          },
+        );
+      });
+
+      final service = AppReleaseUpdateService(
+        currentVersion: const AppVersionInfo(
+          version: '1.0.1-beta.8',
+          buildId: 'test-build-8',
+        ),
+        httpClient: mock,
+        platformDelegate: _FakePlatformDelegate(isWindows: true),
+        initialIncludeBeta: true,
+        persistPreferences: false,
+        authTokenProvider: () => 'ghp_expired_token',
+      );
+      addTearDown(service.dispose);
+
+      expect(await service.checkForUpdate(), isTrue);
+      expect(seen.length, 3);
+      expect(seen[0].host, 'exmind.hljup.cn');
+      expect(seen[0].auth, isNull);
+      expect(seen[1].host, 'api.github.com');
+      expect(seen[1].auth, 'Bearer ghp_expired_token');
+      expect(seen[2].host, 'api.github.com');
+      expect(seen[2].auth, isNull);
+      expect(service.availableRelease?.tagName, 'v1.0.2-beta.2');
+    });
+
+    test('GitHub API 403 限流返回可读中文恢复提示', () async {
+      final resetEpoch =
+          DateTime.now().add(const Duration(minutes: 25)).millisecondsSinceEpoch ~/
+              1000;
+      final mock = MockClient((req) async {
+        if (req.url.host == 'exmind.hljup.cn') {
+          return http.Response('offline', 503);
+        }
+        return http.Response(
+          '{"message":"API rate limit exceeded"}',
+          403,
+          headers: <String, String>{
+            'x-ratelimit-remaining': '0',
+            'x-ratelimit-reset': '$resetEpoch',
+          },
+        );
+      });
+
+      final service = AppReleaseUpdateService(
+        currentVersion: const AppVersionInfo(
+          version: '1.0.1-beta.8',
+          buildId: 'test-build-8',
+        ),
+        httpClient: mock,
+        platformDelegate: _FakePlatformDelegate(isWindows: true),
+        initialIncludeBeta: true,
+        persistPreferences: false,
+      );
+      addTearDown(service.dispose);
+
+      expect(await service.checkForUpdate(), isFalse);
+      expect(service.phase, AppUpdatePhase.error);
+      expect(service.lastError, contains('每小时上限'));
+      expect(service.lastError, contains('恢复'));
+      expect(service.lastError, contains('登录 GitHub'));
+    });
+  });
 }

@@ -100,6 +100,9 @@ class _ExMindAppState extends State<ExMindApp> {
       if (kIsWeb) {
         WebUpdateService.instance.start();
       } else {
+        AppReleaseUpdateService.instance.setAuthTokenProvider(
+          () => _controller.githubSyncConfig.token,
+        );
         AppReleaseUpdateService.instance.start();
       }
     }

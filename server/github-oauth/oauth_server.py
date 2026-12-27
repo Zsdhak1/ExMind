@@ -111,6 +111,201 @@ def _normalize_share_mime(raw_mime: str, file_name: str) -> str:
     return "application/octet-stream"
 
 TokenExchanger = Callable[[str, str, str, str], dict[str, Any]]
+ReleaseFetcher = Callable[
+    [str, str | None, str | None],
+    tuple[int, list[dict[str, Any]] | None, str | None],
+]
+
+
+def _trim_release_payload(raw_items: list[Any]) -> list[dict[str, Any]]:
+    trimmed: list[dict[str, Any]] = []
+    for item in raw_items:
+        if not isinstance(item, dict):
+            continue
+        raw_assets = item.get("assets")
+        assets: list[dict[str, Any]] = []
+        if isinstance(raw_assets, list):
+            for asset in raw_assets:
+                if not isinstance(asset, dict):
+                    continue
+                entry: dict[str, Any] = {
+                    "name": str(asset.get("name") or ""),
+                    "browser_download_url": str(
+                        asset.get("browser_download_url") or ""
+                    ),
+                    "size": int(asset.get("size") or 0),
+                }
+                digest = asset.get("digest")
+                if isinstance(digest, str) and digest.strip():
+                    entry["digest"] = digest.strip()
+                assets.append(entry)
+        trimmed.append(
+            {
+                "tag_name": str(item.get("tag_name") or ""),
+                "name": str(item.get("name") or ""),
+                "body": str(item.get("body") or ""),
+                "published_at": str(item.get("published_at") or ""),
+                "html_url": str(item.get("html_url") or ""),
+                "prerelease": bool(item.get("prerelease")),
+                "draft": bool(item.get("draft")),
+                "assets": assets,
+            }
+        )
+    return trimmed
+
+
+def default_fetch_releases(
+    repo: str,
+    etag: str | None = None,
+    token: str | None = None,
+) -> tuple[int, list[dict[str, Any]] | None, str | None]:
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "ExMind-Release-Cache/1.0",
+    }
+    if etag:
+        headers["If-None-Match"] = etag
+    if token:
+        headers["Authorization"] = f"Bearer {token.strip()}"
+    url = f"https://api.github.com/repos/{repo.strip()}/releases?per_page=20"
+    req = Request(url, method="GET", headers=headers)
+    try:
+        with urlopen(req, timeout=12) as resp:
+            raw = resp.read().decode("utf-8")
+            new_etag = resp.headers.get("ETag")
+        decoded = json.loads(raw)
+        if not isinstance(decoded, list):
+            return 502, None, None
+        return 200, _trim_release_payload(decoded), new_etag
+    except HTTPError as exc:
+        if exc.code == HTTPStatus.NOT_MODIFIED:
+            return 304, None, exc.headers.get("ETag") or etag
+        return exc.code, None, None
+    except (URLError, TimeoutError, ValueError, OSError):
+        return 502, None, None
+
+
+class ReleaseCacheStore:
+    """Thread-safe in-memory cache proxy for GitHub Releases with ETag/304 & stale fallback."""
+
+    def __init__(
+        self,
+        repo: str,
+        *,
+        ttl_seconds: int = 180,
+        token: str = "",
+        fetcher: ReleaseFetcher = default_fetch_releases,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._repo = repo.strip() or "Zsdhak1/ExMind"
+        self._ttl_seconds = max(5, int(ttl_seconds))
+        self._token = token.strip()
+        self._fetcher = fetcher
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._cached_releases: list[dict[str, Any]] | None = None
+        self._upstream_etag: str | None = None
+        self._fetched_at: float | None = None
+
+    @staticmethod
+    def _etag_matches(client_etag: str | None, current_etag: str) -> bool:
+        if not client_etag:
+            return False
+        target = current_etag.strip()
+        if target.startswith("W/"):
+            target = target[2:].strip()
+        for part in client_etag.split(","):
+            candidate = part.strip()
+            if candidate == "*":
+                return True
+            if candidate.startswith("W/"):
+                candidate = candidate[2:].strip()
+            if candidate == target:
+                return True
+        return False
+
+    def get_releases(
+        self,
+        *,
+        latest_only: bool = False,
+        per_page: int = 20,
+        client_etag: str | None = None,
+    ) -> tuple[int, Any, str | None, str]:
+        safe_per_page = max(1, min(20, int(per_page)))
+        with self._lock:
+            now = self._clock()
+            has_cache = self._cached_releases is not None
+            is_fresh = (
+                has_cache
+                and self._fetched_at is not None
+                and (now - self._fetched_at) < self._ttl_seconds
+            )
+            if is_fresh:
+                cache_state = "hit"
+                releases = self._cached_releases or []
+            else:
+                status, fetched, new_etag = self._fetcher(
+                    self._repo,
+                    self._upstream_etag,
+                    self._token or None,
+                )
+                if status == 304 and has_cache:
+                    self._fetched_at = now
+                    if new_etag:
+                        self._upstream_etag = new_etag
+                    cache_state = "revalidated"
+                    releases = self._cached_releases or []
+                elif status == 200 and isinstance(fetched, list):
+                    trimmed = _trim_release_payload(fetched)
+                    self._cached_releases = trimmed
+                    self._upstream_etag = new_etag
+                    self._fetched_at = now
+                    cache_state = "miss"
+                    releases = trimmed
+                elif has_cache:
+                    cache_state = "stale"
+                    releases = self._cached_releases or []
+                else:
+                    return (
+                        HTTPStatus.BAD_GATEWAY,
+                        {
+                            "ok": False,
+                            "error": "upstream_failed",
+                            "message": f"获取 GitHub 发布列表失败（HTTP {status}）",
+                        },
+                        None,
+                        "error",
+                    )
+
+        if latest_only:
+            chosen: dict[str, Any] | None = None
+            for item in releases:
+                if item.get("draft") or item.get("prerelease"):
+                    continue
+                chosen = item
+                break
+            if chosen is None:
+                payload: Any = {
+                    "ok": False,
+                    "error": "not_found",
+                    "message": "No stable release found",
+                }
+                raw_bytes = json.dumps(
+                    payload, ensure_ascii=False, sort_keys=True
+                ).encode("utf-8")
+                etag = f'"{hashlib.sha256(raw_bytes).hexdigest()[:24]}"'
+                return HTTPStatus.NOT_FOUND, payload, etag, cache_state
+            payload = chosen
+        else:
+            payload = releases[:safe_per_page]
+
+        raw_bytes = json.dumps(
+            payload, ensure_ascii=False, sort_keys=True
+        ).encode("utf-8")
+        etag = f'"{hashlib.sha256(raw_bytes).hexdigest()[:24]}"'
+        if self._etag_matches(client_etag, etag):
+            return HTTPStatus.NOT_MODIFIED, None, etag, cache_state
+        return HTTPStatus.OK, payload, etag, cache_state
 
 
 def _b64u_encode(raw: bytes) -> str:
@@ -169,6 +364,9 @@ class OAuthConfig:
         share_file_max_count: int = 300,
         share_file_max_total_bytes: int = 512 * 1024 * 1024,
         share_file_rate_limit_per_min: int = 30,
+        release_repo: str = "Zsdhak1/ExMind",
+        release_cache_ttl_seconds: int = 180,
+        github_release_token: str = "",
     ) -> None:
         self.client_id = client_id.strip()
         self.client_secret = client_secret.strip()
@@ -205,6 +403,9 @@ class OAuthConfig:
         self.share_file_max_count = max(1, int(share_file_max_count))
         self.share_file_max_total_bytes = max(1, int(share_file_max_total_bytes))
         self.share_file_rate_limit_per_min = max(1, int(share_file_rate_limit_per_min))
+        self.release_repo = release_repo.strip() or "Zsdhak1/ExMind"
+        self.release_cache_ttl_seconds = max(5, int(release_cache_ttl_seconds))
+        self.github_release_token = github_release_token.strip()
 
     @property
     def is_configured(self) -> bool:
@@ -311,6 +512,11 @@ class OAuthConfig:
             share_file_rate_limit_per_min=int(
                 os.environ.get("SHARE_FILE_RATE_LIMIT_PER_MIN", "30")
             ),
+            release_repo=os.environ.get("RELEASE_REPO", "Zsdhak1/ExMind"),
+            release_cache_ttl_seconds=int(
+                os.environ.get("RELEASE_CACHE_TTL_SECONDS", "180")
+            ),
+            github_release_token=os.environ.get("GITHUB_RELEASE_TOKEN", ""),
         )
 
 
@@ -1438,6 +1644,8 @@ def build_handler_class(
     share_store: ShareStore | None = None,
     share_file_store: ShareFileStore | None = None,
     native_store: NativeOAuthSessionStore | None = None,
+    release_fetcher: ReleaseFetcher | None = None,
+    release_cache: ReleaseCacheStore | None = None,
 ) -> type[BaseHTTPRequestHandler]:
     store = share_store or ShareStore(
         config.share_store_dir,
@@ -1452,6 +1660,12 @@ def build_handler_class(
         max_ttl_hours=config.share_max_ttl_hours,
         max_count=config.share_file_max_count,
         max_total_bytes=config.share_file_max_total_bytes,
+    )
+    releases_store = release_cache or ReleaseCacheStore(
+        config.release_repo,
+        ttl_seconds=config.release_cache_ttl_seconds,
+        token=config.github_release_token,
+        fetcher=release_fetcher or default_fetch_releases,
     )
     native_sessions = native_store or NativeOAuthSessionStore()
     share_limiter = _RateLimiter(config.share_rate_limit_per_min, window_seconds=60.0)
@@ -1694,6 +1908,14 @@ def build_handler_class(
                 self._handle_callback(query)
                 return
 
+            if path == "/api/releases/latest":
+                self._handle_releases_proxy(latest_only=True, query=query)
+                return
+
+            if path == "/api/releases":
+                self._handle_releases_proxy(latest_only=False, query=query)
+                return
+
             if path.startswith("/api/share/files/"):
                 file_id = unquote(path[len("/api/share/files/"):])
                 self._handle_share_file_get(file_id, query)
@@ -1706,6 +1928,47 @@ def build_handler_class(
                 return
 
             self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "not_found"})
+
+        def _handle_releases_proxy(
+            self,
+            *,
+            latest_only: bool,
+            query: dict[str, list[str]],
+        ) -> None:
+            per_page = 20
+            raw_pp = (query.get("per_page") or [""])[0].strip()
+            if raw_pp:
+                try:
+                    per_page = max(1, min(20, int(raw_pp)))
+                except ValueError:
+                    per_page = 20
+            client_etag = self.headers.get("If-None-Match", "").strip() or None
+            status, payload, etag, cache_state = releases_store.get_releases(
+                latest_only=latest_only,
+                per_page=per_page,
+                client_etag=client_etag,
+            )
+            if status == HTTPStatus.NOT_MODIFIED:
+                self.send_response(HTTPStatus.NOT_MODIFIED)
+                if etag:
+                    self.send_header("ETag", etag)
+                self.send_header("Cache-Control", "public, max-age=60")
+                self.send_header("X-ExMind-Cache", cache_state)
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                return
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            if etag:
+                self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "public, max-age=60")
+            self.send_header("X-ExMind-Cache", cache_state)
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.end_headers()
+            self.wfile.write(body)
 
         def _handle_share_file_upload(self) -> None:
             if not share_file_limiter.allow(self._client_ip()):

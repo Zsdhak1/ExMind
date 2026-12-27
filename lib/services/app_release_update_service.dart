@@ -236,6 +236,11 @@ class AppReleaseUpdateService extends ChangeNotifier {
     defaultValue: 'Zsdhak1/ExMind',
   );
 
+  static const String defaultProxyBaseUrl = String.fromEnvironment(
+    'EXMIND_UPDATE_PROXY_URL',
+    defaultValue: 'https://exmind.hljup.cn',
+  );
+
   static const String customManifestUrl = String.fromEnvironment(
     'EXMIND_RELEASE_MANIFEST_URL',
     defaultValue: '',
@@ -249,6 +254,9 @@ class AppReleaseUpdateService extends ChangeNotifier {
     AppReleasePlatformDelegate? platformDelegate,
     String? repository,
     Uri? releaseApiUri,
+    Uri? proxyBaseUri,
+    bool disableProxy = false,
+    this._authTokenProvider,
     bool initialIncludeBeta = false,
     bool? persistPreferences,
     this.checkInterval = const Duration(minutes: 30),
@@ -263,6 +271,14 @@ class AppReleaseUpdateService extends ChangeNotifier {
             (customManifestUrl.trim().isNotEmpty
                 ? Uri.tryParse(customManifestUrl.trim())
                 : null),
+        _proxyBaseUri = disableProxy
+            ? null
+            : (proxyBaseUri ??
+                ((releaseApiUri == null &&
+                        customManifestUrl.trim().isEmpty &&
+                        (repository ?? defaultRepo).trim() == defaultRepo)
+                    ? Uri.tryParse(defaultProxyBaseUrl.trim())
+                    : null)),
         _includeBetaUpdates = initialIncludeBeta,
         _persistPreferences =
             persistPreferences ?? (httpClient == null && platformDelegate == null);
@@ -273,9 +289,20 @@ class AppReleaseUpdateService extends ChangeNotifier {
   final AppReleasePlatformDelegate _platform;
   final String _repository;
   final Uri? _customUri;
+  final Uri? _proxyBaseUri;
+  String? Function()? _authTokenProvider;
   final bool _persistPreferences;
   final Duration checkInterval;
   final Duration initialDelay;
+
+  final Map<String, String> _etagByEndpoint = <String, String>{};
+  final Map<String, List<AppReleaseInfo>> _cachedReleasesByEndpoint =
+      <String, List<AppReleaseInfo>>{};
+
+  /// 注入可选的 GitHub 令牌读取器（仅向 `api.github.com` 发起回退请求时附带）。
+  void setAuthTokenProvider(String? Function()? provider) {
+    _authTokenProvider = provider;
+  }
 
   Timer? _initialTimer;
   Timer? _periodicTimer;
@@ -598,16 +625,100 @@ class AppReleaseUpdateService extends ChangeNotifier {
     return null;
   }
 
-  Uri _resolveEndpointUri({required bool includeBeta}) {
-    if (_customUri != null) return _customUri;
-    if (includeBeta) {
-      return Uri.parse(
-        'https://api.github.com/repos/$_repository/releases?per_page=20',
-      );
-    }
-    return Uri.parse(
-      'https://api.github.com/repos/$_repository/releases/latest',
+  List<Uri> _resolveCandidateUris({required bool includeBeta}) {
+    if (_customUri != null) return <Uri>[_customUri];
+    final direct = Uri.parse(
+      includeBeta
+          ? 'https://api.github.com/repos/$_repository/releases?per_page=20'
+          : 'https://api.github.com/repos/$_repository/releases/latest',
     );
+    final proxy = _proxyBaseUri;
+    if (proxy != null &&
+        proxy.hasScheme &&
+        proxy.host.isNotEmpty &&
+        _repository == defaultRepo) {
+      final base = proxy.toString().replaceAll(RegExp(r'/+$'), '');
+      final proxyUri = Uri.parse(
+        includeBeta
+            ? '$base/api/releases?per_page=20'
+            : '$base/api/releases/latest',
+      );
+      return <Uri>[proxyUri, direct];
+    }
+    return <Uri>[direct];
+  }
+
+  Map<String, String> _buildRequestHeaders(
+    Uri uri, {
+    bool includeAuthToken = true,
+    String? ifNoneMatch,
+  }) {
+    final headers = <String, String>{
+      'Accept': 'application/vnd.github+json',
+      'User-Agent': 'ExMind-AutoUpdater',
+      'Cache-Control': 'no-cache',
+    };
+    if (ifNoneMatch != null && ifNoneMatch.isNotEmpty) {
+      headers['If-None-Match'] = ifNoneMatch;
+    }
+    // 严格限制：用户 GitHub 令牌只允许发往 api.github.com，绝不发往中转代理或自定义镜像。
+    if (includeAuthToken && uri.host.toLowerCase() == 'api.github.com') {
+      final token = _authTokenProvider?.call()?.trim() ?? '';
+      if (token.isNotEmpty) {
+        headers['Authorization'] = 'Bearer $token';
+      }
+    }
+    return headers;
+  }
+
+  Future<http.Response> _getWithOptionalAuthRetry(
+    Uri uri, {
+    String? ifNoneMatch,
+  }) async {
+    final headers = _buildRequestHeaders(
+      uri,
+      includeAuthToken: true,
+      ifNoneMatch: ifNoneMatch,
+    );
+    final hadAuth = headers.containsKey('Authorization');
+    var response =
+        await _httpClient.get(uri, headers: headers).timeout(const Duration(seconds: 15));
+    if (response.statusCode == 401 && hadAuth) {
+      // 若已保存的 PAT/OAuth Token 失效，自动回退匿名重试一次
+      final anonHeaders = _buildRequestHeaders(
+        uri,
+        includeAuthToken: false,
+        ifNoneMatch: ifNoneMatch,
+      );
+      response = await _httpClient
+          .get(uri, headers: anonHeaders)
+          .timeout(const Duration(seconds: 15));
+    }
+    return response;
+  }
+
+  String _formatUpdateHttpError(http.Response response) {
+    final code = response.statusCode;
+    final remaining =
+        (response.headers['x-ratelimit-remaining'] ?? '').trim();
+    final bodyLower = utf8.decode(response.bodyBytes, allowMalformed: true).toLowerCase();
+    final isRateLimited = (code == 403 || code == 429) &&
+        (remaining == '0' || bodyLower.contains('rate limit'));
+    if (isRateLimited) {
+      final resetRaw = (response.headers['x-ratelimit-reset'] ?? '').trim();
+      final resetEpoch = int.tryParse(resetRaw);
+      if (resetEpoch != null && resetEpoch > 0) {
+        final resetAt = DateTime.fromMillisecondsSinceEpoch(
+          resetEpoch * 1000,
+          isUtc: true,
+        ).toLocal();
+        final hh = resetAt.hour.toString().padLeft(2, '0');
+        final mm = resetAt.minute.toString().padLeft(2, '0');
+        return 'GitHub 接口匿名请求已达每小时上限（预计 $hh:$mm 恢复），请稍后重试或登录 GitHub 云同步提升额度';
+      }
+      return 'GitHub 接口匿名请求已达每小时上限，请稍后重试或登录 GitHub 云同步提升额度';
+    }
+    return '检查更新失败（HTTP $code）';
   }
 
   List<AppReleaseInfo>? _parseReleasePayload(dynamic decoded) {
@@ -655,18 +766,44 @@ class AppReleaseUpdateService extends ChangeNotifier {
     _safeNotify();
 
     try {
-      final uri = _resolveEndpointUri(includeBeta: requestIncludeBeta);
-      final response = await _httpClient.get(
-        uri,
-        headers: const <String, String>{
-          'Accept': 'application/vnd.github+json',
-          'User-Agent': 'ExMind-AutoUpdater',
-          'Cache-Control': 'no-cache',
-        },
-      ).timeout(const Duration(seconds: 15));
+      final candidates = _resolveCandidateUris(includeBeta: requestIncludeBeta);
+      http.Response? response;
+      Uri? respondedUri;
+      Object? lastErr;
 
-      if (_disposed || _channelEpoch != requestEpoch) {
-        return false;
+      for (var i = 0; i < candidates.length; i++) {
+        final uri = candidates[i];
+        final isLast = i == candidates.length - 1;
+        final key = uri.toString();
+        final cachedList = _cachedReleasesByEndpoint[key];
+        final cachedEtag = cachedList != null ? _etagByEndpoint[key] : null;
+        try {
+          final res = await _getWithOptionalAuthRetry(
+            uri,
+            ifNoneMatch: cachedEtag,
+          );
+          if (_disposed || _channelEpoch != requestEpoch) {
+            return false;
+          }
+          final usable = res.statusCode == 200 ||
+              res.statusCode == 304 ||
+              res.statusCode == 404;
+          if (usable || isLast) {
+            response = res;
+            respondedUri = uri;
+            break;
+          }
+        } catch (err) {
+          lastErr = err;
+          if (isLast) rethrow;
+        }
+      }
+
+      if (response == null || respondedUri == null) {
+        if (lastErr != null) throw lastErr;
+        _lastError = '检查更新失败，请稍后重试';
+        _phase = hasUpdate ? AppUpdatePhase.available : AppUpdatePhase.error;
+        return hasUpdate;
       }
 
       _lastCheckedAt = DateTime.now();
@@ -686,18 +823,32 @@ class AppReleaseUpdateService extends ChangeNotifier {
         return false;
       }
 
-      if (response.statusCode != 200) {
-        _lastError = '检查更新失败（HTTP ${response.statusCode}）';
+      final cacheKey = respondedUri.toString();
+      List<AppReleaseInfo>? parsedList;
+      if (response.statusCode == 304) {
+        parsedList = _cachedReleasesByEndpoint[cacheKey];
+        if (parsedList == null) {
+          _lastError = '远端版本缓存不可用，请重试';
+          _phase = hasUpdate ? AppUpdatePhase.available : AppUpdatePhase.error;
+          return hasUpdate;
+        }
+      } else if (response.statusCode != 200) {
+        _lastError = _formatUpdateHttpError(response);
         _phase = hasUpdate ? AppUpdatePhase.available : AppUpdatePhase.error;
         return hasUpdate;
-      }
-
-      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
-      var parsedList = _parseReleasePayload(decoded);
-      if (parsedList == null) {
-        _lastError = '远端版本数据格式无效';
-        _phase = hasUpdate ? AppUpdatePhase.available : AppUpdatePhase.error;
-        return hasUpdate;
+      } else {
+        final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+        parsedList = _parseReleasePayload(decoded);
+        if (parsedList == null) {
+          _lastError = '远端版本数据格式无效';
+          _phase = hasUpdate ? AppUpdatePhase.available : AppUpdatePhase.error;
+          return hasUpdate;
+        }
+        _cachedReleasesByEndpoint[cacheKey] = parsedList;
+        final etag = response.headers['etag']?.trim();
+        if (etag != null && etag.isNotEmpty) {
+          _etagByEndpoint[cacheKey] = etag;
+        }
       }
 
       var release = selectCandidateRelease(
@@ -711,28 +862,27 @@ class AppReleaseUpdateService extends ChangeNotifier {
           !requestIncludeBeta &&
           _customUri == null &&
           parsedList.isNotEmpty) {
-        final fallbackRes = await _httpClient.get(
-          Uri.parse(
-            'https://api.github.com/repos/$_repository/releases?per_page=20',
-          ),
-          headers: const <String, String>{
-            'Accept': 'application/vnd.github+json',
-            'User-Agent': 'ExMind-AutoUpdater',
-            'Cache-Control': 'no-cache',
-          },
-        ).timeout(const Duration(seconds: 15));
-        if (_disposed || _channelEpoch != requestEpoch) {
-          return false;
-        }
-        if (fallbackRes.statusCode == 200) {
-          final fallbackDecoded =
-              jsonDecode(utf8.decode(fallbackRes.bodyBytes));
-          final fallbackList = _parseReleasePayload(fallbackDecoded);
-          if (fallbackList != null) {
-            release = selectCandidateRelease(
-              fallbackList,
-              includePrerelease: false,
-            );
+        final fallbackCandidates = _resolveCandidateUris(includeBeta: true);
+        for (final fbUri in fallbackCandidates) {
+          try {
+            final fallbackRes = await _getWithOptionalAuthRetry(fbUri);
+            if (_disposed || _channelEpoch != requestEpoch) {
+              return false;
+            }
+            if (fallbackRes.statusCode == 200) {
+              final fallbackDecoded =
+                  jsonDecode(utf8.decode(fallbackRes.bodyBytes));
+              final fallbackList = _parseReleasePayload(fallbackDecoded);
+              if (fallbackList != null) {
+                release = selectCandidateRelease(
+                  fallbackList,
+                  includePrerelease: false,
+                );
+                break;
+              }
+            }
+          } catch (_) {
+            // 继续尝试下一个候选源
           }
         }
       }
