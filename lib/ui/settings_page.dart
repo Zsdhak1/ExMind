@@ -20,6 +20,7 @@ import 'exmind_tooltip.dart';
 import 'github_auth_dialog.dart';
 import 'harness_self_setup_card.dart';
 import 'surface_tuning_panel.dart';
+import 'sync_conflict_audit_dialog.dart';
 import 'workbench_chrome.dart';
 
 /// 设置页左侧分类导航枚举。
@@ -2107,6 +2108,17 @@ class _SettingsPageState extends State<SettingsPage> {
                   onChanged: ctrl.setTactileMotionEnabled,
                 ),
               ),
+            _ResponsiveSettingItem(
+              title: 'AI 画布协作动效',
+              subtitle: 'AI 生成拆解或外部 Agent 编辑画布时展示潮汐生长脉冲与协作提示',
+              icon: AetherIcons.autoAwesome,
+              stackOnMobile: false,
+              trailing: AetherSwitch(
+                key: const ValueKey('ai_canvas_effects_switch'),
+                value: ctrl.aiCanvasEffectsEnabled,
+                onChanged: ctrl.setAiCanvasEffectsEnabled,
+              ),
+            ),
           ],
         ),
         const SizedBox(height: 16),
@@ -3749,6 +3761,27 @@ class _SettingsPageState extends State<SettingsPage> {
                                 );
                               }
                             },
+                    ),
+                    AetherButton(
+                      key: const ValueKey('gh_open_audit_log_btn'),
+                      label: ctrl.hasPendingSyncConflict
+                          ? '冲突差异与审计日志'
+                          : '同步审计日志',
+                      leadingIcon: ctrl.hasPendingSyncConflict
+                          ? AetherIcons.warning
+                          : AetherIcons.history,
+                      variant: AetherButtonVariant.text,
+                      tone: ctrl.hasPendingSyncConflict
+                          ? AetherTone.warning
+                          : AetherTone.neutral,
+                      size: AetherControlSize.small,
+                      onPressed: () => unawaited(
+                        showSyncConflictAuditDialog(
+                          toastCtx,
+                          controller: ctrl,
+                          initialTab: ctrl.hasPendingSyncConflict ? 0 : 1,
+                        ),
+                      ),
                     ),
                   ],
                 ),

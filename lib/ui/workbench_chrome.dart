@@ -15,6 +15,7 @@ import '../state/mind_map_controller.dart';
 import 'exmind_brand_mark.dart';
 import 'exmind_glyphs.dart';
 import 'exmind_tooltip.dart';
+import 'sync_conflict_audit_dialog.dart';
 
 /// 采用 GitHub 冲突中的云端版本并弹出结果提示。
 Future<void> acceptGitHubRemoteConflictWithToast(
@@ -44,6 +45,19 @@ Future<void> forcePushGitHubConflictWithToast(
   );
 }
 
+/// 保留两份解决冲突（本地另存副本，原项目采用云端版本）。
+Future<void> resolveGitHubConflictKeepBothWithToast(
+  BuildContext context,
+  MindMapController controller,
+) async {
+  final backupName = await controller.resolveConflictKeepBoth();
+  if (!context.mounted || backupName == null) return;
+  AetherToastManager.of(context).show(
+    '已保留本地副本「$backupName」，原项目已更新为云端版本',
+    tone: AetherFeedbackTone.success,
+  );
+}
+
 /// GitHub 同步 SHA 冲突处理提示卡片（复用在设置页宽/窄布局）。
 class GitHubSyncConflictBanner extends StatelessWidget {
   const GitHubSyncConflictBanner({
@@ -59,6 +73,19 @@ class GitHubSyncConflictBanner extends StatelessWidget {
 
   List<Widget> _buildActions(BuildContext context) {
     return <Widget>[
+      AetherButton(
+        key: const ValueKey('gh_inspect_conflict_btn'),
+        label: '查看冲突差异',
+        variant: AetherButtonVariant.filled,
+        size: AetherControlSize.small,
+        onPressed: () => unawaited(
+          showSyncConflictAuditDialog(
+            context,
+            controller: controller,
+            initialTab: 0,
+          ),
+        ),
+      ),
       if (conflict.remoteProject != null)
         AetherButton(
           key: const ValueKey('gh_accept_remote_btn'),
@@ -174,6 +201,7 @@ class WorkbenchMainMenuCallbacks {
     this.onStartTutorialProject,
     this.onShareProject,
     this.onOpenSharedLink,
+    this.onOpenShareLinksManager,
   });
 
   final bool immersiveMode;
@@ -231,6 +259,7 @@ class WorkbenchMainMenuCallbacks {
   final VoidCallback? onStartTutorialProject;
   final VoidCallback? onShareProject;
   final VoidCallback? onOpenSharedLink;
+  final VoidCallback? onOpenShareLinksManager;
 }
 
 /// 顶部左侧主菜单、全局导航开关、项目切换与本地保存状态胶囊。
@@ -252,6 +281,7 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
     this.onOpenHome,
     this.onShareProject,
     this.onOpenSharedLink,
+    this.onOpenShareLinksManager,
     this.homeButtonKey,
     this.mainMenu,
     this.compact = false,
@@ -274,6 +304,7 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
   final VoidCallback? onOpenHome;
   final VoidCallback? onShareProject;
   final VoidCallback? onOpenSharedLink;
+  final VoidCallback? onOpenShareLinksManager;
   final GlobalKey? homeButtonKey;
   final WorkbenchMainMenuCallbacks? mainMenu;
   final bool compact;
@@ -337,6 +368,14 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
           '打开分享链接...',
           icon: AetherIcons.openInNew,
           onPressed: menu.onOpenSharedLink,
+        ),
+      if (menu.onOpenShareLinksManager != null)
+        AetherMenuItem(
+          controller.activeShareLinkCount > 0
+              ? '管理已生成链接 (${controller.activeShareLinkCount})...'
+              : '管理已生成链接...',
+          icon: AetherIcons.history,
+          onPressed: menu.onOpenShareLinksManager,
         ),
       AetherMenuItem(
         '偏好设置',
@@ -942,6 +981,14 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
                     icon: AetherIcons.openInNew,
                     onPressed: onOpenSharedLink,
                   ),
+                if (onOpenShareLinksManager != null)
+                  AetherMenuItem(
+                    controller.activeShareLinkCount > 0
+                        ? '管理已生成链接 (${controller.activeShareLinkCount})...'
+                        : '管理已生成链接...',
+                    icon: AetherIcons.history,
+                    onPressed: onOpenShareLinksManager,
+                  ),
                 AetherMenuItem(
                   '新建项目',
                   icon: AetherIcons.createNewFolder,
@@ -1129,9 +1176,13 @@ class _TopBarGitHubSyncBadge extends StatelessWidget {
       );
     }
 
+    final hasUnpushed =
+        conflict == null && controller.hasUnpushedActiveProjectChanges;
     final tooltipMsg = conflict != null
-        ? 'GitHub 同步冲突（${gh.repoFullName}）\n点击处理版本冲突'
-        : 'GitHub 已连接：${gh.repoFullName}\n${_formatLastSynced(gh.lastSyncedAt)}（点击管理同步）';
+        ? 'GitHub 同步冲突（${gh.repoFullName}）\n点击查看冲突差异并处理'
+        : hasUnpushed
+            ? '本地有未同步改动（${gh.repoFullName}）\n将自动防抖推送，也可点击立即同步'
+            : 'GitHub 已连接：${gh.repoFullName}\n${_formatLastSynced(gh.lastSyncedAt)}（点击管理同步）';
 
     return AetherMenu(
       onChanged: onMenuChanged,
@@ -1142,6 +1193,25 @@ class _TopBarGitHubSyncBadge extends StatelessWidget {
           '${gh.repoFullName} · ${_formatLastSynced(gh.lastSyncedAt)}',
         ),
         if (conflict != null) ...[
+          AetherMenuItem(
+            '查看冲突差异与处理...',
+            icon: AetherIcons.warning,
+            onPressed: () => unawaited(
+              showSyncConflictAuditDialog(
+                context,
+                controller: controller,
+                initialTab: 0,
+              ),
+            ),
+          ),
+          if (conflict.remoteProject != null)
+            AetherMenuItem(
+              '保留两份（推荐）',
+              icon: AetherIcons.contentCopy,
+              onPressed: () => unawaited(
+                resolveGitHubConflictKeepBothWithToast(context, controller),
+              ),
+            ),
           if (conflict.remoteProject != null)
             AetherMenuItem(
               '采用云端版本（覆盖本地）',
@@ -1207,6 +1277,17 @@ class _TopBarGitHubSyncBadge extends StatelessWidget {
           ),
         const AetherMenuSeparator(),
         AetherMenuItem(
+          '同步审计日志...',
+          icon: AetherIcons.history,
+          onPressed: () => unawaited(
+            showSyncConflictAuditDialog(
+              context,
+              controller: controller,
+              initialTab: conflict != null ? 0 : 1,
+            ),
+          ),
+        ),
+        AetherMenuItem(
           '云端同步设置 / 切换账号...',
           icon: AetherIcons.settings,
           onPressed: onOpenCloudSyncSettings,
@@ -1215,8 +1296,14 @@ class _TopBarGitHubSyncBadge extends StatelessWidget {
       trigger: (_, open) => compact
           ? WorkbenchToolbarIconButton(
               key: const ValueKey('topbar_github_sync_btn'),
-              icon: conflict != null ? AetherIcons.warning : AetherIcons.cloudDone,
-              semanticLabel: conflict != null ? 'GitHub 同步冲突' : 'GitHub 已同步',
+              icon: conflict != null
+                  ? AetherIcons.warning
+                  : (hasUnpushed
+                      ? AetherIcons.cloudUpload
+                      : AetherIcons.cloudDone),
+              semanticLabel: conflict != null
+                  ? 'GitHub 同步冲突'
+                  : (hasUnpushed ? '本地有未同步改动' : 'GitHub 已同步'),
               tooltip: tooltipMsg,
               onPressed: open,
             )
@@ -1224,11 +1311,17 @@ class _TopBarGitHubSyncBadge extends StatelessWidget {
               message: tooltipMsg,
               child: AetherTag(
                 key: const ValueKey('topbar_github_sync_btn'),
-                label: conflict != null ? '冲突' : '已同步',
+                label: conflict != null
+                    ? '冲突'
+                    : (hasUnpushed ? '待同步' : '已同步'),
                 leadingIcon: conflict != null
                     ? AetherIcons.warning
-                    : AetherIcons.cloudDone,
-                tone: conflict != null ? AetherTone.warning : AetherTone.success,
+                    : (hasUnpushed
+                        ? AetherIcons.cloudUpload
+                        : AetherIcons.cloudDone),
+                tone: conflict != null
+                    ? AetherTone.warning
+                    : (hasUnpushed ? AetherTone.neutral : AetherTone.success),
                 size: AetherControlSize.small,
                 outlined: conflict == null,
                 onPressed: open,

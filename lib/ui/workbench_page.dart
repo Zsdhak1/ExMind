@@ -9,12 +9,14 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../canvas/local_image_provider.dart';
 import '../canvas/markdown_node_content.dart';
 import '../canvas/mind_map_canvas.dart';
 import '../canvas/rich_node_body.dart';
 import '../models/mind_map_project.dart';
 import '../models/mind_node.dart';
 import '../models/onboarding_state.dart';
+import '../models/share_link_record.dart';
 import '../models/tutorial_project_factory.dart';
 import '../services/ai_service.dart';
 import '../services/app_release_update_service.dart';
@@ -22,6 +24,7 @@ import '../services/attachment_service.dart';
 import '../services/export_file_service.dart';
 import '../services/media_preview_service.dart';
 import '../services/mind_map_io_codec.dart';
+import '../services/online_file_service.dart';
 import '../services/share_relay_service.dart';
 import '../services/share_url_bridge.dart';
 import '../services/thumbnail_service.dart';
@@ -49,6 +52,7 @@ import 'onboarding_overlay_layer.dart';
 import 'project_home_page.dart';
 import 'project_todo_floating_sidebar.dart';
 import 'settings_page.dart';
+import 'share_links_manager_dialog.dart';
 import 'share_project_dialog.dart';
 import 'shortcuts_cheatsheet_sheet.dart';
 import 'workbench_center_overlay.dart';
@@ -2231,6 +2235,10 @@ class _WorkbenchPageState extends State<WorkbenchPage>
               item.thumbnailHeight! > 0)
           ? (item.thumbnailWidth! / item.thumbnailHeight!).clamp(0.45, 2.4)
           : null;
+      final refId = 'file_${DateTime.now().microsecondsSinceEpoch}_$i';
+      if (item.webMemoryKey != null && item.webMemoryKey!.isNotEmpty) {
+        ctrl.registerWebFileMemoryKey(refId, item.webMemoryKey!);
+      }
       final createdId = ctrl.addRichNode(
         parentId: targetParentId,
         floatingRelativeToRoot: pos,
@@ -2238,7 +2246,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         title: item.name,
         payload: NodePayload(
           fileRef: AttachmentRef(
-            id: 'file_${DateTime.now().microsecondsSinceEpoch}_$i',
+            id: refId,
             name: item.name,
             localPath: item.path.trim().isEmpty ? null : item.path,
             mimeType: item.mimeType,
@@ -2390,6 +2398,33 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     final AttachmentRef ref;
     if (node.kind == NodeKind.file && node.payload?.fileRef != null) {
       ref = node.payload!.fileRef!;
+      final payload = node.payload!;
+      final localPath = ref.localPath?.trim();
+      final hasLocal = localPath != null &&
+          localPath.isNotEmpty &&
+          MediaPreviewService.instance.supportsLocalMedia &&
+          localFileExistsSync(localPath);
+      if (!hasLocal && payload.onlineViewable && payload.hasOnlineSource) {
+        final directUrl = payload.effectiveOnlineViewUrl;
+        final isRelayDirect =
+            directUrl != null && directUrl.contains('/api/share/files/');
+        Uint8List? bytes;
+        if (!isRelayDirect && (kIsWeb || directUrl == null || directUrl.isEmpty)) {
+          bytes = await widget.controller.resolveOnlineFileBytesForNode(node);
+        }
+        final ok = await OnlineFileService.instance.openOnlineFileInBrowser(
+          onlineUrl: (bytes != null && !isRelayDirect) ? null : directUrl,
+          bytes: bytes,
+          fileName: ref.name,
+          mimeType: ref.mimeType,
+        );
+        if (!mounted) return;
+        AetherToastManager.of(context).show(
+          ok ? '已在浏览器中打开「${ref.name}」' : '无法打开在线文件，请稍后重试',
+          tone: ok ? AetherFeedbackTone.info : AetherFeedbackTone.warning,
+        );
+        return;
+      }
     } else if (node.kind == NodeKind.image) {
       ref = AttachmentRef(
         id: node.id,
@@ -2462,6 +2497,16 @@ class _WorkbenchPageState extends State<WorkbenchPage>
       final badge = describeFileType(item.name, item.mimeType);
       final p = node.payload ?? NodePayload();
       final oldRef = p.fileRef;
+      final resolvedRef = (oldRef ?? AttachmentRef(id: node.id, name: item.name))
+          .copyWith(
+        name: item.name,
+        localPath: item.path.trim().isEmpty ? oldRef?.localPath : item.path,
+        mimeType: item.mimeType,
+      );
+      if (item.webMemoryKey != null && item.webMemoryKey!.isNotEmpty) {
+        widget.controller
+            .registerWebFileMemoryKey(resolvedRef.id, item.webMemoryKey!);
+      }
       final thumbAspect = (item.thumbnailWidth != null &&
               item.thumbnailHeight != null &&
               item.thumbnailHeight! > 0)
@@ -2470,12 +2515,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
       widget.controller.updateNodePayload(
         nodeId,
         p.copyWith(
-          fileRef: (oldRef ?? AttachmentRef(id: node.id, name: item.name))
-              .copyWith(
-            name: item.name,
-            localPath: item.path.trim().isEmpty ? oldRef?.localPath : item.path,
-            mimeType: item.mimeType,
-          ),
+          fileRef: resolvedRef,
           fileSizeBytes: item.sizeBytes ?? stat.sizeBytes,
           previewAspectRatio: thumbAspect ?? p.previewAspectRatio,
           previewPage: 1,
@@ -2780,13 +2820,71 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   Future<void> _openShareCurrentProject() async {
     final project = widget.controller.activeProject;
     if (project == null || _hasModalAbove) return;
-    await showShareProjectDialog(context, project: project);
+    final existingCount =
+        widget.controller.shareLinkRecordsForProject(project.id).length;
+    await showShareProjectDialog(
+      context,
+      project: project,
+      resolveOnlineFileBytes: widget.controller.resolveOnlineFileBytesForNode,
+      existingShareCount: existingCount,
+      onShareCreated: (res) => widget.controller.recordCreatedShareLink(
+        res,
+        projectId: project.id,
+        projectName: project.name,
+      ),
+      onShareRevoked: (shareId) =>
+          widget.controller.markShareLinkRevokedLocally(shareId),
+      onOpenShareLinksManager: () =>
+          _openShareLinksManager(initialProjectId: project.id),
+    );
   }
 
   Future<void> _shareProjectFromHome(String projectId) async {
     final snap = await widget.controller.loadProjectSnapshot(projectId);
     if (!mounted || snap == null || _hasModalAbove) return;
-    await showShareProjectDialog(context, project: snap);
+    final existingCount =
+        widget.controller.shareLinkRecordsForProject(snap.id).length;
+    await showShareProjectDialog(
+      context,
+      project: snap,
+      resolveOnlineFileBytes: widget.controller.resolveOnlineFileBytesForNode,
+      existingShareCount: existingCount,
+      onShareCreated: (res) => widget.controller.recordCreatedShareLink(
+        res,
+        projectId: snap.id,
+        projectName: snap.name,
+      ),
+      onShareRevoked: (shareId) =>
+          widget.controller.markShareLinkRevokedLocally(shareId),
+      onOpenShareLinksManager: () =>
+          _openShareLinksManager(initialProjectId: snap.id),
+    );
+  }
+
+  void _openShareLinksManager({String? initialProjectId}) {
+    if (!mounted || _hasModalAbove) return;
+    unawaited(
+      showShareLinksManagerDialog(
+        context,
+        controller: widget.controller,
+        initialProjectId: initialProjectId,
+        onPreviewMindMapShare: _previewSharedRecordFromManager,
+      ),
+    );
+  }
+
+  Future<void> _previewSharedRecordFromManager(ShareLinkRecord record) async {
+    try {
+      final fetched = await ShareRelayService().fetchShare(record.id);
+      if (!mounted) return;
+      _enterFetchedSharedProject(fetched);
+    } catch (error) {
+      if (!mounted) return;
+      AetherToastManager.of(context).show(
+        error.toString(),
+        tone: AetherFeedbackTone.danger,
+      );
+    }
   }
 
   Future<void> _openSharedLinkFromDialog() async {
@@ -3968,6 +4066,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
               unawaited(_startInteractiveTutorial(startWithTour: true)),
           onShareProject: () => unawaited(_openShareCurrentProject()),
           onOpenSharedLink: () => unawaited(_openSharedLinkFromDialog()),
+          onOpenShareLinksManager: () => _openShareLinksManager(),
         );
         Widget buildLeftPill({
           bool compact = false,
@@ -3995,6 +4094,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                 onOpenHome: () => _setHomePageVisible(true),
                 onShareProject: () => unawaited(_openShareCurrentProject()),
                 onOpenSharedLink: () => unawaited(_openSharedLinkFromDialog()),
+                onOpenShareLinksManager: () => _openShareLinksManager(),
                 homeButtonKey: _anchorTopLeftHomeKey,
                 mainMenu: mainMenuCallbacks,
                 compact: compact,
@@ -4639,6 +4739,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                             onOpenSharedLink: () => unawaited(
                                               _openSharedLinkFromDialog(),
                                             ),
+                                            onOpenShareLinksManager: () =>
+                                                _openShareLinksManager(),
                                             homeButtonKey:
                                                 _anchorTopLeftHomeKey,
                                           ),
@@ -5467,6 +5569,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                       onShareProject: _shareProjectFromHome,
                                       onOpenSharedLink:
                                           _openSharedLinkFromDialog,
+                                      onOpenShareLinksManager: () =>
+                                          _openShareLinksManager(),
                                       onOpenDeliverablesHub:
                                           _openDeliverablesHub,
                                       onOpenSettings: _openSettings,
@@ -5564,6 +5668,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                               target.id,
                                             ),
                                           ),
+                                          onResolveOnlineFileBytes:
+                                              ctrl.resolveOnlineFileBytesForNode,
                                           onChangePage: (
                                             page, {
                                             int? pageCount,

@@ -18,6 +18,7 @@ class GitHubSyncConfig {
     this.lastSyncedAt,
     this.lastSyncMessage,
     this.remoteShas = const <String, String>{},
+    this.syncedContentHashes = const <String, String>{},
   });
 
   /// 编译时可选注入的 GitHub OAuth App Client ID（Device Flow 无需 Client Secret）。
@@ -46,6 +47,9 @@ class GitHubSyncConfig {
 
   /// 记录每个 projectId 上次成功同步的 GitHub blob SHA，用于远端变更冲突检测。
   final Map<String, String> remoteShas;
+
+  /// 记录每个 projectId 上次成功同步时的语义内容哈希，用于判断本地是否干净与校准假冲突。
+  final Map<String, String> syncedContentHashes;
 
   bool get isConfigured =>
       owner.trim().isNotEmpty &&
@@ -91,6 +95,7 @@ class GitHubSyncConfig {
       lastSyncedAt: null,
       lastSyncMessage: '已退出 GitHub 账号',
       remoteShas: const <String, String>{},
+      syncedContentHashes: const <String, String>{},
     );
   }
 
@@ -110,6 +115,7 @@ class GitHubSyncConfig {
     Object? lastSyncedAt = _unset,
     Object? lastSyncMessage = _unset,
     Map<String, String>? remoteShas,
+    Map<String, String>? syncedContentHashes,
   }) {
     return GitHubSyncConfig(
       enabled: enabled ?? this.enabled,
@@ -137,6 +143,7 @@ class GitHubSyncConfig {
           ? this.lastSyncMessage
           : lastSyncMessage as String?,
       remoteShas: remoteShas ?? this.remoteShas,
+      syncedContentHashes: syncedContentHashes ?? this.syncedContentHashes,
     );
   }
 
@@ -158,6 +165,8 @@ class GitHubSyncConfig {
         'lastSyncedAt': lastSyncedAt!.toUtc().toIso8601String(),
       if (lastSyncMessage != null) 'lastSyncMessage': lastSyncMessage,
       'remoteShas': remoteShas,
+      if (syncedContentHashes.isNotEmpty)
+        'syncedContentHashes': syncedContentHashes,
     };
   }
 
@@ -170,6 +179,9 @@ class GitHubSyncConfig {
       if (decoded is! Map<String, dynamic>) return const GitHubSyncConfig();
       final rawShas = decoded['remoteShas'] as Map<String, dynamic>? ??
           const <String, dynamic>{};
+      final rawHashes =
+          decoded['syncedContentHashes'] as Map<String, dynamic>? ??
+              const <String, dynamic>{};
       final storedClientId = (decoded['oauthClientId'] as String?)?.trim() ?? '';
       return GitHubSyncConfig(
         enabled: decoded['enabled'] as bool? ?? false,
@@ -196,6 +208,9 @@ class GitHubSyncConfig {
         lastSyncMessage: decoded['lastSyncMessage'] as String?,
         remoteShas: Map<String, String>.unmodifiable(
           rawShas.map((k, v) => MapEntry(k, v.toString())),
+        ),
+        syncedContentHashes: Map<String, String>.unmodifiable(
+          rawHashes.map((k, v) => MapEntry(k, v.toString())),
         ),
       );
     } catch (_) {

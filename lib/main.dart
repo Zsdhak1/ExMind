@@ -116,10 +116,17 @@ class _ExMindAppState extends State<ExMindApp> {
     );
 
     _lifecycleListener = AppLifecycleListener(
+      onResume: () => unawaited(_controller.handleAppResumedForSync()),
       onInactive: () => unawaited(_controller.flushSave()),
-      onHide: () => unawaited(_controller.flushSave()),
+      onHide: () {
+        unawaited(_controller.flushSave());
+        if (_controller.hasPendingAutoSyncPush) {
+          unawaited(_controller.flushPendingGitHubSync());
+        }
+      },
       onExitRequested: () async {
         await _controller.flushSave();
+        await _controller.flushPendingGitHubSync();
         return AppExitResponse.exit;
       },
     );

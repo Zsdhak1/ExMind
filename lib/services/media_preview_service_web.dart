@@ -1,4 +1,5 @@
 import 'dart:js_interop';
+import 'dart:typed_data';
 
 import 'attachment_service.dart';
 import 'media_preview_service.dart';
@@ -12,12 +13,53 @@ MediaPreviewService createPlatformMediaPreviewService() =>
 /// - 支持通过浏览器原生 `<input type="file" accept="image/*" multiple>` 选取图片并异步生成紧凑缩略图；
 /// - 本地磁盘直读保持降级提示，画布节点优先直接复用已缓存/内嵌缩略图。
 class WebMediaPreviewService implements MediaPreviewService {
+  final BoundedLruCache<String, FilePreviewResult> _bytesPreviewCache =
+      BoundedLruCache<String, FilePreviewResult>(maxEntries: 24);
+
   @override
   bool get supportsLocalMedia => false;
 
   @override
   void clearMemoryCache() {
+    _bytesPreviewCache.clear();
     ThumbnailService.instance.clearCache();
+  }
+
+  String _bytesKey(String cacheKey, int page, int targetWidth) =>
+      'bytes|$cacheKey|$page|$targetWidth';
+
+  @override
+  FilePreviewResult? getCachedBytesPreviewSync({
+    required String cacheKey,
+    int page = 1,
+    int targetWidth = 520,
+  }) {
+    if (cacheKey.trim().isEmpty) return null;
+    return _bytesPreviewCache.get(_bytesKey(cacheKey, page, targetWidth));
+  }
+
+  @override
+  Future<FilePreviewResult> loadFilePreviewFromBytes({
+    required String cacheKey,
+    required Uint8List bytes,
+    required String fileName,
+    String? mimeType,
+    int page = 1,
+    int targetWidth = 520,
+  }) async {
+    final fullKey = _bytesKey(cacheKey, page, targetWidth);
+    final cached = _bytesPreviewCache.get(fullKey);
+    if (cached != null) return cached;
+    final res = previewFileBytesCommon(
+      bytes: bytes,
+      fileName: fileName,
+      mimeType: mimeType,
+      page: page,
+    );
+    if (res.status != FilePreviewStatus.error) {
+      _bytesPreviewCache.put(fullKey, res);
+    }
+    return res;
   }
 
   @override

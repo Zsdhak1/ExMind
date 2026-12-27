@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 
 import '../models/github_sync_config.dart';
 import '../models/mind_map_project.dart';
+import '../models/sync_conflict_diff.dart';
 
 enum GitHubPushOutcome {
   synced,
@@ -18,14 +19,20 @@ class GitHubPushResult {
     required this.message,
     this.projectId,
     this.remoteSha,
+    this.knownRemoteSha,
     this.remoteProject,
+    this.conflictCause,
+    this.shaReconciled = false,
   });
 
   final GitHubPushOutcome outcome;
   final String message;
   final String? projectId;
   final String? remoteSha;
+  final String? knownRemoteSha;
   final MindMapProject? remoteProject;
+  final String? conflictCause;
+  final bool shaReconciled;
 }
 
 class GitHubPulledProject {
@@ -110,6 +117,23 @@ class GitHubDevicePollResult {
   final String? message;
 }
 
+/// 上传二进制资产到 GitHub 同步仓库后的返回值。
+class GitHubUploadedFile {
+  const GitHubUploadedFile({
+    required this.remotePath,
+    required this.sha,
+    required this.htmlUrl,
+    required this.downloadUrl,
+    required this.sizeBytes,
+  });
+
+  final String remotePath;
+  final String sha;
+  final String htmlUrl;
+  final String downloadUrl;
+  final int sizeBytes;
+}
+
 /// 基于 GitHub REST API + OAuth Device Flow 的纯 Dart 私有库同步服务（支持自动建库、SHA 冲突检测与可注入测试 Client）。
 class GitHubSyncService {
   GitHubSyncService({http.Client? client}) : _client = client ?? http.Client();
@@ -117,7 +141,52 @@ class GitHubSyncService {
   static const String _apiHost = 'https://api.github.com';
   static const String _oauthHost = 'https://github.com';
   static const Duration _httpTimeout = Duration(seconds: 30);
+  static const int maxBinaryUploadBytes = 20 * 1024 * 1024;
   final http.Client _client;
+
+  /// 将项目 ID、文件 ID 与原始文件名清洗后拼接为仓库内安全的资产路径。
+  static String buildAssetRemotePath(
+    GitHubSyncConfig config, {
+    required String projectId,
+    required String fileId,
+    required String fileName,
+  }) {
+    String sanitizeToken(String raw, String fallback, {int maxLen = 64}) {
+      var cleaned = raw.trim().replaceAll(RegExp(r'[^A-Za-z0-9._-]+'), '_');
+      while (cleaned.contains('..')) {
+        cleaned = cleaned.replaceAll('..', '_');
+      }
+      cleaned = cleaned.replaceAll(RegExp(r'^_+|_+$'), '');
+      if (cleaned.isEmpty) return fallback;
+      return cleaned.length > maxLen ? cleaned.substring(0, maxLen) : cleaned;
+    }
+
+    String sanitizeFileName(String raw) {
+      var base = raw.trim().replaceAll('\\', '/');
+      final slash = base.lastIndexOf('/');
+      if (slash >= 0) base = base.substring(slash + 1);
+      base = base.replaceAll(RegExp(r'[\x00-\x1F\x7F<>:"/\\|?*]+'), '_');
+      while (base.contains('..')) {
+        base = base.replaceAll('..', '_');
+      }
+      base = base.trim();
+      if (base.isEmpty) return 'file.bin';
+      if (base.length <= 120) return base;
+      final dot = base.lastIndexOf('.');
+      if (dot > 0 && base.length - dot <= 16) {
+        final ext = base.substring(dot);
+        return '${base.substring(0, 120 - ext.length)}$ext';
+      }
+      return base.substring(0, 120);
+    }
+
+    final safeProject = sanitizeToken(projectId, 'project');
+    final safeFileId = sanitizeToken(fileId, 'file');
+    final safeName = sanitizeFileName(fileName);
+    final base = config.normalizedBasePath;
+    final rel = 'assets/$safeProject/${safeFileId}_$safeName';
+    return base.isEmpty ? rel : '$base/$rel';
+  }
 
   Map<String, String> _tokenHeaders(String token) => <String, String>{
         'Authorization': 'Bearer ${token.trim()}',
@@ -479,6 +548,29 @@ class GitHubSyncService {
     );
   }
 
+  /// 读取单个项目的远端快照与 SHA（用于启动/切回前台/切项目轻量同步检测）。
+  Future<
+      ({
+        int statusCode,
+        String? sha,
+        MindMapProject? project,
+        String? decodeError,
+      })> fetchRemoteProjectSnapshot(
+    GitHubSyncConfig config,
+    String projectId,
+  ) async {
+    final res = await _fetchRemoteProjectFile(
+      config,
+      _projectRemotePath(config, projectId),
+    );
+    return (
+      statusCode: res.statusCode,
+      sha: res.sha,
+      project: res.project,
+      decodeError: res.decodeError,
+    );
+  }
+
   /// 推送单个项目到 GitHub，自动校验远端 SHA 防止多端覆盖冲突。
   Future<GitHubPushResult> pushProject(
     GitHubSyncConfig config,
@@ -508,12 +600,29 @@ class GitHubSyncService {
       final shaDiverged = existingRemoteSha != null &&
           (knownRemoteSha == null || knownRemoteSha != existingRemoteSha);
       if (shaDiverged && !forceOverwrite) {
+        if (existingRemoteProject != null &&
+            computeProjectSemanticHash(project) ==
+                computeProjectSemanticHash(existingRemoteProject)) {
+          return GitHubPushResult(
+            outcome: GitHubPushOutcome.synced,
+            projectId: project.id,
+            message: '云端与本地内容一致，已校准同步版本号',
+            remoteSha: existingRemoteSha,
+            knownRemoteSha: knownRemoteSha,
+            shaReconciled: true,
+          );
+        }
+        final cause = knownRemoteSha == null
+            ? '本地缺少上次同步基准，远端已存在同名项目'
+            : '远端已被其他设备更新（SHA 已变化）';
         return GitHubPushResult(
           outcome: GitHubPushOutcome.conflict,
           projectId: project.id,
-          message: '检测到远端文件已被其他设备更新（SHA 不一致），请选择「拉取云端」或「覆盖云端」',
+          message: '检测到远端文件已被其他设备更新（SHA 不一致），请查看冲突差异后选择处理方式',
           remoteSha: existingRemoteSha,
+          knownRemoteSha: knownRemoteSha,
           remoteProject: existingRemoteProject,
+          conflictCause: cause,
         );
       }
     } else if (remoteState.statusCode != 404) {
@@ -557,9 +666,11 @@ class GitHubSyncService {
       return GitHubPushResult(
         outcome: GitHubPushOutcome.conflict,
         projectId: project.id,
-        message: '提交时发生远端并发冲突 (409)，请重试或拉取最新版本',
+        message: '提交时发生远端并发冲突 (409)，请查看冲突差异后重试或拉取最新版本',
         remoteSha: freshSha,
+        knownRemoteSha: knownRemoteSha,
         remoteProject: freshProject,
+        conflictCause: '推送提交期间远端发生并发更新 (HTTP 409)',
       );
     }
     if (putResp.statusCode < 200 || putResp.statusCode >= 300) {
@@ -577,6 +688,7 @@ class GitHubSyncService {
       projectId: project.id,
       message: '已同步「${project.name}」到 ${config.repoFullName}',
       remoteSha: newSha,
+      knownRemoteSha: knownRemoteSha,
     );
   }
 
@@ -637,6 +749,163 @@ class GitHubSyncService {
       );
     }
     return out;
+  }
+
+  /// 将文件节点二进制内容上传至绑定的 GitHub 同步仓库（支持 409 SHA 重试与 20 MB 上限保护）。
+  Future<GitHubUploadedFile> uploadBinaryFile(
+    GitHubSyncConfig config, {
+    required String remotePath,
+    required Uint8List bytes,
+    String? existingSha,
+    String? commitMessage,
+  }) async {
+    if (!config.isConfigured) {
+      throw const FormatException('GitHub 同步尚未配置');
+    }
+    if (bytes.length > maxBinaryUploadBytes) {
+      throw const FormatException('文件超过 20 MB 上限，无法同步至 GitHub 仓库');
+    }
+    final cleanPath = remotePath.trim().replaceAll(RegExp(r'^/+'), '');
+    if (cleanPath.isEmpty || cleanPath.contains('..')) {
+      throw const FormatException('远端文件路径无效');
+    }
+
+    String? sha = existingSha?.trim().isNotEmpty == true
+        ? existingSha!.trim()
+        : null;
+    if (sha == null) {
+      final checkResp = await _client
+          .get(
+            _contentsUri(config, cleanPath, withRef: true),
+            headers: _headers(config),
+          )
+          .timeout(_httpTimeout);
+      if (checkResp.statusCode == 200) {
+        final meta = jsonDecode(checkResp.body);
+        if (meta is Map<String, dynamic>) {
+          sha = meta['sha']?.toString();
+        }
+      } else if (checkResp.statusCode != 404) {
+        throw Exception('查询远端文件状态失败 (${checkResp.statusCode})');
+      }
+    }
+
+    final encodedContent = base64Encode(bytes);
+    final branch = config.branch.trim();
+    final msg = commitMessage ?? 'sync(exmind): upload asset $cleanPath';
+
+    Future<http.Response> sendPut(String? currentSha) {
+      final body = <String, dynamic>{
+        'message': msg,
+        'content': encodedContent,
+        'branch': branch,
+        'sha': ?currentSha,
+      };
+      return _client
+          .put(
+            _contentsUri(config, cleanPath, withRef: false),
+            headers: _headers(config),
+            body: jsonEncode(body),
+          )
+          .timeout(_httpTimeout);
+    }
+
+    var putResp = await sendPut(sha);
+    if (putResp.statusCode == 409) {
+      final refetch = await _client
+          .get(
+            _contentsUri(config, cleanPath, withRef: true),
+            headers: _headers(config),
+          )
+          .timeout(_httpTimeout);
+      if (refetch.statusCode == 200) {
+        final meta = jsonDecode(refetch.body);
+        if (meta is Map<String, dynamic>) {
+          sha = meta['sha']?.toString();
+        }
+      }
+      putResp = await sendPut(sha);
+    }
+    if (putResp.statusCode < 200 || putResp.statusCode >= 300) {
+      throw Exception('上传文件至 GitHub 失败 (${putResp.statusCode})：${putResp.body}');
+    }
+
+    final data = jsonDecode(putResp.body) as Map<String, dynamic>;
+    final content = data['content'] as Map<String, dynamic>?;
+    final owner = Uri.encodeComponent(config.owner.trim());
+    final repo = Uri.encodeComponent(config.repo.trim());
+    final encodedBranch = Uri.encodeComponent(branch);
+    final encodedSegments =
+        cleanPath.split('/').map(Uri.encodeComponent).join('/');
+    final htmlUrl = content?['html_url']?.toString().trim().isNotEmpty == true
+        ? content!['html_url'].toString().trim()
+        : 'https://github.com/$owner/$repo/blob/$encodedBranch/$encodedSegments';
+    final downloadUrl =
+        content?['download_url']?.toString().trim().isNotEmpty == true
+            ? content!['download_url'].toString().trim()
+            : 'https://raw.githubusercontent.com/$owner/$repo/$encodedBranch/$encodedSegments';
+    final newSha = content?['sha']?.toString() ?? sha ?? '';
+    return GitHubUploadedFile(
+      remotePath: cleanPath,
+      sha: newSha,
+      htmlUrl: htmlUrl,
+      downloadUrl: downloadUrl,
+      sizeBytes: bytes.length,
+    );
+  }
+
+  /// 从绑定的 GitHub 同步仓库下载二进制文件内容（支持 raw、JSON content 与 Git Blob 回退）。
+  Future<Uint8List> downloadBinaryFile(
+    GitHubSyncConfig config, {
+    required String remotePath,
+    String? expectedSha,
+  }) async {
+    if (!config.isConfigured) {
+      throw const FormatException('GitHub 同步尚未配置');
+    }
+    final cleanPath = remotePath.trim().replaceAll(RegExp(r'^/+'), '');
+    if (cleanPath.isEmpty || cleanPath.contains('..')) {
+      throw const FormatException('远端文件路径无效');
+    }
+    final headers = <String, String>{
+      ..._headers(config),
+      'Accept': 'application/vnd.github.raw+json',
+    };
+    final resp = await _client
+        .get(
+          _contentsUri(config, cleanPath, withRef: true),
+          headers: headers,
+        )
+        .timeout(_httpTimeout);
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw Exception('下载远端文件失败 (${resp.statusCode})');
+    }
+    final contentType = (resp.headers['content-type'] ?? '').toLowerCase();
+    if (contentType.contains('application/json')) {
+      final decoded = jsonDecode(resp.body);
+      if (decoded is Map<String, dynamic>) {
+        final sha = decoded['sha']?.toString() ?? expectedSha;
+        var rawB64 =
+            (decoded['content'] as String?)?.replaceAll(RegExp(r'\s+'), '');
+        if ((rawB64 == null || rawB64.isEmpty) &&
+            sha != null &&
+            sha.isNotEmpty) {
+          rawB64 = await _fetchBlobContentBase64(config, sha);
+        }
+        if (rawB64 != null && rawB64.isNotEmpty) {
+          final bytes = Uint8List.fromList(base64Decode(rawB64));
+          if (bytes.length > maxBinaryUploadBytes) {
+            throw const FormatException('远端文件超过 20 MB 上限');
+          }
+          return bytes;
+        }
+      }
+      throw const FormatException('远端文件内容为空或格式异常');
+    }
+    if (resp.bodyBytes.length > maxBinaryUploadBytes) {
+      throw const FormatException('远端文件超过 20 MB 上限');
+    }
+    return Uint8List.fromList(resp.bodyBytes);
   }
 
   void close() => _client.close();

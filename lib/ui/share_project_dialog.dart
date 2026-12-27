@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/mind_map_project.dart';
+import '../models/mind_node.dart';
 import '../services/share_relay_service.dart';
 
 /// 弹出「生成在线分享链接」弹窗：选择有效期、自动脱敏上传、复制链接与随时撤销。
@@ -12,6 +13,11 @@ Future<void> showShareProjectDialog(
   BuildContext context, {
   required MindMapProject project,
   ShareRelayService? service,
+  Future<Uint8List?> Function(MindNode node)? resolveOnlineFileBytes,
+  ValueChanged<CreatedShareResult>? onShareCreated,
+  ValueChanged<String>? onShareRevoked,
+  int existingShareCount = 0,
+  VoidCallback? onOpenShareLinksManager,
 }) {
   return showAetherDialog<void>(
     context: context,
@@ -33,6 +39,11 @@ Future<void> showShareProjectDialog(
     builder: (_) => _ShareProjectDialogBody(
       project: project,
       service: service ?? ShareRelayService(),
+      resolveOnlineFileBytes: resolveOnlineFileBytes,
+      onShareCreated: onShareCreated,
+      onShareRevoked: onShareRevoked,
+      existingShareCount: existingShareCount,
+      onOpenShareLinksManager: onOpenShareLinksManager,
     ),
   );
 }
@@ -76,10 +87,20 @@ class _ShareProjectDialogBody extends StatefulWidget {
   const _ShareProjectDialogBody({
     required this.project,
     required this.service,
+    this.resolveOnlineFileBytes,
+    this.onShareCreated,
+    this.onShareRevoked,
+    this.existingShareCount = 0,
+    this.onOpenShareLinksManager,
   });
 
   final MindMapProject project;
   final ShareRelayService service;
+  final Future<Uint8List?> Function(MindNode node)? resolveOnlineFileBytes;
+  final ValueChanged<CreatedShareResult>? onShareCreated;
+  final ValueChanged<String>? onShareRevoked;
+  final int existingShareCount;
+  final VoidCallback? onOpenShareLinksManager;
 
   @override
   State<_ShareProjectDialogBody> createState() =>
@@ -91,12 +112,27 @@ class _ShareProjectDialogBodyState extends State<_ShareProjectDialogBody> {
   Timer? _copiedTimer;
 
   int _ttlHours = 72;
+  int _sessionCreatedDelta = 0;
   bool _creating = false;
   bool _revoking = false;
   bool _copied = false;
   bool _revoked = false;
+  String? _uploadProgressText;
   CreatedShareResult? _created;
   String? _error;
+
+  int _countOnlineViewableFiles() {
+    var count = 0;
+    for (final sheet in widget.project.resolvedSheets) {
+      for (final node in sheet.nodes.values) {
+        if (node.kind == NodeKind.file &&
+            node.payload?.onlineViewable == true) {
+          count++;
+        }
+      }
+    }
+    return count;
+  }
 
   @override
   void dispose() {
@@ -111,29 +147,48 @@ class _ShareProjectDialogBodyState extends State<_ShareProjectDialogBody> {
       _creating = true;
       _error = null;
       _revoked = false;
+      _uploadProgressText = null;
     });
     try {
-      final result = await widget.service.createShare(
-        widget.project,
-        ttlHours: _ttlHours,
-      );
+      final onlineCount = _countOnlineViewableFiles();
+      final result = (onlineCount > 0 && widget.resolveOnlineFileBytes != null)
+          ? await widget.service.createShareWithOnlineFiles(
+              widget.project,
+              resolveFileBytes: widget.resolveOnlineFileBytes!,
+              ttlHours: _ttlHours,
+              onFileProgress: (done, total, fileName) {
+                if (!mounted) return;
+                setState(() {
+                  _uploadProgressText = '正在上传在线文件 $done/$total：$fileName';
+                });
+              },
+            )
+          : await widget.service.createShare(
+              widget.project,
+              ttlHours: _ttlHours,
+            );
       if (!mounted) return;
+      widget.onShareCreated?.call(result);
       _urlController.text = result.shareUrl;
       setState(() {
         _creating = false;
+        _uploadProgressText = null;
         _created = result;
+        _sessionCreatedDelta++;
         _copied = false;
       });
     } on ShareRelayException catch (e) {
       if (!mounted) return;
       setState(() {
         _creating = false;
+        _uploadProgressText = null;
         _error = e.message;
       });
     } catch (_) {
       if (!mounted) return;
       setState(() {
         _creating = false;
+        _uploadProgressText = null;
         _error = '生成分享链接失败，请稍后重试';
       });
     }
@@ -165,12 +220,23 @@ class _ShareProjectDialogBodyState extends State<_ShareProjectDialogBody> {
         shareId: created.shareId,
         deleteToken: created.deleteToken,
       );
+      for (final file in created.uploadedFiles) {
+        try {
+          await widget.service.revokeShareFile(
+            fileId: file.fileId,
+            deleteToken: file.deleteToken,
+          );
+        } catch (_) {}
+      }
       if (!mounted) return;
+      widget.onShareRevoked?.call(created.shareId);
       _copiedTimer?.cancel();
       _urlController.clear();
       setState(() {
         _revoking = false;
         _created = null;
+        _sessionCreatedDelta =
+            _sessionCreatedDelta > 0 ? _sessionCreatedDelta - 1 : 0;
         _copied = false;
         _revoked = true;
       });
@@ -230,6 +296,23 @@ class _ShareProjectDialogBodyState extends State<_ShareProjectDialogBody> {
             compact: true,
             message: '自动脱敏本机磁盘路径与本地目录，保留导图结构、备注与缩略图；到期后服务器自动删除。',
           ),
+          if (_countOnlineViewableFiles() > 0 && created == null)
+            AetherInlineAlert(
+              tone: AetherFeedbackTone.info,
+              compact: true,
+              message:
+                  '包含 ${_countOnlineViewableFiles()} 个已标记可在线查看的文件节点，创建分享时将一并临时上传（随分享同步过期与撤销）。',
+            ),
+          if (_uploadProgressText != null)
+            Text(
+              _uploadProgressText!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                color: colors.onSurfaceVariant,
+              ),
+            ),
           if (created == null) ...[
             if (_revoked)
               const AetherInlineAlert(
@@ -296,8 +379,17 @@ class _ShareProjectDialogBodyState extends State<_ShareProjectDialogBody> {
             AetherInlineAlert(
               tone: AetherFeedbackTone.success,
               compact: true,
-              message: '链接已生成，有效期至 ${_formatExpiry(created.expiresAt)}',
+              message: created.uploadedFiles.isNotEmpty
+                  ? '链接已生成（已随分享上传 ${created.uploadedFiles.length} 个在线文件），有效期至 ${_formatExpiry(created.expiresAt)}'
+                  : '链接已生成，有效期至 ${_formatExpiry(created.expiresAt)}',
             ),
+            if (created.skippedOnlineFileNames.isNotEmpty)
+              AetherInlineAlert(
+                tone: AetherFeedbackTone.warning,
+                compact: true,
+                message:
+                    '以下文件未能随分享上传（可能缺失或超过 15 MB）：${created.skippedOnlineFileNames.join('、')}',
+              ),
             AetherTextField(
               key: const ValueKey('share_url_field'),
               controller: _urlController,
@@ -355,6 +447,32 @@ class _ShareProjectDialogBodyState extends State<_ShareProjectDialogBody> {
                   ],
                 ),
               ],
+            ),
+          ],
+          if (widget.onOpenShareLinksManager != null) ...[
+            const AetherDivider(thickness: 0.6),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Builder(
+                builder: (ctx) {
+                  final total =
+                      widget.existingShareCount + _sessionCreatedDelta;
+                  return AetherButton(
+                    key: const ValueKey('share_open_manager_btn'),
+                    label: total > 0 ? '管理已生成链接 ($total)' : '管理已生成链接',
+                    leadingIcon: AetherIcons.history,
+                    variant: AetherButtonVariant.text,
+                    tone: AetherTone.neutral,
+                    size: AetherControlSize.small,
+                    onPressed: busy
+                        ? null
+                        : () {
+                            Navigator.of(ctx).pop();
+                            widget.onOpenShareLinksManager!();
+                          },
+                  );
+                },
+              ),
             ),
           ],
         ],

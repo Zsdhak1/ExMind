@@ -110,6 +110,14 @@ class NodePayload {
     this.pageCount,
     this.fileSizeBytes,
     this.previewAspectRatio,
+    this.onlineViewable = false,
+    this.remoteRepoPath,
+    this.remoteFileSha,
+    this.remoteContentHash,
+    this.onlineViewUrl,
+    this.onlineDownloadUrl,
+    this.remoteFileId,
+    this.onlineUploadedAt,
     List<NodeChecklistItem> checklistItems = const <NodeChecklistItem>[],
     this.codeLanguage,
     this.codeContent,
@@ -151,6 +159,31 @@ class NodePayload {
 
   /// 预览画幅宽高比（宽 / 高），预先缓存以避免异步渲染完成时画布跳动。
   final double? previewAspectRatio;
+
+  // ── 可选在线查看与远程持久化字段（仅当非默认/非空时序列化）──
+  final bool onlineViewable;
+  final String? remoteRepoPath;
+  final String? remoteFileSha;
+  final String? remoteContentHash;
+  final String? onlineViewUrl;
+  final String? onlineDownloadUrl;
+  final String? remoteFileId;
+  final DateTime? onlineUploadedAt;
+
+  /// 是否已绑定可远程读取的在线源（公网直链或 GitHub 同步库路径）。
+  bool get hasOnlineSource =>
+      (onlineDownloadUrl?.trim().isNotEmpty ?? false) ||
+      (onlineViewUrl?.trim().isNotEmpty ?? false) ||
+      (remoteRepoPath?.trim().isNotEmpty ?? false);
+
+  /// 优先返回可供浏览器直接查看的链接，缺省回退至文件引用上的备用网址。
+  String? get effectiveOnlineViewUrl {
+    final direct = onlineViewUrl?.trim();
+    if (direct != null && direct.isNotEmpty) return direct;
+    final fallback = fileRef?.webFallbackUrl?.trim();
+    if (fallback != null && fallback.isNotEmpty) return fallback;
+    return null;
+  }
 
   // ── 阶段 C 功能节点字段（提前结构化预留，保持零迁移）──
   final List<NodeChecklistItem> checklistItems;
@@ -205,6 +238,14 @@ class NodePayload {
     Object? pageCount = _payloadUnset,
     Object? fileSizeBytes = _payloadUnset,
     Object? previewAspectRatio = _payloadUnset,
+    bool? onlineViewable,
+    Object? remoteRepoPath = _payloadUnset,
+    Object? remoteFileSha = _payloadUnset,
+    Object? remoteContentHash = _payloadUnset,
+    Object? onlineViewUrl = _payloadUnset,
+    Object? onlineDownloadUrl = _payloadUnset,
+    Object? remoteFileId = _payloadUnset,
+    Object? onlineUploadedAt = _payloadUnset,
     List<NodeChecklistItem>? checklistItems,
     Object? codeLanguage = _payloadUnset,
     Object? codeContent = _payloadUnset,
@@ -265,6 +306,28 @@ class NodePayload {
       previewAspectRatio: identical(previewAspectRatio, _payloadUnset)
           ? this.previewAspectRatio
           : previewAspectRatio as double?,
+      onlineViewable: onlineViewable ?? this.onlineViewable,
+      remoteRepoPath: identical(remoteRepoPath, _payloadUnset)
+          ? this.remoteRepoPath
+          : remoteRepoPath as String?,
+      remoteFileSha: identical(remoteFileSha, _payloadUnset)
+          ? this.remoteFileSha
+          : remoteFileSha as String?,
+      remoteContentHash: identical(remoteContentHash, _payloadUnset)
+          ? this.remoteContentHash
+          : remoteContentHash as String?,
+      onlineViewUrl: identical(onlineViewUrl, _payloadUnset)
+          ? this.onlineViewUrl
+          : onlineViewUrl as String?,
+      onlineDownloadUrl: identical(onlineDownloadUrl, _payloadUnset)
+          ? this.onlineDownloadUrl
+          : onlineDownloadUrl as String?,
+      remoteFileId: identical(remoteFileId, _payloadUnset)
+          ? this.remoteFileId
+          : remoteFileId as String?,
+      onlineUploadedAt: identical(onlineUploadedAt, _payloadUnset)
+          ? this.onlineUploadedAt
+          : onlineUploadedAt as DateTime?,
       checklistItems: checklistItems ?? this.checklistItems,
       codeLanguage: identical(codeLanguage, _payloadUnset)
           ? this.codeLanguage
@@ -326,6 +389,16 @@ class NodePayload {
     if (previewAspectRatio != null) {
       map['previewAspectRatio'] = previewAspectRatio;
     }
+    if (onlineViewable) map['onlineViewable'] = true;
+    if (remoteRepoPath != null) map['remoteRepoPath'] = remoteRepoPath;
+    if (remoteFileSha != null) map['remoteFileSha'] = remoteFileSha;
+    if (remoteContentHash != null) map['remoteContentHash'] = remoteContentHash;
+    if (onlineViewUrl != null) map['onlineViewUrl'] = onlineViewUrl;
+    if (onlineDownloadUrl != null) map['onlineDownloadUrl'] = onlineDownloadUrl;
+    if (remoteFileId != null) map['remoteFileId'] = remoteFileId;
+    if (onlineUploadedAt != null) {
+      map['onlineUploadedAt'] = onlineUploadedAt!.toUtc().toIso8601String();
+    }
     if (checklistItems.isNotEmpty) {
       map['checklistItems'] = checklistItems.map((e) => e.toJson()).toList();
     }
@@ -351,6 +424,7 @@ class NodePayload {
     );
     final rawItems =
         json['checklistItems'] as List<dynamic>? ?? const <dynamic>[];
+    final rawUploadedAt = json['onlineUploadedAt'] as String?;
     return NodePayload(
       imageLocalPath: json['imageLocalPath'] as String?,
       imageManagedPath: json['imageManagedPath'] as String?,
@@ -369,6 +443,15 @@ class NodePayload {
       pageCount: (json['pageCount'] as num?)?.toInt(),
       fileSizeBytes: (json['fileSizeBytes'] as num?)?.toInt(),
       previewAspectRatio: (json['previewAspectRatio'] as num?)?.toDouble(),
+      onlineViewable: json['onlineViewable'] == true,
+      remoteRepoPath: json['remoteRepoPath'] as String?,
+      remoteFileSha: json['remoteFileSha'] as String?,
+      remoteContentHash: json['remoteContentHash'] as String?,
+      onlineViewUrl: json['onlineViewUrl'] as String?,
+      onlineDownloadUrl: json['onlineDownloadUrl'] as String?,
+      remoteFileId: json['remoteFileId'] as String?,
+      onlineUploadedAt:
+          rawUploadedAt == null ? null : DateTime.tryParse(rawUploadedAt),
       checklistItems: rawItems
           .whereType<Map<String, dynamic>>()
           .map(NodeChecklistItem.fromJson)
@@ -385,4 +468,89 @@ class NodePayload {
       calloutTone: json['calloutTone'] as String?,
     );
   }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! NodePayload) return false;
+    if (checklistItems.length != other.checklistItems.length) return false;
+    for (var i = 0; i < checklistItems.length; i++) {
+      if (checklistItems[i] != other.checklistItems[i]) return false;
+    }
+    return imageLocalPath == other.imageLocalPath &&
+        imageManagedPath == other.imageManagedPath &&
+        imageWebUrl == other.imageWebUrl &&
+        imageNaturalWidth == other.imageNaturalWidth &&
+        imageNaturalHeight == other.imageNaturalHeight &&
+        thumbnailBase64 == other.thumbnailBase64 &&
+        thumbnailMime == other.thumbnailMime &&
+        thumbnailWidth == other.thumbnailWidth &&
+        thumbnailHeight == other.thumbnailHeight &&
+        thumbnailSourceKey == other.thumbnailSourceKey &&
+        displayWidth == other.displayWidth &&
+        fileRef == other.fileRef &&
+        fileDisplayMode == other.fileDisplayMode &&
+        previewPage == other.previewPage &&
+        pageCount == other.pageCount &&
+        fileSizeBytes == other.fileSizeBytes &&
+        previewAspectRatio == other.previewAspectRatio &&
+        onlineViewable == other.onlineViewable &&
+        remoteRepoPath == other.remoteRepoPath &&
+        remoteFileSha == other.remoteFileSha &&
+        remoteContentHash == other.remoteContentHash &&
+        onlineViewUrl == other.onlineViewUrl &&
+        onlineDownloadUrl == other.onlineDownloadUrl &&
+        remoteFileId == other.remoteFileId &&
+        onlineUploadedAt == other.onlineUploadedAt &&
+        codeLanguage == other.codeLanguage &&
+        codeContent == other.codeContent &&
+        linkUrl == other.linkUrl &&
+        linkDomain == other.linkDomain &&
+        linkDescription == other.linkDescription &&
+        metricValue == other.metricValue &&
+        metricTarget == other.metricTarget &&
+        metricUnit == other.metricUnit &&
+        metricProgress == other.metricProgress &&
+        calloutTone == other.calloutTone;
+  }
+
+  @override
+  int get hashCode => Object.hashAll(<Object?>[
+        imageLocalPath,
+        imageManagedPath,
+        imageWebUrl,
+        imageNaturalWidth,
+        imageNaturalHeight,
+        thumbnailBase64,
+        thumbnailMime,
+        thumbnailWidth,
+        thumbnailHeight,
+        thumbnailSourceKey,
+        displayWidth,
+        fileRef,
+        fileDisplayMode,
+        previewPage,
+        pageCount,
+        fileSizeBytes,
+        previewAspectRatio,
+        onlineViewable,
+        remoteRepoPath,
+        remoteFileSha,
+        remoteContentHash,
+        onlineViewUrl,
+        onlineDownloadUrl,
+        remoteFileId,
+        onlineUploadedAt,
+        Object.hashAll(checklistItems),
+        codeLanguage,
+        codeContent,
+        linkUrl,
+        linkDomain,
+        linkDescription,
+        metricValue,
+        metricTarget,
+        metricUnit,
+        metricProgress,
+        calloutTone,
+      ]);
 }

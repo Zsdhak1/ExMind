@@ -50,6 +50,79 @@ class IoMediaPreviewService implements MediaPreviewService {
     _latestSyncKeyByTarget.clear();
   }
 
+  String _bytesCacheKey(String cacheKey, int page, int targetWidth) =>
+      'bytes|$cacheKey|$page|$targetWidth';
+
+  @override
+  FilePreviewResult? getCachedBytesPreviewSync({
+    required String cacheKey,
+    int page = 1,
+    int targetWidth = 520,
+  }) {
+    if (cacheKey.trim().isEmpty) return null;
+    return _previewCache.get(_bytesCacheKey(cacheKey, page, targetWidth));
+  }
+
+  @override
+  Future<FilePreviewResult> loadFilePreviewFromBytes({
+    required String cacheKey,
+    required Uint8List bytes,
+    required String fileName,
+    String? mimeType,
+    int page = 1,
+    int targetWidth = 520,
+  }) {
+    final fullKey = _bytesCacheKey(cacheKey, page, targetWidth);
+    final cached = _previewCache.get(fullKey);
+    if (cached != null) return Future<FilePreviewResult>.value(cached);
+    final pending = _inflight[fullKey];
+    if (pending != null) return pending;
+
+    final badge = describeFileType(fileName, mimeType);
+    final future = _renderPool.run(() async {
+      FilePreviewResult result;
+      if (badge.category == 'pdf') {
+        try {
+          final cacheDir = await _previewCacheDir();
+          final hash = _fnv1aHex(cacheKey);
+          final outPdf = File(
+            '${cacheDir.path}${Platform.pathSeparator}online_$hash.pdf',
+          );
+          if (!await outPdf.exists() || await outPdf.length() != bytes.length) {
+            await outPdf.writeAsBytes(bytes, flush: true);
+            _schedulePreviewCachePrune(cacheDir);
+          }
+          result = await _renderPdfPage(
+            pdfPath: outPdf.path,
+            page: page,
+            targetWidth: targetWidth,
+            modeLabel: '在线 PDF 预览',
+          );
+        } catch (e) {
+          result = FilePreviewResult(
+            status: FilePreviewStatus.error,
+            message: '在线 PDF 预览失败：$e',
+          );
+        }
+      } else {
+        result = previewFileBytesCommon(
+          bytes: bytes,
+          fileName: fileName,
+          mimeType: mimeType,
+          page: page,
+          maxTextBytes: _maxTextPreviewBytes,
+        );
+      }
+      if (result.status != FilePreviewStatus.error) {
+        _previewCache.put(fullKey, result);
+      }
+      return result;
+    });
+    _inflight[fullKey] = future;
+    future.whenComplete(() => _inflight.remove(fullKey));
+    return future;
+  }
+
   Future<Directory> _mediaDirForProject(String projectId) async {
     final safeProject =
         projectId.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');

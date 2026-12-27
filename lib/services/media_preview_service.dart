@@ -127,7 +127,99 @@ abstract class MediaPreviewService {
     int targetWidth = 520,
   });
 
+  /// 同步查询在线字节流预览的内存缓存。
+  FilePreviewResult? getCachedBytesPreviewSync({
+    required String cacheKey,
+    int page = 1,
+    int targetWidth = 520,
+  }) =>
+      null;
+
+  /// 从已拉取的文件字节生成节点预览（支持图片、Markdown/文本/代码、DOCX、PPTX，以及 IO 端多页 PDF）。
+  Future<FilePreviewResult> loadFilePreviewFromBytes({
+    required String cacheKey,
+    required Uint8List bytes,
+    required String fileName,
+    String? mimeType,
+    int page = 1,
+    int targetWidth = 520,
+  }) async {
+    return previewFileBytesCommon(
+      bytes: bytes,
+      fileName: fileName,
+      mimeType: mimeType,
+      page: page,
+    );
+  }
+
   void clearMemoryCache();
+}
+
+/// 跨平台通用的内存字节预览解析（图片 / PPTX / DOCX / 文本与代码）。
+FilePreviewResult previewFileBytesCommon({
+  required Uint8List bytes,
+  required String fileName,
+  String? mimeType,
+  int page = 1,
+  int maxTextBytes = 12 * 1024,
+}) {
+  final badge = describeFileType(fileName, mimeType);
+  final lower = fileName.trim().toLowerCase();
+  switch (badge.category) {
+    case 'image':
+      final dims = probeImageHeaderBytes(bytes);
+      final ratio = (dims != null && dims.height > 0)
+          ? (dims.width / dims.height).clamp(0.45, 2.5)
+          : 1.5;
+      return FilePreviewResult(
+        status: FilePreviewStatus.readyImage,
+        imageBytes: bytes,
+        pageIndex: 1,
+        pageCount: 1,
+        aspectRatio: ratio,
+        modeLabel: '在线图片预览',
+      );
+    case 'ppt':
+      if (lower.endsWith('.pptx')) {
+        return parsePptxBytesFallback(bytes, page: page);
+      }
+      return const FilePreviewResult(
+        status: FilePreviewStatus.unsupported,
+        message: '在线暂仅支持 PPTX 内嵌预览，可点击右上角在浏览器中打开或下载',
+      );
+    case 'doc':
+      if (lower.endsWith('.docx')) {
+        return parseDocxBytesFallback(bytes);
+      }
+      return const FilePreviewResult(
+        status: FilePreviewStatus.unsupported,
+        message: '在线暂仅支持 DOCX 内嵌预览，可点击右上角在浏览器中打开或下载',
+      );
+    case 'text':
+      final slice =
+          bytes.length > maxTextBytes ? bytes.sublist(0, maxTextBytes) : bytes;
+      final text = utf8.decode(slice, allowMalformed: true);
+      final lines = LineSplitter.split(text).take(36).toList();
+      return FilePreviewResult(
+        status: FilePreviewStatus.readyText,
+        textContent: lines.isEmpty ? '（空文件）' : lines.join('\n'),
+        pageIndex: 1,
+        pageCount: 1,
+        aspectRatio: 1.28,
+        modeLabel: '在线文本预览',
+        truncated: bytes.length > maxTextBytes || lines.length >= 36,
+      );
+    case 'pdf':
+      return const FilePreviewResult(
+        status: FilePreviewStatus.unsupported,
+        message: '在线 PDF 已就绪，点击右上角即可在浏览器中直接预览或下载',
+      );
+    default:
+      return FilePreviewResult(
+        status: FilePreviewStatus.unsupported,
+        message: '${badge.shortLabel} 文件暂不支持内嵌直览，可点击右上角打开或下载',
+      );
+  }
 }
 
 /// 纯 Dart 文件类型分类与展示元信息。

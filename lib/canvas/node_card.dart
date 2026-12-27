@@ -108,6 +108,7 @@ class NodeCard extends StatefulWidget {
     this.onOpenFileExternal,
     this.onOpenMediaLightbox,
     this.onRelocateMedia,
+    this.onResolveOnlineFileBytes,
     this.onToggleChecklistItem,
     this.onEditRichContent,
     this.onOpenLinkExternal,
@@ -167,6 +168,7 @@ class NodeCard extends StatefulWidget {
   final VoidCallback? onOpenFileExternal;
   final VoidCallback? onOpenMediaLightbox;
   final VoidCallback? onRelocateMedia;
+  final Future<Uint8List?> Function(MindNode node)? onResolveOnlineFileBytes;
   final ValueChanged<String>? onToggleChecklistItem;
   final VoidCallback? onEditRichContent;
   final VoidCallback? onOpenLinkExternal;
@@ -652,6 +654,7 @@ class _NodeCardState extends State<NodeCard> {
         onOpenLightbox: widget.onOpenMediaLightbox ?? () {},
         onTapPreview: () => _handleTap(preferLightboxOnDoubleTap: true),
         onRelocateMedia: widget.onRelocateMedia ?? () {},
+        onResolveOnlineFileBytes: widget.onResolveOnlineFileBytes,
       );
     } else if (isRichNonEditing && widget.node.kind == NodeKind.checklist) {
       primaryBody = ChecklistNodeBody(

@@ -687,6 +687,20 @@ extension MindMapControllerAi on MindMapController {
       await flushSave();
       await _persistNewProject(project, switchToIt: true);
       _safeNotify();
+      final childIds = project.nodes.keys
+          .where((id) => id != project.rootNodeId)
+          .toList(growable: false);
+      if (childIds.isNotEmpty) {
+        emitAiCanvasEffect(
+          kind: AiCanvasEffectKind.nodesInserted,
+          projectId: project.id,
+          sheetId: project.activeSheetId,
+          parentNodeId: project.rootNodeId,
+          nodeIds: childIds,
+          sourceLabel: 'AI 助手',
+          actionSummary: '生成 ${childIds.length} 项',
+        );
+      }
       return project;
     } finally {
       _isAiGeneratingMap = false;
@@ -825,6 +839,7 @@ extension MindMapControllerAi on MindMapController {
 
     final contextSummary = buildNodeContextSummary(nodeId);
     _aiDecomposingKeys.add(opKey);
+    setNodeAiThinking(nodeId, true);
     _safeNotify();
     try {
       final drafts = await _aiService.decomposeNode(
@@ -845,6 +860,7 @@ extension MindMapControllerAi on MindMapController {
         reviewSummaryBuilder: (count) => 'AI 拆解新增 $count 个子任务',
       );
     } finally {
+      setNodeAiThinking(nodeId, false);
       _aiDecomposingKeys.remove(opKey);
       _safeNotify();
     }
@@ -923,6 +939,17 @@ extension MindMapControllerAi on MindMapController {
     _commitMutation(
       project.copyWith(nodes: updatedNodes, updatedAt: now),
     );
+    if (allInsertedIds.isNotEmpty) {
+      emitAiCanvasEffect(
+        kind: AiCanvasEffectKind.nodesInserted,
+        projectId: project.id,
+        sheetId: project.activeSheetId,
+        parentNodeId: parentId,
+        nodeIds: allInsertedIds.toList(growable: false),
+        sourceLabel: 'AI 助手',
+        actionSummary: '新增 ${allInsertedIds.length} 项',
+      );
+    }
     if (selectInserted) {
       setSelectedNodes(newTopIds.toSet(), primaryId: newTopIds.first);
     }
@@ -963,6 +990,7 @@ extension MindMapControllerAi on MindMapController {
     if (_aiDecomposingKeys.contains(opKey)) return 0;
 
     _aiDecomposingKeys.add(opKey);
+    setNodeAiThinking(nodeId, true);
     _safeNotify();
     try {
       final bundle = await buildAiContextBundle(
@@ -998,6 +1026,7 @@ extension MindMapControllerAi on MindMapController {
         reviewSummaryBuilder: (count) => 'AI 文档/图片提炼新增 $count 个节点',
       );
     } finally {
+      setNodeAiThinking(nodeId, false);
       _aiDecomposingKeys.remove(opKey);
       _safeNotify();
     }
@@ -1049,8 +1078,19 @@ extension MindMapControllerAi on MindMapController {
 
   /// 全部接受当前待审阅的 AI 节点（保留节点并清除审阅态，撤销栈仍保留 preSnapshot）。
   void acceptAllPendingAiNodes() {
-    if (pendingAiReview == null) return;
+    final review = pendingAiReview;
+    if (review == null) return;
+    final acceptedIds = review.pendingNodeIds.toList(growable: false);
     _pendingAiReview = null;
+    emitAiCanvasEffect(
+      kind: AiCanvasEffectKind.nodesAccepted,
+      projectId: review.projectId,
+      sheetId: review.sheetId,
+      parentNodeId: review.parentNodeId,
+      nodeIds: acceptedIds,
+      sourceLabel: 'AI 助手',
+      actionSummary: '已接受',
+    );
     _safeNotify();
   }
 
@@ -1108,10 +1148,30 @@ extension MindMapControllerAi on MindMapController {
       _selectedNodeIds.removeWhere(expandedRemove.contains);
     }
 
+    final keptIds = review.keptNodeIds.toList(growable: false);
+    final rejectedIds = expandedRemove.toList(growable: false);
+    emitAiCanvasEffect(
+      kind: AiCanvasEffectKind.nodesRejected,
+      projectId: review.projectId,
+      sheetId: review.sheetId,
+      parentNodeId: review.parentNodeId,
+      nodeIds: rejectedIds,
+      sourceLabel: 'AI 助手',
+    );
     _pendingAiReview = null;
     _commitMutation(
       project.copyWith(nodes: updatedNodes, updatedAt: now),
     );
+    if (keptIds.isNotEmpty) {
+      emitAiCanvasEffect(
+        kind: AiCanvasEffectKind.nodesAccepted,
+        projectId: review.projectId,
+        sheetId: review.sheetId,
+        parentNodeId: review.parentNodeId,
+        nodeIds: keptIds,
+        sourceLabel: 'AI 助手',
+      );
+    }
   }
 
   /// 全部拒绝当前待审阅的 AI 节点：
@@ -1121,6 +1181,14 @@ extension MindMapControllerAi on MindMapController {
     final review = pendingAiReview;
     final project = _activeProject;
     if (review == null || project == null) return;
+    emitAiCanvasEffect(
+      kind: AiCanvasEffectKind.nodesRejected,
+      projectId: review.projectId,
+      sheetId: review.sheetId,
+      parentNodeId: review.parentNodeId,
+      nodeIds: review.pendingNodeIds.toList(growable: false),
+      sourceLabel: 'AI 助手',
+    );
     if (_undoStack.isNotEmpty &&
         identical(_undoStack.last, review.preSnapshot) &&
         project.activeSheetId == review.sheetId) {
@@ -1288,6 +1356,7 @@ extension MindMapControllerAi on MindMapController {
 
     _nodeChats[chatKey] = <ChatMessage>[...priorHistory, userMsg];
     _aiChatSendingKeys.add(chatKey);
+    setNodeAiThinking(nodeId, true);
     _safeNotify();
 
     try {
@@ -1427,6 +1496,7 @@ extension MindMapControllerAi on MindMapController {
       }
       rethrow;
     } finally {
+      setNodeAiThinking(nodeId, false);
       _aiCancelTokens.remove(chatKey);
       _aiStreamingDrafts.remove(chatKey);
       _aiChatSendingKeys.remove(chatKey);

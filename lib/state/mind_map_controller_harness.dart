@@ -752,6 +752,15 @@ extension MindMapControllerHarness on MindMapController {
     } else {
       _applyLiveHarnessMutation(targetId, updatedNode);
     }
+    emitAiCanvasEffect(
+      kind: AiCanvasEffectKind.nodesUpdated,
+      projectId: project.id,
+      sheetId: project.activeSheetId,
+      nodeIds: <String>[targetId],
+      sourceLabel: binding.harnessName,
+      actionSummary: binding.status == 'running' ? '已接入协同' : '已绑定会话',
+      isFromMcp: true,
+    );
     return true;
   }
 
@@ -804,6 +813,15 @@ extension MindMapControllerHarness on MindMapController {
     _applyLiveHarnessMutation(
       targetId,
       node.copyWith(harness: nextBinding, updatedAt: now),
+    );
+    emitAiCanvasEffect(
+      kind: AiCanvasEffectKind.nodesUpdated,
+      projectId: project.id,
+      sheetId: project.activeSheetId,
+      nodeIds: <String>[targetId],
+      sourceLabel: nextBinding.harnessName,
+      actionSummary: '进度更新',
+      isFromMcp: true,
     );
     return true;
   }
@@ -858,6 +876,18 @@ extension MindMapControllerHarness on MindMapController {
         updatedAt: now,
       ),
     );
+    setNodeAiThinking(targetId, false);
+    final isDoneStatus = nextBinding.status == 'done' || markNodeDone;
+    emitAiCanvasEffect(
+      kind: AiCanvasEffectKind.nodesUpdated,
+      projectId: project.id,
+      sheetId: project.activeSheetId,
+      nodeIds: <String>[targetId],
+      sourceLabel: nextBinding.harnessName,
+      actionSummary: isDoneStatus ? '任务已完成' : '状态更新',
+      isFromMcp: true,
+      isCompletion: isDoneStatus,
+    );
     return true;
   }
 
@@ -874,6 +904,7 @@ extension MindMapControllerHarness on MindMapController {
     final now = DateTime.now().toUtc();
     final updatedNodes = Map<String, MindNode>.from(project.nodes)
       ..[nodeId] = node.copyWith(harness: null, updatedAt: now);
+    setNodeAiThinking(nodeId, false);
     _commitMutation(project.copyWith(nodes: updatedNodes, updatedAt: now));
   }
 
@@ -1055,6 +1086,15 @@ extension MindMapControllerHarness on MindMapController {
         eventType: 'harness_updated',
         changedNodeId: targetId,
       );
+      emitAiCanvasEffect(
+        kind: AiCanvasEffectKind.nodesUpdated,
+        projectId: project.id,
+        sheetId: sheet.id,
+        nodeIds: <String>[targetId],
+        sourceLabel: binding.harnessName,
+        actionSummary: binding.status == 'running' ? '已接入协同' : '已绑定会话',
+        isFromMcp: true,
+      );
 
       return <String, dynamic>{
         'ok': true,
@@ -1115,6 +1155,15 @@ extension MindMapControllerHarness on MindMapController {
         updatedNodes: updatedNodes,
         eventType: 'harness_updated',
         changedNodeId: targetId,
+      );
+      emitAiCanvasEffect(
+        kind: AiCanvasEffectKind.nodesUpdated,
+        projectId: project.id,
+        sheetId: sheet.id,
+        nodeIds: <String>[targetId],
+        sourceLabel: nextBinding.harnessName,
+        actionSummary: '进度更新',
+        isFromMcp: true,
       );
 
       return <String, dynamic>{
@@ -1183,6 +1232,18 @@ extension MindMapControllerHarness on MindMapController {
         eventType: 'harness_updated',
         changedNodeId: targetId,
       );
+      setNodeAiThinking(targetId, false);
+      final isDoneStatus = nextBinding.status == 'done' || markNodeDone;
+      emitAiCanvasEffect(
+        kind: AiCanvasEffectKind.nodesUpdated,
+        projectId: project.id,
+        sheetId: sheet.id,
+        nodeIds: <String>[targetId],
+        sourceLabel: nextBinding.harnessName,
+        actionSummary: isDoneStatus ? '任务已完成' : '状态更新',
+        isFromMcp: true,
+        isCompletion: isDoneStatus,
+      );
 
       return <String, dynamic>{
         'ok': true,
@@ -1214,6 +1275,7 @@ extension MindMapControllerHarness on MindMapController {
           eventType: 'harness_updated',
           changedNodeId: targetId,
         );
+        setNodeAiThinking(targetId, false);
       }
       return <String, dynamic>{
         'ok': true,
@@ -1297,6 +1359,20 @@ extension MindMapControllerHarness on MindMapController {
             recordUndo: true,
             eventType: 'project_updated',
             changedNodeId: parentId,
+          );
+          final parentHarness = updatedNodes[parentId]?.harness?.harnessName;
+          emitAiCanvasEffect(
+            kind: AiCanvasEffectKind.nodesInserted,
+            projectId: project.id,
+            sheetId: sheet.id,
+            parentNodeId: parentId,
+            nodeIds: createdIds,
+            sourceLabel: (parentHarness != null &&
+                    parentHarness.trim().isNotEmpty)
+                ? parentHarness.trim()
+                : 'MCP Agent',
+            actionSummary: '新增 ${createdIds.length} 项',
+            isFromMcp: true,
           );
         }
 
@@ -1395,6 +1471,16 @@ extension MindMapControllerHarness on MindMapController {
         recordUndo: true,
         eventType: 'node_updated',
         changedNodeId: targetId,
+      );
+      emitAiCanvasEffect(
+        kind: AiCanvasEffectKind.nodesUpdated,
+        projectId: project.id,
+        sheetId: sheet.id,
+        nodeIds: <String>[targetId],
+        sourceLabel: node.harness?.harnessName ?? 'MCP Agent',
+        actionSummary: nextDone ? '已完成' : '取消完成',
+        isFromMcp: true,
+        isCompletion: nextDone,
       );
       return <String, dynamic>{
         'ok': true,

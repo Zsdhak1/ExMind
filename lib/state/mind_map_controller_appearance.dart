@@ -22,6 +22,8 @@ extension MindMapControllerAppearance on MindMapController {
       }
       _tactileMotionEnabled =
           prefs.getBool(MindMapController._prefTactileMotion) ?? true;
+      _aiCanvasEffectsEnabled =
+          prefs.getBool(MindMapController._prefAiCanvasEffects) ?? true;
       _surfaceTuning.value = SurfaceTuning.decode(prefs.get(SurfaceTuning.key));
       final densityIdx = prefs.getInt(MindMapController._prefDensity);
       if (densityIdx != null &&
@@ -72,6 +74,12 @@ extension MindMapControllerAppearance on MindMapController {
           prefs.getBool(MindMapController._prefInspectorNotePreview) ?? false;
       final notePreviewChanged = savedNotePreview != _inspectorNotePreview;
       _inspectorNotePreview = savedNotePreview;
+      _shareLinkRecords = ShareLinkRecord.decodeList(
+        prefs.getString(MindMapController._prefShareLinkHistory),
+      );
+      _syncAuditLog = SyncAuditEntry.decodeList(
+        prefs.getString(MindMapController._prefGitHubSyncAudit),
+      );
       _bumpAppearanceRevision();
       if (notePreviewChanged) _safeNotify();
     } catch (_) {
@@ -130,6 +138,10 @@ extension MindMapControllerAppearance on MindMapController {
         MindMapController._prefTactileMotion,
         _tactileMotionEnabled,
       );
+      await prefs.setBool(
+        MindMapController._prefAiCanvasEffects,
+        _aiCanvasEffectsEnabled,
+      );
       await prefs.setInt(MindMapController._prefDensity, _density.index);
       await prefs.setInt(
         MindMapController._prefAccentSeed,
@@ -167,6 +179,14 @@ extension MindMapControllerAppearance on MindMapController {
       await prefs.setBool(
         MindMapController._prefInspectorNotePreview,
         _inspectorNotePreview,
+      );
+      await prefs.setString(
+        MindMapController._prefShareLinkHistory,
+        ShareLinkRecord.encodeList(_shareLinkRecords),
+      );
+      await prefs.setString(
+        MindMapController._prefGitHubSyncAudit,
+        SyncAuditEntry.encodeList(_syncAuditLog),
       );
     } catch (_) {
       // 忽略偏好写入异常，不影响导图主流程。
@@ -253,6 +273,18 @@ extension MindMapControllerAppearance on MindMapController {
     _scheduleAppearanceSave();
   }
 
+  void setAiCanvasEffectsEnabled(bool enabled) {
+    if (_aiCanvasEffectsEnabled == enabled) return;
+    _aiCanvasEffectsEnabled = enabled;
+    if (!enabled) {
+      _aiThinkingNodeIds.value = const <String>{};
+      _aiCanvasEffect.value = null;
+    }
+    _bumpAppearanceRevision();
+    _safeNotify();
+    _scheduleAppearanceSave();
+  }
+
   void setDensity(AetherDensity value) {
     if (_density == value) return;
     _density = value;
@@ -282,6 +314,7 @@ extension MindMapControllerAppearance on MindMapController {
     _surfaceLightingEnabled = true;
     _surfaceFinish = AetherFinish.dynamic;
     _tactileMotionEnabled = true;
+    _aiCanvasEffectsEnabled = true;
     _density = AetherDensity.standard;
     _accentSeed = MindMapController._defaultAccentSeed;
     _uiScale = 1.0;

@@ -333,6 +333,7 @@ class FileNodeBody extends StatelessWidget {
     required this.onOpenLightbox,
     this.onTapPreview,
     required this.onRelocateMedia,
+    this.onResolveOnlineFileBytes,
   });
 
   final MindNode node;
@@ -347,6 +348,7 @@ class FileNodeBody extends StatelessWidget {
   final VoidCallback onOpenLightbox;
   final VoidCallback? onTapPreview;
   final VoidCallback onRelocateMedia;
+  final Future<Uint8List?> Function(MindNode node)? onResolveOnlineFileBytes;
 
   @override
   Widget build(BuildContext context) {
@@ -378,6 +380,7 @@ class FileNodeBody extends StatelessWidget {
       onOpenLightbox: onOpenLightbox,
       onTapPreview: onTapPreview,
       onRelocateMedia: onRelocateMedia,
+      onResolveOnlineFileBytes: onResolveOnlineFileBytes,
     );
   }
 }
@@ -413,7 +416,10 @@ class _FileBadgeCardView extends StatelessWidget {
     final badgeColor = Color(badge.colorValue);
     final sizeText = formatFileSizeBytes(payload?.fileSizeBytes);
     final localPath = fileRef?.localPath?.trim();
-    final isMissingLocal = localPath != null &&
+    final hasOnlineSource =
+        payload?.onlineViewable == true && payload?.hasOnlineSource == true;
+    final isMissingLocal = !hasOnlineSource &&
+        localPath != null &&
         localPath.isNotEmpty &&
         MediaPreviewService.instance.supportsLocalMedia &&
         !localFileExistsSync(localPath);
@@ -478,13 +484,46 @@ class _FileBadgeCardView extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 11,
-                        color: isMissingLocal
-                            ? scheme.error
-                            : mutedFg,
+                        color: isMissingLocal ? scheme.error : mutedFg,
                         fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
                   ),
+                  if (payload?.onlineViewable == true) ...[
+                    const SizedBox(width: 5),
+                    ExMindTooltip(
+                      message: hasOnlineSource
+                          ? '已允许在线查看并同步'
+                          : '已标记可在线查看（待上传）',
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4.5,
+                          vertical: 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: (isInverted
+                                  ? textColor
+                                  : (hasOnlineSource
+                                      ? accentColor
+                                      : scheme.onSurfaceVariant))
+                              .withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          hasOnlineSource ? '在线' : '待传',
+                          style: TextStyle(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w600,
+                            color: isInverted
+                                ? textColor
+                                : (hasOnlineSource
+                                    ? accentColor
+                                    : scheme.onSurfaceVariant),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ],
@@ -538,6 +577,7 @@ class _FileInlinePreviewView extends StatefulWidget {
     required this.onOpenLightbox,
     this.onTapPreview,
     required this.onRelocateMedia,
+    this.onResolveOnlineFileBytes,
   });
 
   final MindNode node;
@@ -552,6 +592,7 @@ class _FileInlinePreviewView extends StatefulWidget {
   final VoidCallback onOpenLightbox;
   final VoidCallback? onTapPreview;
   final VoidCallback onRelocateMedia;
+  final Future<Uint8List?> Function(MindNode node)? onResolveOnlineFileBytes;
 
   @override
   State<_FileInlinePreviewView> createState() => _FileInlinePreviewViewState();
@@ -574,12 +615,27 @@ class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
     _loadIfNeeded();
   }
 
+  String _onlineCacheKey(NodePayload? p, AttachmentRef? ref) {
+    return [
+      p?.remoteContentHash ?? '',
+      p?.remoteFileSha ?? '',
+      p?.remoteFileId ?? '',
+      p?.onlineDownloadUrl ?? '',
+      p?.onlineViewUrl ?? '',
+      p?.remoteRepoPath ?? '',
+      ref?.name ?? widget.node.title,
+    ].join('|');
+  }
+
   String _requestKey() {
     final p = widget.node.payload;
     final ref = p?.fileRef;
     final w = ((p?.displayWidth ?? 280.0) * 1.6).round().clamp(320, 720);
     final thumbSig = p?.thumbnailSourceKey ?? (p?.hasThumbnail == true ? '1' : '');
-    return '${ref?.localPath ?? ''}|${ref?.name ?? widget.node.title}|${p?.previewPage ?? 1}|$w|$thumbSig';
+    final onlineSig = p?.onlineViewable == true
+        ? '${p?.remoteContentHash ?? ''}|${p?.remoteFileSha ?? ''}|${p?.onlineViewUrl ?? ''}|${p?.remoteRepoPath ?? ''}'
+        : '';
+    return '${ref?.localPath ?? ''}|${ref?.name ?? widget.node.title}|${p?.previewPage ?? 1}|$w|$thumbSig|$onlineSig';
   }
 
   FilePreviewResult _thumbnailResultFrom(
@@ -594,6 +650,21 @@ class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
       aspectRatio: thumb.aspectRatio,
       modeLabel: '缩略图预览',
     );
+  }
+
+  void _notifyMetaUpdate(FilePreviewResult resolved, NodePayload? p) {
+    if (resolved.pageCount > 0 &&
+        (p?.pageCount != resolved.pageCount ||
+            (resolved.aspectRatio != null && p?.previewAspectRatio == null))) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        widget.onChangePage(
+          resolved.pageIndex,
+          pageCount: resolved.pageCount,
+          aspectRatio: resolved.aspectRatio,
+        );
+      });
+    }
   }
 
   void _loadIfNeeded() {
@@ -617,10 +688,70 @@ class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
     }
 
     final localPath = ref?.localPath?.trim();
-    final localUnavailable = !MediaPreviewService.instance.supportsLocalMedia ||
-        localPath == null ||
-        localPath.isEmpty;
-    if (localUnavailable) {
+    final localAvailable = MediaPreviewService.instance.supportsLocalMedia &&
+        localPath != null &&
+        localPath.isNotEmpty &&
+        localFileExistsSync(localPath);
+    final canFetchOnline = p?.onlineViewable == true &&
+        p?.hasOnlineSource == true &&
+        widget.onResolveOnlineFileBytes != null;
+
+    if (!localAvailable && canFetchOnline) {
+      final onlineKey = _onlineCacheKey(p, ref);
+      final bytesSyncHit =
+          MediaPreviewService.instance.getCachedBytesPreviewSync(
+        cacheKey: onlineKey,
+        page: page,
+        targetWidth: targetW,
+      );
+      if (bytesSyncHit != null) {
+        _result = bytesSyncHit;
+        _loading = false;
+        return;
+      }
+      setState(() => _loading = true);
+      unawaited(() async {
+        FilePreviewResult? resolved;
+        try {
+          final bytes = await widget.onResolveOnlineFileBytes!(widget.node);
+          if (bytes != null && bytes.isNotEmpty) {
+            resolved =
+                await MediaPreviewService.instance.loadFilePreviewFromBytes(
+              cacheKey: onlineKey,
+              bytes: bytes,
+              fileName: ref?.name ?? widget.node.title,
+              mimeType: ref?.mimeType,
+              page: page,
+              targetWidth: targetW,
+            );
+          }
+        } catch (_) {
+          resolved = null;
+        }
+        if (!mounted || _loadedKey != key) return;
+        if (resolved == null ||
+            resolved.status == FilePreviewStatus.unsupported ||
+            resolved.status == FilePreviewStatus.missing) {
+          final cachedThumb =
+              ThumbnailService.instance.resolveFromPayloadSync(p);
+          if (cachedThumb != null) {
+            resolved = _thumbnailResultFrom(cachedThumb, p);
+          }
+        }
+        resolved ??= const FilePreviewResult(
+          status: FilePreviewStatus.unsupported,
+          message: '暂无法拉取在线预览，请点击右上角在浏览器中打开',
+        );
+        setState(() {
+          _result = resolved;
+          _loading = false;
+        });
+        _notifyMetaUpdate(resolved, p);
+      }());
+      return;
+    }
+
+    if (!localAvailable) {
       final cachedThumb = ThumbnailService.instance.resolveFromPayloadSync(p);
       if (cachedThumb != null) {
         _result = _thumbnailResultFrom(cachedThumb, p);
@@ -654,18 +785,7 @@ class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
           _result = resolved;
           _loading = false;
         });
-        if (resolved.pageCount > 0 &&
-            (p?.pageCount != resolved.pageCount ||
-                (resolved.aspectRatio != null && p?.previewAspectRatio == null))) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (!mounted) return;
-            widget.onChangePage(
-              resolved.pageIndex,
-              pageCount: resolved.pageCount,
-              aspectRatio: resolved.aspectRatio,
-            );
-          });
-        }
+        _notifyMetaUpdate(resolved, p);
       }),
     );
   }
@@ -731,6 +851,32 @@ class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
                   ),
                 ),
               ),
+              if (payload?.onlineViewable == true) ...[
+                const SizedBox(width: 4),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4.5,
+                    vertical: 1,
+                  ),
+                  decoration: BoxDecoration(
+                    color: (widget.isInverted
+                            ? widget.textColor
+                            : widget.accentColor)
+                        .withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Text(
+                    payload?.hasOnlineSource == true ? '在线' : '待传',
+                    style: TextStyle(
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w600,
+                      color: widget.isInverted
+                          ? widget.textColor
+                          : widget.accentColor,
+                    ),
+                  ),
+                ),
+              ],
               _MiniNodeActionBtn(
                 key: ValueKey('toggle_file_mode_${widget.node.id}'),
                 tooltip: '切换为文件卡片 (Alt+P)',
@@ -1175,6 +1321,7 @@ class MediaLightboxSheet extends StatefulWidget {
     required this.onClose,
     required this.onOpenExternal,
     required this.onChangePage,
+    this.onResolveOnlineFileBytes,
   });
 
   final MindNode node;
@@ -1182,6 +1329,7 @@ class MediaLightboxSheet extends StatefulWidget {
   final VoidCallback onOpenExternal;
   final void Function(int page, {int? pageCount, double? aspectRatio})
       onChangePage;
+  final Future<Uint8List?> Function(MindNode node)? onResolveOnlineFileBytes;
 
   @override
   State<MediaLightboxSheet> createState() => _MediaLightboxSheetState();
@@ -1215,10 +1363,81 @@ class _MediaLightboxSheetState extends State<MediaLightboxSheet> {
     final payload = widget.node.payload;
     final ref = payload?.fileRef;
     final localPath = ref?.localPath?.trim();
-    final localUnavailable = !MediaPreviewService.instance.supportsLocalMedia ||
-        localPath == null ||
-        localPath.isEmpty;
-    if (localUnavailable) {
+    final localAvailable = MediaPreviewService.instance.supportsLocalMedia &&
+        localPath != null &&
+        localPath.isNotEmpty &&
+        localFileExistsSync(localPath);
+    final canFetchOnline = payload?.onlineViewable == true &&
+        payload?.hasOnlineSource == true &&
+        widget.onResolveOnlineFileBytes != null;
+
+    if (!localAvailable && canFetchOnline) {
+      final onlineKey = [
+        payload?.remoteContentHash ?? '',
+        payload?.remoteFileSha ?? '',
+        payload?.remoteFileId ?? '',
+        payload?.onlineDownloadUrl ?? '',
+        payload?.onlineViewUrl ?? '',
+        payload?.remoteRepoPath ?? '',
+        ref?.name ?? widget.node.title,
+      ].join('|');
+      setState(() {
+        _page = page;
+        _loading = true;
+      });
+      unawaited(() async {
+        FilePreviewResult? resolved;
+        try {
+          final bytes = await widget.onResolveOnlineFileBytes!(widget.node);
+          if (bytes != null && bytes.isNotEmpty) {
+            resolved =
+                await MediaPreviewService.instance.loadFilePreviewFromBytes(
+              cacheKey: onlineKey,
+              bytes: bytes,
+              fileName: ref?.name ?? widget.node.title,
+              mimeType: ref?.mimeType,
+              page: page,
+              targetWidth: 1280,
+            );
+          }
+        } catch (_) {
+          resolved = null;
+        }
+        if (!mounted || _page != page) return;
+        if (resolved == null ||
+            resolved.status == FilePreviewStatus.unsupported ||
+            resolved.status == FilePreviewStatus.missing) {
+          final cachedThumb =
+              ThumbnailService.instance.resolveFromPayloadSync(payload);
+          if (cachedThumb != null) {
+            resolved = FilePreviewResult(
+              status: FilePreviewStatus.readyImage,
+              imageBytes: cachedThumb.bytes,
+              pageIndex: 1,
+              pageCount: payload?.pageCount ?? 1,
+              aspectRatio: cachedThumb.aspectRatio,
+              modeLabel: '缩略图预览',
+            );
+          }
+        }
+        resolved ??= const FilePreviewResult(
+          status: FilePreviewStatus.unsupported,
+          message: '暂无法拉取在线预览，请点击右上角在浏览器中打开或下载',
+        );
+        setState(() {
+          _fileResult = resolved;
+          _loading = false;
+        });
+        widget.onChangePage(
+          resolved.pageIndex,
+          pageCount: resolved.pageCount,
+          aspectRatio: resolved.aspectRatio,
+        );
+      }());
+      return;
+    }
+
+    if (!localAvailable) {
       final cachedThumb =
           ThumbnailService.instance.resolveFromPayloadSync(payload);
       if (cachedThumb != null) {
@@ -1374,7 +1593,18 @@ class _MediaLightboxSheetState extends State<MediaLightboxSheet> {
                     const SizedBox(width: 8),
                   ],
                   AetherButton(
-                    label: '系统打开',
+                    label: widget.node.payload?.onlineViewable == true &&
+                            widget.node.payload?.hasOnlineSource == true &&
+                            (!MediaPreviewService.instance.supportsLocalMedia ||
+                                !(widget.node.payload?.fileRef?.localPath
+                                            ?.trim()
+                                            .isNotEmpty ==
+                                        true &&
+                                    localFileExistsSync(
+                                      widget.node.payload!.fileRef!.localPath!,
+                                    )))
+                        ? '浏览器打开'
+                        : '系统打开',
                     leadingIcon: AetherIcons.openInNew,
                     variant: AetherButtonVariant.text,
                     tone: AetherTone.neutral,

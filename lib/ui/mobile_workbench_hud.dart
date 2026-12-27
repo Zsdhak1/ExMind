@@ -11,6 +11,7 @@ import '../models/mind_node.dart';
 import '../services/github_sync_service.dart';
 import '../state/mind_map_controller.dart';
 import 'exmind_glyphs.dart';
+import 'sync_conflict_audit_dialog.dart';
 import 'workbench_chrome.dart';
 
 /// 手机竖屏（`< 600dp`）极简单行顶栏（48dp）：
@@ -32,6 +33,7 @@ class MobileWorkbenchTopBar extends StatelessWidget {
     this.onOpenTodoSheet,
     this.onShareProject,
     this.onOpenSharedLink,
+    this.onOpenShareLinksManager,
     this.homeButtonKey,
   });
 
@@ -48,6 +50,7 @@ class MobileWorkbenchTopBar extends StatelessWidget {
   final VoidCallback? onOpenTodoSheet;
   final VoidCallback? onShareProject;
   final VoidCallback? onOpenSharedLink;
+  final VoidCallback? onOpenShareLinksManager;
   final GlobalKey? homeButtonKey;
 
   List<AetherMenuEntry> _buildMoreEntries(
@@ -150,6 +153,14 @@ class MobileWorkbenchTopBar extends StatelessWidget {
               icon: AetherIcons.openInNew,
               onPressed: onOpenSharedLink,
             ),
+          if (onOpenShareLinksManager != null)
+            AetherMenuItem(
+              controller.activeShareLinkCount > 0
+                  ? '管理已生成链接 (${controller.activeShareLinkCount})...'
+                  : '管理已生成链接...',
+              icon: AetherIcons.history,
+              onPressed: onOpenShareLinksManager,
+            ),
         ],
       ),
       AetherMenuItem(
@@ -170,6 +181,30 @@ class MobileWorkbenchTopBar extends StatelessWidget {
               }
             : onOpenGitHubAuth,
       ),
+      if (cloudConnected && controller.hasPendingSyncConflict)
+        AetherMenuItem(
+          '查看云端冲突差异...',
+          icon: AetherIcons.warning,
+          onPressed: () => unawaited(
+            showSyncConflictAuditDialog(
+              context,
+              controller: controller,
+              initialTab: 0,
+            ),
+          ),
+        ),
+      if (cloudConnected)
+        AetherMenuItem(
+          '同步审计日志...',
+          icon: AetherIcons.history,
+          onPressed: () => unawaited(
+            showSyncConflictAuditDialog(
+              context,
+              controller: controller,
+              initialTab: 1,
+            ),
+          ),
+        ),
       const AetherMenuSeparator(),
       AetherMenuItem(
         isDark ? '切换为浅色外观' : '切换为深色外观',

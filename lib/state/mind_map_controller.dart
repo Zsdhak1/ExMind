@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:aether_ui/aether_ui.dart';
 import 'package:aether_ui/surface_lab.dart';
@@ -18,6 +19,9 @@ import '../models/mind_node.dart';
 import '../models/node_chat.dart';
 import '../models/node_template.dart';
 import '../models/project_index.dart';
+import '../models/share_link_record.dart';
+import '../models/sync_audit_entry.dart';
+import '../models/sync_conflict_diff.dart';
 import '../models/tutorial_project_factory.dart';
 import '../services/ai_document_reader_service.dart';
 import '../services/ai_service.dart';
@@ -25,6 +29,8 @@ import '../services/attachment_service.dart';
 import '../services/github_sync_service.dart';
 import '../services/harness_bridge_service.dart';
 import '../services/media_preview_service.dart';
+import '../services/online_file_service.dart';
+import '../services/share_relay_service.dart';
 import '../services/thumbnail_service.dart';
 import '../storage/storage_repository.dart';
 import '../theme/node_palette.dart';
@@ -105,6 +111,41 @@ class AiPendingReviewSession {
   }
 }
 
+/// AI 画布协作动效事件类型（驱动独立 GPU 动效层，不污染撤销栈与主模型）。
+enum AiCanvasEffectKind {
+  nodesInserted,
+  nodesUpdated,
+  nodesAccepted,
+  nodesRejected,
+}
+
+/// 单次 AI / MCP 画布操作动效事件。
+class AiCanvasEffectEvent {
+  const AiCanvasEffectEvent({
+    required this.id,
+    required this.kind,
+    required this.projectId,
+    required this.sheetId,
+    required this.nodeIds,
+    this.parentNodeId,
+    this.sourceLabel = 'AI 助手',
+    this.actionSummary,
+    this.isFromMcp = false,
+    this.isCompletion = false,
+  });
+
+  final int id;
+  final AiCanvasEffectKind kind;
+  final String projectId;
+  final String sheetId;
+  final String? parentNodeId;
+  final List<String> nodeIds;
+  final String sourceLabel;
+  final String? actionSummary;
+  final bool isFromMcp;
+  final bool isCompletion;
+}
+
 /// 流式生成中的节点对话草稿快照（展示推理过程与实时正文）。
 class AiStreamingDraft {
   const AiStreamingDraft({
@@ -158,6 +199,7 @@ class MindMapController extends ChangeNotifier {
   static const String _prefSurfaceLighting = 'exmind.appearance.surfaceLighting';
   static const String _prefSurfaceFinish = 'exmind.appearance.surfaceFinish';
   static const String _prefTactileMotion = 'exmind.appearance.tactileMotion';
+  static const String _prefAiCanvasEffects = 'exmind.appearance.aiCanvasEffects';
   static const String _prefDensity = 'exmind.appearance.density';
   static const String _prefAccentSeed = 'exmind.appearance.accentSeed';
   static const String _prefUiScale = 'exmind.appearance.uiScale';
@@ -172,6 +214,10 @@ class MindMapController extends ChangeNotifier {
   static const String _prefGitHubSyncConfig = 'exmind.github.syncConfig';
   static const String _prefOnboardingCompleted = 'exmind.onboarding.completed';
   static const String _prefInspectorNotePreview = 'exmind.inspector.notePreview';
+  static const String _prefShareLinkHistory = 'exmind.share.linkHistory.v1';
+  static const int _maxShareLinkHistoryCount = 100;
+  static const String _prefGitHubSyncAudit = 'exmind.github.syncAudit.v1';
+  static const int _maxSyncAuditEntries = 100;
   static const Color _defaultAccentSeed = Color(0xFF3B6EF5);
   static const double _freeDragActivationThreshold = 3.0;
 
@@ -218,6 +264,12 @@ class MindMapController extends ChangeNotifier {
   bool _surfaceLightingEnabled = true;
   AetherFinish _surfaceFinish = AetherFinish.dynamic;
   bool _tactileMotionEnabled = true;
+  bool _aiCanvasEffectsEnabled = true;
+  int _aiCanvasEffectSeq = 0;
+  final ValueNotifier<AiCanvasEffectEvent?> _aiCanvasEffect =
+      ValueNotifier<AiCanvasEffectEvent?>(null);
+  final ValueNotifier<Set<String>> _aiThinkingNodeIds =
+      ValueNotifier<Set<String>>(const <String>{});
   AetherDensity _density = AetherDensity.standard;
   Color _accentSeed = _defaultAccentSeed;
   double _uiScale = 1.0;
@@ -271,12 +323,56 @@ class MindMapController extends ChangeNotifier {
   bool _isSyncingGitHub = false;
   GitHubPushResult? _pendingSyncConflict;
   Timer? _autoSyncTimer;
+  final Set<String> _uploadingOnlineFileNodeIds = <String>{};
+  final Map<String, String> _webFileMemoryKeysByRefId = <String, String>{};
+  List<ShareLinkRecord> _shareLinkRecords = const <ShareLinkRecord>[];
+  List<SyncAuditEntry> _syncAuditLog = const <SyncAuditEntry>[];
+  DateTime? _lastAutoResumePullAt;
+  Future<GitHubPushResult>? _inFlightCloudPush;
+  bool _pendingSaveSkipAutoSync = false;
+
+  List<SyncAuditEntry> get syncAuditLog =>
+      List<SyncAuditEntry>.unmodifiable(_syncAuditLog);
+  bool get hasPendingAutoSyncPush => _autoSyncTimer?.isActive == true;
+  bool get hasUnpushedActiveProjectChanges {
+    final active = _activeProject;
+    if (active == null ||
+        isViewingSharedProject ||
+        !_githubSyncConfig.enabled ||
+        !_githubSyncConfig.isConfigured) {
+      return false;
+    }
+    if (_hasDirtyChanges || hasPendingAutoSyncPush) return true;
+    final baselineHash = _githubSyncConfig.syncedContentHashes[active.id];
+    if (baselineHash == null || baselineHash.isEmpty) return false;
+    return computeProjectSemanticHash(active) != baselineHash;
+  }
+
+  List<ShareLinkRecord> get shareLinkRecords =>
+      List<ShareLinkRecord>.unmodifiable(_shareLinkRecords);
+  int get activeShareLinkCount {
+    final now = DateTime.now();
+    return _shareLinkRecords.where((r) => r.isActiveAt(now)).length;
+  }
+
+  List<ShareLinkRecord> shareLinkRecordsForProject(String projectId) =>
+      _shareLinkRecords
+          .where((r) => r.projectId == projectId)
+          .toList(growable: false);
 
   GitHubSyncConfig get githubSyncConfig => _githubSyncConfig;
   bool get isSyncingGitHub => _isSyncingGitHub;
   GitHubPushResult? get pendingSyncConflict => _pendingSyncConflict;
   bool get _hasPendingSyncConflict => _pendingSyncConflict != null;
   bool get hasPendingSyncConflict => _pendingSyncConflict != null;
+  bool isUploadingOnlineFile(String nodeId) =>
+      _uploadingOnlineFileNodeIds.contains(nodeId);
+
+  /// 记录 Web 端新选取文件对应的内存字节缓存键（按 `AttachmentRef.id` 索引，不污染导图 JSON）。
+  void registerWebFileMemoryKey(String refId, String memoryKey) {
+    if (refId.trim().isEmpty || memoryKey.trim().isEmpty) return;
+    _webFileMemoryKeysByRefId[refId.trim()] = memoryKey.trim();
+  }
 
   List<NodeTemplate> get customTemplates =>
       List<NodeTemplate>.unmodifiable(_customTemplates);
@@ -327,6 +423,62 @@ class MindMapController extends ChangeNotifier {
   bool get surfaceLightingEnabled => _surfaceLightingEnabled;
   AetherFinish get surfaceFinish => _surfaceFinish;
   bool get tactileMotionEnabled => _tactileMotionEnabled;
+  bool get aiCanvasEffectsEnabled => _aiCanvasEffectsEnabled;
+  ValueListenable<AiCanvasEffectEvent?> get aiCanvasEffectListenable =>
+      _aiCanvasEffect;
+  ValueListenable<Set<String>> get aiThinkingNodeIdsListenable =>
+      _aiThinkingNodeIds;
+
+  /// 更新处于 AI 思考 / 读取中的节点集合（仅通知独立动效层，不触发整页重建）。
+  void setNodeAiThinking(String nodeId, bool thinking) {
+    if (_disposed || nodeId.trim().isEmpty) return;
+    final current = _aiThinkingNodeIds.value;
+    if (thinking) {
+      if (current.contains(nodeId)) return;
+      _aiThinkingNodeIds.value = Set<String>.unmodifiable(<String>{
+        ...current,
+        nodeId,
+      });
+    } else {
+      if (!current.contains(nodeId)) return;
+      final next = Set<String>.of(current)..remove(nodeId);
+      _aiThinkingNodeIds.value = Set<String>.unmodifiable(next);
+    }
+  }
+
+  /// 发射一次 AI / MCP 画布协作动效事件（仅作用于当前活动画布，不污染撤销栈与 `notifyListeners`）。
+  void emitAiCanvasEffect({
+    required AiCanvasEffectKind kind,
+    required List<String> nodeIds,
+    String? parentNodeId,
+    String? projectId,
+    String? sheetId,
+    String sourceLabel = 'AI 助手',
+    String? actionSummary,
+    bool isFromMcp = false,
+    bool isCompletion = false,
+  }) {
+    if (_disposed || !_aiCanvasEffectsEnabled || nodeIds.isEmpty) return;
+    final active = _activeProject;
+    if (active == null) return;
+    final targetProjectId = projectId ?? active.id;
+    final targetSheetId = sheetId ?? active.activeSheetId;
+    if (targetProjectId != active.id || targetSheetId != active.activeSheetId) {
+      return;
+    }
+    _aiCanvasEffect.value = AiCanvasEffectEvent(
+      id: ++_aiCanvasEffectSeq,
+      kind: kind,
+      projectId: targetProjectId,
+      sheetId: targetSheetId,
+      parentNodeId: parentNodeId,
+      nodeIds: List<String>.unmodifiable(nodeIds),
+      sourceLabel: sourceLabel,
+      actionSummary: actionSummary,
+      isFromMcp: isFromMcp,
+      isCompletion: isCompletion,
+    );
+  }
   AetherDensity get density => _density;
   Color get accentSeed => _accentSeed;
   double get uiScale => _uiScale;
@@ -656,9 +808,7 @@ class MindMapController extends ChangeNotifier {
       if (enableLocalBridge && _mcpEnabled && _harnessBridge.supportsLocalServer) {
         await startLocalMcpServer();
       }
-      if (MediaPreviewService.instance.supportsLocalMedia) {
-        unawaited(backfillMissingThumbnailsForActiveProject());
-      }
+      unawaited(_runStartupGitHubSyncAndBackfill());
     } finally {
       isLoading = false;
       notifyListeners();
@@ -809,9 +959,7 @@ class MindMapController extends ChangeNotifier {
       nodeId: loaded.rootNodeId,
     );
     notifyListeners();
-    if (MediaPreviewService.instance.supportsLocalMedia) {
-      unawaited(backfillMissingThumbnailsForActiveProject());
-    }
+    unawaited(_runProjectSwitchSyncAndBackfill());
   }
 
   /// 打开内置「ExMind 交互式上手指南」教学项目；若 [reset] 为 true 或本地尚无有效副本，
@@ -1644,12 +1792,19 @@ class MindMapController extends ChangeNotifier {
     );
   }
 
-  void _scheduleSave() {
+  void _scheduleSave({bool scheduleAutoSync = true}) {
     if (isViewingSharedProject) return;
+    if (!scheduleAutoSync && !_hasDirtyChanges) {
+      _pendingSaveSkipAutoSync = true;
+    } else if (scheduleAutoSync) {
+      _pendingSaveSkipAutoSync = false;
+    }
     _hasDirtyChanges = true;
     _saveTimer?.cancel();
     _saveTimer = Timer(_saveDebounceDuration, () {
-      unawaited(flushSave());
+      final shouldAutoSync = !_pendingSaveSkipAutoSync;
+      _pendingSaveSkipAutoSync = false;
+      unawaited(flushSave(scheduleAutoSync: shouldAutoSync));
     });
   }
 
@@ -1695,13 +1850,15 @@ class MindMapController extends ChangeNotifier {
           _activeProject != null &&
           !isViewingSharedProject) {
         final projectToSave = _activeProject!;
+        final effectiveAutoSync = scheduleAutoSync && !_pendingSaveSkipAutoSync;
         _hasDirtyChanges = false;
+        _pendingSaveSkipAutoSync = false;
         try {
           await _storage.saveProject(projectToSave);
           await _saveIndexSerialized();
           lastSaveError = null;
           lastSavedAt = DateTime.now();
-          if (scheduleAutoSync) {
+          if (effectiveAutoSync) {
             _scheduleAutoGitHubSync();
           }
         } catch (error) {
@@ -1755,6 +1912,8 @@ class MindMapController extends ChangeNotifier {
     appearanceRevision.dispose();
     _surfaceTuning.dispose();
     uiScaleListenable.dispose();
+    _aiCanvasEffect.dispose();
+    _aiThinkingNodeIds.dispose();
     super.dispose();
   }
 }

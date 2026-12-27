@@ -1,11 +1,14 @@
 import 'dart:async';
 
 import 'package:aether_ui/aether_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../canvas/markdown_node_content.dart';
 import '../models/mind_node.dart';
 import '../services/attachment_service.dart';
+import '../services/media_preview_service.dart';
+import '../services/online_file_service.dart';
 import '../state/mind_map_controller.dart';
 import '../theme/node_palette.dart';
 import 'app_update_dialog.dart';
@@ -218,6 +221,254 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
     if (picked != null && mounted) {
       _updateDueDate(picked);
     }
+  }
+
+  Widget _buildOnlineFileSection(
+    BuildContext context,
+    AetherColorPalette colors,
+    MindNode node,
+  ) {
+    final payload = node.payload ?? NodePayload();
+    final ref = payload.fileRef;
+    final fileName = ref?.name ?? node.title;
+    final badge = describeFileType(fileName, ref?.mimeType);
+    final sizeText = formatFileSizeBytes(payload.fileSizeBytes);
+    final uploading = widget.controller.isUploadingOnlineFile(node.id);
+    final onlineViewable = payload.onlineViewable;
+    final onlineUrl = payload.effectiveOnlineViewUrl;
+    final hasGitHub = widget.controller.githubSyncConfig.enabled &&
+        widget.controller.githubSyncConfig.isConfigured;
+    final syncedGitHub = payload.remoteRepoPath?.trim().isNotEmpty == true;
+    final hasRelayUrl = payload.remoteFileId?.trim().isNotEmpty == true;
+
+    final statusLabel = uploading
+        ? '上传中...'
+        : (hasRelayUrl
+            ? '已生成直链'
+            : (syncedGitHub
+                ? '已同步 GitHub'
+                : (onlineViewable ? '等待上传' : '仅本地')));
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const InspectorSectionHeader(title: '文件与在线查看'),
+        const SizedBox(height: 8),
+        InspectorSurfaceCard(
+          padding: EdgeInsets.zero,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Color(badge.colorValue).withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(5),
+                      ),
+                      child: Text(
+                        badge.shortLabel,
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          color: Color(badge.colorValue),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        sizeText.isEmpty ? fileName : '$fileName · $sizeText',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      statusLabel,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w500,
+                        color: (hasRelayUrl || syncedGitHub)
+                            ? colors.primary
+                            : colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const AetherDivider(insetStart: 12, insetEnd: 12),
+              Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                child: Row(
+                  children: [
+                    AetherIcon(
+                      AetherIcons.cloudUpload,
+                      size: 15,
+                      color: onlineViewable
+                          ? colors.primary
+                          : colors.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            '允许在线查看',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                          const SizedBox(height: 1),
+                          Text(
+                            hasGitHub
+                                ? '开启后自动上传至 GitHub 同步仓库，分享时按需生成直链'
+                                : '开启后可生成临时在线直链，或随分享链接上传',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: colors.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    AetherSwitch(
+                      key: const ValueKey('file_online_viewable_switch'),
+                      value: onlineViewable,
+                      onChanged: uploading
+                          ? null
+                          : (next) async {
+                              final res = await widget.controller
+                                  .setFileNodeOnlineViewable(node.id, next);
+                              if (!context.mounted) return;
+                              AetherToastManager.of(context).show(
+                                res.message,
+                                tone: res.ok
+                                    ? AetherFeedbackTone.success
+                                    : AetherFeedbackTone.warning,
+                              );
+                            },
+                      size: AetherControlSize.small,
+                    ),
+                  ],
+                ),
+              ),
+              if (onlineViewable) ...[
+                const AetherDivider(insetStart: 12, insetEnd: 12),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+                  child: Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      if (onlineUrl != null && onlineUrl.isNotEmpty) ...[
+                        AetherButton(
+                          key: const ValueKey('file_open_online_btn'),
+                          label: '浏览器打开',
+                          leadingIcon: AetherIcons.openInNew,
+                          variant: AetherButtonVariant.tonal,
+                          size: AetherControlSize.small,
+                          onPressed: () async {
+                            final ok = await OnlineFileService.instance
+                                .openOnlineFileInBrowser(
+                              onlineUrl: onlineUrl,
+                              fileName: fileName,
+                              mimeType: ref?.mimeType,
+                            );
+                            if (!context.mounted || ok) return;
+                            AetherToastManager.of(context).show(
+                              '无法在浏览器中打开该链接',
+                              tone: AetherFeedbackTone.warning,
+                            );
+                          },
+                        ),
+                        AetherButton(
+                          key: const ValueKey('file_copy_online_url_btn'),
+                          label: '复制在线链接',
+                          leadingIcon: AetherIcons.contentCopy,
+                          variant: AetherButtonVariant.text,
+                          tone: AetherTone.neutral,
+                          size: AetherControlSize.small,
+                          onPressed: () async {
+                            await Clipboard.setData(
+                              ClipboardData(text: onlineUrl),
+                            );
+                            if (!context.mounted) return;
+                            AetherToastManager.of(context).show(
+                              '已复制在线查看链接',
+                              tone: AetherFeedbackTone.success,
+                            );
+                          },
+                        ),
+                      ],
+                      if (hasGitHub)
+                        AetherButton(
+                          key: const ValueKey('file_sync_github_btn'),
+                          label: syncedGitHub ? '重新同步' : '同步到 GitHub',
+                          leadingIcon: AetherIcons.cloudUpload,
+                          variant: AetherButtonVariant.text,
+                          tone: AetherTone.neutral,
+                          size: AetherControlSize.small,
+                          loading: uploading,
+                          onPressed: uploading
+                              ? null
+                              : () async {
+                                  final res = await widget.controller
+                                      .uploadFileNodeToGitHub(node.id);
+                                  if (!context.mounted) return;
+                                  AetherToastManager.of(context).show(
+                                    res.message,
+                                    tone: res.ok
+                                        ? AetherFeedbackTone.success
+                                        : AetherFeedbackTone.warning,
+                                  );
+                                },
+                        ),
+                      AetherButton(
+                        key: const ValueKey('file_upload_relay_btn'),
+                        label: hasRelayUrl ? '刷新临时直链' : '生成临时直链',
+                        leadingIcon: AetherIcons.link,
+                        variant: AetherButtonVariant.text,
+                        tone: AetherTone.neutral,
+                        size: AetherControlSize.small,
+                        loading: uploading,
+                        onPressed: uploading
+                            ? null
+                            : () async {
+                                final res = await widget.controller
+                                    .uploadFileNodeToRelay(node.id);
+                                if (!context.mounted) return;
+                                AetherToastManager.of(context).show(
+                                  res.message,
+                                  tone: res.ok
+                                      ? AetherFeedbackTone.success
+                                      : AetherFeedbackTone.warning,
+                                );
+                              },
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
   }
 
   Future<void> _pickLocalFiles() async {
@@ -543,6 +794,11 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
           ),
         ),
         const SizedBox(height: 16),
+
+        if (node.kind == NodeKind.file) ...[
+          _buildOnlineFileSection(context, colors, node),
+          const SizedBox(height: 16),
+        ],
 
         InspectorCustomPropsSection(
           title: '自定义属性',

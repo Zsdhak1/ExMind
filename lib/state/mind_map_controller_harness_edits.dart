@@ -48,6 +48,18 @@ extension _HarnessTreeEdits on MindMapController {
             eventType: 'project_updated',
             changedNodeId: batch.changed.first,
           );
+          final firstHarness = batch.nodes[batch.changed.first]?.harness?.harnessName;
+          emitAiCanvasEffect(
+            kind: AiCanvasEffectKind.nodesUpdated,
+            projectId: project.id,
+            sheetId: sheet.id,
+            nodeIds: batch.changed.toList(growable: false),
+            sourceLabel: (firstHarness != null && firstHarness.trim().isNotEmpty)
+                ? firstHarness.trim()
+                : 'MCP Agent',
+            actionSummary: '更新 ${batch.changed.length} 项',
+            isFromMcp: true,
+          );
         }
         return {
           'ok': true,

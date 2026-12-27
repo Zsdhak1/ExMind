@@ -43,6 +43,7 @@ class ProjectHomePage extends StatefulWidget {
     required this.onExportProject,
     this.onShareProject,
     this.onOpenSharedLink,
+    this.onOpenShareLinksManager,
     required this.onOpenDeliverablesHub,
     required this.onOpenSettings,
     required this.onOpenAiSettings,
@@ -66,6 +67,7 @@ class ProjectHomePage extends StatefulWidget {
   final Future<void> Function(String projectId) onExportProject;
   final Future<void> Function(String projectId)? onShareProject;
   final Future<void> Function()? onOpenSharedLink;
+  final VoidCallback? onOpenShareLinksManager;
   final VoidCallback onOpenDeliverablesHub;
   final VoidCallback onOpenSettings;
   final VoidCallback onOpenAiSettings;
@@ -530,6 +532,22 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
                       onPressed: () {
                         if (isDrawer) setState(() => _mobileDrawerOpen = false);
                         unawaited(widget.onOpenSharedLink!());
+                      },
+                    ),
+                  ],
+                  if (widget.onOpenShareLinksManager != null) ...[
+                    const SizedBox(height: 2),
+                    _HomeNavTile(
+                      key: const ValueKey('home_nav_manage_shares'),
+                      icon: AetherIcons.history,
+                      label: '管理分享链接',
+                      count: ctrl.activeShareLinkCount > 0
+                          ? ctrl.activeShareLinkCount
+                          : null,
+                      selected: false,
+                      onPressed: () {
+                        if (isDrawer) setState(() => _mobileDrawerOpen = false);
+                        widget.onOpenShareLinksManager!();
                       },
                     ),
                   ],
@@ -1406,6 +1424,14 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
                           icon: AetherIcons.link,
                           onPressed: () =>
                               unawaited(widget.onOpenSharedLink!()),
+                        ),
+                      if (widget.onOpenShareLinksManager != null)
+                        AetherFabMenuItem(
+                          ctrl.activeShareLinkCount > 0
+                              ? '管理分享链接 (${ctrl.activeShareLinkCount})'
+                              : '管理分享链接',
+                          icon: AetherIcons.history,
+                          onPressed: widget.onOpenShareLinksManager!,
                         ),
                     ],
                   ),

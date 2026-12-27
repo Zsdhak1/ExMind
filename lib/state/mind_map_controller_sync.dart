@@ -15,6 +15,19 @@ class GitHubSetupSummary {
   final String initialSyncMessage;
 }
 
+/// 在线文件节点标记/上传操作结果。
+class OnlineFileActionResult {
+  const OnlineFileActionResult({
+    required this.ok,
+    required this.message,
+    this.onlineUrl,
+  });
+
+  final bool ok;
+  final String message;
+  final String? onlineUrl;
+}
+
 /// GitHub 私有库直连同步、OAuth 登录自动建库、防抖自动推送与 SHA 冲突解决扩展。
 extension MindMapControllerGitHubSync on MindMapController {
   void updateGitHubSyncConfig(GitHubSyncConfig next) {
@@ -126,6 +139,341 @@ extension MindMapControllerGitHubSync on MindMapController {
     _safeNotify();
   }
 
+  void _recordSyncAudit({
+    required SyncAuditAction action,
+    required String summary,
+    String? projectId,
+    String? projectName,
+    String? detail,
+    String? localShaBefore,
+    String? remoteSha,
+    String? diffSummary,
+  }) {
+    final entry = SyncAuditEntry(
+      id: 'sync_${MindMapController._uuid.v4().substring(0, 8)}',
+      timestamp: DateTime.now(),
+      action: action,
+      projectId: projectId,
+      projectName: projectName,
+      summary: summary,
+      detail: detail,
+      localShaBefore: localShaBefore,
+      remoteSha: remoteSha,
+      diffSummary: diffSummary,
+    );
+    final next = <SyncAuditEntry>[entry, ..._syncAuditLog];
+    _syncAuditLog = List<SyncAuditEntry>.unmodifiable(
+      next.length > MindMapController._maxSyncAuditEntries
+          ? next.sublist(0, MindMapController._maxSyncAuditEntries)
+          : next,
+    );
+  }
+
+  /// 同步元数据（SHA、基准哈希、审计日志）发生变更后立即落盘，避免 260ms 防抖在快速退出时丢失。
+  Future<void> _persistSyncStateImmediately() async {
+    _appearanceSaveTimer?.cancel();
+    _appearanceSaveTimer = null;
+    await _saveAppearancePrefs();
+  }
+
+  void clearSyncAuditLog() {
+    if (_syncAuditLog.isEmpty) return;
+    _syncAuditLog = const <SyncAuditEntry>[];
+    unawaited(_persistSyncStateImmediately());
+    _safeNotify();
+  }
+
+  /// 生成不含 Token / API Key 的同步诊断摘要文本，便于排查冲突。
+  String buildSyncAuditDiagnosticText() {
+    final gh = _githubSyncConfig;
+    final active = _activeProject;
+    final conflict = _pendingSyncConflict;
+    final buf = StringBuffer()
+      ..writeln('=== ExMind 云端同步诊断摘要 ===')
+      ..writeln('仓库: ${gh.isConfigured ? gh.repoFullName : '未配置'} (${gh.branch})')
+      ..writeln('启用同步: ${gh.enabled ? '是' : '否'} · 自动推送: ${gh.autoSyncOnSave ? '开启' : '关闭'}')
+      ..writeln('上次同步: ${gh.lastSyncedAt?.toLocal().toIso8601String() ?? '无'}')
+      ..writeln('当前项目: ${active?.name ?? '无'} (${active?.id ?? '-'})');
+    if (active != null) {
+      buf.writeln(
+        '当前基准 SHA: ${SyncAuditEntry.shortSha(gh.remoteShas[active.id])}',
+      );
+    }
+    if (conflict != null) {
+      buf
+        ..writeln('待处理冲突: ${conflict.conflictCause ?? conflict.message}')
+        ..writeln(
+          '冲突 SHA: ${SyncAuditEntry.shortSha(conflict.knownRemoteSha)} -> ${SyncAuditEntry.shortSha(conflict.remoteSha)}',
+        );
+    } else {
+      buf.writeln('待处理冲突: 无');
+    }
+    buf.writeln('--- 最近审计记录 ---');
+    for (final entry in _syncAuditLog.take(30)) {
+      final ts = entry.timestamp.toLocal().toIso8601String().replaceFirst('T', ' ').split('.').first;
+      buf.writeln(
+        '[$ts] [${entry.actionLabel}] ${entry.projectName ?? entry.projectId ?? '-'}：${entry.summary}'
+        '${entry.diffSummary == null ? '' : '（${entry.diffSummary}）'}',
+      );
+    }
+    return buf.toString().trimRight();
+  }
+
+  Future<void> _runStartupGitHubSyncAndBackfill() async {
+    if (_disposed) return;
+    if (_githubSyncConfig.enabled &&
+        _githubSyncConfig.isConfigured &&
+        _githubSyncConfig.autoSyncOnSave) {
+      await syncActiveProjectFromGitHubIfClean(silent: true);
+    }
+    if (!_disposed && MediaPreviewService.instance.supportsLocalMedia) {
+      await backfillMissingThumbnailsForActiveProject(scheduleAutoSync: false);
+    }
+  }
+
+  Future<void> _runProjectSwitchSyncAndBackfill() async {
+    if (_disposed) return;
+    if (_githubSyncConfig.enabled &&
+        _githubSyncConfig.isConfigured &&
+        _githubSyncConfig.autoSyncOnSave) {
+      await syncActiveProjectFromGitHubIfClean(silent: true);
+    }
+    if (!_disposed && MediaPreviewService.instance.supportsLocalMedia) {
+      await backfillMissingThumbnailsForActiveProject(scheduleAutoSync: false);
+    }
+  }
+
+  /// App 切回前台时轻量检测云端更新（20 秒节流，避免频繁请求）。
+  Future<bool> handleAppResumedForSync() async {
+    if (_disposed ||
+        !_githubSyncConfig.enabled ||
+        !_githubSyncConfig.isConfigured ||
+        !_githubSyncConfig.autoSyncOnSave) {
+      return false;
+    }
+    final now = DateTime.now();
+    final last = _lastAutoResumePullAt;
+    if (last != null && now.difference(last) < const Duration(seconds: 20)) {
+      return false;
+    }
+    _lastAutoResumePullAt = now;
+    return syncActiveProjectFromGitHubIfClean(silent: true);
+  }
+
+  /// 退出或切后台前冲刷挂起的 6 秒自动同步推送，避免刚编辑完切换设备造成漏推。
+  Future<void> flushPendingGitHubSync({
+    Duration timeout = const Duration(seconds: 4),
+  }) async {
+    if (_disposed ||
+        !_githubSyncConfig.enabled ||
+        !_githubSyncConfig.isConfigured ||
+        _hasPendingSyncConflict ||
+        isViewingSharedProject) {
+      return;
+    }
+    final inFlight = _inFlightCloudPush;
+    if (inFlight != null) {
+      try {
+        await inFlight.timeout(timeout);
+      } catch (_) {}
+      return;
+    }
+    if (_autoSyncTimer?.isActive ?? false) {
+      _autoSyncTimer?.cancel();
+      _autoSyncTimer = null;
+      try {
+        await pushActiveProjectToGitHub(silent: true).timeout(timeout);
+      } catch (_) {}
+    }
+  }
+
+  /// 启动 / 切回前台 / 切换项目时单文件轻量同步检测：
+  /// - 语义内容一致时静默校准 `remoteShas` 与 `syncedContentHashes`；
+  /// - 本地干净且远端更新时无感快进拉取；
+  /// - 双向都有实质改动时才触发冲突并写入审计日志。
+  Future<bool> syncActiveProjectFromGitHubIfClean({bool silent = true}) async {
+    if (_disposed ||
+        !_githubSyncConfig.enabled ||
+        !_githubSyncConfig.isConfigured ||
+        _isSyncingGitHub ||
+        _hasPendingSyncConflict ||
+        isViewingSharedProject) {
+      return false;
+    }
+    final initial = _activeProject;
+    if (initial == null) return false;
+    final projectId = initial.id;
+    final knownSha = _githubSyncConfig.remoteShas[projectId];
+    final knownHash = _githubSyncConfig.syncedContentHashes[projectId];
+    final initialLocalHash = computeProjectSemanticHash(initial);
+    final wasDirtyAtStart = _hasDirtyChanges;
+
+    _isSyncingGitHub = true;
+    _safeNotify();
+    try {
+      final remote = await _githubSyncService.fetchRemoteProjectSnapshot(
+        _githubSyncConfig,
+        projectId,
+      );
+      if (_disposed || _activeProject?.id != projectId) return false;
+      if (remote.statusCode != 200 ||
+          remote.sha == null ||
+          remote.sha!.isEmpty ||
+          remote.project == null) {
+        return false;
+      }
+      final remoteSha = remote.sha!;
+      final remoteProject = remote.project!;
+      final remoteHash = computeProjectSemanticHash(remoteProject);
+
+      if (remoteSha == knownSha) {
+        if (knownHash == null || knownHash.isEmpty) {
+          final nextHashes =
+              Map<String, String>.from(_githubSyncConfig.syncedContentHashes)
+                ..[projectId] = initialLocalHash == remoteHash
+                    ? remoteHash
+                    : initialLocalHash;
+          _githubSyncConfig = _githubSyncConfig.copyWith(
+            syncedContentHashes: Map<String, String>.unmodifiable(nextHashes),
+          );
+          await _persistSyncStateImmediately();
+        }
+        return false;
+      }
+
+      // 请求期间若用户继续编辑了本地内容，则绝不覆盖本地，改按冲突处理
+      final current = _activeProject;
+      if (current == null || current.id != projectId) return false;
+      final currentLocalHash = computeProjectSemanticHash(current);
+
+      if (currentLocalHash == remoteHash) {
+        final nextShas = Map<String, String>.from(_githubSyncConfig.remoteShas)
+          ..[projectId] = remoteSha;
+        final nextHashes =
+            Map<String, String>.from(_githubSyncConfig.syncedContentHashes)
+              ..[projectId] = remoteHash;
+        _githubSyncConfig = _githubSyncConfig.copyWith(
+          lastSyncedAt: DateTime.now().toUtc(),
+          lastSyncMessage: '云端与本地内容一致，已校准同步版本号',
+          remoteShas: Map<String, String>.unmodifiable(nextShas),
+          syncedContentHashes: Map<String, String>.unmodifiable(nextHashes),
+        );
+        _recordSyncAudit(
+          action: SyncAuditAction.shaReconciled,
+          projectId: projectId,
+          projectName: current.name,
+          summary: '本地与云端内容完全一致，已自动校准版本号',
+          localShaBefore: knownSha,
+          remoteSha: remoteSha,
+        );
+        await _persistSyncStateImmediately();
+        return false;
+      }
+
+      final editedDuringFetch = currentLocalHash != initialLocalHash;
+      final localIsClean = !wasDirtyAtStart &&
+          !_hasDirtyChanges &&
+          !editedDuringFetch &&
+          knownHash != null &&
+          knownHash.isNotEmpty &&
+          currentLocalHash == knownHash;
+
+      if (localIsClean) {
+        final prevSelectedId = selectedNodeId;
+        await _withProjectWriteLock(projectId, () async {
+          await _storage.saveProject(remoteProject);
+          _saveTimer?.cancel();
+          _saveTimer = null;
+          _hasDirtyChanges = false;
+          _activeProject = remoteProject;
+          _clearUndoAndSheetStacks();
+          editingNodeId = null;
+          editingReplaceInitialText = null;
+          _drillDownRootId = null;
+          _pendingAiReview = null;
+          _updateIndexSummaryFor(remoteProject);
+          await _saveIndexSerialized();
+          _projectPreviewCache.put(projectId, (
+            updatedAt: remoteProject.updatedAt,
+            project: remoteProject,
+          ));
+          _setSingleSelectionInternal(
+            (prevSelectedId != null &&
+                    remoteProject.nodes.containsKey(prevSelectedId))
+                ? prevSelectedId
+                : remoteProject.rootNodeId,
+          );
+        });
+        final nextShas = Map<String, String>.from(_githubSyncConfig.remoteShas)
+          ..[projectId] = remoteSha;
+        final nextHashes =
+            Map<String, String>.from(_githubSyncConfig.syncedContentHashes)
+              ..[projectId] = remoteHash;
+        final diff = computeSyncProjectDiff(current, remoteProject);
+        _githubSyncConfig = _githubSyncConfig.copyWith(
+          lastSyncedAt: DateTime.now().toUtc(),
+          lastSyncMessage: '已自动同步云端最新版本「${remoteProject.name}」',
+          remoteShas: Map<String, String>.unmodifiable(nextShas),
+          syncedContentHashes: Map<String, String>.unmodifiable(nextHashes),
+        );
+        _recordSyncAudit(
+          action: SyncAuditAction.autoPullFastForward,
+          projectId: projectId,
+          projectName: remoteProject.name,
+          summary: '检测到云端有新版本且本地无未推送改动，已自动快进更新',
+          localShaBefore: knownSha,
+          remoteSha: remoteSha,
+          diffSummary: diff.humanSummary,
+        );
+        await _persistSyncStateImmediately();
+        return true;
+      }
+
+      // 双向存在实质分歧：挂起冲突并记录差异摘要
+      final diff = computeSyncProjectDiff(current, remoteProject);
+      const cause = '启动/切回时发现本地与云端均有未合并修改';
+      _pendingSyncConflict = GitHubPushResult(
+        outcome: GitHubPushOutcome.conflict,
+        projectId: projectId,
+        message: '发现云端与本地均存在未合并改动（${diff.humanSummary}）',
+        remoteSha: remoteSha,
+        knownRemoteSha: knownSha,
+        remoteProject: remoteProject,
+        conflictCause: cause,
+      );
+      _githubSyncConfig = _githubSyncConfig.copyWith(
+        lastSyncMessage: _pendingSyncConflict!.message,
+      );
+      _recordSyncAudit(
+        action: SyncAuditAction.conflictDetected,
+        projectId: projectId,
+        projectName: current.name,
+        summary: cause,
+        localShaBefore: knownSha,
+        remoteSha: remoteSha,
+        diffSummary: diff.humanSummary,
+      );
+      await _persistSyncStateImmediately();
+      return false;
+    } catch (e) {
+      if (!silent) {
+        _recordSyncAudit(
+          action: SyncAuditAction.pullFailed,
+          projectId: projectId,
+          projectName: initial.name,
+          summary: '自动检查云端更新失败',
+          detail: '$e',
+          localShaBefore: knownSha,
+        );
+        await _persistSyncStateImmediately();
+      }
+      return false;
+    } finally {
+      _isSyncingGitHub = false;
+      _safeNotify();
+    }
+  }
+
   void _scheduleAutoGitHubSync() {
     if (!_githubSyncConfig.enabled ||
         !_githubSyncConfig.autoSyncOnSave ||
@@ -141,7 +489,9 @@ extension MindMapControllerGitHubSync on MindMapController {
 
   /// 后台为当前项目中尚未携带缩略图的存量图片/可预览文件节点自动生成并补齐小体积缩略图
   /// （仅桌面端生效，避免旧项目同步至网页端后缺少缩略图，不污染撤销栈）。
-  Future<int> backfillMissingThumbnailsForActiveProject() async {
+  Future<int> backfillMissingThumbnailsForActiveProject({
+    bool scheduleAutoSync = false,
+  }) async {
     if (!MediaPreviewService.instance.supportsLocalMedia) return 0;
     final initial = _activeProject;
     if (initial == null) return 0;
@@ -250,7 +600,7 @@ extension MindMapControllerGitHubSync on MindMapController {
       sheets: nextSheets,
       updatedAt: DateTime.now().toUtc(),
     );
-    _scheduleSave();
+    _scheduleSave(scheduleAutoSync: scheduleAutoSync);
     _safeNotify();
     return patchedCount;
   }
@@ -298,8 +648,36 @@ extension MindMapControllerGitHubSync on MindMapController {
 
     _isSyncingGitHub = true;
     _safeNotify();
+    final opFuture = _executePushActiveProject(
+      forceOverwrite: forceOverwrite,
+      silent: silent,
+    );
+    _inFlightCloudPush = opFuture;
     try {
-      await backfillMissingThumbnailsForActiveProject();
+      return await opFuture;
+    } finally {
+      if (identical(_inFlightCloudPush, opFuture)) {
+        _inFlightCloudPush = null;
+      }
+      _isSyncingGitHub = false;
+      _safeNotify();
+    }
+  }
+
+  Future<GitHubPushResult> _executePushActiveProject({
+    required bool forceOverwrite,
+    required bool silent,
+  }) async {
+    final initialProject = _activeProject;
+    if (initialProject == null) {
+      return const GitHubPushResult(
+        outcome: GitHubPushOutcome.failed,
+        message: '当前无活动项目',
+      );
+    }
+    try {
+      await backfillMissingThumbnailsForActiveProject(scheduleAutoSync: false);
+      await uploadPendingOnlineFilesToGitHub();
       await flushSave(scheduleAutoSync: false);
       final project = _activeProject;
       if (project == null) {
@@ -330,40 +708,86 @@ extension MindMapControllerGitHubSync on MindMapController {
         if (res.remoteSha != null && res.remoteSha!.isNotEmpty) {
           nextShas[project.id] = res.remoteSha!;
         }
+        final nextHashes =
+            Map<String, String>.from(_githubSyncConfig.syncedContentHashes)
+              ..[project.id] = computeProjectSemanticHash(project);
         _pendingSyncConflict = null;
         _githubSyncConfig = _githubSyncConfig.copyWith(
           lastSyncedAt: DateTime.now().toUtc(),
           lastSyncMessage: res.message,
           remoteShas: Map<String, String>.unmodifiable(nextShas),
+          syncedContentHashes: Map<String, String>.unmodifiable(nextHashes),
         );
-        _scheduleAppearanceSave();
+        _recordSyncAudit(
+          action: res.shaReconciled
+              ? SyncAuditAction.shaReconciled
+              : (forceOverwrite
+                  ? SyncAuditAction.forcePush
+                  : (silent
+                      ? SyncAuditAction.autoPush
+                      : SyncAuditAction.manualPush)),
+          projectId: project.id,
+          projectName: project.name,
+          summary: res.message,
+          localShaBefore: knownSha,
+          remoteSha: res.remoteSha,
+        );
+        await _persistSyncStateImmediately();
       } else if (res.outcome == GitHubPushOutcome.conflict) {
+        final diffSummary = res.remoteProject != null
+            ? computeSyncProjectDiff(project, res.remoteProject!).humanSummary
+            : null;
         _pendingSyncConflict = res;
         _githubSyncConfig = _githubSyncConfig.copyWith(
           lastSyncMessage: res.message,
         );
-        _scheduleAppearanceSave();
-      } else if (!silent) {
-        _githubSyncConfig = _githubSyncConfig.copyWith(
-          lastSyncMessage: res.message,
+        _recordSyncAudit(
+          action: SyncAuditAction.conflictDetected,
+          projectId: project.id,
+          projectName: project.name,
+          summary: res.conflictCause ?? '远端 SHA 不一致',
+          detail: res.message,
+          localShaBefore: knownSha,
+          remoteSha: res.remoteSha,
+          diffSummary: diffSummary,
         );
-        _scheduleAppearanceSave();
+        await _persistSyncStateImmediately();
+      } else {
+        if (!silent) {
+          _githubSyncConfig = _githubSyncConfig.copyWith(
+            lastSyncMessage: res.message,
+          );
+        }
+        _recordSyncAudit(
+          action: SyncAuditAction.pushFailed,
+          projectId: project.id,
+          projectName: project.name,
+          summary: res.message,
+          localShaBefore: knownSha,
+        );
+        await _persistSyncStateImmediately();
       }
       return res;
     } catch (e) {
       final msg = '同步异常：$e';
       if (!silent) {
         _githubSyncConfig = _githubSyncConfig.copyWith(lastSyncMessage: msg);
-        _scheduleAppearanceSave();
       }
+      _recordSyncAudit(
+        action: SyncAuditAction.pushFailed,
+        projectId: _activeProject?.id,
+        projectName: _activeProject?.name,
+        summary: msg,
+        localShaBefore: _activeProject != null
+            ? _githubSyncConfig.remoteShas[_activeProject!.id]
+            : null,
+      );
+      await _persistSyncStateImmediately();
       return GitHubPushResult(
         outcome: GitHubPushOutcome.failed,
         projectId: _activeProject?.id,
         message: msg,
       );
-    } finally {
-      _isSyncingGitHub = false;
-      _safeNotify();
     }
   }
 
@@ -381,6 +805,13 @@ extension MindMapControllerGitHubSync on MindMapController {
     if (conflict.remoteSha != null && conflict.remoteSha!.isNotEmpty) {
       nextShas[remoteProject.id] = conflict.remoteSha!;
     }
+    final nextHashes =
+        Map<String, String>.from(_githubSyncConfig.syncedContentHashes)
+          ..[remoteProject.id] = computeProjectSemanticHash(remoteProject);
+    final diffSummary = _activeProject != null &&
+            _activeProject!.id == remoteProject.id
+        ? computeSyncProjectDiff(_activeProject!, remoteProject).humanSummary
+        : null;
     _pendingSyncConflict = null;
     await _withProjectWriteLock(remoteProject.id, () async {
       await _storage.saveProject(remoteProject);
@@ -401,10 +832,109 @@ extension MindMapControllerGitHubSync on MindMapController {
       lastSyncedAt: DateTime.now().toUtc(),
       lastSyncMessage: '已以云端版本更新「${remoteProject.name}」',
       remoteShas: Map<String, String>.unmodifiable(nextShas),
+      syncedContentHashes: Map<String, String>.unmodifiable(nextHashes),
     );
-    _scheduleAppearanceSave();
+    _recordSyncAudit(
+      action: SyncAuditAction.conflictResolvedRemote,
+      projectId: remoteProject.id,
+      projectName: remoteProject.name,
+      summary: '冲突处理：已采用云端最新版本覆盖本地',
+      localShaBefore: conflict.knownRemoteSha,
+      remoteSha: conflict.remoteSha,
+      diffSummary: diffSummary,
+    );
+    await _persistSyncStateImmediately();
     _safeNotify();
     return true;
+  }
+
+  /// 冲突解决：保留两份——将当前本地版本另存为新项目副本，同时原项目更新为云端最新版本。
+  Future<String?> resolveConflictKeepBoth() async {
+    final conflict = _pendingSyncConflict;
+    final remoteProject = conflict?.remoteProject;
+    final localProject = _activeProject;
+    if (conflict == null ||
+        remoteProject == null ||
+        localProject == null ||
+        localProject.id != remoteProject.id) {
+      return null;
+    }
+
+    final nowLocal = DateTime.now();
+    String two(int n) => n.toString().padLeft(2, '0');
+    final stamp =
+        '${two(nowLocal.month)}-${two(nowLocal.day)} ${two(nowLocal.hour)}:${two(nowLocal.minute)}';
+    final backupId = 'proj_${MindMapController._uuid.v4().substring(0, 8)}';
+    final backupName = '${localProject.name}（本地冲突副本 $stamp）';
+    final backupProject = MindMapProject.fromJson(localProject.toJson()).copyWith(
+      id: backupId,
+      name: backupName,
+    );
+    final diffSummary =
+        computeSyncProjectDiff(localProject, remoteProject).humanSummary;
+
+    await _withProjectWriteLock(backupId, () async {
+      await _storage.saveProject(backupProject);
+    });
+    _projectPreviewCache.put(backupId, (
+      updatedAt: backupProject.updatedAt,
+      project: backupProject,
+    ));
+
+    final updatedProjects = <ProjectSummary>[
+      ..._index.projects.where((p) => p.id != backupId),
+      ProjectSummary(
+        id: backupId,
+        name: backupName,
+        updatedAt: backupProject.updatedAt,
+        nodeCount: backupProject.nodes.length,
+      ),
+    ];
+    _index = _index.copyWith(projects: updatedProjects);
+
+    final nextShas = Map<String, String>.from(_githubSyncConfig.remoteShas);
+    if (conflict.remoteSha != null && conflict.remoteSha!.isNotEmpty) {
+      nextShas[remoteProject.id] = conflict.remoteSha!;
+    }
+    final nextHashes =
+        Map<String, String>.from(_githubSyncConfig.syncedContentHashes)
+          ..[remoteProject.id] = computeProjectSemanticHash(remoteProject);
+    _pendingSyncConflict = null;
+
+    await _withProjectWriteLock(remoteProject.id, () async {
+      await _storage.saveProject(remoteProject);
+      _saveTimer?.cancel();
+      _saveTimer = null;
+      _hasDirtyChanges = false;
+      _activeProject = remoteProject;
+      _clearUndoAndSheetStacks();
+      editingNodeId = null;
+      editingReplaceInitialText = null;
+      _drillDownRootId = null;
+      _pendingAiReview = null;
+      _updateIndexSummaryFor(remoteProject);
+      await _saveIndexSerialized();
+      _setSingleSelectionInternal(remoteProject.rootNodeId);
+    });
+
+    _githubSyncConfig = _githubSyncConfig.copyWith(
+      lastSyncedAt: DateTime.now().toUtc(),
+      lastSyncMessage: '已保留本地副本「$backupName」，并更新原项目为云端版本',
+      remoteShas: Map<String, String>.unmodifiable(nextShas),
+      syncedContentHashes: Map<String, String>.unmodifiable(nextHashes),
+    );
+    _recordSyncAudit(
+      action: SyncAuditAction.conflictResolvedKeepBoth,
+      projectId: remoteProject.id,
+      projectName: remoteProject.name,
+      summary: '冲突处理：已另存本地副本「$backupName」并更新为云端版本',
+      localShaBefore: conflict.knownRemoteSha,
+      remoteSha: conflict.remoteSha,
+      diffSummary: diffSummary,
+    );
+    await _persistSyncStateImmediately();
+    _safeNotify();
+    return backupName;
   }
 
   /// 从 GitHub 私有库拉取全部云端项目并合并入本地工作空间。
@@ -423,6 +953,8 @@ extension MindMapControllerGitHubSync on MindMapController {
         onWarning: warnings.add,
       );
       final nextShas = Map<String, String>.from(_githubSyncConfig.remoteShas);
+      final nextHashes =
+          Map<String, String>.from(_githubSyncConfig.syncedContentHashes);
       final summaryMap = <String, ProjectSummary>{
         for (final s in _index.projects) s.id: s,
       };
@@ -483,6 +1015,7 @@ extension MindMapControllerGitHubSync on MindMapController {
           if (item.remoteSha.isNotEmpty) {
             nextShas[p.id] = item.remoteSha;
           }
+          nextHashes[p.id] = computeProjectSemanticHash(p);
           final prev = summaryMap[p.id];
           summaryMap[p.id] = ProjectSummary(
             id: p.id,
@@ -527,12 +1060,639 @@ extension MindMapControllerGitHubSync on MindMapController {
         lastSyncedAt: DateTime.now().toUtc(),
         lastSyncMessage: '已从 GitHub 拉取并同步 ${pulled.length} 个项目$suffix',
         remoteShas: Map<String, String>.unmodifiable(nextShas),
+        syncedContentHashes: Map<String, String>.unmodifiable(nextHashes),
       );
-      _scheduleAppearanceSave();
+      _recordSyncAudit(
+        action: SyncAuditAction.manualPull,
+        projectId: _activeProject?.id,
+        projectName: _activeProject?.name,
+        summary: '已从 GitHub 拉取并同步 ${pulled.length} 个项目$suffix',
+      );
+      await _persistSyncStateImmediately();
       return pulled.length;
+    } catch (e) {
+      _recordSyncAudit(
+        action: SyncAuditAction.pullFailed,
+        projectId: _activeProject?.id,
+        projectName: _activeProject?.name,
+        summary: '从 GitHub 拉取项目失败',
+        detail: '$e',
+      );
+      await _persistSyncStateImmediately();
+      rethrow;
     } finally {
       _isSyncingGitHub = false;
       _safeNotify();
     }
+  }
+
+  /// 查找活动项目全部画布中指定节点及其所在画布 ID。
+  ({MindCanvasSheet sheet, MindNode node})? _locateNodeInProject(
+    MindMapProject project,
+    String nodeId,
+  ) {
+    final activeNode = project.nodes[nodeId];
+    if (activeNode != null) {
+      final activeSheet = project.resolvedSheets.firstWhere(
+        (s) => s.id == project.activeSheetId,
+        orElse: () => MindCanvasSheet(
+          id: project.activeSheetId,
+          title: '画布 1',
+          rootNodeId: project.rootNodeId,
+          nodes: project.nodes,
+        ),
+      );
+      return (sheet: activeSheet, node: activeNode);
+    }
+    for (final sheet in project.resolvedSheets) {
+      final found = sheet.nodes[nodeId];
+      if (found != null) return (sheet: sheet, node: found);
+    }
+    return null;
+  }
+
+  void _patchFileNodePayloadSilent(
+    String projectId,
+    String sheetId,
+    String nodeId,
+    NodePayload Function(NodePayload current) updater,
+  ) {
+    final project = _activeProject;
+    if (project == null || project.id != projectId) return;
+    final now = DateTime.now().toUtc();
+    if (sheetId == project.activeSheetId) {
+      final target = project.nodes[nodeId];
+      if (target == null || target.kind != NodeKind.file) return;
+      final nextNodes = Map<String, MindNode>.from(project.nodes);
+      nextNodes[nodeId] = target.copyWith(
+        payload: updater(target.payload ?? NodePayload()),
+      );
+      _activeProject = project.copyWith(nodes: nextNodes, updatedAt: now);
+    } else {
+      final nextSheets = <MindCanvasSheet>[];
+      var changed = false;
+      for (final sheet in project.resolvedSheets) {
+        if (sheet.id != sheetId) {
+          nextSheets.add(sheet);
+          continue;
+        }
+        final target = sheet.nodes[nodeId];
+        if (target == null || target.kind != NodeKind.file) {
+          nextSheets.add(sheet);
+          continue;
+        }
+        final nextNodes = Map<String, MindNode>.from(sheet.nodes);
+        nextNodes[nodeId] = target.copyWith(
+          payload: updater(target.payload ?? NodePayload()),
+        );
+        nextSheets.add(sheet.copyWith(nodes: nextNodes));
+        changed = true;
+      }
+      if (!changed) return;
+      _activeProject = project.copyWith(sheets: nextSheets, updatedAt: now);
+    }
+    _updateIndexSummaryFor(_activeProject!);
+    _scheduleSave();
+    _safeNotify();
+  }
+
+  /// 解析文件节点可用于在线查看/上传的原始字节（本地优先，其次公网直链或绑定的 GitHub 同步库）。
+  Future<Uint8List?> resolveOnlineFileBytesForNode(MindNode node) async {
+    final payload = node.payload;
+    if (node.kind != NodeKind.file || payload == null) return null;
+    final ref = payload.fileRef;
+    final memKey = ref == null ? null : _webFileMemoryKeysByRefId[ref.id];
+    final localBytes = await OnlineFileService.instance.readLocalFileBytes(
+      ref?.localPath,
+      webMemoryKey: memKey,
+    );
+    if (localBytes != null && localBytes.isNotEmpty) {
+      return localBytes;
+    }
+    if (!payload.onlineViewable || !payload.hasOnlineSource) return null;
+    return OnlineFileService.instance.fetchRemoteFileBytes(
+      payload: payload,
+      githubConfig: _githubSyncConfig,
+      githubService: _githubSyncService,
+      allowGitHubFallback: !isViewingSharedProject,
+    );
+  }
+
+  /// 开启或关闭文件节点的「可在线查看」标记；开启且已配置 GitHub 同步时立即上传。
+  Future<OnlineFileActionResult> setFileNodeOnlineViewable(
+    String nodeId,
+    bool enabled,
+  ) async {
+    final project = _activeProject;
+    if (project == null) {
+      return const OnlineFileActionResult(ok: false, message: '当前无活动项目');
+    }
+    final node = project.nodes[nodeId];
+    if (node == null || node.kind != NodeKind.file) {
+      return const OnlineFileActionResult(ok: false, message: '仅支持文件节点');
+    }
+    final payload = node.payload ?? NodePayload();
+    if (!enabled) {
+      final oldViewUrl = payload.onlineViewUrl?.trim();
+      final oldRef = payload.fileRef;
+      final nextRef = (oldRef != null &&
+              oldViewUrl != null &&
+              oldRef.webFallbackUrl?.trim() == oldViewUrl)
+          ? oldRef.copyWith(webFallbackUrl: null)
+          : oldRef;
+      updateNodePayload(
+        nodeId,
+        payload.copyWith(
+          onlineViewable: false,
+          remoteRepoPath: null,
+          remoteFileSha: null,
+          remoteContentHash: null,
+          onlineViewUrl: null,
+          onlineDownloadUrl: null,
+          remoteFileId: null,
+          onlineUploadedAt: null,
+          fileRef: nextRef,
+        ),
+      );
+      return const OnlineFileActionResult(
+        ok: true,
+        message: '已取消在线查看标记',
+      );
+    }
+
+    updateNodePayload(
+      nodeId,
+      payload.copyWith(onlineViewable: true),
+    );
+    if (_githubSyncConfig.enabled && _githubSyncConfig.isConfigured) {
+      return uploadFileNodeToGitHub(nodeId);
+    }
+    return const OnlineFileActionResult(
+      ok: true,
+      message: '已标记为可在线查看；配置 GitHub 同步后将自动上传，也可直接生成临时在线直链',
+    );
+  }
+
+  /// 将单个已标记的文件节点上传至绑定的 GitHub 同步仓库并写回元数据。
+  Future<OnlineFileActionResult> uploadFileNodeToGitHub(
+    String nodeId, {
+    String? sheetId,
+  }) async {
+    final project = _activeProject;
+    if (project == null) {
+      return const OnlineFileActionResult(ok: false, message: '当前无活动项目');
+    }
+    if (!_githubSyncConfig.enabled || !_githubSyncConfig.isConfigured) {
+      return const OnlineFileActionResult(
+        ok: false,
+        message: '尚未配置 GitHub 同步仓库，请先登录或使用临时在线直链',
+      );
+    }
+    if (_uploadingOnlineFileNodeIds.contains(nodeId)) {
+      return const OnlineFileActionResult(ok: false, message: '正在上传中，请稍候');
+    }
+
+    final located = sheetId != null
+        ? (() {
+            final s = project.resolvedSheets.cast<MindCanvasSheet?>().firstWhere(
+                  (e) => e?.id == sheetId,
+                  orElse: () => null,
+                );
+            final n = s?.nodes[nodeId];
+            return (s != null && n != null) ? (sheet: s, node: n) : null;
+          })()
+        : _locateNodeInProject(project, nodeId);
+    if (located == null || located.node.kind != NodeKind.file) {
+      return const OnlineFileActionResult(ok: false, message: '未找到目标文件节点');
+    }
+
+    final targetSheetId = located.sheet.id;
+    final node = located.node;
+    final payload = node.payload ?? NodePayload();
+    final ref = payload.fileRef;
+    final fileName = (ref?.name ?? node.title).trim().isEmpty
+        ? 'file.bin'
+        : (ref?.name ?? node.title).trim();
+    final memKey = ref == null ? null : _webFileMemoryKeysByRefId[ref.id];
+
+    _uploadingOnlineFileNodeIds.add(nodeId);
+    _safeNotify();
+    try {
+      final bytes = await OnlineFileService.instance.readLocalFileBytes(
+        ref?.localPath,
+        webMemoryKey: memKey,
+        maxBytes: GitHubSyncService.maxBinaryUploadBytes,
+      );
+      if (bytes == null || bytes.isEmpty) {
+        return const OnlineFileActionResult(
+          ok: false,
+          message: '无法读取本地文件（文件可能已移动或超过 20 MB 上限）',
+        );
+      }
+
+      final hash = OnlineFileService.computeSha256Hex(bytes);
+      if (payload.remoteRepoPath?.trim().isNotEmpty == true &&
+          payload.remoteContentHash == hash &&
+          payload.onlineViewUrl?.trim().isNotEmpty == true) {
+        return OnlineFileActionResult(
+          ok: true,
+          message: '云端文件已是最新版本',
+          onlineUrl: payload.onlineViewUrl,
+        );
+      }
+
+      final remotePath = payload.remoteRepoPath?.trim().isNotEmpty == true
+          ? payload.remoteRepoPath!.trim()
+          : GitHubSyncService.buildAssetRemotePath(
+              _githubSyncConfig,
+              projectId: project.id,
+              fileId: ref?.id ?? node.id,
+              fileName: fileName,
+            );
+      final uploaded = await _githubSyncService.uploadBinaryFile(
+        _githubSyncConfig,
+        remotePath: remotePath,
+        bytes: bytes,
+        existingSha: payload.remoteFileSha,
+      );
+      final now = DateTime.now().toUtc();
+      OnlineFileService.instance.cacheRemoteBytes(
+        [
+          hash,
+          uploaded.sha,
+          uploaded.downloadUrl,
+          uploaded.htmlUrl,
+          uploaded.remotePath,
+        ].join('|'),
+        bytes,
+      );
+      _patchFileNodePayloadSilent(
+        project.id,
+        targetSheetId,
+        nodeId,
+        (cur) => cur.copyWith(
+          onlineViewable: true,
+          remoteRepoPath: uploaded.remotePath,
+          remoteFileSha: uploaded.sha,
+          remoteContentHash: hash,
+          onlineViewUrl: cur.remoteFileId != null
+              ? cur.onlineViewUrl
+              : uploaded.htmlUrl,
+          onlineDownloadUrl: cur.remoteFileId != null
+              ? cur.onlineDownloadUrl
+              : uploaded.downloadUrl,
+          onlineUploadedAt: now,
+          fileSizeBytes: cur.fileSizeBytes ?? uploaded.sizeBytes,
+          fileRef: (cur.fileRef ?? AttachmentRef(id: nodeId, name: fileName))
+              .copyWith(
+            webFallbackUrl: cur.remoteFileId != null
+                ? cur.fileRef?.webFallbackUrl
+                : uploaded.htmlUrl,
+          ),
+        ),
+      );
+      return OnlineFileActionResult(
+        ok: true,
+        message: '已上传「$fileName」至 GitHub 同步仓库',
+        onlineUrl: uploaded.htmlUrl,
+      );
+    } catch (e) {
+      return OnlineFileActionResult(
+        ok: false,
+        message: '上传至 GitHub 失败：$e',
+      );
+    } finally {
+      _uploadingOnlineFileNodeIds.remove(nodeId);
+      _safeNotify();
+    }
+  }
+
+  /// 将文件节点上传至 ExMind 中转服务（`exmind.hljup.cn/api/share/files`），生成可直接在线查看与下载的公网直链。
+  Future<OnlineFileActionResult> uploadFileNodeToRelay(
+    String nodeId, {
+    int ttlHours = ShareRelayService.defaultTtlHours,
+    ShareRelayService? relayService,
+  }) async {
+    final project = _activeProject;
+    if (project == null) {
+      return const OnlineFileActionResult(ok: false, message: '当前无活动项目');
+    }
+    final node = project.nodes[nodeId];
+    if (node == null || node.kind != NodeKind.file) {
+      return const OnlineFileActionResult(ok: false, message: '仅支持文件节点');
+    }
+    if (_uploadingOnlineFileNodeIds.contains(nodeId)) {
+      return const OnlineFileActionResult(ok: false, message: '正在上传中，请稍候');
+    }
+    final payload = node.payload ?? NodePayload();
+    final ref = payload.fileRef;
+    final fileName = (ref?.name ?? node.title).trim().isEmpty
+        ? 'file.bin'
+        : (ref?.name ?? node.title).trim();
+
+    _uploadingOnlineFileNodeIds.add(nodeId);
+    _safeNotify();
+    try {
+      final bytes = await resolveOnlineFileBytesForNode(node);
+      if (bytes == null || bytes.isEmpty) {
+        return const OnlineFileActionResult(
+          ok: false,
+          message: '无法读取文件内容（本地文件缺失或尚未同步）',
+        );
+      }
+      if (bytes.length > ShareRelayService.maxFileUploadBytes) {
+        return const OnlineFileActionResult(
+          ok: false,
+          message: '单个在线临时文件超过 15 MB 上限，请压缩后重试',
+        );
+      }
+      final service = relayService ?? ShareRelayService();
+      final uploaded = await service.uploadShareFile(
+        bytes,
+        fileName: fileName,
+        mimeType: ref?.mimeType,
+        ttlHours: ttlHours,
+      );
+      recordUploadedTempFileLink(
+        uploaded,
+        projectId: project.id,
+        projectName: project.name,
+      );
+      final hash = OnlineFileService.computeSha256Hex(bytes);
+      _patchFileNodePayloadSilent(
+        project.id,
+        project.activeSheetId,
+        nodeId,
+        (cur) => cur.copyWith(
+          onlineViewable: true,
+          onlineViewUrl: uploaded.viewUrl,
+          onlineDownloadUrl: uploaded.downloadUrl,
+          remoteFileId: uploaded.fileId,
+          remoteContentHash: cur.remoteContentHash ?? hash,
+          onlineUploadedAt: uploaded.createdAt.toUtc(),
+          fileSizeBytes: cur.fileSizeBytes ?? uploaded.sizeBytes,
+          fileRef: (cur.fileRef ?? AttachmentRef(id: nodeId, name: fileName))
+              .copyWith(webFallbackUrl: uploaded.viewUrl),
+        ),
+      );
+      return OnlineFileActionResult(
+        ok: true,
+        message: '已生成在线查看直链',
+        onlineUrl: uploaded.viewUrl,
+      );
+    } on ShareRelayException catch (e) {
+      return OnlineFileActionResult(ok: false, message: e.message);
+    } catch (e) {
+      return OnlineFileActionResult(ok: false, message: '生成在线直链失败：$e');
+    } finally {
+      _uploadingOnlineFileNodeIds.remove(nodeId);
+      _safeNotify();
+    }
+  }
+
+  /// 同步项目前自动上传所有已标记 `onlineViewable` 且有本地改动的文件节点到 GitHub 同步仓库。
+  Future<int> uploadPendingOnlineFilesToGitHub() async {
+    if (!_githubSyncConfig.enabled || !_githubSyncConfig.isConfigured) {
+      return 0;
+    }
+    final initial = _activeProject;
+    if (initial == null) return 0;
+
+    final pending = <({String sheetId, String nodeId})>[];
+    for (final sheet in initial.resolvedSheets) {
+      for (final node in sheet.nodes.values) {
+        final p = node.payload;
+        if (node.kind == NodeKind.file && p != null && p.onlineViewable) {
+          pending.add((sheetId: sheet.id, nodeId: node.id));
+        }
+      }
+    }
+    if (pending.isEmpty) return 0;
+
+    var uploadedCount = 0;
+    for (final task in pending) {
+      if (_disposed || _activeProject?.id != initial.id) break;
+      final res = await uploadFileNodeToGitHub(
+        task.nodeId,
+        sheetId: task.sheetId,
+      );
+      if (res.ok && res.message.startsWith('已上传')) {
+        uploadedCount++;
+      }
+    }
+    return uploadedCount;
+  }
+
+  void _upsertShareLinkRecord(ShareLinkRecord record) {
+    final next = <ShareLinkRecord>[
+      record,
+      ..._shareLinkRecords.where(
+        (existing) => !(existing.id == record.id && existing.kind == record.kind),
+      ),
+    ];
+    _shareLinkRecords = List<ShareLinkRecord>.unmodifiable(
+      next.length > MindMapController._maxShareLinkHistoryCount
+          ? next.sublist(0, MindMapController._maxShareLinkHistoryCount)
+          : next,
+    );
+    _scheduleAppearanceSave();
+    _safeNotify();
+  }
+
+  /// 记录新建的导图快照分享链接（`deleteToken` 仅存本地偏好）。
+  void recordCreatedShareLink(
+    CreatedShareResult result, {
+    String? projectId,
+    String? projectName,
+  }) {
+    final uploadedFiles = result.uploadedFiles
+        .map(
+          (f) => ShareUploadedFileRecord(
+            fileId: f.fileId,
+            fileName: f.fileName,
+            deleteToken: f.deleteToken,
+          ),
+        )
+        .toList(growable: false);
+    _upsertShareLinkRecord(
+      ShareLinkRecord(
+        id: result.shareId,
+        kind: ShareLinkKind.mindMap,
+        url: result.shareUrl,
+        title: result.title.trim().isEmpty
+            ? (projectName ?? '未命名导图')
+            : result.title.trim(),
+        projectId: projectId,
+        projectName: projectName,
+        createdAt: result.createdAt.toLocal(),
+        expiresAt: result.expiresAt.toLocal(),
+        sizeBytes: result.sizeBytes,
+        deleteToken: result.deleteToken,
+        uploadedFiles: List<ShareUploadedFileRecord>.unmodifiable(uploadedFiles),
+      ),
+    );
+  }
+
+  /// 记录新上传的独立临时在线文件直链。
+  void recordUploadedTempFileLink(
+    UploadedShareFileResult result, {
+    String? projectId,
+    String? projectName,
+  }) {
+    _upsertShareLinkRecord(
+      ShareLinkRecord(
+        id: result.fileId,
+        kind: ShareLinkKind.tempFile,
+        url: result.viewUrl,
+        title: result.fileName.trim().isEmpty ? '未命名文件' : result.fileName.trim(),
+        projectId: projectId,
+        projectName: projectName,
+        createdAt: result.createdAt.toLocal(),
+        expiresAt: result.expiresAt.toLocal(),
+        sizeBytes: result.sizeBytes,
+        deleteToken: result.deleteToken,
+      ),
+    );
+  }
+
+  /// 将某条分享记录在本地标记为已撤销（如在创建弹窗中当场撤销）。
+  void markShareLinkRevokedLocally(
+    String id, {
+    ShareLinkKind kind = ShareLinkKind.mindMap,
+  }) {
+    final now = DateTime.now();
+    var changed = false;
+    final next = _shareLinkRecords.map((item) {
+      if (item.id != id || item.kind != kind || item.isRevoked) {
+        return item;
+      }
+      changed = true;
+      return item.copyWith(revokedAt: now, lastCheckedAt: now);
+    }).toList(growable: false);
+    if (!changed) return;
+    _shareLinkRecords = List<ShareLinkRecord>.unmodifiable(next);
+    _scheduleAppearanceSave();
+    _safeNotify();
+  }
+
+  /// 撤销指定分享记录并同步更新本地状态。
+  Future<ShareRevokeResult> revokeShareLinkRecord(
+    ShareLinkRecord record, {
+    ShareRelayService? relayService,
+  }) async {
+    final service = relayService ?? ShareRelayService();
+    final res = await service.revokeShareRecord(record);
+    if (res.ok || res.alreadyGone) {
+      final now = DateTime.now();
+      var changed = false;
+      final next = _shareLinkRecords.map((item) {
+        if (item.id != record.id || item.kind != record.kind) {
+          return item;
+        }
+        changed = true;
+        return item.copyWith(
+          revokedAt: res.alreadyGone ? item.revokedAt : now,
+          serverGone: res.alreadyGone || item.serverGone,
+          lastCheckedAt: now,
+        );
+      }).toList(growable: false);
+      if (changed) {
+        _shareLinkRecords = List<ShareLinkRecord>.unmodifiable(next);
+        _scheduleAppearanceSave();
+        _safeNotify();
+      }
+    }
+    return res;
+  }
+
+  /// 刷新有效分享链接的远端存活性（跳过已撤销、已失效或本地已过期的记录）。
+  Future<({int active, int gone, int failed})> refreshShareLinkStatuses({
+    String? projectId,
+    ShareRelayService? relayService,
+  }) async {
+    final service = relayService ?? ShareRelayService();
+    final now = DateTime.now();
+    final targets = _shareLinkRecords
+        .where((item) {
+          if (projectId != null && item.projectId != projectId) return false;
+          return item.isActiveAt(now);
+        })
+        .toList(growable: false);
+    if (targets.isEmpty) {
+      return (active: 0, gone: 0, failed: 0);
+    }
+
+    final updates = <String, ShareLinkRemoteStatus>{};
+    var activeCount = 0;
+    var goneCount = 0;
+    var failedCount = 0;
+    const batchSize = 6;
+    for (var i = 0; i < targets.length; i += batchSize) {
+      final slice = targets.skip(i).take(batchSize).toList(growable: false);
+      final statuses = await Future.wait(
+        slice.map(service.checkShareLinkStatus),
+      );
+      for (var j = 0; j < slice.length; j++) {
+        final item = slice[j];
+        final status = statuses[j];
+        updates['${item.kind.name}:${item.id}'] = status;
+        switch (status) {
+          case ShareLinkRemoteStatus.active:
+            activeCount++;
+          case ShareLinkRemoteStatus.expired:
+          case ShareLinkRemoteStatus.gone:
+            goneCount++;
+          case ShareLinkRemoteStatus.networkError:
+            failedCount++;
+        }
+      }
+    }
+
+    final checkedAt = DateTime.now();
+    final next = _shareLinkRecords.map((item) {
+      final status = updates['${item.kind.name}:${item.id}'];
+      if (status == null) return item;
+      final markGone = status == ShareLinkRemoteStatus.expired ||
+          status == ShareLinkRemoteStatus.gone;
+      return item.copyWith(
+        lastCheckedAt: checkedAt,
+        serverGone: markGone || item.serverGone,
+      );
+    }).toList(growable: false);
+    _shareLinkRecords = List<ShareLinkRecord>.unmodifiable(next);
+    _scheduleAppearanceSave();
+    _safeNotify();
+    return (active: activeCount, gone: goneCount, failed: failedCount);
+  }
+
+  /// 从本地历史记录中移除单条分享记录。
+  void removeShareLinkRecord(
+    String id, {
+    ShareLinkKind? kind,
+  }) {
+    final next = _shareLinkRecords
+        .where(
+          (item) => !(item.id == id && (kind == null || item.kind == kind)),
+        )
+        .toList(growable: false);
+    if (next.length == _shareLinkRecords.length) return;
+    _shareLinkRecords = List<ShareLinkRecord>.unmodifiable(next);
+    _scheduleAppearanceSave();
+    _safeNotify();
+  }
+
+  /// 清理已撤销、已失效或已过期的分享历史记录，返回清理条数。
+  int clearInactiveShareLinkRecords({String? projectId}) {
+    final now = DateTime.now();
+    final next = _shareLinkRecords.where((item) {
+      if (projectId != null && item.projectId != projectId) return true;
+      return item.isActiveAt(now);
+    }).toList(growable: false);
+    final removed = _shareLinkRecords.length - next.length;
+    if (removed <= 0) return 0;
+    _shareLinkRecords = List<ShareLinkRecord>.unmodifiable(next);
+    _scheduleAppearanceSave();
+    _safeNotify();
+    return removed;
   }
 }

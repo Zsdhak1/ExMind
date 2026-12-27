@@ -5,6 +5,7 @@ import 'package:web/web.dart' as web;
 import '../models/mind_node.dart';
 import 'attachment_service.dart';
 import 'media_preview_service.dart';
+import 'online_file_service.dart';
 import 'thumbnail_service.dart';
 import 'web_file_picker_helper.dart';
 
@@ -34,19 +35,26 @@ class WebAttachmentService implements AttachmentService {
       final badge = describeFileType(name, mime);
 
       CachedThumbnail? thumb;
-      if (badge.supportsInlinePreview &&
-          size > 0 &&
-          size <= _maxSafeReadBytes) {
+      String? webMemoryKey;
+      if (size > 0 && size <= _maxSafeReadBytes) {
         try {
           final buffer = await file.arrayBuffer().toDart;
           final bytes = buffer.toDart.asUint8List();
           final sourceKey = 'web_file|$name|$size|${file.lastModified}';
-          thumb = await ThumbnailService.instance.generateFileThumbnailFromBytes(
+          webMemoryKey = sourceKey;
+          OnlineFileService.instance.registerPickedWebFileBytes(
+            sourceKey,
             bytes,
-            fileName: name,
-            sourceKey: sourceKey,
-            mimeType: mime,
           );
+          if (badge.supportsInlinePreview) {
+            thumb =
+                await ThumbnailService.instance.generateFileThumbnailFromBytes(
+              bytes,
+              fileName: name,
+              sourceKey: sourceKey,
+              mimeType: mime,
+            );
+          }
         } catch (_) {
           thumb = null;
         }
@@ -63,6 +71,7 @@ class WebAttachmentService implements AttachmentService {
           thumbnailWidth: thumb?.width,
           thumbnailHeight: thumb?.height,
           thumbnailSourceKey: thumb?.sourceKey,
+          webMemoryKey: webMemoryKey,
         ),
       );
     }

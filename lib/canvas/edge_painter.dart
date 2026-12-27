@@ -72,7 +72,8 @@ class MindMapEdgePainter extends CustomPainter {
     required this.dropAccentColor,
     required this.selectedPathIds,
     required this.focusedIds,
-    required this.dropTarget,
+    this.dropTarget,
+    this.hiddenEdgeChildIds = const <String>{},
     this.selectedEdgeChildId,
     this.edgeSelectionProgress = 1.0,
   });
@@ -86,6 +87,7 @@ class MindMapEdgePainter extends CustomPainter {
   final Set<String> selectedPathIds;
   final Set<String> focusedIds;
   final DropPreviewTarget? dropTarget;
+  final Set<String> hiddenEdgeChildIds;
   final String? selectedEdgeChildId;
   final double edgeSelectionProgress;
 
@@ -142,6 +144,11 @@ class MindMapEdgePainter extends CustomPainter {
     // 1. 绘制普通结构连线
     for (final edge in edges) {
       if (edge.style == EdgeStyle.none) continue;
+      if (hiddenEdgeChildIds.isNotEmpty &&
+          (hiddenEdgeChildIds.contains(edge.childId) ||
+              hiddenEdgeChildIds.contains(edge.parentId))) {
+        continue;
+      }
 
       final isEdgeSelected = selectedEdgeChildId == edge.childId;
       final isOnSelectedPath = isEdgeSelected ||
@@ -186,13 +193,13 @@ class MindMapEdgePainter extends CustomPainter {
         ..color = resolvedColor;
 
       if (edge.style == EdgeStyle.dashed) {
-        _drawDashedPath(canvas, path, paint, 6, 4);
+        drawDashedPath(canvas, path, paint, 6, 4);
       } else {
         canvas.drawPath(path, paint);
       }
 
       if (edge.endpoint != BranchEndpointStyle.none) {
-        _drawEndpoint(
+        drawEndpoint(
           canvas,
           edge.endpoint,
           edge.end,
@@ -234,44 +241,53 @@ class MindMapEdgePainter extends CustomPainter {
       _drawBraceGroup(canvas, group, paint);
     }
 
-    // 3. 绘制自动排版拖拽落点提示
+    // 3. 绘制自动排版拖拽落点提示（可选；画布默认使用外部独立覆盖层避免重绘 worldScene）
     final drop = dropTarget;
     if (drop != null) {
-      final rect = drop.targetRect;
-      if (drop.zone == DropZone.inside) {
-        final highlightPaint = Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.6
-          ..color = dropAccentColor;
-        final fillPaint = Paint()
-          ..style = PaintingStyle.fill
-          ..color = dropAccentColor.withValues(alpha: 0.10);
-        final rrect = RRect.fromRectAndRadius(
-          rect.inflate(5),
-          const Radius.circular(14),
-        );
-        canvas.drawRRect(rrect, fillPaint);
-        canvas.drawRRect(rrect, highlightPaint);
-      } else {
-        final y = drop.zone == DropZone.above ? rect.top - 9 : rect.bottom + 9;
-        final linePaint = Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 3.0
-          ..strokeCap = StrokeCap.round
-          ..color = dropAccentColor;
-        final dotPaint = Paint()
-          ..style = PaintingStyle.fill
-          ..color = dropAccentColor;
-        canvas.drawLine(
-          Offset(rect.left + 4, y),
-          Offset(rect.right - 4, y),
-          linePaint,
-        );
-        canvas.drawCircle(Offset(rect.left + 4, y), 4.5, dotPaint);
-      }
+      paintDropPreviewTarget(canvas, drop, dropAccentColor);
     }
 
     canvas.restore();
+  }
+
+  /// 在世界坐标画布上绘制自动排版拖拽落点提示，供主连线层与外部独立覆盖层共享。
+  static void paintDropPreviewTarget(
+    Canvas canvas,
+    DropPreviewTarget drop,
+    Color accentColor,
+  ) {
+    final rect = drop.targetRect;
+    if (drop.zone == DropZone.inside) {
+      final highlightPaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.6
+        ..color = accentColor;
+      final fillPaint = Paint()
+        ..style = PaintingStyle.fill
+        ..color = accentColor.withValues(alpha: 0.10);
+      final rrect = RRect.fromRectAndRadius(
+        rect.inflate(5),
+        const Radius.circular(14),
+      );
+      canvas.drawRRect(rrect, fillPaint);
+      canvas.drawRRect(rrect, highlightPaint);
+    } else {
+      final y = drop.zone == DropZone.above ? rect.top - 9 : rect.bottom + 9;
+      final linePaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3.0
+        ..strokeCap = StrokeCap.round
+        ..color = accentColor;
+      final dotPaint = Paint()
+        ..style = PaintingStyle.fill
+        ..color = accentColor;
+      canvas.drawLine(
+        Offset(rect.left + 4, y),
+        Offset(rect.right - 4, y),
+        linePaint,
+      );
+      canvas.drawCircle(Offset(rect.left + 4, y), 4.5, dotPaint);
+    }
   }
 
   void _drawBraceGroup(Canvas canvas, BraceGroup group, Paint paint) {
@@ -418,7 +434,7 @@ class MindMapEdgePainter extends CustomPainter {
     return path;
   }
 
-  void _drawEndpoint(
+  static void drawEndpoint(
     Canvas canvas,
     BranchEndpointStyle style,
     Offset tip,
@@ -478,7 +494,7 @@ class MindMapEdgePainter extends CustomPainter {
     }
   }
 
-  void _drawDashedPath(
+  static void drawDashedPath(
     Canvas canvas,
     Path path,
     Paint paint,
@@ -509,6 +525,7 @@ class MindMapEdgePainter extends CustomPainter {
         oldDelegate.dropTarget?.targetRect != dropTarget?.targetRect ||
         !_sameEdges(oldDelegate.edges, edges) ||
         !_sameBraceGroups(oldDelegate.braceGroups, braceGroups) ||
+        !setEquals(oldDelegate.hiddenEdgeChildIds, hiddenEdgeChildIds) ||
         !setEquals(oldDelegate.selectedPathIds, selectedPathIds) ||
         !setEquals(oldDelegate.focusedIds, focusedIds);
   }

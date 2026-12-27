@@ -14,6 +14,7 @@ class PickedLocalFile {
     this.thumbnailWidth,
     this.thumbnailHeight,
     this.thumbnailSourceKey,
+    this.webMemoryKey,
   });
 
   final String name;
@@ -25,6 +26,7 @@ class PickedLocalFile {
   final double? thumbnailWidth;
   final double? thumbnailHeight;
   final String? thumbnailSourceKey;
+  final String? webMemoryKey;
 }
 
 /// 打开附件或定位文件夹的结果。
