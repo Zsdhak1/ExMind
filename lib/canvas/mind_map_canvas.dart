@@ -3154,14 +3154,22 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                 final isOrg = cs.structure == MapStructure.orgChart;
                 final expandLeft =
                     !node.isRoot && (layout.branchSides[entry.key] ?? 1) < 0;
-                final anchorX = isOrg
-                    ? rect.center.dx
-                    : (expandLeft ? rect.left : rect.right);
-                final anchorY = isOrg ? rect.bottom : rect.center.dy;
                 final hiddenCount = node.isCollapsed
                     ? widget.controller.countDescendants(entry.key)
                     : 0;
                 final label = node.isCollapsed ? '+$hiddenCount' : '−';
+                final visualW = node.isCollapsed
+                    ? math.max(22.0, 12.0 + label.length * 7.0)
+                    : 22.0;
+                final outwardShift = (node.isCollapsed && !isOrg)
+                    ? math.max(0.0, visualW * 0.5 - 4.0)
+                    : 0.0;
+                final anchorX = isOrg
+                    ? rect.center.dx
+                    : (expandLeft
+                        ? rect.left - outwardShift
+                        : rect.right + outwardShift);
+                final anchorY = isOrg ? rect.bottom : rect.center.dy;
                 final isTouchViewport =
                     MediaQuery.sizeOf(context).width < 600.0 ||
                         AetherTheme.modalityOf(context).hoverSuppressed;

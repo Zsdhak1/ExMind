@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:aether_ui/aether_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -73,11 +75,15 @@ class InspectorLabeledRow extends StatelessWidget {
 }
 
 /// 检查器内色块按钮（基于 AetherColorWell，点击就近弹出弹簧取色 Popover）。
-class InspectorColorTile extends StatelessWidget {
+///
+/// 交互期间会冻结当前展示的色板顺序、对同色重复回调去重，并将最近用色记录延后防抖至
+/// [onCommitColor]，避免点击底部预设或连续拖拽取色时色块位移覆盖为相邻颜色。
+class InspectorColorTile extends StatefulWidget {
   const InspectorColorTile({
     super.key,
     required this.value,
     required this.onChanged,
+    this.onCommitColor,
     this.swatches,
     this.isDefault = false,
     this.onClear,
@@ -88,6 +94,7 @@ class InspectorColorTile extends StatelessWidget {
 
   final Color value;
   final ValueChanged<Color> onChanged;
+  final ValueChanged<Color>? onCommitColor;
   final List<Color>? swatches;
   final bool isDefault;
   final VoidCallback? onClear;
@@ -96,20 +103,103 @@ class InspectorColorTile extends StatelessWidget {
   final Color? referenceBackground;
 
   @override
+  State<InspectorColorTile> createState() => _InspectorColorTileState();
+}
+
+class _InspectorColorTileState extends State<InspectorColorTile> {
+  List<Color>? _displaySwatches;
+  Timer? _commitTimer;
+  Color? _pendingCommitColor;
+  bool _popoverSessionFrozen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _displaySwatches = widget.swatches;
+  }
+
+  @override
+  void didUpdateWidget(covariant InspectorColorTile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_commitTimer == null && !_popoverSessionFrozen) {
+      _displaySwatches = widget.swatches;
+    }
+  }
+
+  void _refreshSwatchesForNextOpen() {
+    if (_popoverSessionFrozen && _commitTimer == null) {
+      setState(() {
+        _popoverSessionFrozen = false;
+        _displaySwatches = widget.swatches;
+      });
+    }
+  }
+
+  void _handleChanged(Color color) {
+    _popoverSessionFrozen = true;
+    widget.onChanged(color);
+    if (widget.onCommitColor != null) {
+      _pendingCommitColor = color;
+      _commitTimer?.cancel();
+      _commitTimer = Timer(
+        const Duration(milliseconds: 600),
+        _flushPendingCommit,
+      );
+    }
+  }
+
+  void _handleClear() {
+    _commitTimer?.cancel();
+    _commitTimer = null;
+    _pendingCommitColor = null;
+    _popoverSessionFrozen = false;
+    setState(() => _displaySwatches = widget.swatches);
+    widget.onClear?.call();
+  }
+
+  void _flushPendingCommit() {
+    final pending = _pendingCommitColor;
+    _pendingCommitColor = null;
+    _commitTimer = null;
+    if (pending != null) {
+      widget.onCommitColor?.call(pending);
+    }
+    if (mounted && !_popoverSessionFrozen) {
+      setState(() => _displaySwatches = widget.swatches);
+    }
+  }
+
+  @override
+  void dispose() {
+    _commitTimer?.cancel();
+    _commitTimer = null;
+    final pending = _pendingCommitColor;
+    _pendingCommitColor = null;
+    final commit = widget.onCommitColor;
+    if (pending != null && commit != null) {
+      scheduleMicrotask(() => commit(pending));
+    }
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return ExMindTooltip(
-      message: tooltip,
-      child: AetherColorWell(
-        value: value,
-        onChanged: onChanged,
-        alphaEnabled: false,
-        showHex: false,
-        size: AetherControlSize.small,
-        swatches: swatches,
-        isDefault: isDefault,
-        onClear: onClear,
-        clearLabel: clearLabel,
-        referenceBackground: referenceBackground,
+      message: widget.tooltip,
+      child: Listener(
+        onPointerDown: (_) => _refreshSwatchesForNextOpen(),
+        child: AetherColorWell(
+          value: widget.value,
+          onChanged: _handleChanged,
+          alphaEnabled: false,
+          showHex: false,
+          size: AetherControlSize.small,
+          swatches: _displaySwatches,
+          isDefault: widget.isDefault,
+          onClear: widget.onClear == null ? null : _handleClear,
+          clearLabel: widget.clearLabel,
+          referenceBackground: widget.referenceBackground,
+        ),
       ),
     );
   }
@@ -150,30 +240,6 @@ class InspectorSurfaceCard extends StatelessWidget {
   }
 }
 
-/// 检查器内区块小标题。
-class InspectorSectionLabel extends StatelessWidget {
-  const InspectorSectionLabel(this.text, {super.key});
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = AetherTheme.colorsOf(context);
-    return Text(
-      text,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: TextStyle(
-        fontSize: 12,
-        fontWeight: FontWeight.w600,
-        letterSpacing: 0.1,
-        color: colors.onSurfaceVariant,
-        fontFeatures: const [FontFeature.tabularFigures()],
-      ),
-    );
-  }
-}
-
 /// 检查器内统一区块标题行（统一字号字重、基线对齐与右侧轻量操作区）。
 class InspectorSectionHeader extends StatelessWidget {
   const InspectorSectionHeader({
@@ -187,17 +253,71 @@ class InspectorSectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = AetherTheme.colorsOf(context);
     return ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 28),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          Expanded(child: InspectorSectionLabel(title)),
+          Expanded(
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0.1,
+                color: colors.onSurfaceVariant,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
           if (trailing != null) ...[
             const SizedBox(width: 8),
             trailing!,
           ],
         ],
+      ),
+    );
+  }
+}
+
+/// 检查器内紧凑 3px 圆角进度条（供详情页清单与 AI Harness 进度条共用）。
+class InspectorMiniProgressBar extends StatelessWidget {
+  const InspectorMiniProgressBar({
+    super.key,
+    required this.value,
+    required this.color,
+  });
+
+  final double value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AetherTheme.colorsOf(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(2),
+      child: SizedBox(
+        height: 3,
+        width: double.infinity,
+        child: Stack(
+          children: [
+            ColoredBox(
+              color: colors.onSurface.withValues(alpha: isDark ? 0.08 : 0.07),
+              child: const SizedBox.expand(),
+            ),
+            FractionallySizedBox(
+              widthFactor: value.clamp(0.0, 1.0),
+              child: ColoredBox(
+                color: color,
+                child: const SizedBox.expand(),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

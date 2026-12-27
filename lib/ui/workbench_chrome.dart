@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:aether_ui/aether_ui.dart';
 import 'package:aether_window/aether_window.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../canvas/mind_map_canvas.dart';
@@ -255,6 +256,7 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
     this.mainMenu,
     this.compact = false,
     this.ultraCompact = false,
+    this.hideHomeInUltraCompact = false,
   });
 
   final MindMapController controller;
@@ -276,6 +278,7 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
   final WorkbenchMainMenuCallbacks? mainMenu;
   final bool compact;
   final bool ultraCompact;
+  final bool hideHomeInUltraCompact;
 
   List<AetherMenuEntry> _buildMainMenuEntries(
     WorkbenchMainMenuCallbacks menu,
@@ -803,31 +806,44 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final activeProject = controller.activeProject;
+    final m = AetherTheme.metricsOf(context);
+    final isTouch = m.density == AetherDensity.touch;
+    final isCompactDensity = m.density == AetherDensity.compact;
 
     return AetherFloatingBar(
       pill: false,
-      height: 36,
       elevation: 1,
       spacing: 0,
-      padding: const EdgeInsets.symmetric(horizontal: 6),
+      padding: EdgeInsets.symmetric(horizontal: ultraCompact ? 4 : 6),
       children: [
         if (mainMenu != null) ...[
-          AetherMenu(
-            onChanged: onProjectMenuChanged,
-            width: 256,
-            adaptToMobileSheet: true,
+          _WorkbenchBrandMenu(
             items: _buildMainMenuEntries(mainMenu!, activeProject),
-            trigger: (_, open) => WorkbenchToolbarIconButton(
-              key: const ValueKey('app_main_menu_btn'),
-              icon: AetherIcons.menu,
-              semanticLabel: '应用主菜单',
-              tooltip: '主菜单：项目 / 编辑 / 插入 / 视图 / 帮助',
-              onPressed: open,
-            ),
+            showWordmark: !compact && !ultraCompact,
+            onChanged: onProjectMenuChanged,
           ),
-          const SizedBox(width: 2),
+          if (ultraCompact)
+            const SizedBox(width: 2)
+          else
+            const WorkbenchToolbarDivider(horizontalPadding: 4),
+        ] else if (!ultraCompact) ...[
+          const SizedBox(width: 4),
+          ExMindBrandMark(size: isTouch ? 20 : (isCompactDensity ? 15 : 17)),
+          if (!compact) ...[
+            const SizedBox(width: 6),
+            Text(
+              'ExMind',
+              style: TextStyle(
+                fontSize: isTouch ? 13.5 : 12.5,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.2,
+                color: AetherTheme.colorsOf(context).onSurface,
+              ),
+            ),
+          ],
+          const SizedBox(width: 4),
         ],
-        if (onOpenHome != null) ...[
+        if (onOpenHome != null && !(ultraCompact && hideHomeInUltraCompact)) ...[
           KeyedSubtree(
             key: homeButtonKey,
             child: WorkbenchToolbarIconButton(
@@ -871,25 +887,14 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
               ),
           ],
         ),
-        if (!ultraCompact) ...[
-          const SizedBox(width: 4),
-          const ExMindBrandMark(size: 22),
-        ],
-        if (!compact && !ultraCompact) ...[
-          const SizedBox(width: 7),
-          const Text(
-            'ExMind',
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w800,
-              letterSpacing: -0.2,
-            ),
-          ),
-        ],
         if (activeProject != null && !ultraCompact) ...[
           const WorkbenchToolbarDivider(),
           ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: compact ? 96 : 116),
+            constraints: BoxConstraints(
+              maxWidth: compact
+                  ? (isTouch ? 108 : 104)
+                  : (isTouch ? 124 : 116),
+            ),
             child: AetherMenu(
               onChanged: onProjectMenuChanged,
               width: 256,
@@ -966,7 +971,7 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
             ),
           ),
         ],
-        const SizedBox(width: 2),
+        if (!ultraCompact) const SizedBox(width: 2),
         ExMindTooltip(
           message: controller.lastSaveError != null
               ? '保存失败：${controller.lastSaveError}\n点击重试保存'
@@ -1025,9 +1030,10 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
                   ),
                 ),
         ),
-        const WorkbenchToolbarDivider(),
+        WorkbenchToolbarDivider(horizontalPadding: ultraCompact ? 2 : 5),
         _TopBarGitHubSyncBadge(
           controller: controller,
+          compact: compact || ultraCompact,
           onMenuChanged: onProjectMenuChanged,
           onOpenGitHubAuth: onOpenGitHubAuth,
           onOpenCloudSyncSettings: onOpenCloudSyncSettings,
@@ -1048,12 +1054,14 @@ class _TopBarGitHubSyncBadge extends StatelessWidget {
     required this.onMenuChanged,
     required this.onOpenGitHubAuth,
     required this.onOpenCloudSyncSettings,
+    this.compact = false,
   });
 
   final MindMapController controller;
   final ValueChanged<bool> onMenuChanged;
   final VoidCallback onOpenGitHubAuth;
   final VoidCallback onOpenCloudSyncSettings;
+  final bool compact;
 
   String _formatLastSynced(DateTime? dt) {
     if (dt == null) return '尚未同步';
@@ -1072,6 +1080,18 @@ class _TopBarGitHubSyncBadge extends StatelessWidget {
     final connected = gh.enabled && gh.isConfigured;
 
     if (syncing) {
+      if (compact) {
+        return ExMindTooltip(
+          message: '正在与 GitHub 私有库同步...',
+          child: SizedBox.square(
+            key: const ValueKey('topbar_github_sync_btn'),
+            dimension: AetherTheme.metricsOf(context).smallControlHeight,
+            child: Center(
+              child: AetherBusyIndicator(size: 13, color: colors.primary),
+            ),
+          ),
+        );
+      }
       return ExMindTooltip(
         message: '正在与 GitHub 私有库同步...',
         child: Padding(
@@ -1192,19 +1212,28 @@ class _TopBarGitHubSyncBadge extends StatelessWidget {
           onPressed: onOpenCloudSyncSettings,
         ),
       ],
-      trigger: (_, open) => ExMindTooltip(
-        message: tooltipMsg,
-        child: AetherTag(
-          key: const ValueKey('topbar_github_sync_btn'),
-          label: conflict != null ? '冲突' : '已同步',
-          leadingIcon:
-              conflict != null ? AetherIcons.warning : AetherIcons.cloudDone,
-          tone: conflict != null ? AetherTone.warning : AetherTone.success,
-          size: AetherControlSize.small,
-          outlined: conflict == null,
-          onPressed: open,
-        ),
-      ),
+      trigger: (_, open) => compact
+          ? WorkbenchToolbarIconButton(
+              key: const ValueKey('topbar_github_sync_btn'),
+              icon: conflict != null ? AetherIcons.warning : AetherIcons.cloudDone,
+              semanticLabel: conflict != null ? 'GitHub 同步冲突' : 'GitHub 已同步',
+              tooltip: tooltipMsg,
+              onPressed: open,
+            )
+          : ExMindTooltip(
+              message: tooltipMsg,
+              child: AetherTag(
+                key: const ValueKey('topbar_github_sync_btn'),
+                label: conflict != null ? '冲突' : '已同步',
+                leadingIcon: conflict != null
+                    ? AetherIcons.warning
+                    : AetherIcons.cloudDone,
+                tone: conflict != null ? AetherTone.warning : AetherTone.success,
+                size: AetherControlSize.small,
+                outlined: conflict == null,
+                onPressed: open,
+              ),
+            ),
     );
   }
 }
@@ -1218,6 +1247,8 @@ class WorkbenchCenterToolbarPill extends StatelessWidget {
     required this.onOpenDetails,
     required this.onOpenAi,
     this.addChildButtonKey,
+    this.compact = false,
+    this.ultraCompact = false,
   });
 
   final MindMapController controller;
@@ -1225,6 +1256,8 @@ class WorkbenchCenterToolbarPill extends StatelessWidget {
   final VoidCallback onOpenDetails;
   final VoidCallback onOpenAi;
   final GlobalKey? addChildButtonKey;
+  final bool compact;
+  final bool ultraCompact;
 
   @override
   Widget build(BuildContext context) {
@@ -1234,13 +1267,13 @@ class WorkbenchCenterToolbarPill extends StatelessWidget {
     final hasChildren = hasSelection && selectedNode.hasChildren;
     final hasMeta = hasSelection &&
         (selectedNode.hasNote || selectedNode.attachments.isNotEmpty);
+    final isCompactLayout = compact || ultraCompact;
 
     return AetherFloatingBar(
       pill: false,
-      height: 36,
       elevation: 1,
-      spacing: 2,
-      padding: const EdgeInsets.symmetric(horizontal: 4),
+      spacing: isCompactLayout ? 1 : 2,
+      padding: EdgeInsets.symmetric(horizontal: isCompactLayout ? 3 : 4),
       children: [
         WorkbenchToolbarIconButton(
           icon: AetherIcons.undo,
@@ -1256,7 +1289,7 @@ class WorkbenchCenterToolbarPill extends StatelessWidget {
           disabledTooltip: '重做 (Ctrl+Y) · 当前无可重做操作',
           onPressed: controller.canRedo ? controller.redo : null,
         ),
-        const WorkbenchToolbarDivider(),
+        WorkbenchToolbarDivider(horizontalPadding: isCompactLayout ? 2 : 5),
         KeyedSubtree(
           key: addChildButtonKey,
           child: WorkbenchToolbarIconButton(
@@ -1269,53 +1302,110 @@ class WorkbenchCenterToolbarPill extends StatelessWidget {
                 : null,
           ),
         ),
-        WorkbenchToolbarIconButton(
-          iconWidget: const ExMindGlyphIcon(ExMindGlyph.addSiblingBelow),
-          semanticLabel: '新建同级主题 (Enter)',
-          tooltip: '新建同级主题 (Enter)',
-          disabledTooltip: hasSelection
-              ? '新建同级主题 (Enter) · 核心根节点不支持同级主题'
-              : '新建同级主题 (Enter) · 请先选中一个分支节点',
-          onPressed: isNonRoot
-              ? () => controller.addSiblingNode(selectedNode.id)
-              : null,
-        ),
-        WorkbenchToolbarIconButton(
-          icon: AetherIcons.stickyNote2,
-          semanticLabel: '节点备注与文件附件',
-          tooltip: '节点备注与文件附件',
-          disabledTooltip: '节点备注与文件附件 · 请先选中一个节点',
-          selected: hasMeta,
-          onPressed: hasSelection ? onOpenDetails : null,
-        ),
-        WorkbenchToolbarIconButton(
-          icon: selectedNode?.isCollapsed == true
-              ? AetherIcons.unfoldMore
-              : AetherIcons.unfoldLess,
-          semanticLabel:
-              selectedNode?.isCollapsed == true ? '展开当前分支' : '折叠当前分支',
-          tooltip: selectedNode?.isCollapsed == true ? '展开当前分支' : '折叠当前分支',
-          disabledTooltip: hasSelection
-              ? '展开 / 折叠分支 · 当前节点尚无子节点'
-              : '展开 / 折叠分支 · 请先选中含子节点的分支',
-          onPressed: hasChildren
-              ? () => controller.toggleCollapse(selectedNode.id)
-              : null,
-        ),
-        const WorkbenchToolbarDivider(),
-        WorkbenchToolbarIconButton(
-          icon: AetherIcons.autoAwesome,
-          semanticLabel: 'AI 助手与节点对话',
-          tooltip: 'AI 助手：拆解子任务与节点上下文对话',
-          disabledTooltip: 'AI 助手 · 请先选中一个节点',
-          onPressed: hasSelection ? onOpenAi : null,
-        ),
-        WorkbenchToolbarIconButton(
-          icon: AetherIcons.search,
-          semanticLabel: '快捷搜索定位 (Ctrl+K)',
-          tooltip: '快捷搜索定位 (Ctrl+K)',
-          onPressed: onSearch,
-        ),
+        if (!isCompactLayout) ...[
+          WorkbenchToolbarIconButton(
+            iconWidget: const ExMindGlyphIcon(ExMindGlyph.addSiblingBelow),
+            semanticLabel: '新建同级主题 (Enter)',
+            tooltip: '新建同级主题 (Enter)',
+            disabledTooltip: hasSelection
+                ? '新建同级主题 (Enter) · 核心根节点不支持同级主题'
+                : '新建同级主题 (Enter) · 请先选中一个分支节点',
+            onPressed: isNonRoot
+                ? () => controller.addSiblingNode(selectedNode.id)
+                : null,
+          ),
+          WorkbenchToolbarIconButton(
+            icon: AetherIcons.stickyNote2,
+            semanticLabel: '节点备注与文件附件',
+            tooltip: '节点备注与文件附件',
+            disabledTooltip: '节点备注与文件附件 · 请先选中一个节点',
+            selected: hasMeta,
+            onPressed: hasSelection ? onOpenDetails : null,
+          ),
+          WorkbenchToolbarIconButton(
+            icon: selectedNode?.isCollapsed == true
+                ? AetherIcons.unfoldMore
+                : AetherIcons.unfoldLess,
+            semanticLabel:
+                selectedNode?.isCollapsed == true ? '展开当前分支' : '折叠当前分支',
+            tooltip: selectedNode?.isCollapsed == true ? '展开当前分支' : '折叠当前分支',
+            disabledTooltip: hasSelection
+                ? '展开 / 折叠分支 · 当前节点尚无子节点'
+                : '展开 / 折叠分支 · 请先选中含子节点的分支',
+            onPressed: hasChildren
+                ? () => controller.toggleCollapse(selectedNode.id)
+                : null,
+          ),
+        ],
+        if (!ultraCompact) ...[
+          WorkbenchToolbarDivider(horizontalPadding: isCompactLayout ? 2 : 5),
+          WorkbenchToolbarIconButton(
+            icon: AetherIcons.autoAwesome,
+            semanticLabel: 'AI 助手与节点对话',
+            tooltip: 'AI 助手：拆解子任务与节点上下文对话',
+            disabledTooltip: 'AI 助手 · 请先选中一个节点',
+            onPressed: hasSelection ? onOpenAi : null,
+          ),
+          WorkbenchToolbarIconButton(
+            icon: AetherIcons.search,
+            semanticLabel: '快捷搜索定位 (Ctrl+K)',
+            tooltip: '快捷搜索定位 (Ctrl+K)',
+            onPressed: onSearch,
+          ),
+        ],
+        if (isCompactLayout)
+          AetherMenu(
+            width: 216,
+            adaptToMobileSheet: true,
+            items: [
+              AetherMenuItem(
+                '新建同级主题',
+                icon: AetherIcons.add,
+                shortcut: 'Enter',
+                onPressed: isNonRoot
+                    ? () => controller.addSiblingNode(selectedNode.id)
+                    : null,
+              ),
+              AetherMenuItem(
+                '节点备注与文件附件',
+                icon: AetherIcons.stickyNote2,
+                checked: hasMeta,
+                onPressed: hasSelection ? onOpenDetails : null,
+              ),
+              AetherMenuItem(
+                selectedNode?.isCollapsed == true ? '展开当前分支' : '折叠当前分支',
+                icon: selectedNode?.isCollapsed == true
+                    ? AetherIcons.unfoldMore
+                    : AetherIcons.unfoldLess,
+                onPressed: hasChildren
+                    ? () => controller.toggleCollapse(selectedNode.id)
+                    : null,
+              ),
+              if (ultraCompact) ...[
+                const AetherMenuSeparator(),
+                AetherMenuItem(
+                  'AI 助手与节点对话',
+                  icon: AetherIcons.autoAwesome,
+                  onPressed: hasSelection ? onOpenAi : null,
+                ),
+                AetherMenuItem(
+                  '快捷搜索定位',
+                  icon: AetherIcons.search,
+                  shortcut: 'Ctrl+K',
+                  onPressed: onSearch,
+                ),
+              ],
+            ],
+            trigger: (_, open) => WorkbenchToolbarIconButton(
+              key: const ValueKey('center_toolbar_more_btn'),
+              icon: AetherIcons.moreHoriz,
+              semanticLabel: '更多节点操作',
+              tooltip: ultraCompact
+                  ? '更多节点操作：同级 / 备注 / 折叠 / AI / 搜索'
+                  : '更多节点操作：同级主题 / 备注附件 / 展开折叠',
+              onPressed: open,
+            ),
+          ),
       ],
     );
   }
@@ -1333,6 +1423,7 @@ class WorkbenchRightHeaderPill extends StatelessWidget {
     this.updateService,
     this.onApplyWebUpdate,
     this.compact = false,
+    this.ultraCompact = false,
     this.deliverablesButtonKey,
     this.themeButtonKey,
     this.inspectorButtonKey,
@@ -1346,6 +1437,7 @@ class WorkbenchRightHeaderPill extends StatelessWidget {
   final WebUpdateService? updateService;
   final VoidCallback? onApplyWebUpdate;
   final bool compact;
+  final bool ultraCompact;
   final GlobalKey? deliverablesButtonKey;
   final GlobalKey? themeButtonKey;
   final GlobalKey? inspectorButtonKey;
@@ -1359,121 +1451,200 @@ class WorkbenchRightHeaderPill extends StatelessWidget {
       resolvedUpdateService,
       nativeUpdateService,
     ]);
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        ListenableBuilder(
-          listenable: combinedUpdateListenable,
-          builder: (context, _) {
-            final webUpdate = resolvedUpdateService.availableUpdate;
-            if (webUpdate != null && onApplyWebUpdate != null) {
-              return Padding(
-                padding: const EdgeInsets.only(right: 6),
-                child: ExMindTooltip(
-                  message:
-                      '发现新版本 ${webUpdate.displayLabel}（当前 ${resolvedUpdateService.currentVersion.displayLabel}）\n点击先保存当前更改并平滑更新',
-                  child: AetherTag(
-                    key: const ValueKey('web_update_available_btn'),
-                    label: resolvedUpdateService.isApplying ? '更新中...' : '有新版本',
-                    leadingIcon: AetherIcons.refresh,
-                    tone: AetherTone.primary,
-                    size: AetherControlSize.small,
-                    outlined: false,
-                    onPressed: resolvedUpdateService.isApplying
-                        ? null
-                        : onApplyWebUpdate,
-                  ),
-                ),
-              );
-            }
+    return ListenableBuilder(
+      listenable: combinedUpdateListenable,
+      builder: (context, _) {
+        final webUpdate = resolvedUpdateService.availableUpdate;
+        final nativeRelease = nativeUpdateService.availableRelease;
+        final hasWebUpdate = webUpdate != null && onApplyWebUpdate != null;
+        final hasNativeUpdate =
+            !hasWebUpdate && nativeRelease != null && onApplyWebUpdate != null;
+        final hasUpdate = hasWebUpdate || hasNativeUpdate;
+        final updateIsBeta = hasNativeUpdate && nativeRelease.isPrerelease;
+        final updateDisabled = hasWebUpdate
+            ? resolvedUpdateService.isApplying
+            : (hasNativeUpdate && nativeUpdateService.isInstalling);
+        final updateIcon =
+            hasWebUpdate ? AetherIcons.refresh : AetherIcons.download;
+        final updateLabel = hasWebUpdate
+            ? (resolvedUpdateService.isApplying ? '更新中...' : '有新版本')
+            : (hasNativeUpdate
+                ? (nativeUpdateService.isDownloading
+                    ? '下载 ${(nativeUpdateService.downloadProgress * 100).round()}%'
+                    : (nativeUpdateService.isReadyToInstall
+                        ? '重启更新'
+                        : (nativeUpdateService.isInstalling
+                            ? '安装中...'
+                            : (updateIsBeta ? '有测试版' : '有新版本'))))
+                : '');
+        final updateTooltip = hasWebUpdate
+            ? '发现新版本 ${webUpdate.displayLabel}（当前 ${resolvedUpdateService.currentVersion.displayLabel}）\n点击先保存当前更改并平滑更新'
+            : (hasNativeUpdate
+                ? '发现${updateIsBeta ? '测试版 (Beta) ' : '新'}版本 ${nativeRelease.displayLabel}（当前 ${nativeUpdateService.currentVersion.displayLabel}）\n点击查看更新说明并一键升级'
+                : '');
+        final updateBadgeColor = updateIsBeta
+            ? AetherTheme.colorsOf(context).warning
+            : AetherTheme.colorsOf(context).primary;
 
-            final nativeRelease = nativeUpdateService.availableRelease;
-            if (nativeRelease != null && onApplyWebUpdate != null) {
-              final pct = (nativeUpdateService.downloadProgress * 100).round();
-              final isBeta = nativeRelease.isPrerelease;
-              final label = nativeUpdateService.isDownloading
-                  ? '下载 $pct%'
-                  : (nativeUpdateService.isReadyToInstall
-                      ? '重启更新'
-                      : (nativeUpdateService.isInstalling
-                          ? '安装中...'
-                          : (isBeta ? '有测试版' : '有新版本')));
-              return Padding(
-                padding: const EdgeInsets.only(right: 6),
-                child: ExMindTooltip(
-                  message:
-                      '发现${isBeta ? '测试版 (Beta) ' : '新'}版本 ${nativeRelease.displayLabel}（当前 ${nativeUpdateService.currentVersion.displayLabel}）\n点击查看更新说明并一键升级',
-                  child: AetherTag(
-                    key: const ValueKey('native_update_available_btn'),
-                    label: label,
-                    leadingIcon: AetherIcons.download,
-                    tone: isBeta ? AetherTone.warning : AetherTone.primary,
-                    size: AetherControlSize.small,
-                    outlined: false,
-                    onPressed: nativeUpdateService.isInstalling
-                        ? null
-                        : onApplyWebUpdate,
-                  ),
+        Widget buildMoreButton({required bool includeSettings}) {
+          final menuButton = AetherMenu(
+            width: 216,
+            adaptToMobileSheet: true,
+            items: [
+              if (hasUpdate) ...[
+                AetherMenuItem(
+                  updateLabel,
+                  icon: updateIcon,
+                  onPressed: updateDisabled ? null : onApplyWebUpdate,
                 ),
-              );
-            }
-
-            return const SizedBox.shrink();
-          },
-        ),
-        if (!compact) ...[
-          KeyedSubtree(
-            key: deliverablesButtonKey,
-            child: _WorkbenchCircularHeaderButton(
-              key: const ValueKey('open_deliverables_hub_btn'),
-              icon: AetherIcons.workspacePremium,
-              semanticLabel: '跨项目成果汇总与 AI STAR 总结',
-              tooltip: '跨项目核心交付物汇总与 STAR 总结',
-              onPressed: onOpenDeliverablesHub,
+                const AetherMenuSeparator(),
+              ],
+              AetherMenuItem(
+                '跨项目成果汇总',
+                icon: AetherIcons.workspacePremium,
+                onPressed: onOpenDeliverablesHub,
+              ),
+              AetherMenuItem(
+                '分支专注模式',
+                iconWidget: const ExMindGlyphIcon(ExMindGlyph.focusBranch),
+                checked: controller.isFocusBranchMode,
+                onPressed: controller.toggleFocusBranchMode,
+              ),
+              AetherMenuItem(
+                isDark ? '切换为浅色主题' : '切换为深色主题',
+                icon: isDark ? AetherIcons.lightMode : AetherIcons.darkMode,
+                onPressed: () => controller.setThemeMode(
+                  isDark ? ThemeMode.light : ThemeMode.dark,
+                ),
+              ),
+              if (includeSettings) ...[
+                const AetherMenuSeparator(),
+                AetherMenuItem(
+                  '外观与光影设置',
+                  icon: AetherIcons.settings,
+                  onPressed: onOpenSettings,
+                ),
+              ],
+            ],
+            trigger: (_, open) => _WorkbenchCircularHeaderButton(
+              key: const ValueKey('right_header_more_btn'),
+              icon: AetherIcons.moreHoriz,
+              semanticLabel: includeSettings ? '更多操作与设置' : '更多视图与主题操作',
+              tooltip: includeSettings
+                  ? '更新 / 成果汇总 / 分支专注 / 主题 / 设置'
+                  : '成果汇总 / 分支专注 / 主题切换',
+              onPressed: open,
             ),
-          ),
-          const SizedBox(width: 6),
-          _WorkbenchCircularHeaderButton(
-            iconWidget: const ExMindGlyphIcon(ExMindGlyph.focusBranch),
-            semanticLabel: '分支专注模式',
-            tooltip: '分支专注：高亮选中节点所在链路，淡化无关分支',
-            selected: controller.isFocusBranchMode,
-            onPressed: controller.toggleFocusBranchMode,
-          ),
-          const SizedBox(width: 6),
-          KeyedSubtree(
-            key: themeButtonKey,
-            child: _WorkbenchCircularHeaderButton(
-              icon: isDark ? AetherIcons.lightMode : AetherIcons.darkMode,
-              semanticLabel: isDark ? '切换为浅色主题' : '切换为深色主题',
-              tooltip: isDark ? '切换为浅色主题' : '切换为深色主题',
-              onPressed: () => controller.setThemeMode(
-                isDark ? ThemeMode.light : ThemeMode.dark,
+          );
+          if (!hasUpdate) return menuButton;
+          return Stack(
+            clipBehavior: Clip.none,
+            children: [
+              menuButton,
+              Positioned(
+                right: 2,
+                top: 2,
+                child: IgnorePointer(
+                  child: Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: updateBadgeColor,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
+        }
+
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (!compact && !ultraCompact) ...[
+              if (hasUpdate)
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ExMindTooltip(
+                    message: updateTooltip,
+                    child: AetherTag(
+                      key: ValueKey(
+                        hasWebUpdate
+                            ? 'web_update_available_btn'
+                            : 'native_update_available_btn',
+                      ),
+                      label: updateLabel,
+                      leadingIcon: updateIcon,
+                      tone: updateIsBeta
+                          ? AetherTone.warning
+                          : AetherTone.primary,
+                      size: AetherControlSize.small,
+                      outlined: false,
+                      onPressed: updateDisabled ? null : onApplyWebUpdate,
+                    ),
+                  ),
+                ),
+              KeyedSubtree(
+                key: deliverablesButtonKey,
+                child: _WorkbenchCircularHeaderButton(
+                  key: const ValueKey('open_deliverables_hub_btn'),
+                  icon: AetherIcons.workspacePremium,
+                  semanticLabel: '跨项目成果汇总与 AI STAR 总结',
+                  tooltip: '跨项目核心交付物汇总与 STAR 总结',
+                  onPressed: onOpenDeliverablesHub,
+                ),
+              ),
+              const SizedBox(width: 6),
+              _WorkbenchCircularHeaderButton(
+                iconWidget: const ExMindGlyphIcon(ExMindGlyph.focusBranch),
+                semanticLabel: '分支专注模式',
+                tooltip: '分支专注：高亮选中节点所在链路，淡化无关分支',
+                selected: controller.isFocusBranchMode,
+                onPressed: controller.toggleFocusBranchMode,
+              ),
+              const SizedBox(width: 6),
+              KeyedSubtree(
+                key: themeButtonKey,
+                child: _WorkbenchCircularHeaderButton(
+                  icon: isDark ? AetherIcons.lightMode : AetherIcons.darkMode,
+                  semanticLabel: isDark ? '切换为浅色主题' : '切换为深色主题',
+                  tooltip: isDark ? '切换为浅色主题' : '切换为深色主题',
+                  onPressed: () => controller.setThemeMode(
+                    isDark ? ThemeMode.light : ThemeMode.dark,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+            ] else ...[
+              buildMoreButton(includeSettings: ultraCompact),
+              const SizedBox(width: 6),
+            ],
+            if (!ultraCompact) ...[
+              _WorkbenchCircularHeaderButton(
+                icon: AetherIcons.settings,
+                semanticLabel: '外观与光影设置',
+                tooltip: '外观与光影设置',
+                onPressed: onOpenSettings,
+              ),
+              const SizedBox(width: 6),
+            ],
+            KeyedSubtree(
+              key: inspectorButtonKey,
+              child: _WorkbenchCircularHeaderButton(
+                icon: AetherIcons.dockToRight,
+                semanticLabel:
+                    showInspector ? '收起右侧样式与详情面板' : '展开右侧样式与详情面板',
+                tooltip: showInspector
+                    ? '收起右侧样式与详情面板 (Ctrl+Shift+\\)'
+                    : '展开右侧样式与详情面板 (Ctrl+Shift+\\)',
+                selected: showInspector,
+                onPressed: onToggleInspector,
               ),
             ),
-          ),
-          const SizedBox(width: 6),
-        ],
-        _WorkbenchCircularHeaderButton(
-          icon: AetherIcons.settings,
-          semanticLabel: '外观与光影设置',
-          tooltip: '外观与光影设置',
-          onPressed: onOpenSettings,
-        ),
-        const SizedBox(width: 6),
-        KeyedSubtree(
-          key: inspectorButtonKey,
-          child: _WorkbenchCircularHeaderButton(
-            icon: AetherIcons.dockToRight,
-            semanticLabel: showInspector ? '收起右侧样式与详情面板' : '展开右侧样式与详情面板',
-            tooltip: showInspector
-                ? '收起右侧样式与详情面板 (Ctrl+Shift+\\)'
-                : '展开右侧样式与详情面板 (Ctrl+Shift+\\)',
-            selected: showInspector,
-            onPressed: onToggleInspector,
-          ),
-        ),
-      ],
+          ],
+        );
+      },
     );
   }
 }
@@ -1556,7 +1727,6 @@ class WorkbenchBottomStatusPill extends StatelessWidget {
 
     return AetherFloatingBar(
       pill: false,
-      height: 36,
       elevation: 1,
       spacing: 2,
       padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -1656,7 +1826,6 @@ class WorkbenchSheetTabsPill extends StatelessWidget {
     return AetherFloatingBar(
       key: const ValueKey('sheet_tabs_pill'),
       pill: false,
-      height: 36,
       elevation: 1,
       spacing: 2,
       padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -1699,8 +1868,163 @@ class WorkbenchSheetTabsPill extends StatelessWidget {
   }
 }
 
-/// 专用于悬浮工具栏内部的同心圆角（8px）克制图标按钮：
-/// 直接委托给 AUI 原生 `AetherIconButton(flat: true)`，外包 `ExMindTooltip` 保持全站气泡与键帽一致；
+/// 融合了 ExMind 品牌标识与应用主菜单触发器的顶栏按钮（取代独立三横线按钮与游离彩色 Logo）。
+/// 支持鼠标悬停、菜单展开指示及键盘 Tab 聚焦 + Enter/Space/ArrowDown 展开。
+class _WorkbenchBrandMenu extends StatefulWidget {
+  const _WorkbenchBrandMenu({
+    required this.items,
+    required this.showWordmark,
+    required this.onChanged,
+  });
+
+  final List<AetherMenuEntry> items;
+  final bool showWordmark;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  State<_WorkbenchBrandMenu> createState() => _WorkbenchBrandMenuState();
+}
+
+class _WorkbenchBrandMenuState extends State<_WorkbenchBrandMenu> {
+  bool _open = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return AetherMenu(
+      width: 256,
+      adaptToMobileSheet: true,
+      items: widget.items,
+      onChanged: (open) {
+        if (_open != open && mounted) {
+          setState(() => _open = open);
+        }
+        widget.onChanged(open);
+      },
+      trigger: (_, open) => _WorkbenchBrandMenuButton(
+        key: const ValueKey('app_main_menu_btn'),
+        menuOpen: _open,
+        showWordmark: widget.showWordmark,
+        onTap: open,
+      ),
+    );
+  }
+}
+
+class _WorkbenchBrandMenuButton extends StatefulWidget {
+  const _WorkbenchBrandMenuButton({
+    super.key,
+    required this.menuOpen,
+    required this.showWordmark,
+    required this.onTap,
+  });
+
+  final bool menuOpen;
+  final bool showWordmark;
+  final VoidCallback onTap;
+
+  @override
+  State<_WorkbenchBrandMenuButton> createState() =>
+      _WorkbenchBrandMenuButtonState();
+}
+
+class _WorkbenchBrandMenuButtonState extends State<_WorkbenchBrandMenuButton> {
+  bool _hovered = false;
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AetherTheme.colorsOf(context);
+    final m = AetherTheme.metricsOf(context);
+    final isTouch = m.density == AetherDensity.touch;
+    final isCompact = m.density == AetherDensity.compact;
+    final bgColor = widget.menuOpen
+        ? colors.primary.withValues(alpha: 0.14)
+        : (_hovered ? colors.onSurface.withValues(alpha: 0.08) : Colors.transparent);
+
+    return ExMindTooltip(
+      message: '主菜单：项目 / 编辑 / 插入 / 视图 / 帮助',
+      child: Semantics(
+        button: true,
+        label: '应用主菜单',
+        expanded: widget.menuOpen,
+        child: Focus(
+          onFocusChange: (v) => setState(() => _focused = v),
+          onKeyEvent: (_, event) {
+            if (event is KeyDownEvent &&
+                (event.logicalKey == LogicalKeyboardKey.enter ||
+                    event.logicalKey == LogicalKeyboardKey.numpadEnter ||
+                    event.logicalKey == LogicalKeyboardKey.space ||
+                    (event.logicalKey == LogicalKeyboardKey.arrowDown &&
+                        !widget.menuOpen))) {
+              widget.onTap();
+              return KeyEventResult.handled;
+            }
+            return KeyEventResult.ignored;
+          },
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            onEnter: (_) => setState(() => _hovered = true),
+            onExit: (_) => setState(() => _hovered = false),
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: widget.onTap,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 160),
+                curve: Curves.easeOutCubic,
+                height: m.smallControlHeight,
+                padding: widget.showWordmark
+                    ? const EdgeInsets.fromLTRB(7, 0, 5, 0)
+                    : const EdgeInsets.fromLTRB(6, 0, 3, 0),
+                decoration: BoxDecoration(
+                  color: bgColor,
+                  borderRadius: BorderRadius.circular(isTouch ? 9 : 7),
+                  border: _focused
+                      ? Border.all(
+                          color: colors.primary.withValues(alpha: 0.72),
+                          width: 1.5,
+                        )
+                      : null,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    ExMindBrandMark(size: isTouch ? 20 : (isCompact ? 15 : 17)),
+                    if (widget.showWordmark) ...[
+                      const SizedBox(width: 6),
+                      Text(
+                        'ExMind',
+                        style: TextStyle(
+                          fontSize: isTouch ? 13.5 : 12.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -0.2,
+                          color: colors.onSurface,
+                        ),
+                      ),
+                    ],
+                    SizedBox(width: widget.showWordmark ? 3 : 2),
+                    AnimatedRotation(
+                      turns: widget.menuOpen ? 0.5 : 0.0,
+                      duration: const Duration(milliseconds: 180),
+                      curve: Curves.easeOutCubic,
+                      child: AetherIcon(
+                        AetherIcons.expandMore,
+                        size: isTouch ? 15 : 13,
+                        color: widget.menuOpen
+                            ? colors.primary
+                            : colors.onSurfaceVariant.withValues(alpha: 0.72),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// 不可点击态（`onPressed == null`）明确降不透明度并切换为 `forbidden` 光标与说明文案。
 class WorkbenchToolbarIconButton extends StatelessWidget {
   const WorkbenchToolbarIconButton({
@@ -1934,15 +2258,19 @@ class _CaptionGlyphPainter extends CustomPainter {
 
 /// 悬浮工具栏内部分隔细线（基于 AUI `AetherDivider`）。
 class WorkbenchToolbarDivider extends StatelessWidget {
-  const WorkbenchToolbarDivider({super.key});
+  const WorkbenchToolbarDivider({super.key, this.horizontalPadding = 5});
+
+  final double horizontalPadding;
 
   @override
   Widget build(BuildContext context) {
-    return const Padding(
-      padding: EdgeInsets.symmetric(horizontal: 5),
+    final isTouch =
+        AetherTheme.metricsOf(context).density == AetherDensity.touch;
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
       child: SizedBox(
-        height: 15,
-        child: AetherDivider(axis: Axis.vertical),
+        height: isTouch ? 18 : 15,
+        child: const AetherDivider(axis: Axis.vertical),
       ),
     );
   }

@@ -1,12 +1,15 @@
 import 'package:aether_ui/aether_ui.dart';
+import 'package:aether_window/aether_window.dart';
 import 'package:exmind/canvas/canvas_quick_bars.dart';
 import 'package:exmind/canvas/mind_map_canvas.dart';
 import 'package:exmind/canvas/node_card.dart';
 import 'package:exmind/main.dart';
+import 'package:exmind/models/github_sync_config.dart';
 import 'package:exmind/models/mind_map_project.dart';
 import 'package:exmind/models/mind_node.dart';
 import 'package:exmind/models/node_chat.dart';
 import 'package:exmind/models/project_index.dart';
+import 'package:exmind/services/web_update_service.dart';
 import 'package:exmind/state/mind_map_controller.dart';
 import 'package:exmind/state/onboarding_controller.dart';
 import 'package:exmind/storage/storage_repository.dart';
@@ -16,9 +19,12 @@ import 'package:exmind/ui/import_export_dialog.dart';
 import 'package:exmind/ui/onboarding_guide_sheet.dart';
 import 'package:exmind/ui/shortcuts_cheatsheet_sheet.dart';
 import 'package:exmind/ui/workbench_center_overlay.dart';
+import 'package:exmind/ui/workbench_chrome.dart';
 import 'package:exmind/ui/workbench_page.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 
 class _MemStorage implements ProjectStorageRepository {
@@ -66,11 +72,12 @@ Widget _wrapAetherApp(
   Widget child, {
   EdgeInsets viewInsets = EdgeInsets.zero,
   EdgeInsets padding = EdgeInsets.zero,
+  AetherDensity density = AetherDensity.standard,
 }) {
   final aether = AppTheme.aetherData(
     brightness: Brightness.light,
     seedColor: AppTheme.defaultSeed,
-    density: AetherDensity.standard,
+    density: density,
   );
   return MaterialApp(
     theme: AppTheme.enhanceMaterialTheme(aether.toThemeData()),
@@ -629,6 +636,541 @@ void main() {
       find.byKey(const ValueKey('onboarding_checklist_card')),
       findsOneWidget,
     );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('桌面端窄窗（420x840）：顶栏位于 40px 窗控带下方且上报可点击热区，主页亦不被拖拽带拦截',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(420, 840));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    const channel = MethodChannel('exmind.test.narrow_window');
+    final recorded = <Map<Object?, Object?>>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      channel,
+      (call) async {
+        if (call.method == 'attach') return true;
+        if (call.method == 'setHitRegions') {
+          recorded.add(call.arguments as Map<Object?, Object?>);
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null),
+    );
+
+    final windowController = AetherWindowController(channel: channel);
+    expect(await windowController.attach(), true);
+    addTearDown(windowController.dispose);
+
+    final ctrl = MindMapController(
+      storage: _MemStorage(),
+      persistAppearance: false,
+      enableLocalBridge: false,
+    );
+    await ctrl.initialize();
+    addTearDown(ctrl.dispose);
+
+    AetherWindowHitGeometry latestGeometry() {
+      expect(recorded, isNotEmpty);
+      final map = recorded.last;
+      final maxRaw = (map['maximizeButtonRect'] as List<Object?>).cast<double>();
+      final rectsRaw = map['interactiveRects'] as List<Object?>;
+      return AetherWindowHitGeometry(
+        titleBarHeight: (map['titleBarHeight'] as num).toDouble(),
+        dpr: (map['dpr'] as num).toDouble(),
+        maximizeButtonRect: Rect.fromLTRB(
+          maxRaw[0],
+          maxRaw[1],
+          maxRaw[2],
+          maxRaw[3],
+        ),
+        interactiveRects: [
+          for (final raw in rectsRaw)
+            () {
+              final r = (raw as List<Object?>).cast<double>();
+              return Rect.fromLTRB(r[0], r[1], r[2], r[3]);
+            }(),
+        ],
+      );
+    }
+
+    await tester.pumpWidget(
+      _wrapAetherApp(
+        WorkbenchPage(
+          controller: ctrl,
+          windowController: windowController,
+          enableAutoOnboarding: false,
+          persistOnboarding: false,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final topBarRect = tester.getRect(
+      find.byKey(const ValueKey('mobile_workbench_top_bar')),
+    );
+    final captionRect = tester.getRect(
+      find.byType(WorkbenchWindowCaptionButtons),
+    );
+    expect(topBarRect.top, greaterThanOrEqualTo(40.0));
+    expect(topBarRect.overlaps(captionRect), isFalse);
+
+    AetherWindowHit hitLogical(
+      AetherWindowHitGeometry g,
+      Offset logicalPoint,
+      Size logicalSize,
+    ) =>
+        g.hitTest(logicalPoint * g.dpr, logicalSize * g.dpr);
+
+    final homeBtnRect = tester.getRect(
+      find.byKey(const ValueKey('open_home_page_btn')),
+    );
+    final moreBtnRect = tester.getRect(
+      find.byKey(const ValueKey('mobile_more_menu_btn')),
+    );
+    final geom = latestGeometry();
+    expect(
+      hitLogical(geom, homeBtnRect.center, const Size(420, 840)),
+      AetherWindowHit.client,
+    );
+    expect(
+      hitLogical(
+        geom,
+        Offset(homeBtnRect.center.dx, topBarRect.top + 2.0),
+        const Size(420, 840),
+      ),
+      AetherWindowHit.client,
+    );
+    expect(
+      hitLogical(geom, moreBtnRect.center, const Size(420, 840)),
+      AetherWindowHit.client,
+    );
+    expect(
+      hitLogical(geom, const Offset(80, 18), const Size(420, 840)),
+      AetherWindowHit.caption,
+    );
+
+    // 切到项目主页，校验窄窗主页顶栏也在 40px 窗控带下方且按钮属于 client 热区
+    await tester.tap(find.byKey(const ValueKey('open_home_page_btn')));
+    await tester.pumpAndSettle();
+
+    final homeBackRect = tester.getRect(
+      find.byKey(const ValueKey('home_return_canvas_btn')),
+    );
+    final homeSearchRect = tester.getRect(
+      find.byKey(const ValueKey('home_search_btn')),
+    );
+    expect(homeBackRect.top, greaterThanOrEqualTo(40.0));
+    expect(homeSearchRect.top, greaterThanOrEqualTo(40.0));
+    final homeGeom = latestGeometry();
+    expect(
+      hitLogical(homeGeom, homeBackRect.center, const Size(420, 840)),
+      AetherWindowHit.client,
+    );
+    if (homeBackRect.top + 2.0 < 48.0) {
+      expect(
+        hitLogical(
+          homeGeom,
+          Offset(homeBackRect.center.dx, homeBackRect.top + 2.0),
+          const Size(420, 840),
+        ),
+        AetherWindowHit.client,
+      );
+    }
+    expect(
+      hitLogical(homeGeom, homeSearchRect.center, const Size(420, 840)),
+      AetherWindowHit.client,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('桌面端全部宽度（620..1280）：顶栏始终单行对齐、渐进折叠且与窗控按钮两两零重叠',
+      (tester) async {
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    const channel = MethodChannel('exmind.test.medium_window');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      channel,
+      (call) async => call.method == 'attach' ? true : null,
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null),
+    );
+
+    final windowController = AetherWindowController(channel: channel);
+    expect(await windowController.attach(), true);
+    addTearDown(windowController.dispose);
+
+    final ctrl = MindMapController(
+      storage: _MemStorage(),
+      persistAppearance: false,
+      enableLocalBridge: false,
+    );
+    await ctrl.initialize();
+    addTearDown(ctrl.dispose);
+
+    for (final size in const [
+      Size(620, 760),
+      Size(720, 760),
+      Size(800, 760),
+      Size(900, 760),
+      Size(980, 760),
+      Size(1060, 760),
+      Size(1120, 760),
+      Size(1280, 800),
+    ]) {
+      await tester.binding.setSurfaceSize(size);
+      await tester.pumpWidget(
+        _wrapAetherApp(
+          WorkbenchPage(
+            controller: ctrl,
+            windowController: windowController,
+            enableAutoOnboarding: false,
+            persistOnboarding: false,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final leftRect =
+          tester.getRect(find.byType(WorkbenchLeftHeaderPill));
+      final centerRect =
+          tester.getRect(find.byType(WorkbenchCenterToolbarPill));
+      final rightRect =
+          tester.getRect(find.byType(WorkbenchRightHeaderPill));
+      final captionRect =
+          tester.getRect(find.byType(WorkbenchWindowCaptionButtons));
+
+      expect(
+        leftRect.overlaps(centerRect),
+        isFalse,
+        reason: 'left/center $size left=$leftRect center=$centerRect right=$rightRect',
+      );
+      expect(
+        leftRect.overlaps(rightRect),
+        isFalse,
+        reason: 'left/right $size left=$leftRect center=$centerRect right=$rightRect',
+      );
+      expect(
+        centerRect.overlaps(rightRect),
+        isFalse,
+        reason: 'center/right $size left=$leftRect center=$centerRect right=$rightRect',
+      );
+      expect(
+        rightRect.overlaps(captionRect),
+        isFalse,
+        reason: 'right/caption $size right=$rightRect caption=$captionRect',
+      );
+      expect(
+        (leftRect.center.dy - centerRect.center.dy).abs(),
+        lessThan(4.0),
+        reason: 'single row left/center $size',
+      );
+      expect(
+        (rightRect.center.dy - centerRect.center.dy).abs(),
+        lessThan(4.0),
+        reason: 'single row right/center $size',
+      );
+      if (size.width == 980) {
+        expect(
+          find.byKey(const ValueKey('open_deliverables_hub_btn')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('right_header_more_btn')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('center_toolbar_more_btn')),
+          findsNothing,
+        );
+      } else if (size.width == 800) {
+        expect(
+          find.byKey(const ValueKey('right_header_more_btn')),
+          findsOneWidget,
+        );
+      }
+      expect(tester.takeException(), isNull, reason: 'exception at $size');
+    }
+  });
+
+  testWidgets('桌面端左侧折叠分支徽章（+N）向外锚定，不遮挡节点标题区域',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final now = DateTime(2026, 12, 26).toUtc();
+    final children = <String>[
+      for (var i = 0; i < 14; i++) 'sub_$i',
+    ];
+    final nodes = <String, MindNode>{
+      'root': MindNode(
+        id: 'root',
+        parentId: null,
+        title: '中心主题',
+        childrenIds: const ['left_branch'],
+        createdAt: now,
+        updatedAt: now,
+      ),
+      'left_branch': MindNode(
+        id: 'left_branch',
+        parentId: 'root',
+        title: 'v1.0.1-beta.6',
+        branchSide: -1,
+        isCollapsed: true,
+        childrenIds: children,
+        createdAt: now,
+        updatedAt: now,
+      ),
+      for (final id in children)
+        id: MindNode(
+          id: id,
+          parentId: 'left_branch',
+          title: '子项 $id',
+          createdAt: now,
+          updatedAt: now,
+        ),
+    };
+    final project = MindMapProject(
+      id: 'proj_left_collapse',
+      name: '左侧折叠徽章测试',
+      rootNodeId: 'root',
+      nodes: nodes,
+      createdAt: now,
+      updatedAt: now,
+    );
+    final storage = _MemStorage();
+    storage.projects[project.id] = project;
+    await storage.saveIndex(
+      ProjectIndex(
+        projects: [
+          ProjectSummary(
+            id: project.id,
+            name: project.name,
+            nodeCount: nodes.length,
+            updatedAt: now,
+          ),
+        ],
+        lastActiveProjectId: project.id,
+      ),
+    );
+
+    final ctrl = MindMapController(
+      storage: storage,
+      persistAppearance: false,
+      enableLocalBridge: false,
+    );
+    await ctrl.initialize();
+    addTearDown(ctrl.dispose);
+
+    await tester.pumpWidget(
+      _wrapAetherApp(
+        WorkbenchPage(
+          controller: ctrl,
+          enableAutoOnboarding: false,
+          persistOnboarding: false,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final branchCardRect = tester.getRect(
+      find.ancestor(
+        of: find.descendant(
+          of: find.byType(MindMapCanvas),
+          matching: find.text('v1.0.1-beta.6'),
+        ),
+        matching: find.byType(NodeCard),
+      ),
+    );
+    final collapseRect = tester.getRect(
+      find.byKey(const ValueKey('collapse_btn_left_branch')),
+    );
+    expect(collapseRect.center.dx, lessThan(branchCardRect.left));
+    expect(collapseRect.right, lessThanOrEqualTo(branchCardRect.left + 12.0));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('舒展密度（AetherDensity.touch）全宽度（620..1440）：含已同步徽标单行零重叠、浮岛 48px 自适应且不遮挡待办浮岛',
+      (tester) async {
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    const channel = MethodChannel('exmind.test.touch_density_window');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      channel,
+      (call) async => call.method == 'attach' ? true : null,
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null),
+    );
+
+    final windowController = AetherWindowController(channel: channel);
+    expect(await windowController.attach(), true);
+    addTearDown(windowController.dispose);
+
+    final ctrl = MindMapController(
+      storage: _MemStorage(),
+      persistAppearance: false,
+      enableLocalBridge: false,
+    );
+    await ctrl.initialize();
+    ctrl.setDensity(AetherDensity.touch);
+    ctrl.updateGitHubSyncConfig(
+      GitHubSyncConfig(
+        enabled: true,
+        owner: 'tester',
+        repo: 'exmind-vault',
+        token: 'tok_test',
+        accountLogin: 'tester',
+        lastSyncedAt: DateTime(2026, 12, 27, 12, 0),
+      ),
+    );
+    addTearDown(ctrl.dispose);
+
+    for (final size in const [
+      Size(620, 760),
+      Size(720, 760),
+      Size(860, 760),
+      Size(1024, 760),
+      Size(1200, 800),
+      Size(1360, 820),
+      Size(1440, 900),
+    ]) {
+      await tester.binding.setSurfaceSize(size);
+      await tester.pumpWidget(
+        _wrapAetherApp(
+          WorkbenchPage(
+            controller: ctrl,
+            windowController: windowController,
+            enableAutoOnboarding: false,
+            persistOnboarding: false,
+          ),
+          density: AetherDensity.touch,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final leftRect = tester.getRect(find.byType(WorkbenchLeftHeaderPill));
+      final centerRect =
+          tester.getRect(find.byType(WorkbenchCenterToolbarPill));
+      final rightRect = tester.getRect(find.byType(WorkbenchRightHeaderPill));
+      final captionRect =
+          tester.getRect(find.byType(WorkbenchWindowCaptionButtons));
+
+      expect(leftRect.height, 48.0, reason: 'touch left bar height $size');
+      expect(centerRect.height, 48.0, reason: 'touch center bar height $size');
+      expect(
+        leftRect.overlaps(centerRect),
+        isFalse,
+        reason: 'touch left/center $size left=$leftRect center=$centerRect right=$rightRect',
+      );
+      expect(
+        leftRect.overlaps(rightRect),
+        isFalse,
+        reason: 'touch left/right $size left=$leftRect center=$centerRect right=$rightRect',
+      );
+      expect(
+        centerRect.overlaps(rightRect),
+        isFalse,
+        reason: 'touch center/right $size left=$leftRect center=$centerRect right=$rightRect',
+      );
+      expect(
+        rightRect.overlaps(captionRect),
+        isFalse,
+        reason: 'touch right/caption $size right=$rightRect caption=$captionRect',
+      );
+      expect(
+        (leftRect.center.dy - centerRect.center.dy).abs(),
+        lessThan(4.0),
+        reason: 'touch single row left/center $size',
+      );
+      expect(
+        (rightRect.center.dy - centerRect.center.dy).abs(),
+        lessThan(4.0),
+        reason: 'touch single row right/center $size',
+      );
+      final todoFinder = find.textContaining('待办');
+      if (todoFinder.evaluate().isNotEmpty) {
+        final todoRect = tester.getRect(todoFinder.first);
+        expect(
+          todoRect.top,
+          greaterThanOrEqualTo(leftRect.bottom + 6.0),
+          reason: 'touch todo clearance $size todo=$todoRect left=$leftRect',
+        );
+      }
+      expect(tester.takeException(), isNull, reason: 'touch exception $size');
+    }
+  });
+
+  testWidgets('620px ultraCompact 下右侧 ⋯ 菜单保留成果汇总/主题/设置，且有更新徽标时不挤压左侧胶囊',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(620, 760));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final ctrl = MindMapController(
+      storage: _MemStorage(),
+      persistAppearance: false,
+      enableLocalBridge: false,
+    );
+    await ctrl.initialize();
+    addTearDown(ctrl.dispose);
+
+    final fakeUpdater = WebUpdateService(
+      enabled: true,
+      currentVersion: const AppVersionInfo(version: '1.0.0', buildId: 'build_a'),
+      manifestUri: Uri.parse('https://example.invalid/version.json'),
+      httpClient: MockClient(
+        (_) async => http.Response(
+          '{"version":"1.0.1","buildId":"build_b","builtAt":"2026-12-27"}',
+          200,
+        ),
+      ),
+    );
+    addTearDown(fakeUpdater.dispose);
+    await fakeUpdater.checkForUpdate(forceCheckDev: true);
+    expect(fakeUpdater.availableUpdate, isNotNull);
+
+    await tester.pumpWidget(
+      _wrapAetherApp(
+        Scaffold(
+          body: Row(
+            children: [
+              WorkbenchRightHeaderPill(
+                controller: ctrl,
+                showInspector: false,
+                onToggleInspector: () {},
+                onOpenDeliverablesHub: () {},
+                onOpenSettings: () {},
+                updateService: fakeUpdater,
+                onApplyWebUpdate: () {},
+                ultraCompact: true,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // ultraCompact 下不再渲染宽文本 AetherTag，避免挤压左侧胶囊
+    expect(find.byKey(const ValueKey('web_update_available_btn')), findsNothing);
+    expect(find.byKey(const ValueKey('right_header_more_btn')), findsOneWidget);
+    final rightW =
+        tester.getRect(find.byType(WorkbenchRightHeaderPill)).width;
+    expect(rightW, lessThanOrEqualTo(80.0));
+
+    // 打开右侧 ⋯ 菜单，确认更新/成果汇总/主题/设置全部可达
+    await tester.tap(find.byKey(const ValueKey('right_header_more_btn')));
+    await tester.pumpAndSettle();
+    expect(find.text('有新版本'), findsOneWidget);
+    expect(find.text('跨项目成果汇总'), findsOneWidget);
+    expect(find.text('分支专注模式'), findsOneWidget);
+    expect(find.text('外观与光影设置'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

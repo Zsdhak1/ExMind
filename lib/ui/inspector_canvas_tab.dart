@@ -172,11 +172,13 @@ class InspectorCanvasTab extends StatelessWidget {
                       isDefault: cs.backgroundColorHex == null,
                       clearLabel: '跟随方案',
                       tooltip: '画布背景颜色',
-                      onChanged: (color) {
-                        final hex = colorToHexString(color);
-                        recordRecentColor(color);
-                        controller.recordRecentColor(hex);
-                        update((c) => c.copyWith(backgroundColorHex: hex));
+                      onChanged: (color) => update(
+                        (c) => c.copyWith(
+                          backgroundColorHex: colorToHexString(color),
+                        ),
+                      ),
+                      onCommitColor: (color) {
+                        controller.recordRecentColor(colorToHexString(color));
                       },
                       onClear: () =>
                           update((c) => c.copyWith(backgroundColorHex: null)),

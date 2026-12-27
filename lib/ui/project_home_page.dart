@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:aether_ui/aether_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/mind_map_project.dart';
@@ -690,34 +691,37 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
           ],
           if (isNarrow && _searchExpanded)
             Expanded(
-              child: Row(
-                children: [
-                  Expanded(
-                    child: SizedBox(
-                      height: 36,
-                      child: AetherTextField(
-                        key: const ValueKey('home_search_field'),
-                        controller: _searchController,
-                        focusNode: _searchFocusNode,
-                        size: AetherControlSize.small,
-                        hintText: '搜索项目名称...',
-                        leadingIcon: AetherIcons.search,
-                        clearable: true,
-                        textInputAction: TextInputAction.search,
-                        onChanged: (v) => setState(() => _searchQuery = v),
+              child: AetherWindowInteractive(
+                enabled: widget.interactiveWindowChrome,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: SizedBox(
+                        height: 36,
+                        child: AetherTextField(
+                          key: const ValueKey('home_search_field'),
+                          controller: _searchController,
+                          focusNode: _searchFocusNode,
+                          size: AetherControlSize.small,
+                          hintText: '搜索项目名称...',
+                          leadingIcon: AetherIcons.search,
+                          clearable: true,
+                          textInputAction: TextInputAction.search,
+                          onChanged: (v) => setState(() => _searchQuery = v),
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 4),
-                  AetherIconButton(
-                    key: const ValueKey('home_search_close_btn'),
-                    icon: AetherIcons.close,
-                    semanticLabel: '关闭搜索',
-                    size: AetherControlSize.small,
-                    variant: AetherIconButtonVariant.standard,
-                    onPressed: _closeSearch,
-                  ),
-                ],
+                    const SizedBox(width: 4),
+                    AetherIconButton(
+                      key: const ValueKey('home_search_close_btn'),
+                      icon: AetherIcons.close,
+                      semanticLabel: '关闭搜索',
+                      size: AetherControlSize.small,
+                      variant: AetherIconButtonVariant.standard,
+                      onPressed: _closeSearch,
+                    ),
+                  ],
+                ),
               ),
             )
           else ...[
@@ -1265,60 +1269,64 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        AetherTopAppBar(
-          title: _mobileSectionTitle(_section),
-          subtitle: subtitle,
-          includeTopSafeArea: true,
-          scrollController: _mobileScrollController,
-          leading: ctrl.activeProject == null
-              ? null
-              : KeyedSubtree(
-                  key: widget.returnToCanvasButtonKey,
-                  child: AetherIconButton(
-                    key: const ValueKey('home_return_canvas_btn'),
-                    icon: AetherIcons.arrowBack,
-                    semanticLabel: '返回画布',
-                    size: AetherControlSize.standard,
-                    variant: AetherIconButtonVariant.standard,
-                    onPressed: widget.onReturnToCanvas,
+        if (widget.hasCustomWindowControls) const SizedBox(height: 40),
+        AetherWindowInteractive(
+          enabled: widget.interactiveWindowChrome,
+          child: AetherTopAppBar(
+            title: _mobileSectionTitle(_section),
+            subtitle: subtitle,
+            includeTopSafeArea: !widget.hasCustomWindowControls,
+            scrollController: _mobileScrollController,
+            leading: ctrl.activeProject == null
+                ? null
+                : KeyedSubtree(
+                    key: widget.returnToCanvasButtonKey,
+                    child: AetherIconButton(
+                      key: const ValueKey('home_return_canvas_btn'),
+                      icon: AetherIcons.arrowBack,
+                      semanticLabel: '返回画布',
+                      size: AetherControlSize.standard,
+                      variant: AetherIconButtonVariant.standard,
+                      onPressed: widget.onReturnToCanvas,
+                    ),
                   ),
-                ),
-          actions: [
-            AetherIconButton(
-              key: const ValueKey('home_search_btn'),
-              icon: _searchExpanded ? AetherIcons.close : AetherIcons.search,
-              semanticLabel: _searchExpanded ? '关闭搜索' : '搜索项目',
-              selected: _searchExpanded,
-              size: AetherControlSize.standard,
-              variant: _searchExpanded
-                  ? AetherIconButtonVariant.tonal
-                  : AetherIconButtonVariant.standard,
-              onPressed: _searchExpanded ? _closeSearch : _openSearch,
-            ),
-            if (_section == ProjectHomeSection.trash && trashCount > 0)
+            actions: [
               AetherIconButton(
-                key: const ValueKey('home_empty_trash_btn'),
-                icon: AetherIcons.deleteForever,
-                semanticLabel: '清空回收站',
-                tone: AetherTone.danger,
+                key: const ValueKey('home_search_btn'),
+                icon: _searchExpanded ? AetherIcons.close : AetherIcons.search,
+                semanticLabel: _searchExpanded ? '关闭搜索' : '搜索项目',
+                selected: _searchExpanded,
                 size: AetherControlSize.standard,
-                variant: AetherIconButtonVariant.standard,
-                onPressed: () => unawaited(_handleEmptyTrash()),
+                variant: _searchExpanded
+                    ? AetherIconButtonVariant.tonal
+                    : AetherIconButtonVariant.standard,
+                onPressed: _searchExpanded ? _closeSearch : _openSearch,
               ),
-            AetherMenu(
-              width: 236,
-              adaptToMobileSheet: true,
-              items: _buildMobileOverflowMenuEntries(context, ctrl),
-              trigger: (_, open) => AetherIconButton(
-                key: const ValueKey('home_mobile_more_btn'),
-                icon: AetherIcons.moreVert,
-                semanticLabel: '更多与设置',
-                size: AetherControlSize.standard,
-                variant: AetherIconButtonVariant.standard,
-                onPressed: open,
+              if (_section == ProjectHomeSection.trash && trashCount > 0)
+                AetherIconButton(
+                  key: const ValueKey('home_empty_trash_btn'),
+                  icon: AetherIcons.deleteForever,
+                  semanticLabel: '清空回收站',
+                  tone: AetherTone.danger,
+                  size: AetherControlSize.standard,
+                  variant: AetherIconButtonVariant.standard,
+                  onPressed: () => unawaited(_handleEmptyTrash()),
+                ),
+              AetherMenu(
+                width: 236,
+                adaptToMobileSheet: true,
+                items: _buildMobileOverflowMenuEntries(context, ctrl),
+                trigger: (_, open) => AetherIconButton(
+                  key: const ValueKey('home_mobile_more_btn'),
+                  icon: AetherIcons.moreVert,
+                  semanticLabel: '更多与设置',
+                  size: AetherControlSize.standard,
+                  variant: AetherIconButtonVariant.standard,
+                  onPressed: open,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
         AnimatedSize(
           duration: const Duration(milliseconds: 180),
@@ -1965,6 +1973,8 @@ mixin _ProjectSnapshotMixin<T extends StatefulWidget> on State<T> {
 
 class _MobileProjectListCardState extends State<_MobileProjectListCard>
     with _ProjectSnapshotMixin<_MobileProjectListCard> {
+  final AetherOverlayController _menuController = AetherOverlayController();
+
   @override
   MindMapController get snapshotController => widget.controller;
 
@@ -2059,6 +2069,13 @@ class _MobileProjectListCardState extends State<_MobileProjectListCard>
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: widget.onOpen,
+          onLongPressStart: (details) {
+            unawaited(HapticFeedback.mediumImpact());
+            _menuController.openAt(details.globalPosition);
+          },
+          onSecondaryTapDown: (details) {
+            _menuController.openAt(details.globalPosition);
+          },
           child: Container(
             decoration: BoxDecoration(
               color: cardSurface,
@@ -2210,6 +2227,7 @@ class _MobileProjectListCardState extends State<_MobileProjectListCard>
                 const SizedBox(width: 2),
                 // 右侧原生底部表单菜单按钮
                 AetherMenu(
+                  controller: _menuController,
                   width: 210,
                   adaptToMobileSheet: true,
                   items: menuEntries,
@@ -2273,6 +2291,7 @@ class _ProjectGridCard extends StatefulWidget {
 
 class _ProjectGridCardState extends State<_ProjectGridCard>
     with _ProjectSnapshotMixin<_ProjectGridCard> {
+  final AetherOverlayController _menuController = AetherOverlayController();
   bool _hovered = false;
 
   @override
@@ -2309,7 +2328,13 @@ class _ProjectGridCardState extends State<_ProjectGridCard>
         ? widget.controller.activeProject
         : null;
 
+    final showActions = _hovered ||
+        AetherTheme.modalityOf(context).hoverSuppressed ||
+        widget.summary.isStarred ||
+        widget.summary.isTrashed;
+
     return AetherMenu(
+      controller: _menuController,
       width: 196,
       adaptToMobileSheet: true,
       items: _buildCardMenuItems(),
@@ -2320,13 +2345,18 @@ class _ProjectGridCardState extends State<_ProjectGridCard>
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(
-              child: AetherCard(
-                variant: AetherCardVariant.elevated,
-                selected: widget.isActive,
-                borderRadius: BorderRadius.circular(12),
-                padding: EdgeInsets.zero,
-                onPressed: widget.onOpen,
-                child: ClipRRect(
+              child: GestureDetector(
+                onLongPressStart: (details) {
+                  unawaited(HapticFeedback.mediumImpact());
+                  _menuController.openAt(details.globalPosition);
+                },
+                child: AetherCard(
+                  variant: AetherCardVariant.elevated,
+                  selected: widget.isActive,
+                  borderRadius: BorderRadius.circular(12),
+                  padding: EdgeInsets.zero,
+                  onPressed: widget.onOpen,
+                  child: ClipRRect(
                   borderRadius: BorderRadius.circular(11),
                   child: Stack(
                     fit: StackFit.expand,
@@ -2387,12 +2417,10 @@ class _ProjectGridCardState extends State<_ProjectGridCard>
                         right: 6,
                         child: AnimatedOpacity(
                           duration: const Duration(milliseconds: 140),
-                          opacity: (_hovered ||
-                                  widget.summary.isStarred ||
-                                  widget.summary.isTrashed)
-                              ? 1.0
-                              : 0.0,
-                          child: Container(
+                          opacity: showActions ? 1.0 : 0.0,
+                          child: IgnorePointer(
+                            ignoring: !showActions,
+                            child: Container(
                             decoration: BoxDecoration(
                               color: (isDark
                                       ? const Color(0xFF141821)
@@ -2479,11 +2507,13 @@ class _ProjectGridCardState extends State<_ProjectGridCard>
                                     ],
                             ),
                           ),
+                          ),
                         ),
                       ),
                     ],
                   ),
                 ),
+              ),
               ),
             ),
             const SizedBox(height: 10),

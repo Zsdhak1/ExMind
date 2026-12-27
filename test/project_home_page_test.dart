@@ -324,4 +324,125 @@ void main() {
     expect(find.byKey(const ValueKey('home_search_field')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('移动端列表卡片与平板网格卡片长按均可弹出项目更多操作菜单且不误打开项目',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final storage = _InMemoryStorage();
+    final ctrl = MindMapController(
+      storage: storage,
+      persistAppearance: false,
+      enableLocalBridge: false,
+    );
+    await ctrl.initialize();
+    addTearDown(ctrl.dispose);
+
+    final projectId = ctrl.activeProject!.id;
+    final openedIds = <String>[];
+    final aether = AppTheme.aetherData(
+      brightness: Brightness.light,
+      density: AetherDensity.standard,
+    );
+    final material = AppTheme.enhanceMaterialTheme(aether.toThemeData());
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: material,
+        home: AetherTheme(
+          data: aether,
+          child: AetherOverlayHost(
+            child: ProjectHomePage(
+              controller: ctrl,
+              onOpenProject: (id) async => openedIds.add(id),
+              onReturnToCanvas: () {},
+              onCreateProject: () async {},
+              onAiGenerateProject: () async {},
+              onImportLocalFile: () async {},
+              onExportProject: (_) async {},
+              onOpenDeliverablesHub: () {},
+              onOpenSettings: () {},
+              onOpenAiSettings: () {},
+              onOpenCloudSyncSettings: () {},
+              onOpenGitHubAuth: () {},
+              onCheckForUpdate: () {},
+              onOpenAbout: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final cardFinder = find.byKey(ValueKey('home_project_card_$projectId'));
+    expect(cardFinder, findsOneWidget);
+
+    // 1. 手机端（390x844）列表卡片长按弹出更多操作菜单且不误打开项目
+    await tester.longPress(cardFinder);
+    await tester.pumpAndSettle();
+    expect(find.text('重命名'), findsOneWidget);
+    expect(find.text('移入回收站'), findsOneWidget);
+    expect(openedIds, isEmpty);
+
+    // 关闭菜单
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+
+    // 2. 平板/横屏（840x600）网格卡片长按弹出更多操作菜单且不误打开项目
+    tester.view.physicalSize = const Size(840, 600);
+    await tester.pumpAndSettle();
+    await tester.longPress(cardFinder);
+    await tester.pumpAndSettle();
+    expect(find.text('重命名'), findsOneWidget);
+    expect(find.text('复制副本'), findsOneWidget);
+    expect(openedIds, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  test('分享预览态下移入回收站/删除项目不损坏 lastActiveProjectId 且不落盘临时导图', () async {
+    final storage = _InMemoryStorage();
+    final ctrl = MindMapController(
+      storage: storage,
+      persistAppearance: false,
+      enableLocalBridge: false,
+    );
+    await ctrl.initialize();
+    addTearDown(ctrl.dispose);
+
+    final firstId = ctrl.activeProject!.id;
+    await ctrl.createProject('项目二');
+    final secondId = ctrl.activeProject!.id;
+
+    final shared = MindMapProject.createEmpty(
+      id: 'shared_temp_preview',
+      name: '临时分享导图',
+    );
+    ctrl.enterSharedPreviewMode(
+      sharedProject: shared,
+      shareId: 'share_demo',
+    );
+    expect(ctrl.isViewingSharedProject, isTrue);
+
+    await ctrl.moveProjectToTrash(firstId);
+    final idxAfterTrash = await storage.loadIndex();
+    expect(idxAfterTrash.lastActiveProjectId, secondId);
+    expect(ctrl.activeProject!.id, secondId);
+    expect(await storage.loadProject('shared_temp_preview'), isNull);
+
+    // 再次进入分享预览后彻底删除回收站项目
+    ctrl.enterSharedPreviewMode(
+      sharedProject: shared,
+      shareId: 'share_demo_2',
+    );
+    await ctrl.deleteProject(firstId);
+    final idxAfterDelete = await storage.loadIndex();
+    expect(idxAfterDelete.lastActiveProjectId, secondId);
+    expect(ctrl.activeProject!.id, secondId);
+    expect(await storage.loadProject('shared_temp_preview'), isNull);
+  });
 }

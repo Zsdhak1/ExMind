@@ -3462,14 +3462,21 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     double topRightInset,
     double availTopW,
     double availBottomW,
-    bool isTopSingleRow,
-    bool isTopUltraNarrow,
+    bool isTopCentered,
+    bool isTopLeftCompact,
+    bool isTopLeftUltraCompact,
+    bool isTopLeftHideHome,
+    bool isTopCenterCompact,
+    bool isTopCenterUltraCompact,
+    bool isTopRightCompact,
+    bool isTopRightUltraCompact,
     bool isBottomStacked,
     bool isBottomCompactRight,
   }) _computeSidebarInsets({
     required BoxConstraints box,
     required EdgeInsets safePad,
     required bool hasWindow,
+    required bool isTouch,
   }) {
     final isPhoneMode = box.maxWidth < 600.0 && box.maxHeight >= 160.0;
     final isOverlayDrawerMode = box.maxWidth < 680.0;
@@ -3500,10 +3507,16 @@ class _WorkbenchPageState extends State<WorkbenchPage>
       topRightInset: topRightInset,
       availTopW: availTopW,
       availBottomW: availBottomW,
-      isTopSingleRow: availTopW >= 780.0,
-      isTopUltraNarrow: availTopW < 460.0,
-      isBottomStacked: availBottomW < 450.0,
-      isBottomCompactRight: availBottomW < 640.0,
+      isTopCentered: availTopW >= (isTouch ? 1320.0 : 1120.0),
+      isTopLeftCompact: availTopW < (isTouch ? 1100.0 : 940.0),
+      isTopLeftUltraCompact: availTopW < (isTouch ? 850.0 : 700.0),
+      isTopLeftHideHome: isTouch && availTopW < 515.0,
+      isTopCenterCompact: availTopW < (isTouch ? 710.0 : 580.0),
+      isTopCenterUltraCompact: isTouch && availTopW < 555.0,
+      isTopRightCompact: availTopW < (isTouch ? 960.0 : 795.0),
+      isTopRightUltraCompact: availTopW < (isTouch ? 615.0 : 515.0),
+      isBottomStacked: availBottomW < (isTouch ? 540.0 : 450.0),
+      isBottomCompactRight: availBottomW < (isTouch ? 760.0 : 640.0),
     );
   }
 
@@ -3959,6 +3972,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         Widget buildLeftPill({
           bool compact = false,
           bool ultraCompact = false,
+          bool hideHomeInUltraCompact = false,
         }) {
           return AetherWindowInteractive(
             enabled: topPillsInteractive,
@@ -3985,34 +3999,45 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                 mainMenu: mainMenuCallbacks,
                 compact: compact,
                 ultraCompact: ultraCompact,
+                hideHomeInUltraCompact: hideHomeInUltraCompact,
               ),
             ),
           );
         }
 
-        final centerPill = AetherWindowInteractive(
-          enabled: topPillsInteractive,
-          child: KeyedSubtree(
-            key: _anchorTopCenterToolbarKey,
-            child: RepaintBoundary(
-              child: WorkbenchCenterToolbarPill(
-                controller: ctrl,
-                addChildButtonKey: _anchorTopCenterAddChildKey,
-                onSearch: _openQuickSearch,
-                onOpenDetails: () {
-                  final id = ctrl.selectedNodeId;
-                  if (id != null) _openInspectorFor(id, tabIndex: 2);
-                },
-                onOpenAi: () {
-                  final id = ctrl.selectedNodeId;
-                  if (id != null) _openInspectorFor(id, tabIndex: 3);
-                },
+        Widget buildCenterPill({
+          bool compact = false,
+          bool ultraCompact = false,
+        }) {
+          return AetherWindowInteractive(
+            enabled: topPillsInteractive,
+            child: KeyedSubtree(
+              key: _anchorTopCenterToolbarKey,
+              child: RepaintBoundary(
+                child: WorkbenchCenterToolbarPill(
+                  controller: ctrl,
+                  addChildButtonKey: _anchorTopCenterAddChildKey,
+                  compact: compact,
+                  ultraCompact: ultraCompact,
+                  onSearch: _openQuickSearch,
+                  onOpenDetails: () {
+                    final id = ctrl.selectedNodeId;
+                    if (id != null) _openInspectorFor(id, tabIndex: 2);
+                  },
+                  onOpenAi: () {
+                    final id = ctrl.selectedNodeId;
+                    if (id != null) _openInspectorFor(id, tabIndex: 3);
+                  },
+                ),
               ),
             ),
-          ),
-        );
+          );
+        }
 
-        Widget buildRightPill({bool compact = false}) {
+        Widget buildRightPill({
+          bool compact = false,
+          bool ultraCompact = false,
+        }) {
           return AetherWindowInteractive(
             enabled: topPillsInteractive,
             child: RepaintBoundary(
@@ -4024,6 +4049,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                 onOpenSettings: _openSettings,
                 onApplyWebUpdate: () => unawaited(_handleApplyWebUpdate()),
                 compact: compact,
+                ultraCompact: ultraCompact,
                 deliverablesButtonKey: _anchorTopRightDeliverablesKey,
                 themeButtonKey: _anchorTopRightThemeKey,
                 inspectorButtonKey: _anchorTopRightInspectorKey,
@@ -4037,7 +4063,6 @@ class _WorkbenchPageState extends State<WorkbenchPage>
           child: RepaintBoundary(
             child: AetherFloatingBar(
               pill: false,
-              height: 36,
               elevation: 1,
               spacing: 2,
               padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -4247,6 +4272,11 @@ class _WorkbenchPageState extends State<WorkbenchPage>
               ),
             );
 
+        final isTouchDensity =
+            AetherTheme.metricsOf(context).density == AetherDensity.touch;
+        final rootSize = MediaQuery.sizeOf(context);
+        final rootIsPhone =
+            rootSize.width < 600.0 && rootSize.height >= 160.0;
         final canPopNow = _activeCenterOverlay == null &&
             !ctrl.isViewingSharedProject &&
             !_showHomePage &&
@@ -4296,7 +4326,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
               child: Scaffold(
                 body: AetherWindowHitScope(
                   enabled: window != null && !ctrl.isLoading,
-                  titleBarHeight: 48.0,
+                  titleBarHeight:
+                      (!rootIsPhone && isTouchDensity) ? 58.0 : 48.0,
                   repaints: _hitRegionNotifier,
                   onHitRegionsChanged: (titleBarHeight, maxRect, rects, dpr) {
                     if (window == null) return;
@@ -4444,6 +4475,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                       box: viewportBox,
                                       safePad: safePad,
                                       hasWindow: window != null,
+                                      isTouch: isTouch,
                                     );
                                     final isPhoneMode = insets.isPhoneMode;
                                     final isOverlayDrawerMode =
@@ -4456,17 +4488,30 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                     final rightSafe = safePad.right;
                                     final topRightInset = insets.topRightInset;
                                     final availBottomW = insets.availBottomW;
-                                    final isTopSingleRow =
-                                        insets.isTopSingleRow;
-                                    final isTopUltraNarrow =
-                                        insets.isTopUltraNarrow;
+                                    final isTopCentered = insets.isTopCentered;
+                                    final isTopLeftCompact =
+                                        insets.isTopLeftCompact;
+                                    final isTopLeftUltraCompact =
+                                        insets.isTopLeftUltraCompact;
+                                    final isTopLeftHideHome =
+                                        insets.isTopLeftHideHome;
+                                    final isTopCenterCompact =
+                                        insets.isTopCenterCompact;
+                                    final isTopCenterUltraCompact =
+                                        insets.isTopCenterUltraCompact;
+                                    final isTopRightCompact =
+                                        insets.isTopRightCompact;
+                                    final isTopRightUltraCompact =
+                                        insets.isTopRightUltraCompact;
+                                    final phoneWindowCaptionH =
+                                        (window != null && isPhoneMode)
+                                            ? 40.0
+                                            : 0.0;
                                     final topOverlaysY = isPhoneMode
-                                        ? (topSafe + 60.0)
-                                        : topSafe +
-                                            ((!_immersiveMode &&
-                                                    !isTopSingleRow)
-                                                ? 96.0
-                                                : 56.0);
+                                        ? (topSafe +
+                                            phoneWindowCaptionH +
+                                            60.0)
+                                        : (topSafe + (isTouch ? 66.0 : 56.0));
                                     final isBottomStacked =
                                         insets.isBottomStacked;
                                     final isBottomCompactRight =
@@ -4474,7 +4519,9 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                     final bottomReserveForTodo = isPhoneMode
                                         ? (bottomSafe + 74.0)
                                         : bottomSafe +
-                                            (isBottomStacked ? 108.0 : 64.0);
+                                            (isBottomStacked
+                                                ? (isTouch ? 128.0 : 108.0)
+                                                : (isTouch ? 76.0 : 64.0));
                                     final hideBottomBarsForKeyboard =
                                         keyboardOpen && isOverlayDrawerMode;
                                     final hideCollapsedTodoForKeyboard =
@@ -4531,13 +4578,15 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                         ),
                                       ),
                                     ),
-                                    // 2. Windows 顶部 52px 透明拖拽/双击最大化带（位于浮岛下方、画布上方）
+                                    // 2. Windows 顶部透明拖拽/双击最大化带（位于浮岛下方、画布上方；窄窗手机布局下仅占顶部 40px 窗控带）
                                     if (window != null)
                                       Positioned(
                                         top: 0,
                                         left: leftOffset,
                                         right: rightOffset,
-                                        height: 52,
+                                        height: isPhoneMode
+                                            ? 40.0
+                                            : (isTouch ? 60.0 : 52.0),
                                         child: WorkbenchWindowDragStrip(
                                           window: window,
                                         ),
@@ -4545,132 +4594,186 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                     // 3. 画布顶部浮栏：手机端（< 600dp）采用极简单行 48dp 顶栏释放画布面积；平板/桌面保留三组浮岛
                                     if (!_immersiveMode && isPhoneMode)
                                       Positioned(
-                                        top: topSafe + 6,
+                                        top: topSafe +
+                                            (phoneWindowCaptionH > 0
+                                                ? phoneWindowCaptionH + 4.0
+                                                : 6.0),
                                         left: leftSafe + 10,
                                         right: rightSafe + 10,
-                                        child: MobileWorkbenchTopBar(
-                                          controller: ctrl,
-                                          mainMenu: mainMenuCallbacks,
-                                          onOpenHome: () =>
-                                              _setHomePageVisible(true),
-                                          onOpenSearch: () =>
-                                              _setFindBarVisible(!_showFindBar),
-                                          onOpenSettings: _openSettings,
-                                          onCreateProject: _promptCreateProject,
-                                          onImportExport: () =>
-                                              unawaited(_openImportExportHub()),
-                                          onOpenGitHubAuth: () =>
-                                              unawaited(_openGitHubAuthWizard()),
-                                          onOpenCloudSyncSettings: () =>
-                                              _openSettings(
-                                            focusCloudSyncSection: true,
+                                        child: AetherWindowInteractive(
+                                          enabled: topPillsInteractive,
+                                          child: MobileWorkbenchTopBar(
+                                            controller: ctrl,
+                                            mainMenu: mainMenuCallbacks,
+                                            onOpenHome: () =>
+                                                _setHomePageVisible(true),
+                                            onOpenSearch: () =>
+                                                _setFindBarVisible(
+                                              !_showFindBar,
+                                            ),
+                                            onOpenSettings: _openSettings,
+                                            onCreateProject:
+                                                _promptCreateProject,
+                                            onImportExport: () => unawaited(
+                                              _openImportExportHub(),
+                                            ),
+                                            onOpenGitHubAuth: () => unawaited(
+                                              _openGitHubAuthWizard(),
+                                            ),
+                                            onOpenCloudSyncSettings: () =>
+                                                _openSettings(
+                                              focusCloudSyncSection: true,
+                                            ),
+                                            onOpenOutlineSheet: () =>
+                                                _setLeftSidebarVisible(
+                                              !_showLeftSidebar,
+                                              tabIndex: 0,
+                                            ),
+                                            onOpenTodoSheet: () =>
+                                                _setFloatingTodoVisible(
+                                              !_showFloatingTodoSidebar,
+                                            ),
+                                            onShareProject: () => unawaited(
+                                              _openShareCurrentProject(),
+                                            ),
+                                            onOpenSharedLink: () => unawaited(
+                                              _openSharedLinkFromDialog(),
+                                            ),
+                                            homeButtonKey:
+                                                _anchorTopLeftHomeKey,
                                           ),
-                                          onOpenOutlineSheet: () =>
-                                              _setLeftSidebarVisible(
-                                            !_showLeftSidebar,
-                                            tabIndex: 0,
-                                          ),
-                                          onOpenTodoSheet: () =>
-                                              _setFloatingTodoVisible(
-                                            !_showFloatingTodoSidebar,
-                                          ),
-                                          onShareProject: () => unawaited(
-                                            _openShareCurrentProject(),
-                                          ),
-                                          onOpenSharedLink: () => unawaited(
-                                            _openSharedLinkFromDialog(),
-                                          ),
-                                          homeButtonKey: _anchorTopLeftHomeKey,
                                         ),
                                       )
-                                    else if (!_immersiveMode && isTopSingleRow)
+                                    else if (!_immersiveMode)
                                       Positioned(
-                                        top: topSafe + 6,
+                                        top: topSafe + 4,
                                         left: leftOffset + leftSafe + 16,
                                         right: topRightInset,
-                                        height: isTouch ? null : 40,
-                                        child: Row(
-                                          children: [
-                                            Flexible(
-                                              child: Align(
-                                                alignment: Alignment.centerLeft,
-                                                child: SingleChildScrollView(
-                                                  scrollDirection:
-                                                      Axis.horizontal,
-                                                  clipBehavior: Clip.none,
-                                                  child: buildLeftPill(),
-                                                ),
-                                              ),
-                                            ),
-                                            const SizedBox(width: 8),
-                                            centerPill,
-                                            const SizedBox(width: 8),
-                                            Flexible(
-                                              child: Align(
-                                                alignment:
-                                                    Alignment.centerRight,
-                                                child: SingleChildScrollView(
-                                                  scrollDirection:
-                                                      Axis.horizontal,
-                                                  clipBehavior: Clip.none,
-                                                  child: buildRightPill(),
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      )
-                                    else if (!_immersiveMode) ...[
-                                      Positioned(
-                                        top: topSafe + 6,
-                                        left: leftOffset + leftSafe + 16,
-                                        right: topRightInset,
-                                        height: isTouch ? null : 40,
-                                        child: Row(
-                                          children: [
-                                            Flexible(
-                                              child: Align(
-                                                alignment: Alignment.centerLeft,
-                                                child: SingleChildScrollView(
-                                                  scrollDirection:
-                                                      Axis.horizontal,
-                                                  clipBehavior: Clip.none,
-                                                  child: buildLeftPill(
-                                                    compact: !isTopUltraNarrow,
-                                                    ultraCompact:
-                                                        isTopUltraNarrow,
+                                        height: isTouch ? 52.0 : 44.0,
+                                        child: isTopCentered
+                                            ? Row(
+                                                children: [
+                                                  Flexible(
+                                                    child: Align(
+                                                      alignment:
+                                                          Alignment.centerLeft,
+                                                      child:
+                                                          SingleChildScrollView(
+                                                        scrollDirection:
+                                                            Axis.horizontal,
+                                                        clipBehavior:
+                                                            Clip.hardEdge,
+                                                        padding:
+                                                            const EdgeInsets
+                                                                .symmetric(
+                                                          vertical: 2,
+                                                        ),
+                                                        child: buildLeftPill(),
+                                                      ),
+                                                    ),
                                                   ),
-                                                ),
-                                              ),
-                                            ),
-                                            const SizedBox(width: 8),
-                                            Flexible(
-                                              flex: 0,
-                                              child: SingleChildScrollView(
-                                                scrollDirection:
-                                                    Axis.horizontal,
-                                                clipBehavior: Clip.none,
-                                                child: buildRightPill(
-                                                  compact: isTopUltraNarrow,
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                      Positioned(
-                                        top: topSafe + 50,
-                                        left: leftOffset + leftSafe + 16,
-                                        right: rightOffset + rightSafe + 16,
-                                        height: isTouch ? null : 36,
-                                        child: Center(
-                                          child: SingleChildScrollView(
-                                            scrollDirection: Axis.horizontal,
-                                            child: centerPill,
-                                          ),
-                                        ),
-                                      ),
-                                    ]
+                                                  const SizedBox(width: 8),
+                                                  buildCenterPill(),
+                                                  const SizedBox(width: 8),
+                                                  Flexible(
+                                                    child: Align(
+                                                      alignment:
+                                                          Alignment.centerRight,
+                                                      child:
+                                                          SingleChildScrollView(
+                                                        scrollDirection:
+                                                            Axis.horizontal,
+                                                        clipBehavior:
+                                                            Clip.hardEdge,
+                                                        padding:
+                                                            const EdgeInsets
+                                                                .symmetric(
+                                                          vertical: 2,
+                                                        ),
+                                                        child: buildRightPill(),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              )
+                                            : (insets.availTopW <
+                                                    (isTouch ? 430.0 : 450.0)
+                                                ? SingleChildScrollView(
+                                                    scrollDirection:
+                                                        Axis.horizontal,
+                                                    clipBehavior: Clip.hardEdge,
+                                                    padding: const EdgeInsets
+                                                        .symmetric(vertical: 2),
+                                                    child: Row(
+                                                      mainAxisSize:
+                                                          MainAxisSize.min,
+                                                      children: [
+                                                        buildLeftPill(
+                                                          ultraCompact: true,
+                                                          hideHomeInUltraCompact:
+                                                              isTouch,
+                                                        ),
+                                                        const SizedBox(
+                                                          width: 8,
+                                                        ),
+                                                        buildCenterPill(
+                                                          compact: true,
+                                                          ultraCompact: isTouch,
+                                                        ),
+                                                        const SizedBox(
+                                                          width: 8,
+                                                        ),
+                                                        buildRightPill(
+                                                          ultraCompact: true,
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  )
+                                                : Row(
+                                                    mainAxisAlignment:
+                                                        MainAxisAlignment
+                                                            .spaceBetween,
+                                                    children: [
+                                                      Flexible(
+                                                        child:
+                                                            SingleChildScrollView(
+                                                          scrollDirection:
+                                                              Axis.horizontal,
+                                                          clipBehavior:
+                                                              Clip.hardEdge,
+                                                          padding:
+                                                              const EdgeInsets
+                                                                  .symmetric(
+                                                            vertical: 2,
+                                                          ),
+                                                          child: buildLeftPill(
+                                                            compact:
+                                                                isTopLeftCompact &&
+                                                                    !isTopLeftUltraCompact,
+                                                            ultraCompact:
+                                                                isTopLeftUltraCompact,
+                                                            hideHomeInUltraCompact:
+                                                                isTopLeftHideHome,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                      const SizedBox(width: 8),
+                                                      buildCenterPill(
+                                                        compact:
+                                                            isTopCenterCompact,
+                                                        ultraCompact:
+                                                            isTopCenterUltraCompact,
+                                                      ),
+                                                      const SizedBox(width: 8),
+                                                      buildRightPill(
+                                                        compact: isTopRightCompact &&
+                                                            !isTopRightUltraCompact,
+                                                        ultraCompact:
+                                                            isTopRightUltraCompact,
+                                                      ),
+                                                    ],
+                                                  )),
+                                      )
                                     else
                                       Positioned(
                                         top: topSafe + 10,
@@ -4687,7 +4790,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                                 'immersive_exit_pill',
                                               ),
                                               pill: true,
-                                              height: 32,
+                                              height: isTouch ? 40 : 32,
                                               elevation: 1,
                                               spacing: 6,
                                               padding:
@@ -4958,7 +5061,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                                                 maxTabBarWidth:
                                                                     isBottomCompactRight
                                                                         ? (availBottomW -
-                                                                                320.0)
+                                                                                (isTouch ? 380.0 : 320.0))
                                                                             .clamp(
                                                                             90.0,
                                                                             240.0,
@@ -5535,6 +5638,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                     box: overlayBox,
                                     safePad: safePad,
                                     hasWindow: window != null,
+                                    isTouch: isTouch,
                                   );
                                   return OnboardingOverlayLayer(
                                     controller: _onboardingController,
@@ -5563,10 +5667,9 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                     bottomSafe: safePad.bottom,
                                     leftSafe: safePad.left,
                                     rightSafe: safePad.right,
-                                    topToolbarReserve: (!_immersiveMode &&
-                                            !insets.isTopSingleRow)
-                                        ? 96.0
-                                        : 56.0,
+                                    topToolbarReserve: insets.isPhoneMode
+                                        ? ((window != null ? 40.0 : 0.0) + 60.0)
+                                        : (isTouch ? 66.0 : 56.0),
                                     leftReserve: insets.leftOffset,
                                     rightReserve: insets.rightOffset,
                                     bottomRightPillReserve:

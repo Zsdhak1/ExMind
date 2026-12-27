@@ -351,7 +351,6 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
   @override
   Widget build(BuildContext context) {
     final colors = AetherTheme.colorsOf(context);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final node = widget.node;
     final progress = widget.controller.computeTaskProgress(node.id);
     final project = widget.controller.activeProject;
@@ -446,32 +445,11 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
                         ],
                       ),
                       const SizedBox(height: 6),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(2),
-                        child: SizedBox(
-                          height: 3,
-                          width: double.infinity,
-                          child: Stack(
-                            children: [
-                              ColoredBox(
-                                color: colors.onSurface.withValues(
-                                  alpha: isDark ? 0.08 : 0.07,
-                                ),
-                                child: const SizedBox.expand(),
-                              ),
-                              FractionallySizedBox(
-                                widthFactor: progress.total <= 0
-                                    ? 0.0
-                                    : (progress.done / progress.total)
-                                        .clamp(0.0, 1.0),
-                                child: ColoredBox(
-                                  color: colors.primary,
-                                  child: const SizedBox.expand(),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
+                      InspectorMiniProgressBar(
+                        value: progress.total <= 0
+                            ? 0.0
+                            : progress.done / progress.total,
+                        color: colors.primary,
                       ),
                     ],
                   ),

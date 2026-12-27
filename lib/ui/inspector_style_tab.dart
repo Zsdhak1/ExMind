@@ -87,11 +87,8 @@ class _InspectorStyleTabState extends State<InspectorStyleTab> {
       recentHexes: ctrl.recentColors,
     );
 
-    void applyPickedColor(Color color, ValueChanged<String> onHex) {
-      final hex = colorToHexString(color);
-      recordRecentColor(color);
-      ctrl.recordRecentColor(hex);
-      onHex(hex);
+    void commitPickedColor(Color color) {
+      ctrl.recordRecentColor(colorToHexString(color));
     }
 
     final selectedNodes = ctrl.selectedCount > 1 && project != null
@@ -368,10 +365,12 @@ class _InspectorStyleTabState extends State<InspectorStyleTab> {
                         isDefault: node.style.fillColorHex == null,
                         clearLabel: '恢复默认',
                         tooltip: '填充颜色',
-                        onChanged: (color) => applyPickedColor(
-                          color,
-                          (hex) => update((s) => s.copyWith(fillColorHex: hex)),
+                        onChanged: (color) => update(
+                          (s) => s.copyWith(
+                            fillColorHex: colorToHexString(color),
+                          ),
                         ),
+                        onCommitColor: commitPickedColor,
                         onClear: () =>
                             update((s) => s.copyWith(fillColorHex: null)),
                       ),
@@ -410,11 +409,12 @@ class _InspectorStyleTabState extends State<InspectorStyleTab> {
                         isDefault: node.style.borderColorHex == null,
                         clearLabel: '恢复默认',
                         tooltip: '边框颜色',
-                        onChanged: (color) => applyPickedColor(
-                          color,
-                          (hex) =>
-                              update((s) => s.copyWith(borderColorHex: hex)),
+                        onChanged: (color) => update(
+                          (s) => s.copyWith(
+                            borderColorHex: colorToHexString(color),
+                          ),
                         ),
+                        onCommitColor: commitPickedColor,
                         onClear: () =>
                             update((s) => s.copyWith(borderColorHex: null)),
                       ),
@@ -503,10 +503,12 @@ class _InspectorStyleTabState extends State<InspectorStyleTab> {
                         clearLabel: '恢复默认',
                         tooltip: '文字颜色',
                         referenceBackground: fillPreviewColor,
-                        onChanged: (color) => applyPickedColor(
-                          color,
-                          (hex) => update((s) => s.copyWith(textColorHex: hex)),
+                        onChanged: (color) => update(
+                          (s) => s.copyWith(
+                            textColorHex: colorToHexString(color),
+                          ),
                         ),
+                        onCommitColor: commitPickedColor,
                         onClear: () =>
                             update((s) => s.copyWith(textColorHex: null)),
                       ),
@@ -678,15 +680,16 @@ class _InspectorStyleTabState extends State<InspectorStyleTab> {
                         isDefault: node.style.branchColorHex == null,
                         clearLabel: '恢复默认',
                         tooltip: '分支颜色',
-                        onChanged: (color) => applyPickedColor(
-                          color,
-                          (hex) => update(
+                        onChanged: (color) {
+                          final hex = colorToHexString(color);
+                          update(
                             (s) => s.copyWith(
                               branchColorHex: hex,
                               accentColorHex: hex,
                             ),
-                          ),
-                        ),
+                          );
+                        },
+                        onCommitColor: commitPickedColor,
                         onClear: () => update(
                           (s) => s.copyWith(
                             branchColorHex: null,

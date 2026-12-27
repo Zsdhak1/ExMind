@@ -484,32 +484,11 @@ class NodeHarnessSection extends StatelessWidget {
                             ),
                           ],
                         ),
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(2),
-                          child: SizedBox(
-                            height: 3,
-                            width: double.infinity,
-                            child: Stack(
-                              children: [
-                                ColoredBox(
-                                  color: colors.onSurface
-                                      .withValues(alpha: isDark ? 0.08 : 0.07),
-                                  child: const SizedBox.expand(),
-                                ),
-                                FractionallySizedBox(
-                                  widthFactor: binding.totalTodoCount <= 0
-                                      ? 0.0
-                                      : (binding.doneTodoCount /
-                                              binding.totalTodoCount)
-                                          .clamp(0.0, 1.0),
-                                  child: ColoredBox(
-                                    color: statusTone.fg,
-                                    child: const SizedBox.expand(),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
+                        InspectorMiniProgressBar(
+                          value: binding.totalTodoCount <= 0
+                              ? 0.0
+                              : binding.doneTodoCount / binding.totalTodoCount,
+                          color: statusTone.fg,
                         ),
                         for (final todo in binding.todos)
                           Row(
