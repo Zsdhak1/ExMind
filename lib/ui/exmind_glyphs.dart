@@ -38,6 +38,11 @@ enum ExMindGlyph {
   edgeBezier,
   edgeOrthogonal,
   edgeDashed,
+  stylusPen,
+  highlighterPen,
+  inkEraser,
+  pdfPipWindow,
+  ballpointPen,
 }
 
 /// 渲染 [ExMindGlyph] 的无状态图标组件。
@@ -167,9 +172,105 @@ class _ExMindGlyphPainter extends CustomPainter {
         _paintEdgeOrthogonal(canvas);
       case ExMindGlyph.edgeDashed:
         _paintEdgeDashed(canvas);
+      case ExMindGlyph.ballpointPen:
+        _paintBallpointPen(canvas);
+      case ExMindGlyph.stylusPen:
+        _paintStylusPen(canvas);
+      case ExMindGlyph.highlighterPen:
+        _paintHighlighterPen(canvas);
+      case ExMindGlyph.inkEraser:
+        _paintInkEraser(canvas);
+      case ExMindGlyph.pdfPipWindow:
+        _paintPdfPipWindow(canvas);
     }
 
     canvas.restore();
+  }
+
+  void _paintBallpointPen(Canvas canvas) {
+    canvas.drawPath(
+      Path()
+        ..moveTo(4, 20)
+        ..lineTo(6, 15)
+        ..lineTo(17, 4)
+        ..quadraticBezierTo(18.5, 2.5, 20, 4)
+        ..quadraticBezierTo(21.5, 5.5, 20, 7)
+        ..lineTo(9, 18)
+        ..close()
+        ..moveTo(6, 15)
+        ..lineTo(9, 18)
+        ..moveTo(14, 7)
+        ..lineTo(17, 10)
+        ..moveTo(15, 6)
+        ..lineTo(13.5, 4.5)
+        ..lineTo(9, 9),
+      _stroke(),
+    );
+  }
+
+  void _paintStylusPen(Canvas canvas) {
+    canvas.drawPath(
+      Path()
+        ..moveTo(4, 19)
+        ..lineTo(6, 13)
+        ..lineTo(15, 4)
+        ..quadraticBezierTo(16, 3, 17, 4)
+        ..lineTo(19, 6)
+        ..quadraticBezierTo(20, 7, 19, 8)
+        ..lineTo(10, 17)
+        ..close()
+        ..moveTo(6, 13)
+        ..lineTo(10, 17)
+        ..moveTo(10, 20)
+        ..cubicTo(14, 17, 16, 22, 20, 19),
+      _stroke(),
+    );
+  }
+
+  void _paintHighlighterPen(Canvas canvas) {
+    canvas.drawLine(
+      const Offset(4, 20), const Offset(20, 20),
+      _stroke(width: 3, alpha: 0.4),
+    );
+    canvas.drawPath(
+      Path()
+        ..moveTo(4, 17)
+        ..lineTo(7, 14)
+        ..lineTo(7, 11)
+        ..lineTo(15, 3.5)
+        ..lineTo(20.5, 9)
+        ..lineTo(13, 17)
+        ..lineTo(10, 17)
+        ..lineTo(9, 18)
+        ..close()
+        ..moveTo(7, 11)
+        ..lineTo(13, 17),
+      _stroke(),
+    );
+  }
+
+  void _paintInkEraser(Canvas canvas) {
+    canvas.save();
+    canvas.translate(12, 11.5);
+    canvas.rotate(-math.pi / 4);
+    canvas.drawRRect(
+      RRect.fromLTRBR(-8.5, -5, 8.5, 5, const Radius.circular(2)),
+      _stroke(),
+    );
+    canvas.drawLine(const Offset(-2, -5), const Offset(-2, 5), _stroke());
+    canvas.restore();
+    canvas.drawLine(const Offset(12, 20), const Offset(20, 20), _stroke());
+  }
+
+  void _paintPdfPipWindow(Canvas canvas) {
+    canvas.drawRRect(
+      RRect.fromLTRBR(3.5, 5, 20.5, 19, const Radius.circular(2)),
+      _stroke(),
+    );
+    canvas.drawRRect(
+      RRect.fromLTRBR(11, 11, 18, 16.5, const Radius.circular(1)),
+      _fill(),
+    );
   }
 
   // ── 通用绘图基元 ──

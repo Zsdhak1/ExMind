@@ -2964,6 +2964,51 @@ extension MindMapControllerNodes on MindMapController {
     return targets.length;
   }
 
+  void addInkStroke(MindInkStroke stroke) {
+    final project = _activeProject;
+    if (project == null || stroke.id.isEmpty || stroke.points.isEmpty) return;
+    if (stroke.scope != InkStrokeScope.canvas &&
+        !project.nodes.containsKey(stroke.anchorNodeId)) {
+      return;
+    }
+    _commitMutation(
+      project.copyWith(
+        inkStrokes: [...project.inkStrokes, stroke],
+        updatedAt: DateTime.now().toUtc(),
+      ),
+    );
+  }
+
+  void removeInkStrokesByIds(Iterable<String> strokeIds) {
+    final ids = strokeIds.toSet();
+    if (ids.isEmpty) return;
+    _removeMatchingInkStrokes((stroke) => ids.contains(stroke.id));
+  }
+
+  void clearInkStrokes({
+    InkStrokeScope? scope,
+    String? anchorNodeId,
+    int? pageIndex,
+  }) {
+    _removeMatchingInkStrokes(
+      (stroke) =>
+          (scope == null || stroke.scope == scope) &&
+          (anchorNodeId == null || stroke.anchorNodeId == anchorNodeId) &&
+          (pageIndex == null || stroke.pageIndex == pageIndex),
+    );
+  }
+
+  void _removeMatchingInkStrokes(bool Function(MindInkStroke) matches) {
+    final project = _activeProject;
+    if (project == null || !project.inkStrokes.any(matches)) return;
+    _commitMutation(
+      project.copyWith(
+        inkStrokes: project.inkStrokes.where((s) => !matches(s)).toList(),
+        updatedAt: DateTime.now().toUtc(),
+      ),
+    );
+  }
+
   // ── M3：高级标注三件套（跨分支联系线 / 节点外框 / 概要）──────────────────────
 
   /// 在任意两个节点之间添加跨分支联系线（禁止自连，一步可撤销）。
@@ -3435,6 +3480,7 @@ extension MindMapControllerNodes on MindMapController {
         relationships: const <MindRelationship>[],
         boundaries: const <MindBoundary>[],
         summaries: const <MindSummary>[],
+        inkStrokes: newSheet.inkStrokes,
         sheets: synced,
         updatedAt: now,
       ),
@@ -3470,6 +3516,7 @@ extension MindMapControllerNodes on MindMapController {
       relationships: target.relationships,
       boundaries: target.boundaries,
       summaries: target.summaries,
+      inkStrokes: target.inkStrokes,
       sheets: synced,
       updatedAt: DateTime.now().toUtc(),
     );
@@ -3544,6 +3591,7 @@ extension MindMapControllerNodes on MindMapController {
           relationships: fallback.relationships,
           boundaries: fallback.boundaries,
           summaries: fallback.summaries,
+          inkStrokes: fallback.inkStrokes,
           sheets: synced,
           updatedAt: now,
         ),
@@ -3689,6 +3737,15 @@ extension MindMapControllerNodes on MindMapController {
       relationships: newRelationships,
       boundaries: newBoundaries,
       summaries: newSummaries,
+      inkStrokes: [
+        for (final stroke in project.inkStrokes)
+          if (stroke.scope != InkStrokeScope.canvas &&
+              oldToNewId.containsKey(stroke.anchorNodeId))
+            stroke.copyWith(
+              id: 'ink_${MindMapController._uuid.v4()}',
+              anchorNodeId: oldToNewId[stroke.anchorNodeId],
+            ),
+      ],
     );
 
     final synced = List<MindCanvasSheet>.from(project.resolvedSheets)
@@ -3711,6 +3768,7 @@ extension MindMapControllerNodes on MindMapController {
         relationships: newSheet.relationships,
         boundaries: newSheet.boundaries,
         summaries: newSheet.summaries,
+        inkStrokes: newSheet.inkStrokes,
         sheets: synced,
         updatedAt: now,
       ),

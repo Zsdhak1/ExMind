@@ -406,6 +406,7 @@ class MobileWorkbenchBottomBar extends StatelessWidget {
     super.key,
     required this.controller,
     required this.viewportController,
+    this.inkButton,
     required this.selectedEdgeChildId,
     required this.keyboardOpen,
     required this.undoneTodoCount,
@@ -430,6 +431,7 @@ class MobileWorkbenchBottomBar extends StatelessWidget {
 
   final MindMapController controller;
   final CanvasViewportController viewportController;
+  final Widget? inkButton;
   final String? selectedEdgeChildId;
   final bool keyboardOpen;
   final int undoneTodoCount;
@@ -804,6 +806,7 @@ class MobileWorkbenchBottomBar extends StatelessWidget {
                           badgeDot: undoneTodoCount > 0,
                           onTap: onOpenTodoSheet,
                         ),
+                        ?inkButton,
                         _ThumbActionChip(
                           key: const ValueKey('mobile_fit_screen_btn'),
                           icon: AetherIcons.fitScreen,

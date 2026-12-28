@@ -4,7 +4,11 @@ import 'package:aether_ui/aether_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../models/mind_ink_stroke.dart';
 import '../models/mind_node.dart';
+import 'stylus_state.dart';
+import 'ink_layer_painter.dart';
+import '../ui/exmind_glyphs.dart';
 import '../services/media_preview_service.dart';
 import '../services/thumbnail_service.dart';
 import '../ui/app_update_dialog.dart';
@@ -328,6 +332,11 @@ class FileNodeBody extends StatelessWidget {
     required this.isInverted,
     required this.onToggleContentCollapsed,
     required this.onToggleDisplayMode,
+    this.onOpenPdfPip,
+    this.stylusController,
+    this.pdfPageStrokes = const <MindInkStroke>[],
+    this.onAddPdfStroke,
+    this.onErasePdfStrokes,
     required this.onChangePage,
     required this.onOpenFile,
     required this.onOpenLightbox,
@@ -336,6 +345,11 @@ class FileNodeBody extends StatelessWidget {
     this.onResolveOnlineFileBytes,
   });
 
+  final VoidCallback? onOpenPdfPip;
+  final StylusController? stylusController;
+  final List<MindInkStroke> pdfPageStrokes;
+  final ValueChanged<MindInkStroke>? onAddPdfStroke;
+  final ValueChanged<List<String>>? onErasePdfStrokes;
   final MindNode node;
   final Color accentColor;
   final Color textColor;
@@ -368,6 +382,11 @@ class FileNodeBody extends StatelessWidget {
       );
     }
     return _FileInlinePreviewView(
+      onOpenPdfPip: onOpenPdfPip,
+      stylusController: stylusController,
+      pdfPageStrokes: pdfPageStrokes,
+      onAddPdfStroke: onAddPdfStroke,
+      onErasePdfStrokes: onErasePdfStrokes,
       node: node,
       accentColor: accentColor,
       textColor: textColor,
@@ -572,6 +591,11 @@ class _FileInlinePreviewView extends StatefulWidget {
     required this.isInverted,
     required this.onToggleContentCollapsed,
     required this.onSwitchToBadge,
+    this.onOpenPdfPip,
+    this.stylusController,
+    this.pdfPageStrokes = const <MindInkStroke>[],
+    this.onAddPdfStroke,
+    this.onErasePdfStrokes,
     required this.onChangePage,
     required this.onOpenFile,
     required this.onOpenLightbox,
@@ -580,6 +604,11 @@ class _FileInlinePreviewView extends StatefulWidget {
     this.onResolveOnlineFileBytes,
   });
 
+  final VoidCallback? onOpenPdfPip;
+  final StylusController? stylusController;
+  final List<MindInkStroke> pdfPageStrokes;
+  final ValueChanged<MindInkStroke>? onAddPdfStroke;
+  final ValueChanged<List<String>>? onErasePdfStrokes;
   final MindNode node;
   final Color accentColor;
   final Color textColor;
@@ -884,6 +913,20 @@ class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
                 color: mutedFg,
                 onTap: widget.onSwitchToBadge,
               ),
+              if (badge.category == 'pdf' && widget.onOpenPdfPip != null)
+                ExMindTooltip(
+                  message: '悬浮小窗',
+                  child: InkWell(
+                    key: ValueKey('open_pdf_pip_${widget.node.id}'),
+                    onTap: widget.onOpenPdfPip,
+                    borderRadius: BorderRadius.circular(5),
+                    child: Padding(
+                      padding: const EdgeInsets.all(3),
+                      child: ExMindGlyphIcon(ExMindGlyph.pdfPipWindow,
+                          size: 15, color: mutedFg),
+                    ),
+                  ),
+                ),
               _MiniNodeActionBtn(
                 tooltip: '放大查看',
                 icon: AetherIcons.fullscreen,
@@ -908,6 +951,9 @@ class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
             child: Container(
               color: stageBg,
               child: _buildPreviewContent(
+                currentPage: currentPage,
+                totalPages: totalPages,
+                isDark: isDark,
                 context: context,
                 badge: badge,
                 mutedFg: mutedFg,
@@ -983,6 +1029,9 @@ class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
   }
 
   Widget _buildPreviewContent({
+    required int currentPage,
+    required int totalPages,
+    required bool isDark,
     required BuildContext context,
     required FileTypeBadgeInfo badge,
     required Color mutedFg,
@@ -1020,9 +1069,12 @@ class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
             child: Text('无预览图像', style: TextStyle(fontSize: 11, color: mutedFg)),
           );
         }
+        final interactivePdf = badge.category == 'pdf' &&
+            (totalPages > 1 || widget.onAddPdfStroke != null ||
+                widget.pdfPageStrokes.isNotEmpty);
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: widget.onTapPreview,
+          onTap: interactivePdf ? null : widget.onTapPreview,
           child: Stack(
             fit: StackFit.expand,
             children: [
@@ -1032,6 +1084,24 @@ class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
                 gaplessPlayback: true,
                 filterQuality: FilterQuality.medium,
               ),
+              if (interactivePdf)
+                PdfPageInkOverlay(
+                  nodeId: widget.node.id,
+                  pageIndex: currentPage,
+                  strokes: widget.pdfPageStrokes,
+                  imageBytes: bytes,
+                  imageNaturalSize: null,
+                  stylusController: widget.stylusController,
+                  isDark: isDark,
+                  onFlipPage: totalPages > 1
+                      ? (delta) => widget.onChangePage(
+                            (currentPage + delta).clamp(1, totalPages),
+                          )
+                      : null,
+                  onAddStroke: widget.onAddPdfStroke,
+                  onEraseStrokes: widget.onErasePdfStrokes,
+                  onTapFallback: widget.onTapPreview,
+                ),
               if (_loading)
                 Positioned(
                   right: 6,

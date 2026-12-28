@@ -1,7 +1,18 @@
 import 'mind_annotations.dart';
+import 'mind_ink_stroke.dart';
 import 'mind_node.dart';
 
 export 'mind_annotations.dart';
+export 'mind_ink_stroke.dart';
+
+List<MindInkStroke> _readInkStrokes(dynamic raw) {
+  if (raw is! List) return const [];
+  return raw
+      .whereType<Map<String, dynamic>>()
+      .map(MindInkStroke.fromJson)
+      .where((stroke) => stroke.id.isNotEmpty && stroke.points.isNotEmpty)
+      .toList();
+}
 
 const Object _canvasUnset = Object();
 
@@ -183,10 +194,12 @@ class MindCanvasSheet {
     List<MindRelationship> relationships = const <MindRelationship>[],
     List<MindBoundary> boundaries = const <MindBoundary>[],
     List<MindSummary> summaries = const <MindSummary>[],
+    List<MindInkStroke> inkStrokes = const <MindInkStroke>[],
   })  : nodes = Map<String, MindNode>.unmodifiable(nodes),
         relationships = List<MindRelationship>.unmodifiable(relationships),
         boundaries = List<MindBoundary>.unmodifiable(boundaries),
-        summaries = List<MindSummary>.unmodifiable(summaries);
+        summaries = List<MindSummary>.unmodifiable(summaries),
+        inkStrokes = List<MindInkStroke>.unmodifiable(inkStrokes);
 
   final String id;
   final String title;
@@ -197,6 +210,7 @@ class MindCanvasSheet {
   final List<MindRelationship> relationships;
   final List<MindBoundary> boundaries;
   final List<MindSummary> summaries;
+  final List<MindInkStroke> inkStrokes;
 
   MindCanvasSheet copyWith({
     String? id,
@@ -208,6 +222,7 @@ class MindCanvasSheet {
     List<MindRelationship>? relationships,
     List<MindBoundary>? boundaries,
     List<MindSummary>? summaries,
+    List<MindInkStroke>? inkStrokes,
   }) {
     return MindCanvasSheet(
       id: id ?? this.id,
@@ -219,6 +234,7 @@ class MindCanvasSheet {
       relationships: relationships ?? this.relationships,
       boundaries: boundaries ?? this.boundaries,
       summaries: summaries ?? this.summaries,
+      inkStrokes: inkStrokes ?? this.inkStrokes,
     );
   }
 
@@ -235,6 +251,8 @@ class MindCanvasSheet {
         'boundaries': boundaries.map((e) => e.toJson()).toList(),
       if (summaries.isNotEmpty)
         'summaries': summaries.map((e) => e.toJson()).toList(),
+      if (inkStrokes.isNotEmpty)
+        'inkStrokes': inkStrokes.map((e) => e.toJson()).toList(),
       'nodes': nodes.map((k, v) => MapEntry(k, v.toJson())),
     };
   }
@@ -275,6 +293,7 @@ class MindCanvasSheet {
           .map(MindBoundary.fromJson)
           .where((b) => b.id.isNotEmpty && b.nodeIds.isNotEmpty)
           .toList(),
+      inkStrokes: _readInkStrokes(json['inkStrokes']),
       summaries: rawSums
           .whereType<Map<String, dynamic>>()
           .map(MindSummary.fromJson)
@@ -298,6 +317,7 @@ class MindMapProject {
     List<MindRelationship> relationships = const <MindRelationship>[],
     List<MindBoundary> boundaries = const <MindBoundary>[],
     List<MindSummary> summaries = const <MindSummary>[],
+    List<MindInkStroke> inkStrokes = const <MindInkStroke>[],
     this.activeSheetId = defaultSheetId,
     List<MindCanvasSheet> sheets = const <MindCanvasSheet>[],
     DateTime? createdAt,
@@ -307,6 +327,7 @@ class MindMapProject {
         relationships = List<MindRelationship>.unmodifiable(relationships),
         boundaries = List<MindBoundary>.unmodifiable(boundaries),
         summaries = List<MindSummary>.unmodifiable(summaries),
+        inkStrokes = List<MindInkStroke>.unmodifiable(inkStrokes),
         sheets = List<MindCanvasSheet>.unmodifiable(sheets),
         createdAt = (createdAt ?? DateTime.now()).toUtc(),
         updatedAt = (updatedAt ?? createdAt ?? DateTime.now()).toUtc();
@@ -325,6 +346,7 @@ class MindMapProject {
   final List<MindRelationship> relationships;
   final List<MindBoundary> boundaries;
   final List<MindSummary> summaries;
+  final List<MindInkStroke> inkStrokes;
   final String activeSheetId;
   final List<MindCanvasSheet> sheets;
   final DateTime createdAt;
@@ -344,6 +366,7 @@ class MindMapProject {
           relationships: relationships,
           boundaries: boundaries,
           summaries: summaries,
+          inkStrokes: inkStrokes,
         ),
       ];
     }
@@ -361,6 +384,7 @@ class MindMapProject {
             relationships: relationships,
             boundaries: boundaries,
             summaries: summaries,
+            inkStrokes: inkStrokes,
           ),
         );
       } else {
@@ -380,6 +404,7 @@ class MindMapProject {
           relationships: relationships,
           boundaries: boundaries,
           summaries: summaries,
+          inkStrokes: inkStrokes,
         ),
       );
     }
@@ -456,6 +481,7 @@ class MindMapProject {
     List<MindRelationship>? relationships,
     List<MindBoundary>? boundaries,
     List<MindSummary>? summaries,
+    List<MindInkStroke>? inkStrokes,
     String? activeSheetId,
     List<MindCanvasSheet>? sheets,
     DateTime? createdAt,
@@ -473,6 +499,7 @@ class MindMapProject {
       relationships: relationships ?? this.relationships,
       boundaries: boundaries ?? this.boundaries,
       summaries: summaries ?? this.summaries,
+      inkStrokes: inkStrokes ?? this.inkStrokes,
       activeSheetId: activeSheetId ?? this.activeSheetId,
       sheets: sheets ?? this.sheets,
       createdAt: createdAt ?? this.createdAt,
@@ -496,6 +523,8 @@ class MindMapProject {
         'boundaries': boundaries.map((e) => e.toJson()).toList(),
       if (summaries.isNotEmpty)
         'summaries': summaries.map((e) => e.toJson()).toList(),
+      if (inkStrokes.isNotEmpty)
+        'inkStrokes': inkStrokes.map((e) => e.toJson()).toList(),
       if (syncedSheets.length > 1 ||
           syncedSheets.first.title != '画布 1' ||
           activeSheetId != defaultSheetId) ...{
@@ -556,6 +585,7 @@ class MindMapProject {
           .map(MindBoundary.fromJson)
           .where((b) => b.id.isNotEmpty && b.nodeIds.isNotEmpty)
           .toList(),
+      inkStrokes: _readInkStrokes(json['inkStrokes']),
       summaries: rawSums
           .whereType<Map<String, dynamic>>()
           .map(MindSummary.fromJson)

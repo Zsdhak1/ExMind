@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/mind_map_project.dart';
 import '../models/mind_node.dart';
+import 'stylus_state.dart';
 import '../theme/node_palette.dart';
 import '../ui/exmind_tooltip.dart';
 import 'functional_node_bodies.dart';
@@ -104,6 +105,11 @@ class NodeCard extends StatefulWidget {
     this.onTapHarness,
     this.onToggleContentCollapsed,
     this.onSetFileDisplayMode,
+    this.onOpenPdfPip,
+    this.stylusController,
+    this.pdfPageStrokes = const <MindInkStroke>[],
+    this.onAddPdfStroke,
+    this.onErasePdfStrokes,
     this.onChangeFilePage,
     this.onOpenFileExternal,
     this.onOpenMediaLightbox,
@@ -121,6 +127,11 @@ class NodeCard extends StatefulWidget {
     this.minEditHeight,
   });
 
+  final VoidCallback? onOpenPdfPip;
+  final StylusController? stylusController;
+  final List<MindInkStroke> pdfPageStrokes;
+  final ValueChanged<MindInkStroke>? onAddPdfStroke;
+  final ValueChanged<List<String>>? onErasePdfStrokes;
   final MindNode node;
   final int depth;
   final Color accentColor;
@@ -642,6 +653,11 @@ class _NodeCardState extends State<NodeCard> {
       );
     } else if (isRichNonEditing && widget.node.kind == NodeKind.file) {
       primaryBody = FileNodeBody(
+        onOpenPdfPip: widget.onOpenPdfPip,
+        stylusController: widget.stylusController,
+        pdfPageStrokes: widget.pdfPageStrokes,
+        onAddPdfStroke: widget.onAddPdfStroke,
+        onErasePdfStrokes: widget.onErasePdfStrokes,
         node: widget.node,
         accentColor: accent,
         textColor: textColor,

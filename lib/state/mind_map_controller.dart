@@ -1530,7 +1530,8 @@ class MindMapController extends ChangeNotifier {
         current.nodes != target.nodes ||
         current.relationships != target.relationships ||
         current.boundaries != target.boundaries ||
-        current.summaries != target.summaries;
+        current.summaries != target.summaries ||
+        current.inkStrokes != target.inkStrokes;
     if (!activeChanged) return target;
     final mergedSheets = List<MindCanvasSheet>.from(currentSheets);
     mergedSheets[currentIdx] = targetSheet;
@@ -1542,6 +1543,7 @@ class MindMapController extends ChangeNotifier {
       relationships: target.relationships,
       boundaries: target.boundaries,
       summaries: target.summaries,
+      inkStrokes: target.inkStrokes,
       sheets: mergedSheets,
       updatedAt: target.updatedAt,
     );
@@ -1742,6 +1744,26 @@ class MindMapController extends ChangeNotifier {
     }
   }
 
+  // 节点删除和 AI 审核回滚共用此入口，墨迹随节点在同一步撤销。
+  MindMapProject _pruneInkStrokesForRemovedNodes(
+    MindMapProject previous,
+    MindMapProject next,
+  ) {
+    if (previous.activeSheetId != next.activeSheetId ||
+        next.inkStrokes.isEmpty) {
+      return next;
+    }
+    bool removed(MindInkStroke stroke) =>
+        stroke.scope != InkStrokeScope.canvas &&
+        previous.nodes.containsKey(stroke.anchorNodeId) &&
+        !next.nodes.containsKey(stroke.anchorNodeId);
+
+    if (!next.inkStrokes.any(removed)) return next;
+    return next.copyWith(
+      inkStrokes: next.inkStrokes.where((s) => !removed(s)).toList(),
+    );
+  }
+
   void _commitMutation(
     MindMapProject nextProject, {
     String eventType = 'project_updated',
@@ -1750,6 +1772,7 @@ class MindMapController extends ChangeNotifier {
   }) {
     final previous = _activeProject;
     if (previous != null) {
+      nextProject = _pruneInkStrokesForRemovedNodes(previous, nextProject);
       _pushUndo(previous);
     }
     _redoStack.clear();

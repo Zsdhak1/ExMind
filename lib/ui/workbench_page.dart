@@ -10,6 +10,9 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../canvas/local_image_provider.dart';
+import '../canvas/stylus_state.dart';
+import 'floating_pdf_pip_window.dart';
+import 'stylus_floating_toolbar.dart';
 import '../canvas/markdown_node_content.dart';
 import '../canvas/mind_map_canvas.dart';
 import '../canvas/rich_node_body.dart';
@@ -111,6 +114,97 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   final GlobalKey _anchorTopRightDeliverablesKey = GlobalKey();
   final GlobalKey _anchorTopRightThemeKey = GlobalKey();
   final GlobalKey _anchorTodoPillKey = GlobalKey();
+  late final StylusController _stylusController = StylusController(
+    persistPreferences: widget.controller.persistAppearance,
+  );
+  String? _pipPdfNodeId;
+
+  void _openPdfPip(String nodeId) => setState(() => _pipPdfNodeId = nodeId);
+  void _closePdfPip() => setState(() => _pipPdfNodeId = null);
+
+  Widget _inkButton() => ListenableBuilder(
+    listenable: _stylusController,
+    builder: (context, _) {
+      final active = _stylusController.mode == StylusInteractionMode.ink;
+      return WorkbenchToolbarIconButton(
+        key: const ValueKey('toggle_stylus_ink_btn'),
+        iconWidget: const ExMindGlyphIcon(ExMindGlyph.stylusPen, size: 18),
+        semanticLabel: '手写笔批注',
+        tooltip: '手写笔批注',
+        selected: active,
+        onPressed: () => _stylusController.setMode(
+          active ? StylusInteractionMode.navigate : StylusInteractionMode.ink,
+        ),
+      );
+    },
+  );
+
+  Widget _inkToolbar(MindMapController ctrl) => ListenableBuilder(
+    listenable: _stylusController,
+    builder: (context, _) {
+      if (_stylusController.mode != StylusInteractionMode.ink) {
+        return const SizedBox.shrink();
+      }
+      return StylusFloatingToolbar(
+        controller: _stylusController,
+        canUndo: ctrl.canUndo,
+        canRedo: ctrl.canRedo,
+        onUndo: ctrl.undo,
+        onRedo: ctrl.redo,
+        onClearCanvasInk: () =>
+            ctrl.clearInkStrokes(scope: InkStrokeScope.canvas),
+        onClose: () =>
+            _stylusController.setMode(StylusInteractionMode.navigate),
+      );
+    },
+  );
+
+  Widget _pdfWindow(MindNode node, Size size, double top, double bottom) {
+    final ctrl = widget.controller;
+    return FloatingPdfPipWindow(
+      key: ValueKey(node.id),
+      node: node,
+      viewportSize: size,
+      topSafeInset: top,
+      bottomSafeInset: bottom,
+      stylusController: _stylusController,
+      pdfStrokes: [
+        for (final stroke in ctrl.activeProject!.inkStrokes)
+          if (stroke.scope == InkStrokeScope.pdfPage &&
+              stroke.anchorNodeId == node.id)
+            stroke,
+      ],
+      onChangePage: (page, {pageCount, aspectRatio}) =>
+          ctrl.setFileNodePreviewPage(
+            node.id,
+            page,
+            pageCount: pageCount,
+            aspectRatio: aspectRatio,
+          ),
+      onAddStroke: ctrl.addInkStroke,
+      onEraseStrokes: ctrl.removeInkStrokesByIds,
+      onCreateNodeFromPage: (page) {
+        final selected = ctrl.selectedNodeId;
+        final parent =
+            selected != null &&
+                selected != node.id &&
+                ctrl.activeProject?.nodes.containsKey(selected) == true
+            ? selected
+            : node.id;
+        final id = ctrl.addChildNode(parent, startEdit: false);
+        if (id == null) return;
+        ctrl.renameNode(id, 'P.$page 摘录');
+        ctrl.startEditing(id);
+      },
+      onExpandLightbox: () {
+        _closePdfPip();
+        _openMediaLightbox(node.id);
+      },
+      onClose: _closePdfPip,
+      onResolveOnlineFileBytes: ctrl.resolveOnlineFileBytesForNode,
+    );
+  }
+
   final GlobalKey _anchorBottomLeftLayoutKey = GlobalKey();
   final GlobalKey _anchorBottomSheetTabsKey = GlobalKey();
   final GlobalKey _anchorBottomRightZoomKey = GlobalKey();
@@ -251,6 +345,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
           final mini = _minimapNotifier.value;
           final clearance = _canvasClearanceNotifier.value;
           return MindMapCanvas(
+            stylusController: _stylusController,
+            onOpenPdfPip: _openPdfPip,
             controller: widget.controller,
             viewportController: _viewportController,
             showMinimap: mini.show,
@@ -412,6 +508,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     _inspectorSheetController.dispose();
     _leftSheetController.dispose();
     _todoSheetController.dispose();
+    _stylusController.dispose();
     _viewportController.dispose();
     _shortcutFocusNode.dispose();
     super.dispose();
@@ -4167,6 +4264,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
               spacing: 2,
               padding: const EdgeInsets.symmetric(horizontal: 4),
               children: [
+                _inkButton(),
                 WorkbenchToolbarIconButton(
                   key: const ValueKey('layout_auto_btn'),
                   iconWidget: const ExMindGlyphIcon(ExMindGlyph.layoutAuto),
@@ -4678,6 +4776,19 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                         ),
                                       ),
                                     ),
+                                    Positioned(
+                                      bottom: nextClearance.bottom + 10,
+                                      left: leftOffset + leftSafe,
+                                      right: rightOffset + rightSafe,
+                                      child: Center(child: _inkToolbar(ctrl)),
+                                    ),
+                                    if (project?.nodes[_pipPdfNodeId] case final MindNode pipNode)
+                                      _pdfWindow(
+                                        pipNode,
+                                        viewportBox.biggest,
+                                        nextClearance.top,
+                                        nextClearance.bottom,
+                                      ),
                                     // 2. Windows 顶部透明拖拽/双击最大化带（位于浮岛下方、画布上方；窄窗手机布局下仅占顶部 40px 窗控带）
                                     if (window != null)
                                       Positioned(
@@ -4948,6 +5059,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                               .selectedEdgeChildIdListenable,
                                           builder: (_, edgeChildId, _) =>
                                               MobileWorkbenchBottomBar(
+                                            inkButton: _inkButton(),
                                             controller: ctrl,
                                             viewportController:
                                                 _viewportController,
