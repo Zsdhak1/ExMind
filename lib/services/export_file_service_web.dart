@@ -31,4 +31,7 @@ class _WebExportFileService implements ExportFileService {
 
   @override
   Future<PickedImportFile?> pickImportFile() async => null;
+
+  @override
+  Future<PickedImportFile?> pickBackupZipFile() async => null;
 }

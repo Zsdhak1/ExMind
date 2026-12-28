@@ -56,6 +56,7 @@ if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
   String _inferExportMime(String extension) {
     final ext = extension.replaceFirst(RegExp(r'^\.'), '').toLowerCase();
     return switch (ext) {
+      'zip' => 'application/zip',
       'json' => 'application/json',
       'md' || 'markdown' => 'text/markdown',
       'png' => 'image/png',
@@ -172,10 +173,15 @@ try {
   }
 
   @override
-  Future<PickedImportFile?> pickImportFile() async {
+  Future<PickedImportFile?> pickImportFile() => _pickFile(backup: false);
+
+  @override
+  Future<PickedImportFile?> pickBackupZipFile() => _pickFile(backup: true);
+
+  Future<PickedImportFile?> _pickFile({required bool backup}) async {
     if (Platform.isAndroid) {
       final picked = await AndroidPlatformBridge.pickFiles(
-        mimeTypes: const <String>['*/*'],
+        mimeTypes: backup ? const ['application/zip', '*/*'] : const ['*/*'],
         allowMultiple: false,
         targetSubdir: 'imports',
       );
@@ -191,8 +197,13 @@ try {
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName System.Windows.Forms
 $dlg = New-Object System.Windows.Forms.OpenFileDialog
+if ($env:EXMIND_PICK_BACKUP -eq '1') {
+  $dlg.Title = '恢复整库备份'
+  $dlg.Filter = '整库备份 (*.zip)|*.zip'
+} else {
 $dlg.Title = '导入思维导图 (.xmind / .md / .json)'
 $dlg.Filter = '支持的导图格式 (*.xmind;*.md;*.markdown;*.json)|*.xmind;*.md;*.markdown;*.json|兼容导图文件 (*.xmind)|*.xmind|Markdown 文档 (*.md;*.markdown)|*.md;*.markdown|ExMind JSON (*.json)|*.json'
+}
 if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
   Write-Output $dlg.FileName
 }
@@ -200,6 +211,7 @@ if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     final res = await Process.run(
       'powershell',
       <String>['-NoProfile', '-STA', '-Command', script],
+      environment: {'EXMIND_PICK_BACKUP': backup ? '1' : '0'},
       stdoutEncoding: utf8,
       stderrEncoding: utf8,
     );
@@ -210,7 +222,9 @@ if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     if (!await file.exists()) return null;
     final bytes = await file.readAsBytes();
     final norm = path.replaceAll('\\', '/');
-    final name = norm.contains('/') ? norm.substring(norm.lastIndexOf('/') + 1) : norm;
+    final name = norm.contains('/')
+        ? norm.substring(norm.lastIndexOf('/') + 1)
+        : norm;
     return PickedImportFile(name: name, bytes: bytes, path: path);
   }
 }

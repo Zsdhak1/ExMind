@@ -36,6 +36,7 @@ class ProjectHomePage extends StatefulWidget {
     super.key,
     required this.controller,
     required this.onOpenProject,
+    this.onOpenGlobalSearch,
     required this.onReturnToCanvas,
     required this.onCreateProject,
     required this.onAiGenerateProject,
@@ -60,6 +61,7 @@ class ProjectHomePage extends StatefulWidget {
 
   final MindMapController controller;
   final Future<void> Function(String projectId) onOpenProject;
+  final ValueChanged<String>? onOpenGlobalSearch;
   final VoidCallback onReturnToCanvas;
   final Future<void> Function() onCreateProject;
   final Future<void> Function() onAiGenerateProject;
@@ -214,6 +216,16 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _searchFocusNode.requestFocus();
     });
+  }
+
+  Widget _globalSearchButton() {
+    return AetherButton(
+      key: const ValueKey('home_global_search_btn'),
+      label: '搜全库内容',
+      variant: AetherButtonVariant.text,
+      size: AetherControlSize.small,
+      onPressed: () => widget.onOpenGlobalSearch?.call(_searchController.text),
+    );
   }
 
   void _closeSearch() {
@@ -730,6 +742,7 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
                       ),
                     ),
                     const SizedBox(width: 4),
+                    if (widget.onOpenGlobalSearch != null) _globalSearchButton(),
                     AetherIconButton(
                       key: const ValueKey('home_search_close_btn'),
                       icon: AetherIcons.close,
@@ -791,7 +804,7 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         SizedBox(
-                          width: 204,
+                          width: widget.onOpenGlobalSearch == null ? 204 : 144,
                           height: 36,
                           child: AetherTextField(
                             key: const ValueKey('home_search_field'),
@@ -806,6 +819,8 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
                           ),
                         ),
                         const SizedBox(width: 4),
+                        if (widget.onOpenGlobalSearch != null)
+                          _globalSearchButton(),
                         AetherIconButton(
                           key: const ValueKey('home_search_close_btn'),
                           icon: AetherIcons.close,
@@ -1370,6 +1385,8 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
                         ),
                       ),
                       const SizedBox(width: 6),
+                      if (widget.onOpenGlobalSearch != null)
+                        _globalSearchButton(),
                       AetherButton(
                         key: const ValueKey('home_search_close_btn'),
                         label: '取消',

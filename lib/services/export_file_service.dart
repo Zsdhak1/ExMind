@@ -38,4 +38,6 @@ abstract class ExportFileService {
   Future<bool> copyPngToClipboard(Uint8List pngBytes);
 
   Future<PickedImportFile?> pickImportFile();
+
+  Future<PickedImportFile?> pickBackupZipFile();
 }

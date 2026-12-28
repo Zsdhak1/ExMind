@@ -381,6 +381,7 @@ extension MindMapControllerGitHubSync on MindMapController {
       if (localIsClean) {
         final prevSelectedId = selectedNodeId;
         await _withProjectWriteLock(projectId, () async {
+          await _snapshotQuietly(current, incoming: remoteProject);
           await _storage.saveProject(remoteProject);
           _saveTimer?.cancel();
           _saveTimer = null;
@@ -814,6 +815,7 @@ extension MindMapControllerGitHubSync on MindMapController {
         : null;
     _pendingSyncConflict = null;
     await _withProjectWriteLock(remoteProject.id, () async {
+      await _snapshotQuietly(await loadProjectSnapshot(remoteProject.id), incoming: remoteProject);
       await _storage.saveProject(remoteProject);
       _saveTimer?.cancel();
       _saveTimer = null;
@@ -902,6 +904,7 @@ extension MindMapControllerGitHubSync on MindMapController {
     _pendingSyncConflict = null;
 
     await _withProjectWriteLock(remoteProject.id, () async {
+      await _snapshotQuietly(localProject, incoming: remoteProject);
       await _storage.saveProject(remoteProject);
       _saveTimer?.cancel();
       _saveTimer = null;
@@ -1011,6 +1014,7 @@ extension MindMapControllerGitHubSync on MindMapController {
             backupCount++;
           }
 
+          await _snapshotQuietly(localProject, incoming: p);
           await _storage.saveProject(p);
           if (item.remoteSha.isNotEmpty) {
             nextShas[p.id] = item.remoteSha;

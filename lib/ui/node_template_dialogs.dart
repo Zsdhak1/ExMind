@@ -5,21 +5,35 @@ import '../canvas/functional_node_bodies.dart';
 import '../canvas/rich_node_body.dart';
 import '../models/mind_node.dart';
 import '../models/node_template.dart';
+import '../state/mind_map_controller.dart';
+import 'node_gallery_preview.dart';
 
-/// 弹出「从模板插入节点」模态框（基于官方 `showAetherDialog`）。
+enum _TemplateFilter {
+  all('全部'),
+  single('单节点'),
+  subtree('子树'),
+  custom('我的模板');
+
+  const _TemplateFilter(this.label);
+  final String label;
+}
+
+/// 弹出「从模板插入节点」模态框（基于官方 `showAetherDialog`，支持 3/2 列可视化预览画廊）。
 Future<NodeTemplate?> showNodeTemplatePickerDialog(
   BuildContext context, {
   required List<NodeTemplate> customTemplates,
   required ValueChanged<String> onDeleteCustomTemplate,
+  Color? accentColor,
 }) {
   return showAetherDialog<NodeTemplate>(
     context: context,
-    width: 560,
+    width: 700,
     adaptToBottomSheet: true,
     header: const Text('从模板插入节点'),
     builder: (_) => NodeTemplatePickerDialog(
       customTemplates: customTemplates,
       onDeleteCustomTemplate: onDeleteCustomTemplate,
+      accentColor: accentColor,
     ),
   );
 }
@@ -30,10 +44,12 @@ class NodeTemplatePickerDialog extends StatefulWidget {
     super.key,
     required this.customTemplates,
     required this.onDeleteCustomTemplate,
+    this.accentColor,
   });
 
   final List<NodeTemplate> customTemplates;
   final ValueChanged<String> onDeleteCustomTemplate;
+  final Color? accentColor;
 
   @override
   State<NodeTemplatePickerDialog> createState() =>
@@ -44,6 +60,7 @@ class _NodeTemplatePickerDialogState extends State<NodeTemplatePickerDialog> {
   final TextEditingController _searchController = TextEditingController();
   late List<NodeTemplate> _customList;
   String _query = '';
+  _TemplateFilter _filter = _TemplateFilter.all;
 
   @override
   void initState() {
@@ -65,10 +82,67 @@ class _NodeTemplatePickerDialogState extends State<NodeTemplatePickerDialog> {
         t.primaryKind.label.toLowerCase().contains(q);
   }
 
+  Widget _buildGrid({
+    required List<NodeTemplate> items,
+    required double availW,
+    required Color accentColor,
+    bool allowDelete = false,
+  }) {
+    final cols = availW >= 540 ? 3 : 2;
+    final spacing = availW >= 540 ? 16.0 : 8.0;
+    final tileW = (availW - spacing * (cols - 1)) / cols;
+    return Wrap(
+      spacing: spacing,
+      runSpacing: spacing,
+      children: [
+        for (final tpl in items)
+          SizedBox(
+            width: tileW,
+            child: NodeGalleryTile(
+              key: ValueKey('template_item_${tpl.id}'),
+              previewHeight: 96,
+              preview: MiniNodeSpecPreview(
+                spec: tpl.rootSpec,
+                accentColor: accentColor,
+              ),
+              title: tpl.name,
+              onTap: () => Navigator.of(context).pop(tpl),
+              trailing: allowDelete
+                  ? AetherPopconfirm(
+                      key: ValueKey('delete_template_popconfirm_${tpl.id}'),
+                      destructive: true,
+                      title: '删除自定义模板',
+                      description: '确定删除模板「${tpl.name}」吗？',
+                      confirmText: '删除',
+                      cancelText: '取消',
+                      onConfirm: () {
+                        widget.onDeleteCustomTemplate(tpl.id);
+                        setState(() {
+                          _customList.removeWhere((e) => e.id == tpl.id);
+                          if (_customList.isEmpty &&
+                              _filter == _TemplateFilter.custom) {
+                            _filter = _TemplateFilter.all;
+                          }
+                        });
+                      },
+                      trigger: (_, open) => AetherIconButton(
+                        icon: AetherIcons.delete,
+                        semanticLabel: '删除模板 ${tpl.name}',
+                        size: AetherControlSize.small,
+                        onPressed: open,
+                      ),
+                    )
+                  : null,
+            ),
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final colors = AetherTheme.colorsOf(context);
-    final scheme = colors.scheme;
+    final scheme = AetherTheme.colorsOf(context).scheme;
+    final effectiveAccent = widget.accentColor ?? scheme.primary;
     final single = BuiltinNodeTemplates.all
         .where((t) => t.category == NodeTemplateCategory.single && _matches(t))
         .toList();
@@ -77,79 +151,105 @@ class _NodeTemplatePickerDialogState extends State<NodeTemplatePickerDialog> {
         .toList();
     final custom = _customList.where(_matches).toList();
 
+    final showSingle =
+        (_filter == _TemplateFilter.all || _filter == _TemplateFilter.single) &&
+            single.isNotEmpty;
+    final showSubtree =
+        (_filter == _TemplateFilter.all ||
+                _filter == _TemplateFilter.subtree) &&
+            subtree.isNotEmpty;
+    final showCustom =
+        (_filter == _TemplateFilter.all || _filter == _TemplateFilter.custom) &&
+            custom.isNotEmpty;
+
+    final availableFilters = <_TemplateFilter>[
+      _TemplateFilter.all,
+      _TemplateFilter.single,
+      _TemplateFilter.subtree,
+      if (_customList.isNotEmpty) _TemplateFilter.custom,
+    ];
+
+    final maxGridH = MediaQuery.sizeOf(context).height * 0.56;
+
     return Column(
       key: const ValueKey('node_template_picker_dialog'),
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: 12,
+      spacing: 8,
       children: [
         AetherTextField(
           controller: _searchController,
           size: AetherControlSize.small,
-          hintText: '搜索模板名称或类型...',
+          hintText: '搜索模板',
           leadingIcon: AetherIcons.search,
           textInputAction: TextInputAction.search,
           onChanged: (v) => setState(() => _query = v),
         ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final f in availableFilters)
+              AetherTag(
+                key: ValueKey('template_filter_${f.name}'),
+                label: f.label,
+                size: AetherControlSize.small,
+                checked: _filter == f,
+                showCheckmark: false,
+                onChanged: (_) => setState(() => _filter = f),
+              ),
+          ],
+        ),
         Flexible(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 400),
+            constraints: BoxConstraints(maxHeight: maxGridH),
             child: LayoutBuilder(
               builder: (context, constraints) {
                 final availW = constraints.maxWidth.isFinite
                     ? constraints.maxWidth
-                    : 504.0;
-                final cardWidth =
-                    availW >= 460.0 ? (availW - 8.0) / 2.0 : availW;
+                    : 640.0;
                 return SingleChildScrollView(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (single.isNotEmpty) ...[
-                        _sectionLabel('单节点形态', scheme),
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            for (final tpl in single)
-                              _buildCard(tpl, scheme, width: cardWidth),
-                          ],
+                      if (showSingle) ...[
+                        if (_filter == _TemplateFilter.all) ...[
+                          _sectionLabel('单节点', scheme),
+                          const SizedBox(height: 8),
+                        ],
+                        _buildGrid(
+                          items: single,
+                          availW: availW,
+                          accentColor: effectiveAccent,
                         ),
                         const SizedBox(height: 16),
                       ],
-                      if (subtree.isNotEmpty) ...[
-                        _sectionLabel('常用子树结构', scheme),
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            for (final tpl in subtree)
-                              _buildCard(tpl, scheme, width: cardWidth),
-                          ],
+                      if (showSubtree) ...[
+                        if (_filter == _TemplateFilter.all) ...[
+                          _sectionLabel('子树', scheme),
+                          const SizedBox(height: 8),
+                        ],
+                        _buildGrid(
+                          items: subtree,
+                          availW: availW,
+                          accentColor: effectiveAccent,
                         ),
                         const SizedBox(height: 16),
                       ],
-                      if (custom.isNotEmpty) ...[
-                        _sectionLabel('我的自定义模板', scheme),
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            for (final tpl in custom)
-                              _buildCard(
-                                tpl,
-                                scheme,
-                                width: cardWidth,
-                                allowDelete: true,
-                              ),
-                          ],
+                      if (showCustom) ...[
+                        if (_filter == _TemplateFilter.all) ...[
+                          _sectionLabel('我的模板', scheme),
+                          const SizedBox(height: 8),
+                        ],
+                        _buildGrid(
+                          items: custom,
+                          availW: availW,
+                          accentColor: effectiveAccent,
+                          allowDelete: true,
                         ),
                       ],
-                      if (single.isEmpty && subtree.isEmpty && custom.isEmpty)
+                      if (!showSingle && !showSubtree && !showCustom)
                         Padding(
                           padding: const EdgeInsets.symmetric(vertical: 40),
                           child: Center(
@@ -189,187 +289,223 @@ class _NodeTemplatePickerDialogState extends State<NodeTemplatePickerDialog> {
     return Text(
       title,
       style: TextStyle(
-        fontSize: 11.5,
+        fontSize: 12,
         fontWeight: FontWeight.w600,
         color: scheme.onSurfaceVariant,
       ),
     );
   }
-
-  Widget _buildCard(
-    NodeTemplate tpl,
-    ColorScheme scheme, {
-    double width = 248,
-    bool allowDelete = false,
-  }) {
-    return SizedBox(
-      width: width,
-      child: AetherCard(
-        key: ValueKey('template_item_${tpl.id}'),
-        variant: AetherCardVariant.outlined,
-        compact: true,
-        elevateOnHover: false,
-        magneticHover: false,
-        padding: const EdgeInsets.all(10),
-        onPressed: () => Navigator.of(context).pop(tpl),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              width: 28,
-              height: 28,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: scheme.primary.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(7),
-              ),
-              child: AetherIcon(
-                iconForNodeKind(tpl.primaryKind),
-                size: 15,
-                color: scheme.primary,
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    tpl.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: scheme.onSurface,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    tpl.description,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 11,
-                      height: 1.35,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (allowDelete)
-              AetherPopconfirm(
-                key: ValueKey('delete_template_popconfirm_${tpl.id}'),
-                destructive: true,
-                title: '删除自定义模板',
-                description: '确定删除模板「${tpl.name}」吗？',
-                confirmText: '删除',
-                cancelText: '取消',
-                onConfirm: () {
-                  widget.onDeleteCustomTemplate(tpl.id);
-                  setState(() {
-                    _customList.removeWhere((e) => e.id == tpl.id);
-                  });
-                },
-                trigger: (_, open) => AetherIconButton(
-                  icon: AetherIcons.delete,
-                  semanticLabel: '删除模板 ${tpl.name}',
-                  size: AetherControlSize.small,
-                  onPressed: open,
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
 }
 
-/// 弹出「转换节点类型」模态框（基于官方 `showAetherDialog`）。
+/// 弹出「转换节点类型」可视化预览画廊模态框（基于官方 `showAetherDialog`）。
 Future<NodeKind?> showConvertNodeKindDialog(
   BuildContext context, {
   required NodeKind currentKind,
+  MindNode? sourceNode,
+  Color? accentColor,
 }) {
   return showAetherDialog<NodeKind>(
     context: context,
-    width: 480,
+    width: 700,
     adaptToBottomSheet: true,
     header: const Text('转换节点类型'),
-    builder: (_) => ConvertNodeKindDialog(currentKind: currentKind),
+    builder: (_) => ConvertNodeKindDialog(
+      currentKind: currentKind,
+      sourceNode: sourceNode,
+      accentColor: accentColor,
+    ),
   );
 }
 
-/// 现有节点无损类型转换弹窗内容体。
-class ConvertNodeKindDialog extends StatelessWidget {
+/// 现有节点无损类型转换画廊弹窗（支持实时预览转换结果、双击直达确认及变更说明条）。
+class ConvertNodeKindDialog extends StatefulWidget {
   const ConvertNodeKindDialog({
     super.key,
     required this.currentKind,
+    this.sourceNode,
+    this.accentColor,
   });
 
   final NodeKind currentKind;
+  final MindNode? sourceNode;
+  final Color? accentColor;
 
-  static const List<({NodeKind kind, String hint})> _options = [
-    (kind: NodeKind.topic, hint: '还原为标准 Markdown 主题（附属内容安全保留至备注或附件）'),
-    (kind: NodeKind.checklist, hint: '将多行文本或要点转为节点内可勾选微型清单'),
-    (kind: NodeKind.code, hint: '将正文或代码块转为带语言标识的可复制代码卡'),
-    (kind: NodeKind.link, hint: '自动提取文本/备注中的网址生成网页书签卡'),
-    (kind: NodeKind.metric, hint: '转为带目标值与进度条的量化关键指标卡'),
-    (kind: NodeKind.callout, hint: '转为带低饱和语义标签的决策 / 风险 / 阻塞标注卡'),
-    (kind: NodeKind.file, hint: '将首个附件升格为独立文件节点（支持双形态预览）'),
-    (kind: NodeKind.image, hint: '将首个图片附件升格为独立图片节点'),
+  @override
+  State<ConvertNodeKindDialog> createState() => _ConvertNodeKindDialogState();
+}
+
+class _ConvertNodeKindDialogState extends State<ConvertNodeKindDialog> {
+  static const List<NodeKind> _orderedKinds = <NodeKind>[
+    NodeKind.topic,
+    NodeKind.checklist,
+    NodeKind.code,
+    NodeKind.link,
+    NodeKind.metric,
+    NodeKind.callout,
+    NodeKind.file,
+    NodeKind.image,
   ];
+
+  late NodeKind _selectedKind;
+  late Map<NodeKind, NodeKindConversionPreview> _previews;
+  NodeKind? _lastTapKind;
+  DateTime? _lastTapAt;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedKind = widget.currentKind;
+    _rebuildPreviews();
+  }
+
+  @override
+  void didUpdateWidget(covariant ConvertNodeKindDialog oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.currentKind != widget.currentKind ||
+        oldWidget.sourceNode != widget.sourceNode) {
+      _selectedKind = widget.currentKind;
+      _rebuildPreviews();
+    }
+  }
+
+  void _rebuildPreviews() {
+    final effectiveSource = widget.sourceNode ??
+        MindNode(
+          id: 'preview_source',
+          title: '示例节点标题',
+          kind: widget.currentKind,
+        );
+    _previews = {
+      for (final kind in _orderedKinds)
+        kind: previewConvertNodeKind(effectiveSource, kind),
+    };
+  }
+
+  void _handleTileTap(NodeKind kind) {
+    final now = DateTime.now();
+    final isDoubleTap = _lastTapKind == kind &&
+        _lastTapAt != null &&
+        now.difference(_lastTapAt!) <= const Duration(milliseconds: 350);
+    _lastTapKind = kind;
+    _lastTapAt = now;
+
+    if (isDoubleTap && kind != widget.currentKind) {
+      Navigator.of(context).pop(kind);
+      return;
+    }
+    if (_selectedKind != kind) {
+      setState(() => _selectedKind = kind);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final colors = AetherTheme.colorsOf(context);
+    final scheme = colors.scheme;
+    final isDark = scheme.brightness == Brightness.dark;
+    final effectiveAccent = widget.accentColor ?? scheme.primary;
+    final selectedPreview = _previews[_selectedKind]!;
+    final canConfirm = _selectedKind != widget.currentKind;
+    final maxGridH = MediaQuery.sizeOf(context).height * 0.62;
+    final warnColor = isDark ? const Color(0xFFFBBF24) : const Color(0xFFB45309);
+
     return Column(
       key: const ValueKey('convert_node_kind_dialog'),
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Flexible(
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final opt in _options)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
-                    child: AetherListItem(
-                      key: ValueKey('convert_kind_${opt.kind.name}'),
-                      title: opt.kind == currentKind
-                          ? '${opt.kind.label}（当前）'
-                          : opt.kind.label,
-                      subtitle: opt.hint,
-                      selected: opt.kind == currentKind,
-                      leading: AetherIcon(
-                        iconForNodeKind(opt.kind),
-                        size: 16,
-                        color: opt.kind == currentKind
-                            ? scheme.primary
-                            : scheme.onSurfaceVariant,
-                      ),
-                      onPressed: opt.kind == currentKind
-                          ? null
-                          : () => Navigator.of(context).pop(opt.kind),
-                    ),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: maxGridH),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final availW = constraints.maxWidth.isFinite
+                    ? constraints.maxWidth
+                    : 640.0;
+                final cols = availW >= 540 ? 3 : 2;
+                final spacing = availW >= 540 ? 16.0 : 8.0;
+                final tileW = (availW - spacing * (cols - 1)) / cols;
+                return SingleChildScrollView(
+                  child: Wrap(
+                    spacing: spacing,
+                    runSpacing: spacing,
+                    children: [
+                      for (final kind in _orderedKinds)
+                        SizedBox(
+                          width: tileW,
+                          child: NodeGalleryTile(
+                            key: ValueKey('convert_kind_${kind.name}'),
+                            previewHeight: 104,
+                            selected: kind == _selectedKind,
+                            preview: MiniNodeCardPreview(
+                              node: _previews[kind]!.node,
+                              accentColor: effectiveAccent,
+                            ),
+                            title: kind.label,
+                            badge: kind == widget.currentKind
+                                ? const AetherTag(
+                                    label: '当前',
+                                    size: AetherControlSize.small,
+                                    outlined: true,
+                                  )
+                                : null,
+                            onTap: () => _handleTileTap(kind),
+                          ),
+                        ),
+                    ],
                   ),
-              ],
+                );
+              },
             ),
           ),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 16),
         Row(
-          mainAxisAlignment: MainAxisAlignment.end,
           children: [
+            Expanded(
+              child: selectedPreview.impactSummary.isEmpty
+                  ? const SizedBox.shrink()
+                  : Row(
+                      key: const ValueKey('convert_kind_impact_strip'),
+                      children: [
+                        AetherIcon(
+                          iconForNodeKind(_selectedKind),
+                          size: 14,
+                          color: selectedPreview.usesPlaceholder
+                              ? warnColor
+                              : scheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            selectedPreview.impactSummary,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+            ),
+            const SizedBox(width: 8),
             AetherButton(
               label: '取消',
               variant: AetherButtonVariant.text,
               tone: AetherTone.neutral,
               size: AetherControlSize.small,
               onPressed: () => Navigator.of(context).pop(),
+            ),
+            const SizedBox(width: 8),
+            AetherButton(
+              key: const ValueKey('confirm_convert_kind_btn'),
+              label: '转换',
+              size: AetherControlSize.small,
+              onPressed: canConfirm
+                  ? () => Navigator.of(context).pop(_selectedKind)
+                  : null,
             ),
           ],
         ),

@@ -78,6 +78,9 @@ class SettingsPage extends StatefulWidget {
     this.focusAiSection = false,
     this.focusMcpSection = false,
     this.focusCloudSyncSection = false,
+    this.onOpenProjectHistory,
+    this.onExportWorkspaceBackup,
+    this.onRestoreWorkspaceBackup,
     this.onClose,
     this.appUpdateService,
   });
@@ -86,6 +89,9 @@ class SettingsPage extends StatefulWidget {
   final bool focusAiSection;
   final bool focusMcpSection;
   final bool focusCloudSyncSection;
+  final VoidCallback? onOpenProjectHistory;
+  final VoidCallback? onExportWorkspaceBackup;
+  final VoidCallback? onRestoreWorkspaceBackup;
   final VoidCallback? onClose;
   final AppReleaseUpdateService? appUpdateService;
 
@@ -1048,11 +1054,18 @@ class _SettingsPageState extends State<SettingsPage> {
                                         isTouch: isTouch,
                                       ),
                                     SettingsCategory.cloudSync =>
-                                      _buildCloudSyncSection(
-                                        ctrl,
-                                        colors,
-                                        isDark: isDark,
-                                        compact: compactContent,
+                                      Column(
+                                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                                        children: [
+                                          _buildCloudSyncSection(
+                                            ctrl,
+                                            colors,
+                                            isDark: isDark,
+                                            compact: compactContent,
+                                          ),
+                                          const SizedBox(height: 16),
+                                          _buildBackupSection(),
+                                        ],
                                       ),
                                   },
                                 ],
@@ -3406,6 +3419,35 @@ class _SettingsPageState extends State<SettingsPage> {
       },
     );
   }
+
+  Widget _buildBackupSection() => AetherCard(
+        magneticHover: false,
+        elevateOnHover: false,
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('本地备份与历史快照',
+                style: TextStyle(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 8),
+            AetherListItem(
+              title: '项目历史快照',
+              leading: const AetherIcon(AetherIcons.history),
+              onPressed: widget.onOpenProjectHistory,
+            ),
+            AetherListItem(
+              title: '导出整库备份 (.zip)',
+              leading: const AetherIcon(AetherIcons.download),
+              onPressed: widget.onExportWorkspaceBackup,
+            ),
+            AetherListItem(
+              title: '恢复整库备份 (.zip)',
+              leading: const AetherIcon(AetherIcons.upload),
+              onPressed: widget.onRestoreWorkspaceBackup,
+            ),
+          ],
+        ),
+      );
 
   Widget _buildCloudSyncSection(
     MindMapController ctrl,

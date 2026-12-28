@@ -1,5 +1,258 @@
 part of 'mind_map_controller.dart';
 
+/// 节点类型转换预演结果（纯函数计算，不修改当前项目状态）。
+class NodeKindConversionPreview {
+  const NodeKindConversionPreview({
+    required this.node,
+    required this.impactSummary,
+    this.usesPlaceholder = false,
+  });
+
+  final MindNode node;
+  final String impactSummary;
+  final bool usesPlaceholder;
+}
+
+/// 纯内存推演节点转换为目标类型后的结果与影响说明（供画廊实时预览与真实转换共用）。
+NodeKindConversionPreview previewConvertNodeKind(
+  MindNode node,
+  NodeKind targetKind, {
+  bool generateFreshIds = false,
+}) {
+  if (node.kind == targetKind) {
+    return NodeKindConversionPreview(
+      node: node,
+      impactSummary: '',
+    );
+  }
+
+  final oldPayload = node.payload;
+  var nextTitle = node.title;
+  var nextNote = node.note;
+  var nextAttachments = List<AttachmentRef>.from(node.attachments);
+  NodePayload? nextPayload;
+  String? settlementNote;
+  var usesPlaceholder = false;
+
+  void appendNoteBlock(String block) {
+    final trimmed = block.trim();
+    if (trimmed.isEmpty) return;
+    if (nextNote.trim().isEmpty) {
+      nextNote = trimmed;
+    } else if (!nextNote.contains(trimmed)) {
+      nextNote = '${nextNote.trimRight()}\n\n$trimmed';
+    }
+  }
+
+  // 1. 先把旧类型的特有数据无损沉降，防止切换类型时丢数据
+  if (node.kind == NodeKind.checklist &&
+      targetKind != NodeKind.checklist &&
+      oldPayload != null &&
+      oldPayload.checklistItems.isNotEmpty) {
+    final lines = oldPayload.checklistItems
+        .map((e) => '- [${e.isDone ? 'x' : ' '}] ${e.text}')
+        .join('\n');
+    appendNoteBlock(lines);
+    settlementNote = '原清单已保留至备注';
+  } else if (node.kind == NodeKind.code &&
+      targetKind != NodeKind.code &&
+      (oldPayload?.codeContent?.trim().isNotEmpty ?? false)) {
+    final lang = oldPayload?.codeLanguage?.trim() ?? '';
+    appendNoteBlock('```$lang\n${oldPayload!.codeContent!}\n```');
+    settlementNote = '原代码已保留至备注';
+  } else if (node.kind == NodeKind.link &&
+      targetKind != NodeKind.link &&
+      (oldPayload?.linkUrl?.trim().isNotEmpty ?? false)) {
+    appendNoteBlock(oldPayload!.linkUrl!.trim());
+    settlementNote = '原链接已保留至备注';
+  } else if (node.kind == NodeKind.file &&
+      targetKind != NodeKind.file &&
+      oldPayload?.fileRef != null) {
+    final ref = oldPayload!.fileRef!;
+    if (!nextAttachments.any((a) => a.id == ref.id || a.localPath == ref.localPath)) {
+      nextAttachments.add(ref);
+    }
+    settlementNote = '原文件已保留至附件';
+  } else if (node.kind == NodeKind.image &&
+      targetKind != NodeKind.image &&
+      oldPayload?.effectiveImageLocalPath != null) {
+    final path = oldPayload!.effectiveImageLocalPath!;
+    if (!nextAttachments.any((a) => a.localPath == path)) {
+      nextAttachments.add(
+        AttachmentRef(
+          id: generateFreshIds
+              ? 'att_${MindMapController._uuid.v4().substring(0, 8)}'
+              : 'preview_att',
+          name: node.title,
+          localPath: path,
+          webFallbackUrl: oldPayload.imageWebUrl,
+        ),
+      );
+    }
+    settlementNote = '原图片已保留至附件';
+  } else if (node.kind == NodeKind.metric &&
+      targetKind != NodeKind.metric &&
+      (oldPayload?.metricValue?.trim().isNotEmpty ?? false)) {
+    final summary =
+        '指标：${oldPayload!.metricValue}${oldPayload.metricUnit ?? ''}'
+        '${(oldPayload.metricTarget?.isNotEmpty ?? false) ? ' / 目标 ${oldPayload.metricTarget}' : ''}';
+    appendNoteBlock(summary);
+    settlementNote = '原指标已保留至备注';
+  }
+
+  // 2. 按目标类型做语义提取构造新载荷
+  String targetSummary;
+  switch (targetKind) {
+    case NodeKind.topic:
+      nextPayload = null;
+      targetSummary = '还原为普通主题';
+    case NodeKind.checklist:
+      final lines = <String>[
+        ...node.title.replaceAll('\r\n', '\n').split('\n'),
+        ...node.note.replaceAll('\r\n', '\n').split('\n'),
+      ].map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
+      final bulletReg = RegExp(r'^(?:[-*+]\s*(?:\[([ xX])\]\s*)?|\d+\.\s*)');
+      final items = <NodeChecklistItem>[];
+      if (lines.length > 1) {
+        nextTitle = lines.first.replaceFirst(bulletReg, '').trim();
+        for (var i = 1; i < lines.length; i++) {
+          final raw = lines[i];
+          final m = bulletReg.firstMatch(raw);
+          final done = (m?.group(1)?.toLowerCase() == 'x');
+          final clean = raw.replaceFirst(bulletReg, '').trim();
+          if (clean.isNotEmpty) {
+            items.add(
+              NodeChecklistItem(
+                id: generateFreshIds
+                    ? 'c_${i}_${MindMapController._uuid.v4().substring(0, 4)}'
+                    : 'preview_c_$i',
+                text: clean,
+                isDone: done,
+              ),
+            );
+          }
+        }
+      }
+      if (items.isEmpty) {
+        items.add(
+          NodeChecklistItem(
+            id: generateFreshIds ? 'c_1' : 'preview_c_1',
+            text: extractPlainFirstLine(node.title),
+            isDone: node.isDone,
+          ),
+        );
+      }
+      nextPayload = NodePayload(checklistItems: items);
+      targetSummary = '提取 ${items.length} 项清单';
+    case NodeKind.code:
+      final combined = '${node.title}\n${node.note}';
+      final fence = RegExp(r'```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```')
+          .firstMatch(combined);
+      final lang = (fence?.group(1)?.trim().isNotEmpty ?? false)
+          ? fence!.group(1)!.trim()
+          : 'text';
+      nextPayload = NodePayload(
+        codeLanguage: lang,
+        codeContent: fence?.group(2)?.trim() ??
+            (node.note.trim().isNotEmpty ? node.note.trim() : node.title),
+        displayWidth: 276,
+      );
+      nextTitle = extractPlainFirstLine(node.title);
+      targetSummary = '转为 ${lang.toUpperCase()} 代码';
+    case NodeKind.link:
+      final urlMatch = RegExp(r'https?://[^\s<>")]+')
+          .firstMatch('${node.title}\n${node.note}');
+      final foundUrl = urlMatch?.group(0) ?? '';
+      final host = Uri.tryParse(foundUrl)?.host ?? '';
+      nextPayload = NodePayload(
+        linkUrl: foundUrl,
+        linkDomain: host.isEmpty ? null : host,
+        linkDescription: node.note.trim().isEmpty ? null : node.note.trim(),
+      );
+      if (nextTitle.trim() == foundUrl && host.isNotEmpty) {
+        nextTitle = host;
+      }
+      if (foundUrl.isNotEmpty) {
+        targetSummary = '提取 ${host.isNotEmpty ? host : foundUrl}';
+      } else {
+        targetSummary = '未检测到网址，可转换后补充';
+        usesPlaceholder = true;
+      }
+    case NodeKind.metric:
+      final numMatch = RegExp(r'-?\d+(?:\.\d+)?').firstMatch(node.title);
+      final val = numMatch?.group(0) ?? '0';
+      final unit = node.title.contains('%') ? '%' : '';
+      nextPayload = NodePayload(
+        metricValue: val,
+        metricUnit: unit,
+        metricProgress: node.isDone ? 1.0 : 0.0,
+      );
+      targetSummary = '提取数值 $val$unit';
+    case NodeKind.callout:
+      nextPayload = NodePayload(calloutTone: 'decision');
+      targetSummary = '转为决策标注';
+    case NodeKind.file:
+      final hasExistingAttachment = nextAttachments.isNotEmpty;
+      final promoted = hasExistingAttachment
+          ? nextAttachments.first
+          : AttachmentRef(
+              id: generateFreshIds
+                  ? 'file_${MindMapController._uuid.v4().substring(0, 6)}'
+                  : 'preview_file',
+              name: extractPlainFirstLine(node.title),
+            );
+      nextPayload = NodePayload(
+        fileRef: promoted,
+        fileDisplayMode: FileNodeDisplayMode.badgeCard,
+      );
+      nextTitle = promoted.name;
+      if (hasExistingAttachment) {
+        targetSummary = '升格附件「${promoted.name}」';
+      } else {
+        targetSummary = '无附件，生成文件占位';
+        usesPlaceholder = true;
+      }
+    case NodeKind.image:
+      final imgAtt = nextAttachments.firstWhere(
+        (a) => (a.mimeType ?? '').startsWith('image/'),
+        orElse: () => nextAttachments.isNotEmpty
+            ? nextAttachments.first
+            : AttachmentRef(id: node.id, name: node.title),
+      );
+      final hasImageMedia = nextAttachments.isNotEmpty &&
+          ((imgAtt.localPath?.trim().isNotEmpty ?? false) ||
+              (imgAtt.webFallbackUrl?.trim().isNotEmpty ?? false));
+      nextPayload = NodePayload(
+        imageLocalPath: imgAtt.localPath,
+        imageWebUrl: imgAtt.webFallbackUrl,
+        displayWidth: 248,
+      );
+      if (hasImageMedia) {
+        targetSummary = '升格图片附件';
+      } else {
+        targetSummary = '无图片附件，生成占位图';
+        usesPlaceholder = true;
+      }
+  }
+
+  final previewNode = node.copyWith(
+    title: nextTitle,
+    kind: targetKind,
+    payload: nextPayload,
+    isContentCollapsed: false,
+    note: nextNote,
+    attachments: nextAttachments,
+  );
+  final summary = settlementNote == null
+      ? targetSummary
+      : '$targetSummary · $settlementNote';
+  return NodeKindConversionPreview(
+    node: previewNode,
+    impactSummary: summary,
+    usesPlaceholder: usesPlaceholder,
+  );
+}
+
 /// 节点树编辑、样式/附件、双模式拖拽与子树/Markdown 剪贴板。
 extension MindMapControllerNodes on MindMapController {
   static const List<double> _fontSizeSteps = <double>[
@@ -4088,179 +4341,15 @@ extension MindMapControllerNodes on MindMapController {
     final node = project.nodes[nodeId];
     if (node == null || node.kind == targetKind) return false;
 
-    final oldPayload = node.payload;
-    var nextTitle = node.title;
-    var nextNote = node.note;
-    var nextAttachments = List<AttachmentRef>.from(node.attachments);
-    NodePayload? nextPayload;
-
-    void appendNoteBlock(String block) {
-      final trimmed = block.trim();
-      if (trimmed.isEmpty) return;
-      if (nextNote.trim().isEmpty) {
-        nextNote = trimmed;
-      } else if (!nextNote.contains(trimmed)) {
-        nextNote = '${nextNote.trimRight()}\n\n$trimmed';
-      }
-    }
-
-    // 1. 先把旧类型的特有数据无损沉降，防止切换类型时丢数据
-    if (node.kind == NodeKind.checklist &&
-        targetKind != NodeKind.checklist &&
-        oldPayload != null &&
-        oldPayload.checklistItems.isNotEmpty) {
-      final lines = oldPayload.checklistItems
-          .map((e) => '- [${e.isDone ? 'x' : ' '}] ${e.text}')
-          .join('\n');
-      appendNoteBlock(lines);
-    } else if (node.kind == NodeKind.code &&
-        targetKind != NodeKind.code &&
-        (oldPayload?.codeContent?.trim().isNotEmpty ?? false)) {
-      final lang = oldPayload?.codeLanguage?.trim() ?? '';
-      appendNoteBlock('```$lang\n${oldPayload!.codeContent!}\n```');
-    } else if (node.kind == NodeKind.link &&
-        targetKind != NodeKind.link &&
-        (oldPayload?.linkUrl?.trim().isNotEmpty ?? false)) {
-      appendNoteBlock(oldPayload!.linkUrl!.trim());
-    } else if (node.kind == NodeKind.file &&
-        targetKind != NodeKind.file &&
-        oldPayload?.fileRef != null) {
-      final ref = oldPayload!.fileRef!;
-      if (!nextAttachments.any((a) => a.id == ref.id || a.localPath == ref.localPath)) {
-        nextAttachments.add(ref);
-      }
-    } else if (node.kind == NodeKind.image &&
-        targetKind != NodeKind.image &&
-        oldPayload?.effectiveImageLocalPath != null) {
-      final path = oldPayload!.effectiveImageLocalPath!;
-      if (!nextAttachments.any((a) => a.localPath == path)) {
-        nextAttachments.add(
-          AttachmentRef(
-            id: 'att_${MindMapController._uuid.v4().substring(0, 8)}',
-            name: node.title,
-            localPath: path,
-            webFallbackUrl: oldPayload.imageWebUrl,
-          ),
-        );
-      }
-    } else if (node.kind == NodeKind.metric &&
-        targetKind != NodeKind.metric &&
-        (oldPayload?.metricValue?.trim().isNotEmpty ?? false)) {
-      final summary =
-          '指标：${oldPayload!.metricValue}${oldPayload.metricUnit ?? ''}'
-          '${(oldPayload.metricTarget?.isNotEmpty ?? false) ? ' / 目标 ${oldPayload.metricTarget}' : ''}';
-      appendNoteBlock(summary);
-    }
-
-    // 2. 按目标类型做语义提取构造新载荷
-    switch (targetKind) {
-      case NodeKind.topic:
-        nextPayload = null;
-      case NodeKind.checklist:
-        final lines = <String>[
-          ...node.title.replaceAll('\r\n', '\n').split('\n'),
-          ...node.note.replaceAll('\r\n', '\n').split('\n'),
-        ].map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
-        final bulletReg = RegExp(r'^(?:[-*+]\s*(?:\[([ xX])\]\s*)?|\d+\.\s*)');
-        final items = <NodeChecklistItem>[];
-        if (lines.length > 1) {
-          nextTitle = lines.first.replaceFirst(bulletReg, '').trim();
-          for (var i = 1; i < lines.length; i++) {
-            final raw = lines[i];
-            final m = bulletReg.firstMatch(raw);
-            final done = (m?.group(1)?.toLowerCase() == 'x');
-            final clean = raw.replaceFirst(bulletReg, '').trim();
-            if (clean.isNotEmpty) {
-              items.add(
-                NodeChecklistItem(
-                  id: 'c_${i}_${MindMapController._uuid.v4().substring(0, 4)}',
-                  text: clean,
-                  isDone: done,
-                ),
-              );
-            }
-          }
-        }
-        if (items.isEmpty) {
-          items.add(
-            NodeChecklistItem(
-              id: 'c_1',
-              text: extractPlainFirstLine(node.title),
-              isDone: node.isDone,
-            ),
-          );
-        }
-        nextPayload = NodePayload(checklistItems: items);
-      case NodeKind.code:
-        final combined = '${node.title}\n${node.note}';
-        final fence = RegExp(r'```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```')
-            .firstMatch(combined);
-        nextPayload = NodePayload(
-          codeLanguage: (fence?.group(1)?.trim().isNotEmpty ?? false)
-              ? fence!.group(1)!.trim()
-              : 'text',
-          codeContent: fence?.group(2)?.trim() ??
-              (node.note.trim().isNotEmpty ? node.note.trim() : node.title),
-          displayWidth: 276,
-        );
-        nextTitle = extractPlainFirstLine(node.title);
-      case NodeKind.link:
-        final urlMatch = RegExp(r'https?://[^\s<>")]+')
-            .firstMatch('${node.title}\n${node.note}');
-        final foundUrl = urlMatch?.group(0) ?? '';
-        final host = Uri.tryParse(foundUrl)?.host ?? '';
-        nextPayload = NodePayload(
-          linkUrl: foundUrl,
-          linkDomain: host.isEmpty ? null : host,
-          linkDescription: node.note.trim().isEmpty ? null : node.note.trim(),
-        );
-        if (nextTitle.trim() == foundUrl && host.isNotEmpty) {
-          nextTitle = host;
-        }
-      case NodeKind.metric:
-        final numMatch = RegExp(r'-?\d+(?:\.\d+)?').firstMatch(node.title);
-        nextPayload = NodePayload(
-          metricValue: numMatch?.group(0) ?? '0',
-          metricUnit: node.title.contains('%') ? '%' : '',
-          metricProgress: node.isDone ? 1.0 : 0.0,
-        );
-      case NodeKind.callout:
-        nextPayload = NodePayload(calloutTone: 'decision');
-      case NodeKind.file:
-        final promoted = nextAttachments.isNotEmpty
-            ? nextAttachments.first
-            : AttachmentRef(
-                id: 'file_${MindMapController._uuid.v4().substring(0, 6)}',
-                name: extractPlainFirstLine(node.title),
-              );
-        nextPayload = NodePayload(
-          fileRef: promoted,
-          fileDisplayMode: FileNodeDisplayMode.badgeCard,
-        );
-        nextTitle = promoted.name;
-      case NodeKind.image:
-        final imgAtt = nextAttachments.firstWhere(
-          (a) => (a.mimeType ?? '').startsWith('image/'),
-          orElse: () => nextAttachments.isNotEmpty
-              ? nextAttachments.first
-              : AttachmentRef(id: node.id, name: node.title),
-        );
-        nextPayload = NodePayload(
-          imageLocalPath: imgAtt.localPath,
-          imageWebUrl: imgAtt.webFallbackUrl,
-          displayWidth: 248,
-        );
-    }
-
+    final preview = previewConvertNodeKind(
+      node,
+      targetKind,
+      generateFreshIds: true,
+    );
     final now = DateTime.now().toUtc();
     final nodes = Map<String, MindNode>.from(project.nodes);
-    nodes[nodeId] = node.copyWith(
-      title: nextTitle,
-      kind: targetKind,
-      payload: nextPayload,
+    nodes[nodeId] = preview.node.copyWith(
       isContentCollapsed: false,
-      note: nextNote,
-      attachments: nextAttachments,
       updatedAt: now,
     );
     _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));

@@ -19,6 +19,8 @@ import '../models/mind_node.dart';
 import '../models/node_chat.dart';
 import '../models/node_template.dart';
 import '../models/project_index.dart';
+import '../models/project_snapshot.dart';
+import '../services/project_snapshot_service.dart';
 import '../models/share_link_record.dart';
 import '../models/sync_audit_entry.dart';
 import '../models/sync_conflict_diff.dart';
@@ -180,13 +182,17 @@ class AiStreamingDraft {
 class MindMapController extends ChangeNotifier {
   MindMapController({
     required this._storage,
+    ProjectSnapshotRepository? snapshotRepository,
     AiService? aiService,
     AiConfig? initialAiConfig,
     HarnessBridgeService? harnessBridge,
     GitHubSyncService? githubSyncService,
     this.persistAppearance = true,
     this.enableLocalBridge = false,
-  })  : _aiService = aiService ?? HttpAiService(),
+  })  : _snapshots = snapshotRepository ?? (persistAppearance
+            ? createPlatformSnapshotRepository()
+            : InMemoryProjectSnapshotRepository()),
+        _aiService = aiService ?? HttpAiService(),
         _aiConfig = initialAiConfig ?? const AiConfig(),
         _harnessBridge = harnessBridge ?? createHarnessBridgeService(),
         _githubSyncService = githubSyncService ?? GitHubSyncService(),
@@ -226,6 +232,168 @@ class MindMapController extends ChangeNotifier {
       '${projectId}__$nodeId';
 
   final ProjectStorageRepository _storage;
+  final ProjectSnapshotRepository _snapshots;
+  final _lastAutomaticSnapshot = <String, DateTime>{};
+
+  ProjectStorageRepository get storage => _storage;
+  ProjectIndex get projectIndex => _index;
+
+  Future<List<ProjectSnapshotMeta>> listProjectSnapshots(String projectId) =>
+      _snapshots.listSnapshots(projectId);
+
+  Future<ProjectSnapshotRecord?> loadProjectSnapshotRecord(
+    String projectId,
+    String snapshotId,
+  ) => _snapshots.loadSnapshot(projectId, snapshotId);
+
+  Future<void> deleteProjectSnapshot(String projectId, String snapshotId) =>
+      _snapshots.deleteSnapshot(projectId, snapshotId);
+
+  Future<ProjectSnapshotMeta?> createProjectSnapshot({
+    String? projectId,
+    String reason = '手动快照',
+    bool skipIfSameHash = false,
+  }) async {
+    final id = projectId ?? _activeProject?.id;
+    if (id == null || isViewingSharedProject) return null;
+    final project = await loadProjectSnapshot(id);
+    if (project == null) return null;
+    return recordProjectSnapshot(
+      project,
+      reason: reason,
+      skipIfSameHash: skipIfSameHash,
+    );
+  }
+
+  Future<ProjectSnapshotMeta?> recordProjectSnapshot(
+    MindMapProject project, {
+    required String reason,
+    bool skipIfSameHash = true,
+  }) => _snapshots.saveSnapshot(
+    project,
+    reason: reason,
+    skipIfSameHash: skipIfSameHash,
+  );
+
+  /// 后台留底失败不影响正常保存和云端同步。
+  Future<void> _snapshotQuietly(
+    MindMapProject? project, {
+    MindMapProject? incoming,
+  }) async {
+    if (project == null) return;
+    try {
+      if (incoming != null &&
+          computeProjectSemanticHash(project) ==
+              computeProjectSemanticHash(incoming)) {
+        return;
+      }
+      await recordProjectSnapshot(
+        project,
+        reason: incoming == null ? '自动快照' : '同步覆盖前',
+      );
+    } catch (_) {
+      // 手动恢复使用强制快照，失败时会向调用方报告。
+    }
+  }
+
+  Future<bool> restoreProjectSnapshot(
+    String snapshotId, {
+    String? projectId,
+  }) async {
+    final id = projectId ?? _activeProject?.id;
+    if (id == null || isViewingSharedProject) return false;
+    return _withProjectWriteLock(id, () async {
+      final record = await loadProjectSnapshotRecord(id, snapshotId);
+      final restored = record?.toProject();
+      if (restored == null || restored.id != id) return false;
+      final current = await loadProjectSnapshot(id);
+      if (current == null) return false;
+      final backup = await recordProjectSnapshot(
+        current,
+        reason: '恢复前兜底',
+        skipIfSameHash: false,
+      );
+      if (backup == null) return false;
+      final next = restored.copyWith(updatedAt: DateTime.now().toUtc());
+      if (_activeProject?.id == id) {
+        if (!identical(current, _activeProject)) return false;
+        editingNodeId = null;
+        editingReplaceInitialText = null;
+        _drillDownRootId = null;
+        _pendingAiReview = null;
+        _setSingleSelectionInternal(next.rootNodeId);
+        _commitMutation(next, restoringSnapshot: true);
+        await flushSave();
+        return !_hasDirtyChanges;
+      }
+      await _storage.saveProject(next);
+      _projectPreviewCache.remove(id);
+      _nonActiveDeliverablesCache.remove(id);
+      _index = _index.copyWith(
+        projects: [
+          for (final item in _index.projects)
+            if (item.id == id)
+              item.copyWith(
+                name: next.name,
+                updatedAt: next.updatedAt,
+                nodeCount: next.nodes.length,
+              )
+            else
+              item,
+        ],
+      );
+      await _saveIndexSerialized();
+      _bumpRevisionAndPublish('project_updated', projectId: id);
+      _safeNotify();
+      return true;
+    });
+  }
+
+  Future<void> prepareWorkspaceRestore() async {
+    if (isViewingSharedProject) throw StateError('请先退出分享预览');
+    await flushSave(scheduleAutoSync: false);
+    if (_hasDirtyChanges) throw StateError(lastSaveError ?? '当前项目尚未保存');
+  }
+
+  /// 备份包含回收站状态，重新选取可打开的项目并清理旧画布缓存。
+  Future<void> reloadWorkspaceFromStorage({String? preferredProjectId}) async {
+    final loaded = await _storage.loadIndex();
+    final active = loaded.projects.where((item) => item.isActive);
+    final id =
+        active.where((item) => item.id == preferredProjectId).firstOrNull?.id ??
+        active
+            .where((item) => item.id == loaded.lastActiveProjectId)
+            .firstOrNull
+            ?.id ??
+        active.firstOrNull?.id;
+    final project = id == null ? null : await _storage.loadProject(id);
+    if (project == null && id != null) throw StateError('无法读取恢复后的活动项目');
+    if (_hasDirtyChanges) throw StateError('恢复期间项目发生编辑，请保存后重新加载');
+    _index = loaded;
+    _projectPreviewCache.clear();
+    _nonActiveDeliverablesCache.clear();
+    _activeProject = project;
+    editingNodeId = null;
+    editingReplaceInitialText = null;
+    _drillDownRootId = null;
+    _pendingAiReview = null;
+    _clearUndoAndSheetStacks();
+    _clearInMemoryChatCache();
+    if (project == null) {
+      await _persistNewProject(
+        MindMapProject.createEmpty(
+          id: 'proj_${_uuid.v4().substring(0, 8)}',
+          name: '我的第一个项目',
+        ),
+        switchToIt: true,
+      );
+    } else {
+      _setSingleSelectionInternal(project.rootNodeId);
+      _bumpRevisionAndPublish('project_updated', projectId: project.id);
+    }
+    _safeNotify();
+  }
+
   final AiService _aiService;
   final HarnessBridgeService _harnessBridge;
   final GitHubSyncService _githubSyncService;
@@ -315,7 +483,7 @@ class MindMapController extends ChangeNotifier {
   int _bridgeRevision = 1;
   final Map<String, int> _projectRevisions = <String, int>{};
   final Map<String, Future<void>> _projectWriteLocks = <String, Future<void>>{};
-  Future<void> _indexWriteLock = Future<void>.value();
+  Future<void>? _indexWriteLock;
   bool _onboardingCompleted;
   bool _inspectorNotePreview = false;
   List<NodeTemplate> _customTemplates = const <NodeTemplate>[];
@@ -894,11 +1062,16 @@ class MindMapController extends ChangeNotifier {
     final completer = Completer<void>();
     final pending = completer.future;
     _indexWriteLock = pending;
-    await previous;
+    if (previous != null) {
+      await previous;
+    }
     try {
       return await action();
     } finally {
       completer.complete();
+      if (identical(_indexWriteLock, pending)) {
+        _indexWriteLock = null;
+      }
     }
   }
 
@@ -1207,6 +1380,8 @@ class MindMapController extends ChangeNotifier {
       }.toList();
       await _storage.deleteProject(projectId);
       await _storage.deleteProjectChats(projectId, deletingNodeIds);
+      _lastAutomaticSnapshot.remove(projectId);
+      await _snapshots.deleteProjectSnapshots(projectId);
       _nodeChats.removeWhere((key, _) => key.startsWith('${projectId}__'));
       _loadedChatKeys.removeWhere((key) => key.startsWith('${projectId}__'));
       _projectPreviewCache.remove(projectId);
@@ -1767,12 +1942,15 @@ class MindMapController extends ChangeNotifier {
   void _commitMutation(
     MindMapProject nextProject, {
     String eventType = 'project_updated',
+    bool restoringSnapshot = false,
     String? changedSheetId,
     String? changedNodeId,
   }) {
     final previous = _activeProject;
     if (previous != null) {
-      nextProject = _pruneInkStrokesForRemovedNodes(previous, nextProject);
+      if (!restoringSnapshot) {
+        nextProject = _pruneInkStrokesForRemovedNodes(previous, nextProject);
+      }
       _pushUndo(previous);
     }
     _redoStack.clear();
@@ -1879,6 +2057,13 @@ class MindMapController extends ChangeNotifier {
         try {
           await _storage.saveProject(projectToSave);
           await _saveIndexSerialized();
+          final now = DateTime.now().toUtc();
+          final previous = _lastAutomaticSnapshot[projectToSave.id];
+          if (previous == null ||
+              now.difference(previous) >= const Duration(minutes: 10)) {
+            _lastAutomaticSnapshot[projectToSave.id] = now;
+            unawaited(_snapshotQuietly(projectToSave));
+          }
           lastSaveError = null;
           lastSavedAt = DateTime.now();
           if (effectiveAutoSync) {

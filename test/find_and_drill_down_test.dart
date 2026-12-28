@@ -169,5 +169,26 @@ void main() {
     );
     expect(find.byType(NodeCard), findsWidgets);
     expect(tester.takeException(), isNull);
+
+    // 5. Ctrl+Shift+K 打开跨项目全局搜索（不被命令面板抢占），Ctrl+K 仍打开命令面板
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('global_search_dialog')), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('global_search_dialog')), findsNothing);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('global_search_dialog')), findsNothing);
+    expect(find.text('跨项目全局搜索'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }
