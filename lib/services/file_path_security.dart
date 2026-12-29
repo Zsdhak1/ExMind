@@ -20,7 +20,7 @@ abstract final class FilePathSecurity {
   static final RegExp _controlAndInvalidFileNameChars =
       RegExp(r'[\x00-\x1F\x7F<>:"/\\|?*]+');
 
-  /// 禁止通过桌面默认程序直接启动或定位的可执行/脚本扩展名（小写、无前导点）。
+  /// 禁止通过桌面默认程序直接启动的可执行/脚本扩展名（小写、无前导点）。
   static const Set<String> blockedExecutableExtensions = <String>{
     'exe',
     'bat',
@@ -49,6 +49,9 @@ abstract final class FilePathSecurity {
   };
 
   /// 允许将远程在线文件字节落盘并调用系统应用打开的安全文档/媒体白名单。
+  ///
+  /// 包含常见文档与图片格式（含旧版 Office `.doc`/`.ppt`/`.xls`），
+  /// 刻意排除 `.svg`（本地用浏览器以 `file://` 打开可能执行内嵌脚本）及宏文档/可执行脚本格式。
   static const Set<String> allowedOnlineOpenExtensions = <String>{
     'pdf',
     'txt',
@@ -58,11 +61,13 @@ abstract final class FilePathSecurity {
     'jpeg',
     'webp',
     'gif',
-    'svg',
     'csv',
     'json',
+    'doc',
     'docx',
+    'xls',
     'xlsx',
+    'ppt',
     'pptx',
   };
 
@@ -163,7 +168,42 @@ abstract final class FilePathSecurity {
     return stripTrailingDotsAndWhitespace(cleaned);
   }
 
-  /// 校验本地读取路径（预览、AI 文档读取等场景）：阻止空路径、NUL、UNC 及 Windows 设备路径。
+  /// 判断路径是否包含 NTFS Alternate Data Stream（ADS）后缀（如 `doc.pdf::$DATA`、`file.txt:hidden`）。
+  ///
+  /// 会保留 Windows 盘符前缀（如 `C:`、`G:`），仅检查盘符以外路径段中的冒号。
+  static bool hasNtfsAdsSuffix(String rawPath) {
+    final trimmed = rawPath.trim();
+    if (trimmed.isEmpty) return false;
+    final normalized = trimmed.replaceAll('\\', '/');
+    final segments = normalized.split('/');
+    for (var i = 0; i < segments.length; i++) {
+      final seg = segments[i];
+      if (seg.isEmpty) continue;
+      if (i == 0 && seg.length == 2 && seg.codeUnitAt(1) == 0x3A) {
+        final c = seg.codeUnitAt(0);
+        final isAsciiLetter =
+            (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A);
+        if (isAsciiLetter) continue;
+      }
+      if (seg.contains(':')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// 判断本地路径是否属于危险路径（UNC、Windows 设备路径、NUL、NTFS ADS 或可执行/脚本后缀）。
+  static bool isDangerousLocalPath(String rawPath) {
+    final trimmed = rawPath.trim();
+    if (trimmed.isEmpty) return false;
+    if (trimmed.contains('\x00')) return true;
+    if (isBlockedUncOrDevicePath(trimmed)) return true;
+    if (hasNtfsAdsSuffix(trimmed)) return true;
+    if (isBlockedExecutablePath(trimmed)) return true;
+    return false;
+  }
+
+  /// 校验本地读取或定位路径（预览、AI 文档读取、`revealInFolder` 等场景）：阻止空路径、NUL、UNC 及 Windows 设备路径。
   static PathValidationResult validateLocalPathForRead(String rawPath) {
     final trimmed = rawPath.trim();
     if (trimmed.isEmpty) {
@@ -178,7 +218,7 @@ abstract final class FilePathSecurity {
     return const PathValidationResult.ok();
   }
 
-  /// 校验桌面打开或定位路径（`openAttachment` / `revealInFolder`）：
+  /// 校验桌面打开路径（`openAttachment`）：
   /// 阻止 UNC、Windows 设备路径以及所有可执行/脚本扩展名。
   static PathValidationResult validateLocalPathForOpen(String rawPath) {
     final readCheck = validateLocalPathForRead(rawPath);
@@ -201,9 +241,9 @@ abstract final class FilePathSecurity {
         isBlockedUncOrDevicePath(value);
   }
 
-  /// 对不可信或外部导入的导图项目 JSON 做深拷贝脱敏，不修改调用方原始 Map。
+  /// 对远端不可信分享导图项目 JSON 做深拷贝全量脱敏，不修改调用方原始 Map。
   ///
-  /// 会清理顶层 `nodes` 与所有 `sheets[*].nodes` 中的：
+  /// 会剥离顶层 `nodes` 与所有 `sheets[*].nodes` 中的全部本地路径：
   /// - `payload.imageLocalPath`、`payload.imageManagedPath`
   /// - 疑似本地/UNC 路径的 `payload.thumbnailSourceKey`
   /// - `payload.fileRef.localPath`、`attachments[*].localPath` 及非 URL 附件的 `target`
@@ -216,10 +256,37 @@ abstract final class FilePathSecurity {
     Map<String, dynamic> rawProjectJson, {
     bool stripSharePrivateFields = false,
   }) {
+    return _sanitizeProjectJson(
+      rawProjectJson,
+      stripAllLocalPaths: true,
+      stripSharePrivateFields: stripSharePrivateFields,
+    );
+  }
+
+  /// 对本地整库 `.zip` 备份或本地 `.json` 备份导入的项目 JSON 做深拷贝安全清洗。
+  ///
+  /// 仅拦截并剥离危险路径（UNC、Windows 设备路径、NUL、NTFS ADS、可执行/脚本后缀）
+  /// 以及 `harness.resumeCommand`，保留用户本机合法的本地文件路径与 `harness.workspacePath`。
+  static Map<String, dynamic> sanitizeProjectJsonForLocalBackup(
+    Map<String, dynamic> rawProjectJson,
+  ) {
+    return _sanitizeProjectJson(
+      rawProjectJson,
+      stripAllLocalPaths: false,
+      stripSharePrivateFields: false,
+    );
+  }
+
+  static Map<String, dynamic> _sanitizeProjectJson(
+    Map<String, dynamic> rawProjectJson, {
+    required bool stripAllLocalPaths,
+    required bool stripSharePrivateFields,
+  }) {
     final cloned =
         jsonDecode(jsonEncode(rawProjectJson)) as Map<String, dynamic>;
     _sanitizeNodesMap(
       cloned['nodes'],
+      stripAllLocalPaths: stripAllLocalPaths,
       stripSharePrivateFields: stripSharePrivateFields,
     );
     final sheets = cloned['sheets'];
@@ -228,6 +295,7 @@ abstract final class FilePathSecurity {
         if (sheet is Map<String, dynamic>) {
           _sanitizeNodesMap(
             sheet['nodes'],
+            stripAllLocalPaths: stripAllLocalPaths,
             stripSharePrivateFields: stripSharePrivateFields,
           );
         }
@@ -238,6 +306,7 @@ abstract final class FilePathSecurity {
 
   static void _sanitizeNodesMap(
     dynamic rawNodes, {
+    required bool stripAllLocalPaths,
     required bool stripSharePrivateFields,
   }) {
     if (rawNodes is! Map<String, dynamic>) return;
@@ -246,12 +315,27 @@ abstract final class FilePathSecurity {
 
       final payload = value['payload'];
       if (payload is Map<String, dynamic>) {
-        payload.remove('imageLocalPath');
-        payload.remove('imageManagedPath');
+        if (stripAllLocalPaths) {
+          payload.remove('imageLocalPath');
+          payload.remove('imageManagedPath');
 
-        final thumbKey = payload['thumbnailSourceKey'];
-        if (thumbKey is String && looksLikeLocalPath(thumbKey)) {
-          payload.remove('thumbnailSourceKey');
+          final thumbKey = payload['thumbnailSourceKey'];
+          if (thumbKey is String && looksLikeLocalPath(thumbKey)) {
+            payload.remove('thumbnailSourceKey');
+          }
+        } else {
+          final imgLocal = payload['imageLocalPath'];
+          if (imgLocal is String && isDangerousLocalPath(imgLocal)) {
+            payload.remove('imageLocalPath');
+          }
+          final imgManaged = payload['imageManagedPath'];
+          if (imgManaged is String && isDangerousLocalPath(imgManaged)) {
+            payload.remove('imageManagedPath');
+          }
+          final thumbKey = payload['thumbnailSourceKey'];
+          if (thumbKey is String && isDangerousLocalPath(thumbKey)) {
+            payload.remove('thumbnailSourceKey');
+          }
         }
 
         String? strippedOnlineUrl;
@@ -283,7 +367,11 @@ abstract final class FilePathSecurity {
                   (strippedDownloadUrl != null &&
                       fallback == strippedDownloadUrl) ||
                   fallback.contains('/api/share/files/'));
-          _sanitizeAttachmentMap(fileRef, keepWebUrl: !shouldStripFallback);
+          _sanitizeAttachmentMap(
+            fileRef,
+            stripAllLocalPaths: stripAllLocalPaths,
+            keepWebUrl: !shouldStripFallback,
+          );
         }
       }
 
@@ -291,14 +379,24 @@ abstract final class FilePathSecurity {
       if (attachments is List) {
         for (final item in attachments) {
           if (item is Map<String, dynamic>) {
-            _sanitizeAttachmentMap(item);
+            _sanitizeAttachmentMap(
+              item,
+              stripAllLocalPaths: stripAllLocalPaths,
+            );
           }
         }
       }
 
       final harness = value['harness'];
       if (harness is Map<String, dynamic>) {
-        harness.remove('workspacePath');
+        if (stripAllLocalPaths) {
+          harness.remove('workspacePath');
+        } else {
+          final workspacePath = harness['workspacePath'];
+          if (workspacePath is String && isDangerousLocalPath(workspacePath)) {
+            harness.remove('workspacePath');
+          }
+        }
         harness.remove('resumeCommand');
       }
     }
@@ -306,15 +404,30 @@ abstract final class FilePathSecurity {
 
   static void _sanitizeAttachmentMap(
     Map<String, dynamic> map, {
+    required bool stripAllLocalPaths,
     bool keepWebUrl = true,
   }) {
-    map.remove('localPath');
+    if (stripAllLocalPaths) {
+      map.remove('localPath');
+    } else {
+      final localPath = map['localPath'];
+      if (localPath is String && isDangerousLocalPath(localPath)) {
+        map.remove('localPath');
+      }
+    }
     if (!keepWebUrl) {
       map.remove('webFallbackUrl');
     }
     final isUrl = map['isUrl'] == true;
     if (!isUrl && map.containsKey('target')) {
-      map['target'] = '';
+      if (stripAllLocalPaths) {
+        map['target'] = '';
+      } else {
+        final target = map['target'];
+        if (target is String && isDangerousLocalPath(target)) {
+          map['target'] = '';
+        }
+      }
     }
   }
 }

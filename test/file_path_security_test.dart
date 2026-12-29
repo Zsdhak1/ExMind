@@ -308,7 +308,57 @@ void main() {
       }
     });
 
+    test('detects NTFS ADS suffixes without false positives on Windows drive letters', () {
+      const adsPaths = <String>[
+        r'C:\Users\alice\doc.pdf::$DATA',
+        r'G:\docs\report.pdf:hidden',
+        r'C:\dir:stream\file.txt',
+        'payload.exe::\$DATA',
+        '/tmp/file.txt:stream',
+      ];
+      for (final path in adsPaths) {
+        expect(
+          FilePathSecurity.hasNtfsAdsSuffix(path),
+          isTrue,
+          reason: 'Expected ADS detection for $path',
+        );
+        expect(
+          FilePathSecurity.isDangerousLocalPath(path),
+          isTrue,
+          reason: 'Expected dangerous local path for $path',
+        );
+      }
+
+      const safePaths = <String>[
+        r'C:\Users\alice\Documents\report.pdf',
+        r'G:\Photos\diagram.png',
+        r'D:\workspace\ExMind',
+        '/Users/alice/Documents/notes.md',
+        '/home/alice/repo',
+      ];
+      for (final path in safePaths) {
+        expect(
+          FilePathSecurity.hasNtfsAdsSuffix(path),
+          isFalse,
+          reason: 'Expected no ADS for $path',
+        );
+        expect(
+          FilePathSecurity.isDangerousLocalPath(path),
+          isFalse,
+          reason: 'Expected safe local path for $path',
+        );
+      }
+    });
+
     test('enforces strict online-open extension allowlist case-insensitively with trailing dot/space trimming', () {
+      expect(
+        FilePathSecurity.allowedOnlineOpenExtensions,
+        containsAll(const <String>['doc', 'ppt', 'xls', 'docx', 'pptx', 'xlsx']),
+      );
+      expect(
+        FilePathSecurity.allowedOnlineOpenExtensions,
+        isNot(contains('svg')),
+      );
       for (final ext in FilePathSecurity.allowedOnlineOpenExtensions) {
         expect(
           FilePathSecurity.isAllowedOnlineOpenExtension('doc.$ext'),
@@ -331,6 +381,8 @@ void main() {
         'evil.vbs',
         'evil.sh',
         'evil.html',
+        'evil.svg',
+        'evil.docm',
         'evil.bin',
         'no_extension',
       ]) {
@@ -389,10 +441,102 @@ void main() {
       expect(privPayload.fileRef?.webFallbackUrl, isNull);
     });
 
-    test('MindMapIoCodec.importProjectFromJson strips local, managed, and harness paths across all sheets', () {
-      final rawJsonText = jsonEncode(_buildUntrustedProjectJson());
-      final imported = MindMapIoCodec.importProjectFromJson(rawJsonText);
-      _assertAllLocalPathsCleared(imported);
+    test('MindMapIoCodec.importProjectFromJson preserves legitimate local paths while stripping dangerous paths and resumeCommand', () {
+      final rawProject = _buildUntrustedProjectJson();
+      // Add a node with legitimate local paths (C:\ / G:\) and an ADS path to verify selective sanitization.
+      final nodesMap = rawProject['nodes'] as Map<String, dynamic>;
+      nodesMap['safe_local'] = MindNode(
+        id: 'safe_local',
+        parentId: 'root',
+        title: '合法本地节点',
+        kind: NodeKind.image,
+        payload: NodePayload(
+          imageLocalPath: r'G:\Pictures\architecture.png',
+          imageManagedPath: r'C:\Users\alice\AppData\ExMind\managed\arch.png',
+          thumbnailSourceKey: r'G:\Pictures\architecture.png',
+          fileRef: const AttachmentRef(
+            id: 'f_safe_pdf',
+            name: 'spec.pdf',
+            localPath: r'C:\Users\alice\Docs\spec.pdf',
+          ),
+        ),
+        attachments: const <AttachmentRef>[
+          AttachmentRef(
+            id: 'att_safe_pdf',
+            name: 'manual.pdf',
+            localPath: r'G:\Docs\manual.pdf',
+          ),
+          AttachmentRef(
+            id: 'att_ads',
+            name: 'ads.pdf',
+            localPath: r'C:\Users\alice\Docs\ads.pdf::$DATA',
+          ),
+        ],
+        harness: HarnessBinding(
+          harnessName: 'Codex',
+          sessionId: 'sess_safe',
+          workspacePath: r'C:\Users\alice\Projects\ExMind',
+          resumeCommand: 'powershell -enc malicious',
+          updatedAt: DateTime.utc(2026, 12, 28, 10, 0),
+        ),
+        createdAt: DateTime.utc(2026, 12, 28, 10, 0),
+        updatedAt: DateTime.utc(2026, 12, 28, 10, 0),
+      ).toJson();
+
+      final imported = MindMapIoCodec.importProjectFromJson(
+        jsonEncode(rawProject),
+      );
+
+      // Legitimate local paths are preserved
+      final safeNode = imported.nodes['safe_local']!;
+      expect(safeNode.payload!.imageLocalPath, r'G:\Pictures\architecture.png');
+      expect(
+        safeNode.payload!.imageManagedPath,
+        r'C:\Users\alice\AppData\ExMind\managed\arch.png',
+      );
+      expect(
+        safeNode.payload!.thumbnailSourceKey,
+        r'G:\Pictures\architecture.png',
+      );
+      expect(
+        safeNode.payload!.fileRef!.localPath,
+        r'C:\Users\alice\Docs\spec.pdf',
+      );
+      expect(safeNode.attachments[0].localPath, r'G:\Docs\manual.pdf');
+      expect(safeNode.harness!.workspacePath, r'C:\Users\alice\Projects\ExMind');
+
+      // Existing legitimate managed/workspace paths from fixture are preserved
+      expect(
+        imported.nodes['img_1']!.payload!.imageManagedPath,
+        r'C:\Users\victim\AppData\ExMind\managed\secret.png',
+      );
+      expect(
+        imported.nodes['file_1']!.harness!.workspacePath,
+        r'C:\Users\victim\SecretRepo',
+      );
+      expect(
+        imported.nodes['file_priv']!.payload!.fileRef!.localPath,
+        '/etc/passwd',
+      );
+
+      // Dangerous paths (UNC, ADS, executable extensions) and resumeCommand are stripped across all sheets
+      expect(imported.nodes['img_1']!.payload!.imageLocalPath, isNull);
+      expect(imported.nodes['img_1']!.payload!.thumbnailSourceKey, isNull);
+      expect(imported.nodes['file_1']!.payload!.fileRef!.localPath, isNull);
+      expect(imported.nodes['file_1']!.attachments[0].localPath, isNull);
+      expect(imported.nodes['file_1']!.harness!.resumeCommand, isNull);
+      expect(safeNode.attachments[1].localPath, isNull); // ADS stripped
+      expect(safeNode.harness!.resumeCommand, isNull);
+
+      final sheet2Root = imported.resolvedSheets[1].nodes['s2_root']!;
+      expect(
+        sheet2Root.payload!.imageLocalPath,
+        '/Users/victim/Pictures/private.png',
+      );
+      expect(sheet2Root.payload!.fileRef!.localPath, isNull); // UNC + ps1
+      expect(sheet2Root.attachments[0].localPath, isNull); // .exe
+      expect(sheet2Root.harness!.workspacePath, '/home/victim/repo');
+      expect(sheet2Root.harness!.resumeCommand, isNull);
 
       // Safe web URLs remain intact
       expect(
@@ -405,7 +549,7 @@ void main() {
       );
     });
 
-    test('WorkspaceBackupService strips local, managed, and harness paths on restore', () async {
+    test('WorkspaceBackupService preserves legitimate local paths while stripping dangerous paths and resumeCommand on restore', () async {
       final storage = InMemoryStorageRepository();
       final controller = MindMapController(
         storage: storage,
@@ -464,7 +608,36 @@ void main() {
 
       final restored = await storage.loadProject('proj_untrusted');
       expect(restored, isNotNull);
-      _assertAllLocalPathsCleared(restored!);
+
+      // Legitimate local paths are preserved
+      expect(
+        restored!.nodes['img_1']!.payload!.imageManagedPath,
+        r'C:\Users\victim\AppData\ExMind\managed\secret.png',
+      );
+      expect(
+        restored.nodes['file_1']!.harness!.workspacePath,
+        r'C:\Users\victim\SecretRepo',
+      );
+      final sheet2Root = restored.resolvedSheets[1].nodes['s2_root']!;
+      expect(
+        sheet2Root.payload!.imageLocalPath,
+        '/Users/victim/Pictures/private.png',
+      );
+      expect(
+        sheet2Root.payload!.imageManagedPath,
+        '/Users/victim/Library/ExMind/private.png',
+      );
+      expect(sheet2Root.harness!.workspacePath, '/home/victim/repo');
+
+      // Dangerous paths (UNC, executable extensions) and resumeCommand are stripped across all sheets
+      expect(restored.nodes['img_1']!.payload!.imageLocalPath, isNull);
+      expect(restored.nodes['img_1']!.payload!.thumbnailSourceKey, isNull);
+      expect(restored.nodes['file_1']!.payload!.fileRef!.localPath, isNull);
+      expect(restored.nodes['file_1']!.attachments[0].localPath, isNull);
+      expect(restored.nodes['file_1']!.harness!.resumeCommand, isNull);
+      expect(sheet2Root.payload!.fileRef!.localPath, isNull);
+      expect(sheet2Root.attachments[0].localPath, isNull);
+      expect(sheet2Root.harness!.resumeCommand, isNull);
     });
   });
 
@@ -491,7 +664,7 @@ void main() {
       }
     });
 
-    test('openAttachment and revealInFolder reject existing local files with blocked executable extensions', () async {
+    test('openAttachment rejects blocked executable extensions while revealInFolder allows locating script files', () async {
       final dir = await Directory.systemTemp.createTemp('exmind_sec_att_');
       addTearDown(() => dir.delete(recursive: true));
 
@@ -502,6 +675,7 @@ void main() {
         'script.bat.',
         'script.PS1  ',
         'drop.sh',
+        'index.js',
         'evil.vbs',
       ]) {
         final file = File('${dir.path}${Platform.pathSeparator}$name');
@@ -515,12 +689,13 @@ void main() {
           isFalse,
           reason: 'openAttachment should block executable $name',
         );
+        expect(openRes.message, contains('安全策略'));
 
         final revealRes = await service.revealInFolder(file.path);
         expect(
-          revealRes.ok,
-          isFalse,
-          reason: 'revealInFolder should block executable $name',
+          revealRes.message,
+          isNot(contains('安全策略')),
+          reason: 'revealInFolder should not block local script $name with executable policy',
         );
       }
     });

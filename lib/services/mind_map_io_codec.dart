@@ -106,7 +106,7 @@ class MindMapIoCodec {
       throw const FormatException('JSON 格式不正确，根节点应为对象');
     }
     final sanitized =
-        FilePathSecurity.sanitizeProjectJsonForUntrustedInput(decoded);
+        FilePathSecurity.sanitizeProjectJsonForLocalBackup(decoded);
     final parsed = MindMapProject.fromJson(sanitized);
     if (parsed.nodes.isEmpty || !parsed.nodes.containsKey(parsed.rootNodeId)) {
       throw const FormatException('JSON 缺少有效的 nodes 或 rootNodeId');

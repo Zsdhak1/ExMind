@@ -207,7 +207,7 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
     if (trimmed.isEmpty) {
       return const AttachmentActionResult.fail('没有可定位的本地路径');
     }
-    final validation = FilePathSecurity.validateLocalPathForOpen(trimmed);
+    final validation = FilePathSecurity.validateLocalPathForRead(trimmed);
     if (!validation.isAllowed) {
       return AttachmentActionResult.fail(
         validation.reason ?? '出于安全策略，已阻止定位该本地路径',

@@ -168,7 +168,7 @@ abstract final class WorkspaceBackupService {
           backup.index = ProjectIndex.fromJson(json);
         } else if (path.startsWith('projects/')) {
           final sanitized =
-              FilePathSecurity.sanitizeProjectJsonForUntrustedInput(json);
+              FilePathSecurity.sanitizeProjectJsonForLocalBackup(json);
           final project = MindMapProject.fromJson(sanitized);
           if (json['id'] == null ||
               project.id.isEmpty ||
