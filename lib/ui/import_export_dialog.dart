@@ -1,10 +1,15 @@
+import 'dart:math' as math;
+
 import 'package:aether_ui/aether_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
 enum ImportExportAction {
   exportPng,
   copyPng,
+  exportSvg,
+  exportPdf,
   exportMarkdown,
+  exportXmind,
   exportJson,
   importFile,
   exportWorkspaceBackup,
@@ -90,8 +95,12 @@ Future<ImportExportAction?> showImportExportDialog(
         );
       }
 
-      return SingleChildScrollView(
-        child: Column(
+      final maxBodyHeight =
+          math.max(260.0, math.min(520.0, MediaQuery.sizeOf(dialogCtx).height * 0.62));
+      return ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxBodyHeight),
+        child: SingleChildScrollView(
+          child: Column(
           key: const ValueKey('import_export_dialog'),
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -130,11 +139,35 @@ Future<ImportExportAction?> showImportExportDialog(
                   ),
                   const AetherDivider(insetStart: 12, insetEnd: 12),
                   actionItem(
+                    key: const ValueKey('action_export_svg'),
+                    icon: AetherIcons.description,
+                    title: '导出矢量 SVG 图片 (.svg)',
+                    subtitle: '无限缩放不失真，保留连线、外框、概要与手绘标注',
+                    action: ImportExportAction.exportSvg,
+                  ),
+                  const AetherDivider(insetStart: 12, insetEnd: 12),
+                  actionItem(
+                    key: const ValueKey('action_export_pdf'),
+                    icon: AetherIcons.article,
+                    title: '导出矢量 PDF 文档 (.pdf)',
+                    subtitle: '支持单页自适应与多页平铺打印，内嵌高清中文字体',
+                    action: ImportExportAction.exportPdf,
+                  ),
+                  const AetherDivider(insetStart: 12, insetEnd: 12),
+                  actionItem(
                     key: const ValueKey('action_export_markdown'),
                     icon: AetherIcons.article,
                     title: '导出 Markdown 大纲 (.md)',
-                    subtitle: '保留层级结构、任务复选框、备注与链接',
+                    subtitle: '保留多画布、任务复选框、代码、指标、标注与备注',
                     action: ImportExportAction.exportMarkdown,
+                  ),
+                  const AetherDivider(insetStart: 12, insetEnd: 12),
+                  actionItem(
+                    key: const ValueKey('action_export_xmind'),
+                    icon: AetherIcons.download,
+                    title: '导出通用导图包 (.xmind)',
+                    subtitle: '保留多画布、主题层级、备注、任务与外框概要联系线',
+                    action: ImportExportAction.exportXmind,
                   ),
                   const AetherDivider(insetStart: 12, insetEnd: 12),
                   actionItem(
@@ -212,6 +245,7 @@ Future<ImportExportAction?> showImportExportDialog(
               ),
             ),
           ],
+        ),
         ),
       );
     },

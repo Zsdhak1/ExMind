@@ -61,6 +61,8 @@ if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
       'md' || 'markdown' => 'text/markdown',
       'png' => 'image/png',
       'jpg' || 'jpeg' => 'image/jpeg',
+      'svg' => 'image/svg+xml',
+      'pdf' => 'application/pdf',
       'xmind' => 'application/octet-stream',
       _ => 'application/octet-stream',
     };

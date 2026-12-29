@@ -74,6 +74,10 @@ extension _WorkbenchMediaIoExt on _WorkbenchPageState {
               ? AetherFeedbackTone.success
               : AetherFeedbackTone.warning,
         );
+      case ImportExportAction.exportSvg:
+        await _exportProjectSvg(project);
+      case ImportExportAction.exportPdf:
+        await _exportProjectPdf(project);
       case ImportExportAction.exportMarkdown:
         final md = MindMapIoCodec.exportProjectToMarkdown(project);
         final saved = await ExportFileService.instance.saveTextFile(
@@ -92,6 +96,19 @@ extension _WorkbenchMediaIoExt on _WorkbenchPageState {
           AetherToastManager.of(context)
               .show('已复制导出 Markdown 到剪贴板', tone: AetherFeedbackTone.success);
         }
+      case ImportExportAction.exportXmind:
+        final xmindBytes = MindMapIoCodec.exportProjectToXmind(project);
+        final saved = await ExportFileService.instance.saveBinaryFile(
+          suggestedFileName: '${project.name}.xmind',
+          bytes: xmindBytes,
+          filterLabel: '通用导图包',
+          extension: 'xmind',
+        );
+        if (!mounted || saved == null) return;
+        AetherToastManager.of(context).show(
+          '已导出 .xmind 导图包（${project.resolvedSheets.length} 张画布）：$saved',
+          tone: AetherFeedbackTone.success,
+        );
       case ImportExportAction.exportJson:
         final jsonText = MindMapIoCodec.exportProjectToJson(project);
         final saved = await ExportFileService.instance.saveTextFile(
@@ -135,8 +152,10 @@ extension _WorkbenchMediaIoExt on _WorkbenchPageState {
           }
           await ctrl.importProject(imported);
           if (!mounted) return;
+          final sheetCount = imported.resolvedSheets.length;
+          final sheetHint = sheetCount > 1 ? '，$sheetCount 张画布' : '';
           AetherToastManager.of(context).show(
-            '已导入导图「${imported.name}」（共 ${imported.nodes.length} 个主题）',
+            '已导入导图「${imported.name}」（共 ${imported.nodes.length} 个主题$sheetHint）',
             tone: AetherFeedbackTone.success,
           );
         } catch (e) {
@@ -145,6 +164,251 @@ extension _WorkbenchMediaIoExt on _WorkbenchPageState {
               .show('导入失败：$e', tone: AetherFeedbackTone.danger);
         }
     }
+  }
+
+  Future<void> _exportProjectSvg(MindMapProject project) async {
+    final sheets = project.resolvedSheets;
+    var exportAll = false;
+    if (sheets.length > 1) {
+      final choice = await showAetherDialog<bool>(
+        context: context,
+        width: 420,
+        adaptToBottomSheet: true,
+        header: const Text('导出矢量 SVG'),
+        builder: (ctx) => AetherCard(
+          variant: AetherCardVariant.outlined,
+          padding: const EdgeInsets.all(4),
+          magneticHover: false,
+          elevateOnHover: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AetherListItem(
+                key: const ValueKey('svg_scope_active'),
+                title: '仅导出当前画布',
+                subtitle: '生成单张矢量 SVG 文件，适合嵌入文档或演示稿',
+                onPressed: () => Navigator.of(ctx).pop(false),
+              ),
+              const AetherDivider(insetStart: 12, insetEnd: 12),
+              AetherListItem(
+                key: const ValueKey('svg_scope_all'),
+                title: '导出全部 ${sheets.length} 张画布',
+                subtitle: '按画布顺序垂直拼合为单张完整矢量 SVG',
+                onPressed: () => Navigator.of(ctx).pop(true),
+              ),
+            ],
+          ),
+        ),
+        footer: Builder(
+          builder: (ctx) => Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              AetherButton(
+                label: '取消',
+                variant: AetherButtonVariant.text,
+                tone: AetherTone.neutral,
+                size: AetherControlSize.small,
+                onPressed: () => Navigator.of(ctx).pop(),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (!mounted || choice == null) return;
+      exportAll = choice;
+    }
+
+    final scheme = Theme.of(context).colorScheme;
+    final svg = MindMapSvgExporter.exportProjectToSvg(
+      project,
+      options: SvgExportOptions(
+        darkMode: scheme.brightness == Brightness.dark,
+        rootPrimary: scheme.primary,
+        exportAllSheets: exportAll,
+      ),
+    );
+    final saved = await ExportFileService.instance.saveTextFile(
+      suggestedFileName: '${project.name}.svg',
+      content: svg,
+      filterLabel: 'SVG 矢量图片',
+      extension: 'svg',
+    );
+    if (!mounted) return;
+    if (saved != null) {
+      AetherToastManager.of(context)
+          .show('已导出矢量 SVG：$saved', tone: AetherFeedbackTone.success);
+    } else if (!ExportFileService.instance.supportsLocalDialogs) {
+      await Clipboard.setData(ClipboardData(text: svg));
+      if (!mounted) return;
+      AetherToastManager.of(context)
+          .show('已复制导出 SVG 代码到剪贴板', tone: AetherFeedbackTone.success);
+    }
+  }
+
+  Future<Uint8List?> _loadBundledFontBytes(String assetPath) async {
+    try {
+      final data = await rootBundle.load(assetPath);
+      return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _exportProjectPdf(MindMapProject project) async {
+    final sheets = project.resolvedSheets;
+    var paginationMode = PdfPaginationMode.fitToPage;
+    var orientation = PdfPageOrientation.auto;
+    var exportAll = sheets.length > 1;
+
+    final confirmed = await showAetherDialog<bool>(
+      context: context,
+      width: 440,
+      adaptToBottomSheet: true,
+      header: const Text('导出矢量 PDF'),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              AetherCard(
+                variant: AetherCardVariant.outlined,
+                padding: const EdgeInsets.all(4),
+                magneticHover: false,
+                elevateOnHover: false,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    AetherListItem(
+                      key: const ValueKey('pdf_mode_fit'),
+                      title: '单页自适应（每画布一页）',
+                      subtitle: '自动缩放整张导图适配单页，适合屏幕阅读与归档',
+                      trailing: paginationMode == PdfPaginationMode.fitToPage
+                          ? const AetherIcon(AetherIcons.check, size: 16)
+                          : null,
+                      onPressed: () => setDialogState(
+                        () => paginationMode = PdfPaginationMode.fitToPage,
+                      ),
+                    ),
+                    const AetherDivider(insetStart: 12, insetEnd: 12),
+                    AetherListItem(
+                      key: const ValueKey('pdf_mode_tiled'),
+                      title: '多页平铺打印（大图分块）',
+                      subtitle: '将超宽导图按清晰比例切分多页，附页码与裁切参考线',
+                      trailing: paginationMode == PdfPaginationMode.tiled
+                          ? const AetherIcon(AetherIcons.check, size: 16)
+                          : null,
+                      onPressed: () => setDialogState(
+                        () => paginationMode = PdfPaginationMode.tiled,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              AetherCard(
+                variant: AetherCardVariant.outlined,
+                padding: const EdgeInsets.all(4),
+                magneticHover: false,
+                elevateOnHover: false,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    AetherListItem(
+                      title: '页面方向',
+                      subtitle: switch (orientation) {
+                        PdfPageOrientation.auto => '自动匹配画布宽高比',
+                        PdfPageOrientation.landscape => '固定横向（Landscape）',
+                        PdfPageOrientation.portrait => '固定纵向（Portrait）',
+                      },
+                      onPressed: () => setDialogState(() {
+                        orientation = switch (orientation) {
+                          PdfPageOrientation.auto =>
+                            PdfPageOrientation.landscape,
+                          PdfPageOrientation.landscape =>
+                            PdfPageOrientation.portrait,
+                          PdfPageOrientation.portrait =>
+                            PdfPageOrientation.auto,
+                        };
+                      }),
+                    ),
+                    if (sheets.length > 1) ...[
+                      const AetherDivider(insetStart: 12, insetEnd: 12),
+                      AetherListItem(
+                        title: '画布范围',
+                        subtitle: exportAll
+                            ? '全部 ${sheets.length} 张画布'
+                            : '仅当前画布',
+                        onPressed: () =>
+                            setDialogState(() => exportAll = !exportAll),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      footer: Builder(
+        builder: (ctx) => Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          spacing: 8,
+          children: [
+            AetherButton(
+              label: '取消',
+              variant: AetherButtonVariant.text,
+              tone: AetherTone.neutral,
+              size: AetherControlSize.small,
+              onPressed: () => Navigator.of(ctx).pop(false),
+            ),
+            AetherButton(
+              key: const ValueKey('pdf_export_confirm'),
+              label: '导出 PDF',
+              variant: AetherButtonVariant.filled,
+              size: AetherControlSize.small,
+              onPressed: () => Navigator.of(ctx).pop(true),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+
+    final scheme = Theme.of(context).colorScheme;
+    final regularFontBytes = await _loadBundledFontBytes(
+      'assets/fonts/MiSans-Regular.subset.ttf',
+    );
+    final semiboldFontBytes = await _loadBundledFontBytes(
+      'assets/fonts/MiSans-Semibold.subset.ttf',
+    );
+    if (!mounted) return;
+
+    final result = MindMapPdfExporter.exportProjectToPdf(
+      project,
+      options: PdfExportOptions(
+        pageFormat: PdfPageFormat.a4,
+        orientation: orientation,
+        paginationMode: paginationMode,
+        exportAllSheets: exportAll,
+        darkMode: scheme.brightness == Brightness.dark,
+        rootPrimary: scheme.primary,
+        regularFontBytes: regularFontBytes,
+        semiboldFontBytes: semiboldFontBytes,
+      ),
+    );
+
+    final saved = await ExportFileService.instance.saveBinaryFile(
+      suggestedFileName: '${project.name}.pdf',
+      bytes: result.bytes,
+      filterLabel: 'PDF 矢量文档',
+      extension: 'pdf',
+    );
+    if (!mounted || saved == null) return;
+    AetherToastManager.of(context).show(
+      '已导出矢量 PDF（共 ${result.pageCount} 页）：$saved',
+      tone: AetherFeedbackTone.success,
+    );
   }
 
   Future<void> _workspaceBackup(ImportExportAction action) async {
