@@ -80,4 +80,21 @@ void main() {
     await repo.deleteProject('bad');
     expect(await badProject.exists(), false);
   });
+
+  test('projectExists 轻量校验支持区分存在、缺失与空文件', () async {
+    expect(await repo.projectExists('missing_proj'), isFalse);
+
+    final project = MindMapProject.createEmpty(id: 'proj_exists', name: '存在校验');
+    await repo.saveProject(project);
+    expect(await repo.projectExists('proj_exists'), isTrue);
+
+    final emptyFile = File(
+      '${tempDir.path}${Platform.pathSeparator}projects${Platform.pathSeparator}empty_proj.json',
+    );
+    await emptyFile.writeAsString('');
+    expect(await repo.projectExists('empty_proj'), isFalse);
+
+    await repo.deleteProject('proj_exists');
+    expect(await repo.projectExists('proj_exists'), isFalse);
+  });
 }

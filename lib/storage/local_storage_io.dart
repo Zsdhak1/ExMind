@@ -12,7 +12,8 @@ ProjectStorageRepository createPlatformStorageRepository() =>
     IoProjectStorageRepository();
 
 /// 桌面端本地文件存储：以易读的纯文本 JSON 分册存放在文档目录下 `ExMindData/`。
-class IoProjectStorageRepository implements ProjectStorageRepository {
+class IoProjectStorageRepository
+    implements ProjectStorageRepository, ProjectExistenceStorage {
   IoProjectStorageRepository({this._rootDir});
 
   static const JsonEncoder _prettyJson = JsonEncoder.withIndent('  ');
@@ -244,6 +245,16 @@ class IoProjectStorageRepository implements ProjectStorageRepository {
     final root = await _ensureRootDir();
     final file = File('${root.path}${Platform.pathSeparator}index.json');
     await _writeJsonFile(file, index.toJson());
+  }
+
+  @override
+  Future<bool> projectExists(String projectId) async {
+    final dir = await _ensureSubDir('projects');
+    final file = File(
+      '${dir.path}${Platform.pathSeparator}${_safeFileName(projectId)}.json',
+    );
+    final stat = await file.stat();
+    return stat.type == FileSystemEntityType.file && stat.size > 0;
   }
 
   @override

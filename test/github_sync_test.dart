@@ -7,6 +7,7 @@ import 'package:exmind/models/github_sync_config.dart';
 import 'package:exmind/models/mind_map_project.dart';
 import 'package:exmind/models/node_chat.dart';
 import 'package:exmind/models/project_index.dart';
+import 'package:exmind/models/sync_conflict_diff.dart';
 import 'package:exmind/services/github_oauth_helper.dart';
 import 'package:exmind/services/github_sync_service.dart';
 import 'package:exmind/state/mind_map_controller.dart';
@@ -84,6 +85,7 @@ class _MemStorage implements ProjectStorageRepository {
   ProjectIndex _index = ProjectIndex();
   final Map<String, MindMapProject> projects = <String, MindMapProject>{};
   final List<String> savedProjectIds = <String>[];
+  final List<String> loadedProjectIds = <String>[];
 
   @override
   Future<void> deleteProject(String projectId) async =>
@@ -99,8 +101,10 @@ class _MemStorage implements ProjectStorageRepository {
   Future<NodeChatHistory?> loadNodeChat(String nodeId) async => null;
 
   @override
-  Future<MindMapProject?> loadProject(String projectId) async =>
-      projects[projectId];
+  Future<MindMapProject?> loadProject(String projectId) async {
+    loadedProjectIds.add(projectId);
+    return projects[projectId];
+  }
 
   @override
   Future<void> saveIndex(ProjectIndex index) async => _index = index;
@@ -121,6 +125,17 @@ class _MemStorage implements ProjectStorageRepository {
   Future<void> saveProject(MindMapProject project) async {
     savedProjectIds.add(project.id);
     projects[project.id] = project;
+  }
+}
+
+class _LightExistenceMemStorage extends _MemStorage
+    implements ProjectExistenceStorage {
+  final List<String> projectExistsCallIds = <String>[];
+
+  @override
+  Future<bool> projectExists(String projectId) async {
+    projectExistsCallIds.add(projectId);
+    return projects.containsKey(projectId);
   }
 }
 
@@ -1362,6 +1377,248 @@ void main() {
       expect(
         pulled.map((e) => e.project.id).toList(),
         <String>['proj_no_sha', 'proj_empty_sha', 'proj_known'],
+      );
+    });
+
+    test('预检优先命中内存活动项目与轻量存在性校验，不触发全量 loadProject 反序列化', () async {
+      final storage = _LightExistenceMemStorage();
+      final remoteFiles = <String, ({String sha, MindMapProject project})>{};
+      final initialShas = <String, String>{};
+      final summaries = <ProjectSummary>[];
+
+      for (var i = 0; i < 6; i++) {
+        final id = 'proj_light_$i';
+        final sha = 'sha_light_$i';
+        final proj = MindMapProject.createEmpty(id: id, name: '轻量项目 $i');
+        await storage.saveProject(proj);
+        summaries.add(
+          ProjectSummary(
+            id: id,
+            name: proj.name,
+            updatedAt: proj.updatedAt,
+            nodeCount: proj.nodes.length,
+          ),
+        );
+        initialShas[id] = sha;
+        remoteFiles['exmind-data/projects/$id.json'] = (
+          sha: sha,
+          project: proj,
+        );
+      }
+      await storage.saveIndex(
+        ProjectIndex(
+          lastActiveProjectId: 'proj_light_0',
+          projects: summaries,
+        ),
+      );
+
+      final mockClient = MockClient((req) async {
+        if (req.method == 'GET' &&
+            req.url.path ==
+                '/repos/alice/exmind-vault/contents/exmind-data/projects') {
+          final list = remoteFiles.entries
+              .map(
+                (e) => <String, dynamic>{
+                  'name': e.key.split('/').last,
+                  'path': e.key,
+                  'sha': e.value.sha,
+                },
+              )
+              .toList();
+          return http.Response(jsonEncode(list), 200);
+        }
+        return http.Response('Not Found', 404);
+      });
+
+      final ctrl = MindMapController(
+        storage: storage,
+        githubSyncService: GitHubSyncService(client: mockClient),
+        persistAppearance: false,
+        enableLocalBridge: false,
+      );
+      await ctrl.initialize();
+      addTearDown(ctrl.dispose);
+
+      ctrl.updateGitHubSyncConfig(
+        GitHubSyncConfig(
+          enabled: true,
+          owner: 'alice',
+          repo: 'exmind-vault',
+          token: 'ghp_tok',
+          remoteShas: initialShas,
+        ),
+      );
+
+      storage.loadedProjectIds.clear();
+      storage.projectExistsCallIds.clear();
+
+      final count = await ctrl.pullProjectsFromGitHub();
+      expect(count, 6);
+      // 全程不应触发任何完整 JSON 反序列化
+      expect(storage.loadedProjectIds, isEmpty);
+      // 活动项目 proj_light_0 直接命中内存快路径，不走磁盘存在性校验
+      expect(storage.projectExistsCallIds, isNot(contains('proj_light_0')));
+      expect(
+        storage.projectExistsCallIds.toSet(),
+        <String>{
+          'proj_light_1',
+          'proj_light_2',
+          'proj_light_3',
+          'proj_light_4',
+          'proj_light_5',
+        },
+      );
+      expect(
+        ctrl.githubSyncConfig.lastSyncMessage,
+        contains('实际下载 0 个，跳过未变更 6 个'),
+      );
+    });
+
+    test('本地已修改但远端 SHA 未变时默认跳过并在日志中区分下载与跳过数，forceFullPull 可强制恢复云端版本',
+        () async {
+      final storage = _LightExistenceMemStorage();
+      final remoteActive =
+          MindMapProject.createEmpty(id: 'proj_active', name: '活动项目');
+      final remoteOther =
+          MindMapProject.createEmpty(id: 'proj_other', name: '其他项目');
+      await storage.saveProject(remoteActive);
+      await storage.saveProject(remoteOther);
+      await storage.saveIndex(
+        ProjectIndex(
+          lastActiveProjectId: 'proj_active',
+          projects: <ProjectSummary>[
+            ProjectSummary(
+              id: remoteActive.id,
+              name: remoteActive.name,
+              updatedAt: remoteActive.updatedAt,
+              nodeCount: remoteActive.nodes.length,
+            ),
+            ProjectSummary(
+              id: remoteOther.id,
+              name: remoteOther.name,
+              updatedAt: remoteOther.updatedAt,
+              nodeCount: remoteOther.nodes.length,
+            ),
+          ],
+        ),
+      );
+
+      final remoteFiles = <String, ({String sha, MindMapProject project})>{
+        'exmind-data/projects/proj_active.json': (
+          sha: 'sha_active_v1',
+          project: remoteActive,
+        ),
+        'exmind-data/projects/proj_other.json': (
+          sha: 'sha_other_v1',
+          project: remoteOther,
+        ),
+      };
+
+      final getPaths = <String>[];
+      final mockClient = MockClient((req) async {
+        if (req.method == 'GET') {
+          getPaths.add(req.url.path);
+        }
+        if (req.method == 'GET' &&
+            req.url.path ==
+                '/repos/alice/exmind-vault/contents/exmind-data/projects') {
+          final list = remoteFiles.entries
+              .map(
+                (e) => <String, dynamic>{
+                  'name': e.key.split('/').last,
+                  'path': e.key,
+                  'sha': e.value.sha,
+                },
+              )
+              .toList();
+          return http.Response(jsonEncode(list), 200);
+        }
+        const prefix = '/repos/alice/exmind-vault/contents/';
+        if (req.method == 'GET' && req.url.path.startsWith(prefix)) {
+          final relPath =
+              Uri.decodeComponent(req.url.path.substring(prefix.length));
+          final entry = remoteFiles[relPath]!;
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'sha': entry.sha,
+              'content': base64Encode(
+                utf8.encode(jsonEncode(entry.project.toJson())),
+              ),
+            }),
+            200,
+          );
+        }
+        return http.Response('Not Found', 404);
+      });
+
+      final ctrl = MindMapController(
+        storage: storage,
+        githubSyncService: GitHubSyncService(client: mockClient),
+        persistAppearance: false,
+        enableLocalBridge: false,
+      );
+      await ctrl.initialize();
+      addTearDown(ctrl.dispose);
+
+      // 记录初始同步基线 hash 与远端 SHA
+      final initialActiveHash = computeProjectSemanticHash(remoteActive);
+      final initialOtherHash = computeProjectSemanticHash(remoteOther);
+      ctrl.updateGitHubSyncConfig(
+        GitHubSyncConfig(
+          enabled: true,
+          owner: 'alice',
+          repo: 'exmind-vault',
+          token: 'ghp_tok',
+          remoteShas: const <String, String>{
+            'proj_active': 'sha_active_v1',
+            'proj_other': 'sha_other_v1',
+          },
+          syncedContentHashes: <String, String>{
+            'proj_active': initialActiveHash,
+            'proj_other': initialOtherHash,
+          },
+        ),
+      );
+
+      // 本地修改活动项目（远端 SHA 保持不变）
+      ctrl.addChildNode(ctrl.activeProject!.rootNodeId, startEdit: false);
+      await ctrl.flushSave(scheduleAutoSync: false);
+      expect(ctrl.activeProject!.nodes.length, 2);
+
+      // 1. 默认增量拉取：安全跳过，不覆盖本地改动，并在日志中明确区分下载数/跳过数/本地已修改保留数
+      getPaths.clear();
+      final incrementalCount = await ctrl.pullProjectsFromGitHub();
+      expect(incrementalCount, 2);
+      expect(getPaths, hasLength(1));
+      expect(ctrl.activeProject!.nodes.length, 2);
+      expect(ctrl.canUndo, isTrue);
+      expect(
+        ctrl.githubSyncConfig.lastSyncMessage,
+        contains('实际下载 0 个，跳过未变更 2 个'),
+      );
+      expect(
+        ctrl.githubSyncConfig.lastSyncMessage,
+        contains('保留 1 个本地已修改项目'),
+      );
+      expect(
+        ctrl.syncAuditLog.first.summary,
+        contains('实际下载 0 个，跳过未变更 2 个'),
+      );
+
+      // 2. 强制全量拉取：绕过 SHA 过滤，重新下载并恢复与远端一致的版本
+      getPaths.clear();
+      final forcedCount =
+          await ctrl.pullProjectsFromGitHub(forceFullPull: true);
+      expect(forcedCount, 2);
+      expect(getPaths, hasLength(3));
+      expect(ctrl.activeProject!.nodes.length, 1);
+      expect(
+        ctrl.githubSyncConfig.lastSyncMessage,
+        contains('强制全量拉取 2 个项目'),
+      );
+      expect(
+        ctrl.syncAuditLog.first.summary,
+        contains('强制全量拉取 2 个项目'),
       );
     });
   });
