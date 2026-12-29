@@ -708,5 +708,37 @@ void main() {
       // 20MB 上限在第 21 个 1MB 块到达时即刻中止流，不会读完 30 个块
       expect(chunksYielded, lessThan(25));
     });
+
+    test('拒绝包含 userInfo 的 URL 及 IPv4 兼容、NAT64、6to4 IPv6 地址，并放行公网 IPv6', () {
+      const blockedUrls = <String>[
+        'https://user:pass@93.184.216.34/doc.pdf',
+        'https://user@93.184.216.34/doc.pdf',
+        'https://example.com@127.0.0.1/doc.pdf',
+        'http://[::127.0.0.1]/doc.pdf',
+        'http://[::169.254.169.254]/latest/meta-data/',
+        'http://[::93.184.216.34]/doc.pdf',
+        'http://[64:ff9b::127.0.0.1]/doc.pdf',
+        'http://[64:ff9b::93.184.216.34]/doc.pdf',
+        'http://[2002:7f00:0001::1]/doc.pdf',
+        'http://[2002:5db8:d822::1]/doc.pdf',
+      ];
+      for (final url in blockedUrls) {
+        final uri = Uri.parse(url);
+        expect(
+          SsrfGuard.validateHttpUriSync(uri),
+          isNotNull,
+          reason: 'validateHttpUriSync should reject $url',
+        );
+        expect(
+          OnlineFileService.isSafeHttpUrl(url),
+          isFalse,
+          reason: 'isSafeHttpUrl should reject $url',
+        );
+      }
+
+      const publicIpv6 = 'https://[2606:2800:220:1:248:1893:25c8:1946]/doc.pdf';
+      expect(SsrfGuard.validateHttpUriSync(Uri.parse(publicIpv6)), isNull);
+      expect(OnlineFileService.isSafeHttpUrl(publicIpv6), isTrue);
+    });
   });
 }

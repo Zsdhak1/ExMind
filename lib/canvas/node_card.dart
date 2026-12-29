@@ -518,7 +518,14 @@ class _NodeCardState extends State<NodeCard> {
         NodePalette.resolveFontFallback(widget.canvasStyle.globalFontFamily);
     final cardRadius = style.borderRadius ?? (isRoot ? 16.0 : 10.0);
 
-    final effectiveTextBg = fillColor.a == 1 ? fillColor : surfaceBase;
+    final schemePalette = NodePalette.schemeById(widget.canvasStyle.colorSchemeId);
+    final canvasBg = NodePalette.parseHex(widget.canvasStyle.backgroundColorHex) ??
+        (isDark ? schemePalette.canvasBgDark : schemePalette.canvasBgLight);
+    final effectiveTextBg = isUnderline && fillMode == NodeFillMode.none
+        ? (fillColor.a == 1
+            ? fillColor
+            : Color.alphaBlend(fillColor, canvasBg))
+        : (fillColor.a == 1 ? fillColor : surfaceBase);
     final autoTextColor = isSolid
         ? (fillColor.computeLuminance() > 0.62
             ? const Color(0xFF0F172A)

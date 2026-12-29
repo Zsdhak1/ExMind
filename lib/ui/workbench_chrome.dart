@@ -58,6 +58,45 @@ Future<void> resolveGitHubConflictKeepBothWithToast(
   );
 }
 
+/// 从 GitHub 拉取全部项目并统一处理并发保护、冲突/备份摘要与错误提示。
+Future<void> pullGitHubProjectsWithToast(
+  BuildContext context,
+  MindMapController controller, {
+  bool forceFullPull = false,
+}) async {
+  if (controller.isSyncingGitHub) {
+    AetherToastManager.of(context).show(
+      '正在同步中，请稍候',
+      tone: AetherFeedbackTone.info,
+    );
+    return;
+  }
+  try {
+    final count = await controller.pullProjectsFromGitHub(
+      forceFullPull: forceFullPull,
+    );
+    if (!context.mounted) return;
+    final msg = controller.githubSyncConfig.lastSyncMessage ??
+        (count > 0
+            ? (forceFullPull
+                ? '已从 GitHub 强制全量拉取 $count 个项目'
+                : '已从 GitHub 拉取 $count 个项目')
+            : '云端导图已是最新状态');
+    AetherToastManager.of(context).show(
+      msg,
+      tone: controller.hasPendingSyncConflict
+          ? AetherFeedbackTone.warning
+          : AetherFeedbackTone.success,
+    );
+  } catch (e) {
+    if (!context.mounted) return;
+    AetherToastManager.of(context).show(
+      '拉取失败：$e',
+      tone: AetherFeedbackTone.danger,
+    );
+  }
+}
+
 /// GitHub 同步 SHA 冲突处理提示卡片（复用在设置页宽/窄布局）。
 class GitHubSyncConflictBanner extends StatelessWidget {
   const GitHubSyncConflictBanner({
@@ -1287,48 +1326,19 @@ class _TopBarGitHubSyncBadgeState extends State<_TopBarGitHubSyncBadge> {
         AetherMenuItem(
           '从云端拉取全部项目',
           icon: AetherIcons.cloudDownload,
-          onPressed: () async {
-            if (controller.isSyncingGitHub) return;
-            try {
-              final count = await controller.pullProjectsFromGitHub();
-              if (!context.mounted) return;
-              AetherToastManager.of(context).show(
-                controller.githubSyncConfig.lastSyncMessage ??
-                    '已从 GitHub 拉取 $count 个项目',
-                tone: AetherFeedbackTone.success,
-              );
-            } catch (e) {
-              if (!context.mounted) return;
-              AetherToastManager.of(context).show(
-                '拉取失败：$e',
-                tone: AetherFeedbackTone.danger,
-              );
-            }
-          },
+          onPressed: () =>
+              unawaited(pullGitHubProjectsWithToast(context, controller)),
         ),
         AetherMenuItem(
           '强制从云端全量拉取',
           icon: AetherIcons.refresh,
-          onPressed: () async {
-            if (controller.isSyncingGitHub) return;
-            try {
-              final count = await controller.pullProjectsFromGitHub(
-                forceFullPull: true,
-              );
-              if (!context.mounted) return;
-              AetherToastManager.of(context).show(
-                controller.githubSyncConfig.lastSyncMessage ??
-                    '已从 GitHub 强制全量拉取 $count 个项目',
-                tone: AetherFeedbackTone.success,
-              );
-            } catch (e) {
-              if (!context.mounted) return;
-              AetherToastManager.of(context).show(
-                '拉取失败：$e',
-                tone: AetherFeedbackTone.danger,
-              );
-            }
-          },
+          onPressed: () => unawaited(
+            pullGitHubProjectsWithToast(
+              context,
+              controller,
+              forceFullPull: true,
+            ),
+          ),
         ),
         if (gh.repoWebUri != null &&
             GitHubOAuthHelper.instance.supportsSystemBrowser)

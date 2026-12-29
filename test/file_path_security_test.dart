@@ -15,6 +15,7 @@ import 'package:exmind/services/media_preview_service_io.dart';
 import 'package:exmind/services/mind_map_io_codec.dart';
 import 'package:exmind/services/online_file_service_io.dart';
 import 'package:exmind/services/share_relay_service.dart';
+import 'package:exmind/services/thumbnail_service_io.dart';
 import 'package:exmind/services/workspace_backup_service.dart';
 import 'package:exmind/state/mind_map_controller.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -308,13 +309,14 @@ void main() {
       }
     });
 
-    test('detects NTFS ADS suffixes without false positives on Windows drive letters', () {
+    test('detects NTFS ADS suffixes without false positives on Windows drive letters or POSIX colons', () {
       const adsPaths = <String>[
         r'C:\Users\alice\doc.pdf::$DATA',
+        r'C:\Users\alice\doc.pdf::$data',
         r'G:\docs\report.pdf:hidden',
         r'C:\dir:stream\file.txt',
         'payload.exe::\$DATA',
-        '/tmp/file.txt:stream',
+        '/tmp/file.txt::\$DATA',
       ];
       for (final path in adsPaths) {
         expect(
@@ -327,6 +329,16 @@ void main() {
           isTrue,
           reason: 'Expected dangerous local path for $path',
         );
+        expect(
+          FilePathSecurity.validateLocalPathForRead(path).isAllowed,
+          isFalse,
+          reason: 'Expected read rejection for ADS path $path',
+        );
+        expect(
+          FilePathSecurity.validateLocalPathForOpen(path).isAllowed,
+          isFalse,
+          reason: 'Expected open rejection for ADS path $path',
+        );
       }
 
       const safePaths = <String>[
@@ -334,6 +346,7 @@ void main() {
         r'G:\Photos\diagram.png',
         r'D:\workspace\ExMind',
         '/Users/alice/Documents/notes.md',
+        '/Users/alice/meeting 10:30.pdf',
         '/home/alice/repo',
       ];
       for (final path in safePaths) {
@@ -347,7 +360,50 @@ void main() {
           isFalse,
           reason: 'Expected safe local path for $path',
         );
+        expect(
+          FilePathSecurity.validateLocalPathForRead(path).isAllowed,
+          isTrue,
+          reason: 'Expected read allowed for $path',
+        );
+        expect(
+          FilePathSecurity.validateLocalPathForOpen(path).isAllowed,
+          isTrue,
+          reason: 'Expected open allowed for $path',
+        );
       }
+
+      // Local backup sanitization preserves POSIX colon filenames.
+      final now = DateTime.utc(2026, 12, 28, 10, 0);
+      final sanitized = FilePathSecurity.sanitizeProjectJsonForLocalBackup(
+        MindMapProject(
+          id: 'proj_posix',
+          name: 'POSIX',
+          rootNodeId: 'root',
+          nodes: <String, MindNode>{
+            'root': MindNode(
+              id: 'root',
+              title: '会议纪要',
+              kind: NodeKind.file,
+              payload: NodePayload(
+                fileRef: const AttachmentRef(
+                  id: 'f_posix',
+                  name: 'meeting 10:30.pdf',
+                  localPath: '/Users/alice/meeting 10:30.pdf',
+                ),
+              ),
+              createdAt: now,
+              updatedAt: now,
+            ),
+          },
+          createdAt: now,
+          updatedAt: now,
+        ).toJson(),
+      );
+      final rootNode =
+          (sanitized['nodes'] as Map<String, dynamic>)['root'] as Map<String, dynamic>;
+      final fileRef =
+          (rootNode['payload'] as Map<String, dynamic>)['fileRef'] as Map<String, dynamic>;
+      expect(fileRef['localPath'], '/Users/alice/meeting 10:30.pdf');
     });
 
     test('enforces strict online-open extension allowlist case-insensitively with trailing dot/space trimming', () {
@@ -697,6 +753,47 @@ void main() {
           isNot(contains('安全策略')),
           reason: 'revealInFolder should not block local script $name with executable policy',
         );
+      }
+    });
+
+    test('openAttachment blocks symlink pointing to executable target', () async {
+      final dir = await Directory.systemTemp.createTemp('exmind_sec_link_');
+      addTearDown(() => dir.delete(recursive: true));
+
+      final targetExe = File('${dir.path}${Platform.pathSeparator}payload.cmd');
+      await targetExe.writeAsString('@echo off\necho blocked\n');
+
+      final linkPath = '${dir.path}${Platform.pathSeparator}innocent.pdf';
+      try {
+        await Link(linkPath).create(targetExe.path);
+      } on FileSystemException catch (e) {
+        // Windows without Developer Mode / admin privilege denies file symlinks (ERROR_PRIVILEGE_NOT_HELD = 1314).
+        markTestSkipped('Symlink creation unavailable in this environment: $e');
+        return;
+      }
+
+      final service = IoAttachmentService();
+      final res = await service.openAttachment(
+        AttachmentRef(id: 'att_link', name: 'innocent.pdf', localPath: linkPath),
+      );
+      expect(res.ok, isFalse);
+      expect(res.message, contains('安全策略'));
+    });
+
+    test('IoThumbnailService.generateThumbnailForLocalPath blocks UNC, device, and ADS paths', () async {
+      final service = IoThumbnailService();
+      for (final path in const <String>[
+        r'\\attacker\share\photo.png',
+        '//attacker/share/photo.png',
+        r'\\?\C:\secret\photo.png',
+        r'C:\secret\photo.png::$DATA',
+      ]) {
+        final thumb = await service.generateThumbnailForLocalPath(
+          path,
+          fileName: 'photo.png',
+          mimeType: 'image/png',
+        );
+        expect(thumb, isNull, reason: 'thumbnail should be blocked for $path');
       }
     });
   });

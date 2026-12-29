@@ -254,7 +254,40 @@ class IoProjectStorageRepository
       '${dir.path}${Platform.pathSeparator}${_safeFileName(projectId)}.json',
     );
     final stat = await file.stat();
-    return stat.type == FileSystemEntityType.file && stat.size > 0;
+    if (stat.type != FileSystemEntityType.file || stat.size < 2) {
+      return false;
+    }
+    RandomAccessFile? raf;
+    try {
+      raf = await file.open(mode: FileMode.read);
+      final headLen = stat.size < 64 ? stat.size : 64;
+      final head = await raf.read(headLen);
+      int? firstNonWs;
+      for (final b in head) {
+        if (b != 0x20 && b != 0x09 && b != 0x0A && b != 0x0D) {
+          firstNonWs = b;
+          break;
+        }
+      }
+      if (firstNonWs != 0x7B) return false;
+
+      final tailLen = stat.size < 64 ? stat.size : 64;
+      await raf.setPosition(stat.size - tailLen);
+      final tail = await raf.read(tailLen);
+      int? lastNonWs;
+      for (var i = tail.length - 1; i >= 0; i--) {
+        final b = tail[i];
+        if (b != 0x20 && b != 0x09 && b != 0x0A && b != 0x0D) {
+          lastNonWs = b;
+          break;
+        }
+      }
+      return lastNonWs == 0x7D;
+    } catch (_) {
+      return false;
+    } finally {
+      await raf?.close();
+    }
   }
 
   @override

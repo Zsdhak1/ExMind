@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import '../models/github_sync_config.dart';
 import '../models/mind_map_project.dart';
 import '../models/sync_conflict_diff.dart';
+import 'file_path_security.dart';
 
 enum GitHubPushOutcome {
   synced,
@@ -531,7 +532,9 @@ class GitHubSyncService {
         final decoded = utf8.decode(base64Decode(rawB64));
         final map = jsonDecode(decoded);
         if (map is Map<String, dynamic>) {
-          parsedProject = MindMapProject.fromJson(map);
+          parsedProject = MindMapProject.fromJson(
+            FilePathSecurity.sanitizeProjectJsonForLocalBackup(map),
+          );
         } else {
           decodeError = 'JSON 根节点不是对象';
         }
@@ -726,7 +729,7 @@ class GitHubSyncService {
       if (!name.toLowerCase().endsWith('.json') || path.isEmpty) continue;
 
       final entrySha = raw['sha']?.toString().trim() ?? '';
-      if (name.endsWith('.json') && entrySha.isNotEmpty) {
+      if (name.toLowerCase().endsWith('.json') && entrySha.isNotEmpty) {
         final candidateId = name.substring(0, name.length - 5);
         final knownSha = knownRemoteShas[candidateId]?.trim();
         if (candidateId.isNotEmpty &&

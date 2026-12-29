@@ -220,6 +220,79 @@ void main() {
       },
     );
 
+    testWidgets(
+      'completed underline NodeCard adapts contrast to custom dark canvas background under light theme',
+      (tester) async {
+        final node = MindNode(
+          id: 'task_done_underline',
+          title: 'Completed underline task',
+          isTask: true,
+          isDone: true,
+          style: NodeStyle(shape: NodeShape.underline),
+        );
+        const canvasBgHex = '#121316';
+        final canvasBg = _parseHex(canvasBgHex);
+        const canvasStyle = CanvasStyle(backgroundColorHex: canvasBgHex);
+        final aetherData = AppTheme.aetherData(brightness: Brightness.light);
+        final accent = AppTheme.defaultSeed;
+
+        for (final isSelected in <bool>[false, true]) {
+          final expectedBg = isSelected
+              ? Color.alphaBlend(accent.withValues(alpha: 0.08), canvasBg)
+              : canvasBg;
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: AppTheme.enhanceMaterialTheme(aetherData.toThemeData()),
+              builder: (context, child) => AetherTheme(
+                data: aetherData,
+                child: AetherOverlayHost(child: child!),
+              ),
+              home: Scaffold(
+                body: Center(
+                  child: NodeCard(
+                    node: node,
+                    depth: 2,
+                    accentColor: accent,
+                    canvasStyle: canvasStyle,
+                    progress: const TaskProgress(done: 1, total: 1),
+                    hiddenDescendantCount: 0,
+                    isSelected: isSelected,
+                    isEditing: false,
+                    isDimmed: false,
+                    isBeingDragged: false,
+                    onTap: () {},
+                    onDoubleTap: () {},
+                    onToggleDone: () {},
+                    onToggleCollapse: () {},
+                    onCommitEdit: (_) {},
+                    onCancelEdit: () {},
+                    onContextAction: (_) {},
+                    onDragStart: (_) {},
+                    onDragUpdate: (_) {},
+                    onDragEnd: () {},
+                    onDragCancel: () {},
+                  ),
+                ),
+              ),
+            ),
+          );
+
+          final textWidget = tester.widget<Text>(
+            find.text('Completed underline task'),
+          );
+          final style = textWidget.style!;
+          expect(style.decoration, TextDecoration.lineThrough);
+          expect(style.color, isNotNull);
+          expect(
+            AetherColorMath.contrastRatio(style.color!, expectedBg),
+            greaterThanOrEqualTo(4.5),
+            reason:
+                'Underline completed task contrast (isSelected=$isSelected) on $canvasBgHex',
+          );
+        }
+      },
+    );
+
     test(
       'web/index.html splash --tide-pct meets >= 4.5:1 while keeping semi-transparent --tide-track',
       () {

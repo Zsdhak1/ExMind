@@ -1,5 +1,18 @@
+import 'dart:async';
+
+import 'package:http/http.dart' as http;
+
 import 'ssrf_guard_web.dart'
     if (dart.library.io) 'ssrf_guard_io.dart' as impl;
+
+/// `SsrfGuard.sendGetWithRedirectGuard` 返回结果。
+typedef SsrfRedirectResponse = ({
+  http.StreamedResponse? response,
+  Uri finalUri,
+  String? blockedReason,
+  bool tooManyRedirects,
+  String? errorMessage,
+});
 
 /// 跨平台出站 URL SSRF 防护校验器。
 ///
@@ -21,41 +34,51 @@ class SsrfGuard {
     return false;
   }
 
+  static const Set<int> _redirectStatusCodes = <int>{301, 302, 303, 307, 308};
+
   /// 判断原始 IPv4（4 字节）或 IPv6（16 字节）地址是否属于禁止访问地址段。
   static bool isBlockedIpBytes(List<int> bytes) {
     if (bytes.length == 4) {
       return isBlockedIpv4Bytes(bytes[0], bytes[1], bytes[2], bytes[3]);
     }
     if (bytes.length == 16) {
-      var allZero = true;
-      for (var i = 0; i < 16; i++) {
+      var first12Zero = true;
+      for (var i = 0; i < 12; i++) {
         if (bytes[i] != 0) {
-          allZero = false;
+          first12Zero = false;
           break;
         }
       }
-      if (allZero) return true; // ::
+      // 拦截 ::、::1 及已废弃的 IPv4-compatible IPv6（::a.b.c.d）。
+      if (first12Zero) return true;
 
-      var isLoopback = true;
-      for (var i = 0; i < 15; i++) {
-        if (bytes[i] != 0) {
-          isLoopback = false;
-          break;
-        }
-      }
-      if (isLoopback && bytes[15] == 1) return true; // ::1
-
-      var isIpv4Mapped = true;
+      var first10Zero = true;
       for (var i = 0; i < 10; i++) {
         if (bytes[i] != 0) {
-          isIpv4Mapped = false;
+          first10Zero = false;
           break;
         }
       }
-      if (isIpv4Mapped && bytes[10] == 0xff && bytes[11] == 0xff) {
+      if (first10Zero && bytes[10] == 0xff && bytes[11] == 0xff) {
         return isBlockedIpv4Bytes(bytes[12], bytes[13], bytes[14], bytes[15]);
       }
 
+      // 拦截 NAT64 well-known 前缀 64:ff9b::/96。
+      var isNat64 = bytes[0] == 0x00 &&
+          bytes[1] == 0x64 &&
+          bytes[2] == 0xff &&
+          bytes[3] == 0x9b;
+      if (isNat64) {
+        for (var i = 4; i < 12; i++) {
+          if (bytes[i] != 0) {
+            isNat64 = false;
+            break;
+          }
+        }
+        if (isNat64) return true;
+      }
+
+      if (bytes[0] == 0x20 && bytes[1] == 0x02) return true; // 6to4 2002::/16
       if (bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0x80) return true; // fe80::/10
       if ((bytes[0] & 0xfe) == 0xfc) return true; // fc00::/7
       if (bytes[0] == 0xff) return true; // ff00::/8
@@ -118,6 +141,9 @@ class SsrfGuard {
         uri.host.isEmpty) {
       return '链接地址格式不正确';
     }
+    if (uri.userInfo.isNotEmpty || uri.authority.contains('@')) {
+      return '已拦截包含认证信息的链接（SSRF 防护）';
+    }
     var cleanHost = uri.host.trim();
     if (cleanHost.startsWith('[') && cleanHost.endsWith(']')) {
       cleanHost = cleanHost.substring(1, cleanHost.length - 1);
@@ -136,4 +162,135 @@ class SsrfGuard {
   /// 返回 `null` 表示允许访问；非空字符串为拦截原因。
   static Future<String?> validateOutboundUri(Uri uri) =>
       impl.validateOutboundUriPlatform(uri);
+
+  /// 判断状态码是否属于 HTTP 重定向。
+  static bool isRedirectStatusCode(int statusCode) =>
+      _redirectStatusCodes.contains(statusCode);
+
+  /// 静默排空并取消未消费的响应流，避免底层连接泄漏。
+  static void discardStream(Stream<List<int>> stream) {
+    unawaited(
+      stream.listen((_) {}, onError: (_) {}, cancelOnError: true).cancel(),
+    );
+  }
+
+  /// 发起受 SSRF 防护与重定向校验的 GET 请求。
+  ///
+  /// IO 端在未注入自定义 [client] / [uriValidator] 时会逐跳执行 DNS 单次解析、
+  /// 全量地址校验，并通过 `connectionFactory` 将实际 TCP/TLS 连接固定到已校验 IP。
+  static Future<SsrfRedirectResponse> sendGetWithRedirectGuard({
+    required Uri initialUri,
+    http.Client? client,
+    Future<String?> Function(Uri uri)? uriValidator,
+    Map<String, String> headers = const <String, String>{},
+    Duration timeout = const Duration(seconds: 15),
+    int maxRedirects = 3,
+  }) =>
+      impl.sendGetWithRedirectGuardPlatform(
+        initialUri: initialUri,
+        client: client,
+        uriValidator: uriValidator,
+        headers: headers,
+        timeout: timeout,
+        maxRedirects: maxRedirects,
+      );
+
+  /// 使用给定 [http.Client] 执行逐跳禁用自动重定向的 GET 请求。
+  static Future<SsrfRedirectResponse> sendGetWithClient({
+    required Uri initialUri,
+    required http.Client client,
+    required Future<String?> Function(Uri uri) uriValidator,
+    Map<String, String> headers = const <String, String>{},
+    Duration timeout = const Duration(seconds: 15),
+    int maxRedirects = 3,
+  }) async {
+    var currentUri = initialUri;
+    for (var hop = 0; hop <= maxRedirects; hop++) {
+      final blockedReason = await uriValidator(currentUri);
+      if (blockedReason != null) {
+        return (
+          response: null,
+          finalUri: currentUri,
+          blockedReason: blockedReason,
+          tooManyRedirects: false,
+          errorMessage: null,
+        );
+      }
+
+      final request = http.Request('GET', currentUri)..followRedirects = false;
+      if (headers.isNotEmpty) {
+        request.headers.addAll(headers);
+      }
+      final resp = await client.send(request).timeout(timeout);
+      if (isRedirectStatusCode(resp.statusCode)) {
+        discardStream(resp.stream);
+        final next = resolveRedirectTarget(
+          currentUri: currentUri,
+          locationHeader: resp.headers['location'],
+          hop: hop,
+          maxRedirects: maxRedirects,
+        );
+        if (next.nextUri == null) {
+          return (
+            response: null,
+            finalUri: currentUri,
+            blockedReason: null,
+            tooManyRedirects: next.tooManyRedirects,
+            errorMessage: next.errorMessage,
+          );
+        }
+        currentUri = next.nextUri!;
+        continue;
+      }
+      return (
+        response: resp,
+        finalUri: currentUri,
+        blockedReason: null,
+        tooManyRedirects: false,
+        errorMessage: null,
+      );
+    }
+
+    return (
+      response: null,
+      finalUri: currentUri,
+      blockedReason: null,
+      tooManyRedirects: true,
+      errorMessage: null,
+    );
+  }
+
+  /// 解析 HTTP 重定向目标并校验跳数与 `Location` 头。
+  static ({Uri? nextUri, bool tooManyRedirects, String? errorMessage})
+      resolveRedirectTarget({
+    required Uri currentUri,
+    required String? locationHeader,
+    required int hop,
+    required int maxRedirects,
+  }) {
+    if (hop >= maxRedirects) {
+      return (nextUri: null, tooManyRedirects: true, errorMessage: null);
+    }
+    final location = locationHeader?.trim();
+    if (location == null || location.isEmpty) {
+      return (
+        nextUri: null,
+        tooManyRedirects: false,
+        errorMessage: '网页重定向缺少 Location 目标地址',
+      );
+    }
+    try {
+      return (
+        nextUri: currentUri.resolve(location),
+        tooManyRedirects: false,
+        errorMessage: null,
+      );
+    } on FormatException {
+      return (
+        nextUri: null,
+        tooManyRedirects: false,
+        errorMessage: '网页重定向目标地址格式不正确',
+      );
+    }
+  }
 }
