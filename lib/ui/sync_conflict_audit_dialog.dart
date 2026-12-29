@@ -4,6 +4,7 @@ import 'package:aether_ui/aether_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../models/selective_diff_merge.dart';
 import '../models/sync_audit_entry.dart';
 import '../models/sync_conflict_diff.dart';
 import '../services/github_sync_service.dart';
@@ -119,6 +120,9 @@ class _SyncConflictAuditBodyState extends State<_SyncConflictAuditBody> {
   late _SyncAuditTab _tab = widget.initialTab;
   _SyncDiffFilter _diffFilter = _SyncDiffFilter.all;
   _SyncAuditFilter _auditFilter = _SyncAuditFilter.all;
+  final Map<SelectiveNodeRef, SelectiveMergeSource> _nodeChoices =
+      <SelectiveNodeRef, SelectiveMergeSource>{};
+  String? _choicesConflictKey;
   bool _busy = false;
   String? _feedbackText;
   AetherFeedbackTone _feedbackTone = AetherFeedbackTone.info;
@@ -149,6 +153,81 @@ class _SyncConflictAuditBodyState extends State<_SyncConflictAuditBody> {
       _feedbackText = message;
       _feedbackTone = tone;
     });
+  }
+
+  void _syncChoicesForConflict(
+    GitHubPushResult conflict,
+    SyncProjectDiff? diff,
+  ) {
+    final key = '${conflict.projectId ?? ''}::${conflict.remoteSha ?? ''}';
+    if (_choicesConflictKey != key) {
+      _choicesConflictKey = key;
+      _nodeChoices.clear();
+    }
+    if (diff == null) return;
+    final validRefs = <SelectiveNodeRef>{};
+    for (final item in diff.nodeChanges) {
+      final ref = SelectiveNodeRef(sheetId: item.sheetId, nodeId: item.nodeId);
+      validRefs.add(ref);
+      _nodeChoices.putIfAbsent(ref, () => SelectiveMergeSource.base);
+    }
+    _nodeChoices.removeWhere((ref, _) => !validRefs.contains(ref));
+  }
+
+  SelectiveMergeSource _choiceForItem(SyncNodeDiffItem item) {
+    final ref = SelectiveNodeRef(sheetId: item.sheetId, nodeId: item.nodeId);
+    return _nodeChoices[ref] ?? SelectiveMergeSource.base;
+  }
+
+  void _setChoiceForItem(SyncNodeDiffItem item, SelectiveMergeSource source) {
+    final ref = SelectiveNodeRef(sheetId: item.sheetId, nodeId: item.nodeId);
+    setState(() {
+      _nodeChoices[ref] = source;
+      _feedbackText = null;
+    });
+  }
+
+  void _setBulkChoice(
+    Iterable<SyncNodeDiffItem> items,
+    SelectiveMergeSource source,
+  ) {
+    setState(() {
+      for (final item in items) {
+        _nodeChoices[SelectiveNodeRef(
+          sheetId: item.sheetId,
+          nodeId: item.nodeId,
+        )] = source;
+      }
+      _feedbackText = null;
+    });
+  }
+
+  Future<void> _handleSelectiveMerge(SyncProjectDiff diff) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _feedbackText = null;
+    });
+    final choices = <SelectiveNodeRef, SelectiveMergeSource>{
+      for (final item in diff.nodeChanges)
+        SelectiveNodeRef(sheetId: item.sheetId, nodeId: item.nodeId):
+            _choiceForItem(item),
+    };
+    final res = await widget.controller.resolveConflictSelectively(
+      SelectiveMergeSelection(
+        defaultSource: SelectiveMergeSource.base,
+        nodeChoices: choices,
+      ),
+    );
+    if (!mounted) return;
+    setState(() => _busy = false);
+    final tone = !res.applied
+        ? AetherFeedbackTone.danger
+        : (res.pushResult == null ||
+                res.pushResult!.outcome == GitHubPushOutcome.synced
+            ? AetherFeedbackTone.success
+            : AetherFeedbackTone.warning);
+    _setFeedback(res.message, tone);
   }
 
   Future<void> _handleKeepBoth() async {
@@ -297,6 +376,7 @@ class _SyncConflictAuditBodyState extends State<_SyncConflictAuditBody> {
     final diff = hasBothProjects
         ? computeSyncProjectDiff(localProject, remoteProject)
         : null;
+    _syncChoicesForConflict(conflict, diff);
 
     final filteredItems = diff == null
         ? const <SyncNodeDiffItem>[]
@@ -312,6 +392,30 @@ class _SyncConflictAuditBodyState extends State<_SyncConflictAuditBody> {
                 .where((e) => e.kind == SyncNodeChangeKind.addedRemote)
                 .toList(growable: false),
           };
+
+    final sheetGroups = <String, ({String title, List<SyncNodeDiffItem> items})>{};
+    if (diff != null) {
+      for (final item in diff.nodeChanges) {
+        sheetGroups
+            .putIfAbsent(
+              item.sheetId,
+              () => (title: item.sheetTitle, items: <SyncNodeDiffItem>[]),
+            )
+            .items
+            .add(item);
+      }
+    }
+    var selectedLocalCount = 0;
+    var selectedRemoteCount = 0;
+    if (diff != null) {
+      for (final item in diff.nodeChanges) {
+        if (_choiceForItem(item) == SelectiveMergeSource.incoming) {
+          selectedRemoteCount++;
+        } else {
+          selectedLocalCount++;
+        }
+      }
+    }
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -385,10 +489,114 @@ class _SyncConflictAuditBodyState extends State<_SyncConflictAuditBody> {
               ),
             ],
           ),
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              AetherTag(
+                label: '已选：本地 $selectedLocalCount · 云端 $selectedRemoteCount',
+                outlined: true,
+                size: AetherControlSize.small,
+              ),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  AetherButton(
+                    key: const ValueKey('sync_diff_bulk_local_btn'),
+                    label: '当前筛选选本地',
+                    variant: AetherButtonVariant.text,
+                    tone: AetherTone.primary,
+                    size: AetherControlSize.small,
+                    onPressed: _busy || filteredItems.isEmpty
+                        ? null
+                        : () => _setBulkChoice(
+                              filteredItems,
+                              SelectiveMergeSource.base,
+                            ),
+                  ),
+                  AetherButton(
+                    key: const ValueKey('sync_diff_bulk_remote_btn'),
+                    label: '当前筛选选云端',
+                    variant: AetherButtonVariant.text,
+                    tone: AetherTone.success,
+                    size: AetherControlSize.small,
+                    onPressed: _busy || filteredItems.isEmpty
+                        ? null
+                        : () => _setBulkChoice(
+                              filteredItems,
+                              SelectiveMergeSource.incoming,
+                            ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          if (sheetGroups.length > 1)
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                for (final entry in sheetGroups.entries)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: colors.surfaceContainer,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: 4,
+                      children: [
+                        Text(
+                          entry.value.title,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w500,
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                        AetherButton(
+                          key: ValueKey('sync_diff_sheet_local_${entry.key}'),
+                          label: '本地',
+                          variant: AetherButtonVariant.text,
+                          tone: AetherTone.primary,
+                          size: AetherControlSize.small,
+                          onPressed: _busy
+                              ? null
+                              : () => _setBulkChoice(
+                                    entry.value.items,
+                                    SelectiveMergeSource.base,
+                                  ),
+                        ),
+                        AetherButton(
+                          key: ValueKey('sync_diff_sheet_remote_${entry.key}'),
+                          label: '云端',
+                          variant: AetherButtonVariant.text,
+                          tone: AetherTone.success,
+                          size: AetherControlSize.small,
+                          onPressed: _busy
+                              ? null
+                              : () => _setBulkChoice(
+                                    entry.value.items,
+                                    SelectiveMergeSource.incoming,
+                                  ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
           ConstrainedBox(
             constraints: BoxConstraints(
               maxHeight:
-                  (MediaQuery.sizeOf(context).height * 0.44).clamp(260.0, 380.0),
+                  (MediaQuery.sizeOf(context).height * 0.40).clamp(220.0, 360.0),
             ),
             child: ListView.separated(
               shrinkWrap: true,
@@ -397,6 +605,10 @@ class _SyncConflictAuditBodyState extends State<_SyncConflictAuditBody> {
               itemBuilder: (context, idx) => _SyncDiffItemCard(
                 key: ValueKey('sync_diff_item_${filteredItems[idx].nodeId}'),
                 item: filteredItems[idx],
+                choice: _choiceForItem(filteredItems[idx]),
+                onChoiceChanged: _busy
+                    ? null
+                    : (source) => _setChoiceForItem(filteredItems[idx], source),
               ),
             ),
           ),
@@ -436,11 +648,23 @@ class _SyncConflictAuditBodyState extends State<_SyncConflictAuditBody> {
               AetherButton(
                 key: const ValueKey('sync_conflict_keep_both_btn'),
                 label: '保留两份（推荐）',
-                variant: AetherButtonVariant.filled,
+                variant: diff != null && diff.nodeChanges.isNotEmpty
+                    ? AetherButtonVariant.tonal
+                    : AetherButtonVariant.filled,
                 tone: AetherTone.primary,
                 size: AetherControlSize.small,
                 loading: _busy,
                 onPressed: _busy ? null : _handleKeepBoth,
+              ),
+            if (hasBothProjects && diff != null && diff.nodeChanges.isNotEmpty)
+              AetherButton(
+                key: const ValueKey('sync_conflict_selective_merge_btn'),
+                label: '应用合并',
+                variant: AetherButtonVariant.filled,
+                tone: AetherTone.primary,
+                size: AetherControlSize.small,
+                loading: _busy,
+                onPressed: _busy ? null : () => _handleSelectiveMerge(diff),
               ),
           ],
         ),
@@ -639,9 +863,13 @@ class _SyncDiffItemCard extends StatelessWidget {
   const _SyncDiffItemCard({
     super.key,
     required this.item,
+    required this.choice,
+    required this.onChoiceChanged,
   });
 
   final SyncNodeDiffItem item;
+  final SelectiveMergeSource choice;
+  final ValueChanged<SelectiveMergeSource>? onChoiceChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -650,6 +878,16 @@ class _SyncDiffItemCard extends StatelessWidget {
       SyncNodeChangeKind.modified => ('修改', AetherTone.warning),
       SyncNodeChangeKind.addedLocal => ('仅本地', AetherTone.primary),
       SyncNodeChangeKind.addedRemote => ('仅云端', AetherTone.success),
+    };
+    final choiceHint = switch ((item.kind, choice)) {
+      (SyncNodeChangeKind.addedLocal, SelectiveMergeSource.base) => '保留本地新增',
+      (SyncNodeChangeKind.addedLocal, SelectiveMergeSource.incoming) =>
+        '按云端移除',
+      (SyncNodeChangeKind.addedRemote, SelectiveMergeSource.base) => '忽略云端新增',
+      (SyncNodeChangeKind.addedRemote, SelectiveMergeSource.incoming) =>
+        '并入云端节点',
+      (SyncNodeChangeKind.modified, SelectiveMergeSource.base) => '保留本地修改',
+      (SyncNodeChangeKind.modified, SelectiveMergeSource.incoming) => '采用云端修改',
     };
 
     return AetherCard(
@@ -717,6 +955,42 @@ class _SyncDiffItemCard extends StatelessWidget {
                 ),
               ),
             ),
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              Text(
+                choiceHint,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: choice == SelectiveMergeSource.incoming
+                      ? colors.success
+                      : colors.primary,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              AetherSegmentedControl<SelectiveMergeSource>(
+                key: ValueKey('sync_diff_choice_${item.sheetId}_${item.nodeId}'),
+                size: AetherControlSize.small,
+                value: choice,
+                onChanged: onChoiceChanged == null
+                    ? null
+                    : (v) => onChoiceChanged!(v),
+                segments: const [
+                  AetherSegment<SelectiveMergeSource>(
+                    value: SelectiveMergeSource.base,
+                    label: '本地',
+                  ),
+                  AetherSegment<SelectiveMergeSource>(
+                    value: SelectiveMergeSource.incoming,
+                    label: '云端',
+                  ),
+                ],
+              ),
+            ],
+          ),
         ],
       ),
     );
@@ -1081,6 +1355,7 @@ class _SyncAuditTimelineItem extends StatelessWidget {
       SyncAuditAction.autoPullFastForward ||
       SyncAuditAction.shaReconciled ||
       SyncAuditAction.conflictResolvedKeepBoth ||
+      SyncAuditAction.conflictResolvedSelectiveMerge ||
       SyncAuditAction.conflictResolvedRemote =>
         (AetherTone.success, colors.success),
       _ => (AetherTone.primary, colors.primary),

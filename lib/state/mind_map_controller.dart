@@ -20,6 +20,7 @@ import '../models/node_chat.dart';
 import '../models/node_template.dart';
 import '../models/project_index.dart';
 import '../models/project_snapshot.dart';
+import '../models/selective_diff_merge.dart';
 import '../services/project_snapshot_service.dart';
 import '../models/share_link_record.dart';
 import '../models/sync_audit_entry.dart';
@@ -363,6 +364,82 @@ class MindMapController extends ChangeNotifier {
       _bumpRevisionAndPublish('project_updated', projectId: id);
       _safeNotify();
       return true;
+    });
+  }
+
+  /// 从指定历史快照按所选画布/分支/节点选择性恢复到目标项目。
+  ///
+  /// 恢复前会强制留存一份「部分恢复前兜底」快照；若目标为当前活动项目，
+  /// 将通过 `_commitMutation` 提交变更以保留撤销栈，支持一步撤销回恢复前状态。
+  Future<SelectiveMergeResult?> restoreProjectSnapshotSelectively(
+    String snapshotId,
+    SelectiveMergeSelection selection, {
+    String? projectId,
+  }) async {
+    final id = projectId ?? _activeProject?.id;
+    if (id == null || isViewingSharedProject) return null;
+    return _withProjectWriteLock(id, () async {
+      final record = await loadProjectSnapshotRecord(id, snapshotId);
+      final snapshot = record?.toProject();
+      if (snapshot == null || snapshot.id != id) return null;
+      final current = await loadProjectSnapshot(id);
+      if (current == null) return null;
+      final backup = await recordProjectSnapshot(
+        current,
+        reason: '部分恢复前兜底',
+        skipIfSameHash: false,
+      );
+      if (backup == null) return null;
+
+      final mergeResult = SelectiveDiffMergeEngine.merge(
+        base: current,
+        incoming: snapshot,
+        selection: selection,
+      );
+      final next = mergeResult.project.copyWith(
+        updatedAt: DateTime.now().toUtc(),
+      );
+
+      if (_activeProject?.id == id) {
+        if (!identical(current, _activeProject)) return null;
+        editingNodeId = null;
+        editingReplaceInitialText = null;
+        _pendingAiReview = null;
+        if (_drillDownRootId != null &&
+            !next.nodes.containsKey(_drillDownRootId)) {
+          _drillDownRootId = null;
+        }
+        final nextSelected = selectedNodeId != null &&
+                next.nodes.containsKey(selectedNodeId)
+            ? selectedNodeId!
+            : next.rootNodeId;
+        _setSingleSelectionInternal(nextSelected);
+        _commitMutation(next, restoringSnapshot: true);
+        await flushSave();
+        return _hasDirtyChanges ? null : mergeResult;
+      }
+
+      await _storage.saveProject(next);
+      _projectPreviewCache.remove(id);
+      _nonActiveDeliverablesCache.remove(id);
+      GlobalSearchService.invalidateProjectCache(this, id);
+      _index = _index.copyWith(
+        projects: [
+          for (final item in _index.projects)
+            if (item.id == id)
+              item.copyWith(
+                name: next.name,
+                updatedAt: next.updatedAt,
+                nodeCount: next.nodes.length,
+              )
+            else
+              item,
+        ],
+      );
+      await _saveIndexSerialized();
+      _bumpRevisionAndPublish('project_updated', projectId: id);
+      _safeNotify();
+      return mergeResult;
     });
   }
 

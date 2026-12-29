@@ -28,6 +28,21 @@ class OnlineFileActionResult {
   final String? onlineUrl;
 }
 
+/// 冲突按节点选择性合并的执行结果。
+class SelectiveConflictMergeResult {
+  const SelectiveConflictMergeResult({
+    required this.applied,
+    required this.message,
+    this.mergeResult,
+    this.pushResult,
+  });
+
+  final bool applied;
+  final String message;
+  final SelectiveMergeResult? mergeResult;
+  final GitHubPushResult? pushResult;
+}
+
 /// GitHub 私有库直连同步、OAuth 登录自动建库、防抖自动推送与 SHA 冲突解决扩展。
 extension MindMapControllerGitHubSync on MindMapController {
   void updateGitHubSyncConfig(GitHubSyncConfig next) {
@@ -972,6 +987,121 @@ extension MindMapControllerGitHubSync on MindMapController {
     await _persistSyncStateImmediately();
     _safeNotify();
     return backupName;
+  }
+
+  /// 冲突解决：按节点/分支/画布选择性合并本地与云端版本。
+  ///
+  /// 合并前自动留存安全快照，通过 `_commitMutation` 提交变更以保留撤销栈，
+  /// 记录 `conflictResolvedSelectiveMerge` 审计条目，并按需推送合并结果至云端。
+  Future<SelectiveConflictMergeResult> resolveConflictSelectively(
+    SelectiveMergeSelection selection, {
+    bool pushAfterMerge = true,
+  }) async {
+    final conflict = _pendingSyncConflict;
+    final remoteProject = conflict?.remoteProject;
+    final localProject = _activeProject;
+    if (conflict == null ||
+        remoteProject == null ||
+        localProject == null ||
+        localProject.id != remoteProject.id) {
+      return const SelectiveConflictMergeResult(
+        applied: false,
+        message: '当前冲突缺少云端快照，无法执行按节点合并',
+      );
+    }
+
+    final diffSummary =
+        computeSyncProjectDiff(localProject, remoteProject).humanSummary;
+    final mergeResult = SelectiveDiffMergeEngine.merge(
+      base: localProject,
+      incoming: remoteProject,
+      selection: selection,
+    );
+
+    final applied = await _withProjectWriteLock(localProject.id, () async {
+      if (!identical(_activeProject, localProject)) return false;
+      final backup = await recordProjectSnapshot(
+        localProject,
+        reason: '冲突合并前兜底',
+        skipIfSameHash: false,
+      );
+      if (backup == null) return false;
+
+      final merged = mergeResult.project.copyWith(
+        updatedAt: DateTime.now().toUtc(),
+      );
+      editingNodeId = null;
+      editingReplaceInitialText = null;
+      _pendingAiReview = null;
+      if (_drillDownRootId != null &&
+          !merged.nodes.containsKey(_drillDownRootId)) {
+        _drillDownRootId = null;
+      }
+      final nextSelected = selectedNodeId != null &&
+              merged.nodes.containsKey(selectedNodeId)
+          ? selectedNodeId!
+          : merged.rootNodeId;
+      _setSingleSelectionInternal(nextSelected);
+      _commitMutation(merged);
+      await flushSave(scheduleAutoSync: false);
+      return !_hasDirtyChanges;
+    });
+
+    if (!applied) {
+      return const SelectiveConflictMergeResult(
+        applied: false,
+        message: '保存合并结果或安全快照失败，请稍后重试',
+      );
+    }
+
+    final nextShas = Map<String, String>.from(_githubSyncConfig.remoteShas);
+    if (conflict.remoteSha != null && conflict.remoteSha!.isNotEmpty) {
+      nextShas[localProject.id] = conflict.remoteSha!;
+    }
+    _pendingSyncConflict = null;
+
+    final repairNote = mergeResult.hasRepairs ? '（${mergeResult.repairSummary}）' : '';
+    final summaryText =
+        '冲突处理：已按节点合并（本地 ${mergeResult.keptBaseNodeCount} · 云端 ${mergeResult.adoptedIncomingNodeCount}）$repairNote';
+
+    _githubSyncConfig = _githubSyncConfig.copyWith(
+      lastSyncMessage: summaryText,
+      remoteShas: Map<String, String>.unmodifiable(nextShas),
+    );
+    _recordSyncAudit(
+      action: SyncAuditAction.conflictResolvedSelectiveMerge,
+      projectId: localProject.id,
+      projectName: mergeResult.project.name,
+      summary: summaryText,
+      detail: mergeResult.hasRepairs ? mergeResult.repairSummary : null,
+      localShaBefore: conflict.knownRemoteSha,
+      remoteSha: conflict.remoteSha,
+      diffSummary: diffSummary,
+    );
+    await _persistSyncStateImmediately();
+    _safeNotify();
+
+    GitHubPushResult? pushResult;
+    if (pushAfterMerge && _githubSyncConfig.isConfigured) {
+      pushResult = await pushActiveProjectToGitHub(silent: false);
+    }
+
+    final message = switch (pushResult?.outcome) {
+      GitHubPushOutcome.synced =>
+        '已按节点合并并同步至云端$repairNote',
+      GitHubPushOutcome.conflict =>
+        '已应用本地合并结果，但远端又有新变更，请再次核对同步$repairNote',
+      GitHubPushOutcome.failed =>
+        '已应用本地合并结果（可随时撤销），云端推送待重试：${pushResult!.message}$repairNote',
+      _ => '已应用本地按节点合并结果（支持 Ctrl+Z 撤销）$repairNote',
+    };
+
+    return SelectiveConflictMergeResult(
+      applied: true,
+      mergeResult: mergeResult,
+      pushResult: pushResult,
+      message: message,
+    );
   }
 
   /// 从 GitHub 私有库拉取全部云端项目并合并入本地工作空间。

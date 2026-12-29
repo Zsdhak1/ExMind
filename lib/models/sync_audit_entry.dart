@@ -12,6 +12,7 @@ enum SyncAuditAction {
   conflictResolvedRemote,
   conflictResolvedLocal,
   conflictResolvedKeepBoth,
+  conflictResolvedSelectiveMerge,
   pushFailed,
   pullFailed,
 }
@@ -58,6 +59,7 @@ class SyncAuditEntry {
         SyncAuditAction.conflictResolvedRemote => '解决：采用云端',
         SyncAuditAction.conflictResolvedLocal => '解决：覆盖云端',
         SyncAuditAction.conflictResolvedKeepBoth => '解决：保留两份',
+        SyncAuditAction.conflictResolvedSelectiveMerge => '解决：按节点合并',
         SyncAuditAction.pushFailed => '推送失败',
         SyncAuditAction.pullFailed => '拉取失败',
       };
