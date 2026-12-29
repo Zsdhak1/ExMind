@@ -594,7 +594,7 @@ void main() {
           owner: 'alice',
           repo: 'exmind-vault',
           token: 'ghp_tok',
-          autoSyncOnSave: true,
+          autoPushOnSave: true,
         ),
       );
 

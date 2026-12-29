@@ -32,6 +32,10 @@ class OnlineFileActionResult {
 extension MindMapControllerGitHubSync on MindMapController {
   void updateGitHubSyncConfig(GitHubSyncConfig next) {
     _githubSyncConfig = next;
+    if (!next.enabled || !next.autoPushOnSave) {
+      _autoSyncTimer?.cancel();
+      _autoSyncTimer = null;
+    }
     _scheduleAppearanceSave();
     _safeNotify();
   }
@@ -189,7 +193,7 @@ extension MindMapControllerGitHubSync on MindMapController {
     final buf = StringBuffer()
       ..writeln('=== ExMind 云端同步诊断摘要 ===')
       ..writeln('仓库: ${gh.isConfigured ? gh.repoFullName : '未配置'} (${gh.branch})')
-      ..writeln('启用同步: ${gh.enabled ? '是' : '否'} · 自动推送: ${gh.autoSyncOnSave ? '开启' : '关闭'}')
+      ..writeln('启用同步: ${gh.enabled ? '是' : '否'} · 自动推送: ${gh.autoPushOnSave ? '开启' : '关闭'} · 自动拉取: ${gh.autoPullOnLaunch ? '开启' : '关闭'}')
       ..writeln('上次同步: ${gh.lastSyncedAt?.toLocal().toIso8601String() ?? '无'}')
       ..writeln('当前项目: ${active?.name ?? '无'} (${active?.id ?? '-'})');
     if (active != null) {
@@ -221,7 +225,7 @@ extension MindMapControllerGitHubSync on MindMapController {
     if (_disposed) return;
     if (_githubSyncConfig.enabled &&
         _githubSyncConfig.isConfigured &&
-        _githubSyncConfig.autoSyncOnSave) {
+        _githubSyncConfig.autoPullOnLaunch) {
       await syncActiveProjectFromGitHubIfClean(silent: true);
     }
     if (!_disposed && MediaPreviewService.instance.supportsLocalMedia) {
@@ -233,7 +237,7 @@ extension MindMapControllerGitHubSync on MindMapController {
     if (_disposed) return;
     if (_githubSyncConfig.enabled &&
         _githubSyncConfig.isConfigured &&
-        _githubSyncConfig.autoSyncOnSave) {
+        _githubSyncConfig.autoPullOnLaunch) {
       await syncActiveProjectFromGitHubIfClean(silent: true);
     }
     if (!_disposed && MediaPreviewService.instance.supportsLocalMedia) {
@@ -246,7 +250,7 @@ extension MindMapControllerGitHubSync on MindMapController {
     if (_disposed ||
         !_githubSyncConfig.enabled ||
         !_githubSyncConfig.isConfigured ||
-        !_githubSyncConfig.autoSyncOnSave) {
+        !_githubSyncConfig.autoPullOnLaunch) {
       return false;
     }
     final now = DateTime.now();
@@ -480,7 +484,7 @@ extension MindMapControllerGitHubSync on MindMapController {
 
   void _scheduleAutoGitHubSync() {
     if (!_githubSyncConfig.enabled ||
-        !_githubSyncConfig.autoSyncOnSave ||
+        !_githubSyncConfig.autoPushOnSave ||
         !_githubSyncConfig.isConfigured ||
         _hasPendingSyncConflict) {
       return;

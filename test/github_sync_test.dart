@@ -14,6 +14,7 @@ import 'package:exmind/state/mind_map_controller.dart';
 import 'package:exmind/storage/storage_repository.dart';
 import 'package:exmind/theme/app_theme.dart';
 import 'package:exmind/ui/github_auth_dialog.dart';
+import 'package:exmind/ui/settings_page.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -1657,6 +1658,382 @@ void main() {
         ctrl.syncAuditLog.first.summary,
         contains('强制全量拉取 2 个项目'),
       );
+    });
+  });
+
+  group('GitHub 同步开关解耦、定时器取消与 PAT 折叠回归测试', () {
+    test('GitHubSyncConfig.decodeJson 兼容旧版 autoSyncOnSave 并独立持久化推送/拉取开关', () {
+      // 1. 旧版配置仅含 autoSyncOnSave: false -> 新字段均应为 false
+      final legacyOff = GitHubSyncConfig.decodeJson(
+        jsonEncode(<String, dynamic>{
+          'enabled': true,
+          'owner': 'alice',
+          'repo': 'exmind-vault',
+          'autoSyncOnSave': false,
+        }),
+      );
+      expect(legacyOff.autoPushOnSave, isFalse);
+      expect(legacyOff.autoPullOnLaunch, isFalse);
+
+      // 2. 旧版配置仅含 autoSyncOnSave: true -> 新字段均应为 true
+      final legacyOn = GitHubSyncConfig.decodeJson(
+        jsonEncode(<String, dynamic>{
+          'enabled': true,
+          'autoSyncOnSave': true,
+        }),
+      );
+      expect(legacyOn.autoPushOnSave, isTrue);
+      expect(legacyOn.autoPullOnLaunch, isTrue);
+
+      // 3. 新版独立字段序列化/反序列化、copyWith 与 signOut 均保持各自状态
+      final independent = const GitHubSyncConfig(
+        enabled: true,
+        owner: 'alice',
+        repo: 'exmind-vault',
+        token: 'ghp_tok',
+        authMethod: 'oauth',
+        accountLogin: 'alice',
+        autoPushOnSave: false,
+        autoPullOnLaunch: true,
+      );
+      final encoded = independent.encodeJson(includeSecrets: true);
+      final decoded = GitHubSyncConfig.decodeJson(encoded);
+      expect(decoded.autoPushOnSave, isFalse);
+      expect(decoded.autoPullOnLaunch, isTrue);
+
+      final toggled = decoded.copyWith(
+        autoPushOnSave: true,
+        autoPullOnLaunch: false,
+      );
+      expect(toggled.autoPushOnSave, isTrue);
+      expect(toggled.autoPullOnLaunch, isFalse);
+
+      final signedOut = toggled.signOut();
+      expect(signedOut.enabled, isFalse);
+      expect(signedOut.autoPushOnSave, isTrue);
+      expect(signedOut.autoPullOnLaunch, isFalse);
+    });
+
+    test('autoPushOnSave 与 autoPullOnLaunch 互相独立门控，且诊断文本输出双开关状态', () async {
+      final storage = _MemStorage();
+      final projA = MindMapProject.createEmpty(id: 'proj_a', name: '本地项目 A');
+      final projB = MindMapProject.createEmpty(id: 'proj_b', name: '本地项目 B');
+      await storage.saveProject(projA);
+      await storage.saveProject(projB);
+      await storage.saveIndex(
+        ProjectIndex(
+          lastActiveProjectId: projA.id,
+          projects: <ProjectSummary>[
+            ProjectSummary(
+              id: projA.id,
+              name: projA.name,
+              updatedAt: projA.updatedAt,
+              nodeCount: projA.nodes.length,
+            ),
+            ProjectSummary(
+              id: projB.id,
+              name: projB.name,
+              updatedAt: projB.updatedAt,
+              nodeCount: projB.nodes.length,
+            ),
+          ],
+        ),
+      );
+
+      final remoteA = projA.copyWith(name: '云端更新 A');
+      final remoteB = projB.copyWith(name: '云端更新 B');
+      final getRequests = <String>[];
+      final mockClient = MockClient((req) async {
+        if (req.method == 'GET') {
+          getRequests.add(req.url.path);
+          if (req.url.path.endsWith('/proj_a.json')) {
+            return http.Response(
+              jsonEncode(<String, dynamic>{
+                'sha': 'sha_remote_a_v2',
+                'content': base64Encode(utf8.encode(jsonEncode(remoteA.toJson()))),
+              }),
+              200,
+            );
+          }
+          if (req.url.path.endsWith('/proj_b.json')) {
+            return http.Response(
+              jsonEncode(<String, dynamic>{
+                'sha': 'sha_remote_b_v2',
+                'content': base64Encode(utf8.encode(jsonEncode(remoteB.toJson()))),
+              }),
+              200,
+            );
+          }
+        }
+        return http.Response('Not Found', 404);
+      });
+
+      final ctrl = MindMapController(
+        storage: storage,
+        githubSyncService: GitHubSyncService(client: mockClient),
+        persistAppearance: false,
+        enableLocalBridge: false,
+      );
+      await ctrl.initialize();
+      addTearDown(ctrl.dispose);
+
+      final hashA = computeProjectSemanticHash(projA);
+      final hashB = computeProjectSemanticHash(projB);
+
+      // 场景 1：仅开启自动拉取（autoPushOnSave: false, autoPullOnLaunch: true）
+      ctrl.updateGitHubSyncConfig(
+        GitHubSyncConfig(
+          enabled: true,
+          owner: 'alice',
+          repo: 'exmind-vault',
+          token: 'ghp_tok',
+          autoPushOnSave: false,
+          autoPullOnLaunch: true,
+          remoteShas: const <String, String>{
+            'proj_a': 'sha_a_v1',
+            'proj_b': 'sha_b_v1',
+          },
+          syncedContentHashes: <String, String>{
+            'proj_a': hashA,
+            'proj_b': hashB,
+          },
+        ),
+      );
+
+      final diag1 = ctrl.buildSyncAuditDiagnosticText();
+      expect(diag1, contains('自动推送: 关闭'));
+      expect(diag1, contains('自动拉取: 开启'));
+
+      // 切回前台应触发自动拉取并快进更新 projA
+      final resumedPulled = await ctrl.handleAppResumedForSync();
+      expect(resumedPulled, isTrue);
+      expect(ctrl.activeProject!.name, '云端更新 A');
+      expect(getRequests, isNotEmpty);
+
+      // 本地编辑后 flushSave(scheduleAutoSync: true) 不应调度防抖推送
+      ctrl.renameNode(ctrl.activeProject!.rootNodeId, '本地修改不自动推送');
+      await ctrl.flushSave(scheduleAutoSync: true);
+      expect(ctrl.hasPendingAutoSyncPush, isFalse);
+
+      // 场景 2：仅开启自动推送（autoPushOnSave: true, autoPullOnLaunch: false）
+      getRequests.clear();
+      ctrl.updateGitHubSyncConfig(
+        ctrl.githubSyncConfig.copyWith(
+          autoPushOnSave: true,
+          autoPullOnLaunch: false,
+        ),
+      );
+      final diag2 = ctrl.buildSyncAuditDiagnosticText();
+      expect(diag2, contains('自动推送: 开启'));
+      expect(diag2, contains('自动拉取: 关闭'));
+
+      // 切换项目到 projB 不应触发自动拉取
+      await ctrl.switchProject('proj_b');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(getRequests, isEmpty);
+      expect(ctrl.activeProject!.name, '本地项目 B');
+
+      // 切回前台也不应触发自动拉取
+      final resumedBlocked = await ctrl.handleAppResumedForSync();
+      expect(resumedBlocked, isFalse);
+      expect(getRequests, isEmpty);
+
+      // 本地编辑后应调度防抖推送
+      ctrl.renameNode(ctrl.activeProject!.rootNodeId, '本地修改应调度推送');
+      await ctrl.flushSave(scheduleAutoSync: true);
+      expect(ctrl.hasPendingAutoSyncPush, isTrue);
+    });
+
+    test('关闭 enabled 或 autoPushOnSave 时立即取消挂起的 _autoSyncTimer', () async {
+      final storage = _MemStorage();
+      var putCount = 0;
+      final mockClient = MockClient((req) async {
+        if (req.method == 'PUT') {
+          putCount++;
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'content': <String, dynamic>{'sha': 'sha_put_$putCount'},
+            }),
+            200,
+          );
+        }
+        return http.Response('Not Found', 404);
+      });
+
+      final ctrl = MindMapController(
+        storage: storage,
+        githubSyncService: GitHubSyncService(client: mockClient),
+        persistAppearance: false,
+        enableLocalBridge: false,
+      );
+      await ctrl.initialize();
+      addTearDown(ctrl.dispose);
+
+      const baseCfg = GitHubSyncConfig(
+        enabled: true,
+        owner: 'alice',
+        repo: 'exmind-vault',
+        token: 'ghp_tok',
+        autoPushOnSave: true,
+        autoPullOnLaunch: true,
+      );
+      ctrl.updateGitHubSyncConfig(baseCfg);
+
+      // 1. 关闭 enabled 应取消挂起定时器
+      ctrl.renameNode(ctrl.activeProject!.rootNodeId, '修改 1');
+      await ctrl.flushSave(scheduleAutoSync: true);
+      expect(ctrl.hasPendingAutoSyncPush, isTrue);
+
+      ctrl.updateGitHubSyncConfig(baseCfg.copyWith(enabled: false));
+      expect(ctrl.hasPendingAutoSyncPush, isFalse);
+      await ctrl.flushPendingGitHubSync();
+      expect(putCount, 0);
+
+      // 2. 保持 enabled: true 但关闭 autoPushOnSave 也应取消挂起定时器
+      ctrl.updateGitHubSyncConfig(baseCfg);
+      ctrl.renameNode(ctrl.activeProject!.rootNodeId, '修改 2');
+      await ctrl.flushSave(scheduleAutoSync: true);
+      expect(ctrl.hasPendingAutoSyncPush, isTrue);
+
+      ctrl.updateGitHubSyncConfig(baseCfg.copyWith(autoPushOnSave: false));
+      expect(ctrl.hasPendingAutoSyncPush, isFalse);
+      await ctrl.flushPendingGitHubSync();
+      expect(putCount, 0);
+    });
+
+    testWidgets('设置页：关闭总开关时子开关禁用；OAuth 登录时默认折叠 PAT 表单并保留操作按钮与编辑值',
+        (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final storage = _MemStorage();
+      final ctrl = MindMapController(
+        storage: storage,
+        persistAppearance: false,
+        enableLocalBridge: false,
+      );
+      await ctrl.initialize();
+      addTearDown(ctrl.dispose);
+
+      // 预设为 OAuth 已登录但同步总开关关闭，以同时验证两个场景
+      ctrl.updateGitHubSyncConfig(
+        const GitHubSyncConfig(
+          enabled: false,
+          owner: 'octocat',
+          repo: 'exmind-vault',
+          branch: 'main',
+          basePath: 'exmind-data',
+          token: 'gho_oauth_token',
+          accountLogin: 'octocat',
+          authMethod: 'oauth',
+          autoPushOnSave: true,
+          autoPullOnLaunch: true,
+        ),
+      );
+
+      final aether = AppTheme.aetherData(
+        brightness: Brightness.light,
+        seedColor: AppTheme.defaultSeed,
+        density: AetherDensity.standard,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.enhanceMaterialTheme(aether.toThemeData()),
+          builder: (context, inner) => AetherTheme(
+            data: aether,
+            child: inner!,
+          ),
+          home: AetherOverlayHost(
+            child: Scaffold(
+              body: SettingsPage(
+                controller: ctrl,
+                focusCloudSyncSection: true,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. gh.enabled 为 false 时，两个子开关均禁用（onChanged == null）
+      final pushSwitchDisabled = tester.widget<AetherSwitch>(
+        find.byKey(const ValueKey('github_sync_auto_push_switch')),
+      );
+      final pullSwitchDisabled = tester.widget<AetherSwitch>(
+        find.byKey(const ValueKey('github_sync_auto_pull_switch')),
+      );
+      expect(pushSwitchDisabled.onChanged, isNull);
+      expect(pullSwitchDisabled.onChanged, isNull);
+
+      // 开启总开关后，两个子开关恢复可交互并可独立切换
+      await tester.tap(find.byKey(const ValueKey('github_sync_enabled_switch')));
+      await tester.pumpAndSettle();
+      expect(ctrl.githubSyncConfig.enabled, isTrue);
+
+      final pushSwitchEnabled = tester.widget<AetherSwitch>(
+        find.byKey(const ValueKey('github_sync_auto_push_switch')),
+      );
+      final pullSwitchEnabled = tester.widget<AetherSwitch>(
+        find.byKey(const ValueKey('github_sync_auto_pull_switch')),
+      );
+      expect(pushSwitchEnabled.onChanged, isNotNull);
+      expect(pullSwitchEnabled.onChanged, isNotNull);
+
+      await tester.tap(find.byKey(const ValueKey('github_sync_auto_push_switch')));
+      await tester.pumpAndSettle();
+      expect(ctrl.githubSyncConfig.autoPushOnSave, isFalse);
+      expect(ctrl.githubSyncConfig.autoPullOnLaunch, isTrue);
+
+      await tester.tap(find.byKey(const ValueKey('github_sync_auto_pull_switch')));
+      await tester.pumpAndSettle();
+      expect(ctrl.githubSyncConfig.autoPushOnSave, isFalse);
+      expect(ctrl.githubSyncConfig.autoPullOnLaunch, isFalse);
+
+      // 2. OAuth 登录状态下手动仓库与 PAT 表单默认折叠，但操作按钮保持可见
+      expect(find.byKey(const ValueKey('gh_manual_config_expander')), findsOneWidget);
+      expect(find.byKey(const ValueKey('gh_owner_input')), findsNothing);
+      expect(find.byKey(const ValueKey('gh_token_input')), findsNothing);
+      expect(find.byKey(const ValueKey('gh_test_btn')), findsOneWidget);
+      expect(find.byKey(const ValueKey('gh_push_btn')), findsOneWidget);
+      expect(find.byKey(const ValueKey('gh_pull_btn')), findsOneWidget);
+      expect(find.byKey(const ValueKey('gh_open_audit_log_btn')), findsOneWidget);
+
+      // 3. 点击展开后可编辑字段，折叠再展开不丢失编辑内容
+      await tester.tap(find.text('仓库与访问令牌 (PAT)'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('gh_owner_input')), findsOneWidget);
+      expect(find.byKey(const ValueKey('gh_repo_input')), findsOneWidget);
+      expect(find.byKey(const ValueKey('gh_token_input')), findsOneWidget);
+
+      await tester.enterText(
+        find.byKey(const ValueKey('gh_repo_input')),
+        'custom-vault',
+      );
+      await tester.pumpAndSettle();
+      expect(ctrl.githubSyncConfig.repo, 'custom-vault');
+
+      // 折叠后再展开，编辑值仍保留
+      await tester.tap(find.text('仓库与访问令牌 (PAT)'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('gh_repo_input')), findsNothing);
+
+      await tester.tap(find.text('仓库与访问令牌 (PAT)'));
+      await tester.pumpAndSettle();
+      final repoField = tester.widget<AetherTextField>(
+        find.byKey(const ValueKey('gh_repo_input')),
+      );
+      expect(repoField.controller?.text, 'custom-vault');
+
+      // 4. 退出登录后自动展开手动配置区域，便于重新填写 PAT
+      await tester.tap(find.text('仓库与访问令牌 (PAT)'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('gh_token_input')), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('gh_sign_out_btn')));
+      await tester.pumpAndSettle();
+      expect(ctrl.githubSyncConfig.hasAccount, isFalse);
+      expect(find.byKey(const ValueKey('gh_token_input')), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   });
 }

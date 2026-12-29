@@ -313,7 +313,8 @@ void main() {
           owner: 'alice',
           repo: 'exmind-vault',
           token: 'ghp_valid_token',
-          autoSyncOnSave: false,
+          autoPushOnSave: false,
+          autoPullOnLaunch: false,
         ),
       );
 
@@ -363,7 +364,7 @@ void main() {
 
       // 2) Autosave cycle: toggling isSaving true -> false triggers 0
       //    MindMapCanvas rebuilds while save AetherBadge tone updates AND
-      //    _TopBarGitHubSyncBadge clears 「待同步」 when autoSyncOnSave is off.
+      //    _TopBarGitHubSyncBadge clears 「待同步」 when autoPushOnSave is off.
       ctrl.renameNode(rootId, '待自动保存节点');
       await tester.pump();
       expect(find.text('待同步'), findsOneWidget);
@@ -501,7 +502,8 @@ void main() {
           owner: 'alice',
           repo: 'exmind-vault',
           token: 'ghp_valid_token',
-          autoSyncOnSave: false,
+          autoPushOnSave: false,
+          autoPullOnLaunch: false,
         ),
       );
 
@@ -615,7 +617,8 @@ void main() {
         owner: 'alice',
         repo: 'exmind-vault',
         token: 'ghp_valid_token',
-        autoSyncOnSave: false,
+        autoPushOnSave: false,
+        autoPullOnLaunch: false,
       ),
     );
 
