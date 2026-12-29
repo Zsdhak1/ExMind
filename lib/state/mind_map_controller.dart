@@ -47,6 +47,19 @@ part 'mind_map_controller_harness_edits.dart';
 part 'mind_map_controller_nodes.dart';
 part 'mind_map_controller_sync.dart';
 
+/// 应用启动时默认进入的视图。
+enum StartupViewMode {
+  lastProject,
+  projectHome,
+}
+
+/// 项目网格排序方式。
+enum ProjectSortOrder {
+  updatedDesc,
+  nameAsc,
+  nodeCountDesc,
+}
+
 /// 自动排版模式下，拖放目标卡片的落点区域。
 enum DropZone {
   above,
@@ -229,6 +242,15 @@ class MindMapController extends ChangeNotifier {
   static const String _prefGitHubSyncConfig = 'exmind.github.syncConfig';
   static const String _prefOnboardingCompleted = 'exmind.onboarding.completed';
   static const String _prefInspectorNotePreview = 'exmind.inspector.notePreview';
+  static const String _prefStartupView = 'exmind.workspace.startupView';
+  static const String _prefProjectHomeSortOrder =
+      'exmind.workspace.projectHomeSortOrder';
+  static const String _prefWorkspaceMinimapVisible =
+      'exmind.workspace.minimapVisible';
+  static const String _prefWorkspaceLeftSidebarVisible =
+      'exmind.workspace.leftSidebarVisible';
+  static const String _prefWorkspaceInspectorVisible =
+      'exmind.workspace.inspectorVisible';
   static const String _prefShareLinkHistory = 'exmind.share.linkHistory.v1';
   static const int _maxShareLinkHistoryCount = 100;
   static const String _prefGitHubSyncAudit = 'exmind.github.syncAudit.v1';
@@ -505,6 +527,11 @@ class MindMapController extends ChangeNotifier {
   Future<void>? _indexWriteLock;
   bool _onboardingCompleted;
   bool _inspectorNotePreview = false;
+  StartupViewMode _startupView = StartupViewMode.lastProject;
+  ProjectSortOrder _projectHomeSortOrder = ProjectSortOrder.updatedDesc;
+  bool _workspaceMinimapVisible = false;
+  bool _workspaceLeftSidebarVisible = false;
+  bool _workspaceInspectorVisible = false;
   List<NodeTemplate> _customTemplates = const <NodeTemplate>[];
   GitHubSyncConfig _githubSyncConfig = const GitHubSyncConfig();
   GitHubPushResult? _pendingSyncConflict;
@@ -724,6 +751,11 @@ class MindMapController extends ChangeNotifier {
   bool get mcpServerEnabled => _mcpEnabled;
   bool get hasCompletedOnboarding => _onboardingCompleted;
   bool get inspectorNotePreview => _inspectorNotePreview;
+  StartupViewMode get startupView => _startupView;
+  ProjectSortOrder get projectHomeSortOrder => _projectHomeSortOrder;
+  bool get workspaceMinimapVisible => _workspaceMinimapVisible;
+  bool get workspaceLeftSidebarVisible => _workspaceLeftSidebarVisible;
+  bool get workspaceInspectorVisible => _workspaceInspectorVisible;
   int get mcpConfiguredPort => _mcpPort;
   int get mcpActivePort => _harnessBridge.activePort;
   String get bridgeBootId => _bridgeBootId;

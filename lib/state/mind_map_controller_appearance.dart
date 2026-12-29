@@ -104,6 +104,43 @@ extension MindMapControllerAppearance on MindMapController {
           prefs.getBool(MindMapController._prefInspectorNotePreview) ?? false;
       final notePreviewChanged = savedNotePreview != _inspectorNotePreview;
       _inspectorNotePreview = savedNotePreview;
+      final savedStartupView = _readEnumPref<StartupViewMode>(
+        prefs,
+        MindMapController._prefStartupView,
+        StartupViewMode.values,
+        StartupViewMode.lastProject,
+      );
+      final savedSortOrder = _readEnumPref<ProjectSortOrder>(
+        prefs,
+        MindMapController._prefProjectHomeSortOrder,
+        ProjectSortOrder.values,
+        ProjectSortOrder.updatedDesc,
+      );
+      final savedMinimapVisible = _readBoolPref(
+        prefs,
+        MindMapController._prefWorkspaceMinimapVisible,
+        false,
+      );
+      final savedLeftSidebarVisible = _readBoolPref(
+        prefs,
+        MindMapController._prefWorkspaceLeftSidebarVisible,
+        false,
+      );
+      final savedInspectorVisible = _readBoolPref(
+        prefs,
+        MindMapController._prefWorkspaceInspectorVisible,
+        false,
+      );
+      final workspacePrefsChanged = savedStartupView != _startupView ||
+          savedSortOrder != _projectHomeSortOrder ||
+          savedMinimapVisible != _workspaceMinimapVisible ||
+          savedLeftSidebarVisible != _workspaceLeftSidebarVisible ||
+          savedInspectorVisible != _workspaceInspectorVisible;
+      _startupView = savedStartupView;
+      _projectHomeSortOrder = savedSortOrder;
+      _workspaceMinimapVisible = savedMinimapVisible;
+      _workspaceLeftSidebarVisible = savedLeftSidebarVisible;
+      _workspaceInspectorVisible = savedInspectorVisible;
       final rawShareHistory =
           prefs.getString(MindMapController._prefShareLinkHistory);
       _shareLinkRecords = ShareLinkRecord.decodeList(rawShareHistory);
@@ -125,10 +162,38 @@ extension MindMapControllerAppearance on MindMapController {
         prefs.getString(MindMapController._prefGitHubSyncAudit),
       );
       _bumpAppearanceRevision();
-      if (notePreviewChanged) _safeNotify();
+      if (notePreviewChanged || workspacePrefsChanged) _safeNotify();
     } catch (_) {
       // 忽略偏好读取异常，回退默认外观设置。
     }
+  }
+
+  T _readEnumPref<T extends Enum>(
+    SharedPreferences prefs,
+    String key,
+    List<T> values,
+    T fallback,
+  ) {
+    final raw = prefs.get(key);
+    if (raw is String) {
+      for (final value in values) {
+        if (value.name == raw) return value;
+      }
+      return fallback;
+    }
+    if (raw is int && raw >= 0 && raw < values.length) {
+      return values[raw];
+    }
+    return fallback;
+  }
+
+  bool _readBoolPref(
+    SharedPreferences prefs,
+    String key,
+    bool fallback,
+  ) {
+    final raw = prefs.get(key);
+    return raw is bool ? raw : fallback;
   }
 
   /// 是否使用 [CredentialStore] 持久化敏感凭证：
@@ -717,6 +782,26 @@ extension MindMapControllerAppearance on MindMapController {
         _inspectorNotePreview,
       );
       await prefs.setString(
+        MindMapController._prefStartupView,
+        _startupView.name,
+      );
+      await prefs.setString(
+        MindMapController._prefProjectHomeSortOrder,
+        _projectHomeSortOrder.name,
+      );
+      await prefs.setBool(
+        MindMapController._prefWorkspaceMinimapVisible,
+        _workspaceMinimapVisible,
+      );
+      await prefs.setBool(
+        MindMapController._prefWorkspaceLeftSidebarVisible,
+        _workspaceLeftSidebarVisible,
+      );
+      await prefs.setBool(
+        MindMapController._prefWorkspaceInspectorVisible,
+        _workspaceInspectorVisible,
+      );
+      await prefs.setString(
         MindMapController._prefGitHubSyncAudit,
         SyncAuditEntry.encodeList(_syncAuditLog),
       );
@@ -779,6 +864,38 @@ extension MindMapControllerAppearance on MindMapController {
     if (_inspectorNotePreview == preview) return;
     _inspectorNotePreview = preview;
     _safeNotify();
+    _scheduleAppearanceSave();
+  }
+
+  void setStartupView(StartupViewMode mode) {
+    if (_startupView == mode) return;
+    _startupView = mode;
+    _safeNotify();
+    _scheduleAppearanceSave();
+  }
+
+  void setProjectHomeSortOrder(ProjectSortOrder order) {
+    if (_projectHomeSortOrder == order) return;
+    _projectHomeSortOrder = order;
+    _safeNotify();
+    _scheduleAppearanceSave();
+  }
+
+  void setWorkspaceMinimapVisible(bool visible) {
+    if (_workspaceMinimapVisible == visible) return;
+    _workspaceMinimapVisible = visible;
+    _scheduleAppearanceSave();
+  }
+
+  void setWorkspaceLeftSidebarVisible(bool visible) {
+    if (_workspaceLeftSidebarVisible == visible) return;
+    _workspaceLeftSidebarVisible = visible;
+    _scheduleAppearanceSave();
+  }
+
+  void setWorkspaceInspectorVisible(bool visible) {
+    if (_workspaceInspectorVisible == visible) return;
+    _workspaceInspectorVisible = visible;
     _scheduleAppearanceSave();
   }
 
@@ -906,6 +1023,7 @@ extension MindMapControllerAppearance on MindMapController {
     _tactileMotionEnabled = true;
     _aiCanvasEffectsEnabled = true;
     _singleCharTypeToEditEnabled = true;
+    _startupView = StartupViewMode.lastProject;
     _density = AetherDensity.standard;
     _accentSeed = MindMapController._defaultAccentSeed;
     _uiScale = 1.0;

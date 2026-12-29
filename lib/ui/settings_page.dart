@@ -1634,6 +1634,7 @@ class _SettingsPageState extends State<SettingsPage> {
   }) {
     final accent = ctrl.accentSeed.toARGB32();
     final themeSegWidth = compact ? 184.0 : 216.0;
+    final startupViewWidth = compact ? 172.0 : 196.0;
     final scaleWidth = compact ? 200.0 : 240.0;
     final densityWidth = compact ? 176.0 : 204.0;
 
@@ -1645,6 +1646,16 @@ class _SettingsPageState extends State<SettingsPage> {
         AetherSegment(value: ThemeMode.light, label: '浅色'),
         AetherSegment(value: ThemeMode.dark, label: '深色'),
         AetherSegment(value: ThemeMode.system, label: '跟随系统'),
+      ],
+    );
+    final startupViewControl = AetherSegmentedControl<StartupViewMode>(
+      key: const ValueKey('settings_startup_view_segmented'),
+      size: AetherControlSize.small,
+      value: ctrl.startupView,
+      onChanged: ctrl.setStartupView,
+      segments: const [
+        AetherSegment(value: StartupViewMode.lastProject, label: '上次项目'),
+        AetherSegment(value: StartupViewMode.projectHome, label: '项目主页'),
       ],
     );
     final scaleControl = ValueListenableBuilder<double>(
@@ -1763,6 +1774,17 @@ class _SettingsPageState extends State<SettingsPage> {
               icon: AetherIcons.palette,
               trailing: accentSwatches,
               mobileControl: accentSwatches,
+            ),
+            _ResponsiveSettingItem(
+              rowKey: const ValueKey('settings_startup_view_row'),
+              title: '启动视图',
+              subtitle: '选择启动应用时默认进入上次项目或项目主页',
+              icon: AetherIcons.home,
+              trailing: SizedBox(
+                width: startupViewWidth,
+                child: startupViewControl,
+              ),
+              mobileControl: startupViewControl,
             ),
           ],
         ),
