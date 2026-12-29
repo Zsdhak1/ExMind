@@ -37,10 +37,32 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse
 from urllib.request import Request, urlopen
 
+from admin_ui import render_admin_dashboard_html, render_admin_login_html
+from telemetry_store import TelemetryStore
+
 GITHUB_AUTHORIZE_URL = "https://github.com/login/oauth/authorize"
 GITHUB_TOKEN_URL = "https://github.com/login/oauth/access_token"
+GITHUB_USER_URL = "https://api.github.com/user"
 STATE_COOKIE_NAME = "exmind_oauth_state"
 NATIVE_VERIFY_CSRF_COOKIE_NAME = "exmind_native_verify_csrf"
+ADMIN_SESSION_COOKIE_NAME = "exmind_admin_session"
+ADMIN_LOGIN_CSRF_COOKIE_NAME = "exmind_admin_login_csrf"
+ADMIN_SESSION_TTL_SECONDS = 86400
+ADMIN_LOGIN_RATE_LIMIT_PER_MIN = 15
+TELEMETRY_HEARTBEAT_MAX_BYTES = 8192
+TELEMETRY_ERROR_MAX_BYTES = 24576
+ADMIN_ERROR_FP_PATH_PATTERN = re.compile(r"^/admin/api/errors/([A-Za-z0-9_-]{1,64})$")
+ADMIN_ERROR_STATUS_PATH_PATTERN = re.compile(
+    r"^/admin/api/errors/([A-Za-z0-9_-]{1,64})/status$"
+)
+ADMIN_LOGIN_CSP = (
+    "default-src 'none'; style-src 'unsafe-inline'; "
+    "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+)
+ADMIN_CSP = (
+    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+    "img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'"
+)
 STATE_TTL_SECONDS = 600
 NATIVE_SESSION_TTL_SECONDS = 300
 NATIVE_COMPLETED_TTL_SECONDS = 120
@@ -128,10 +150,29 @@ def _normalize_share_mime(raw_mime: str, file_name: str) -> str:
     return "application/octet-stream"
 
 TokenExchanger = Callable[[str, str, str, str], dict[str, Any]]
+GithubUserFetcher = Callable[[str], str]
 ReleaseFetcher = Callable[
     [str, str | None, str | None],
     tuple[int, list[dict[str, Any]] | None, str | None],
 ]
+
+
+def default_fetch_github_user(access_token: str) -> str:
+    req = Request(
+        GITHUB_USER_URL,
+        method="GET",
+        headers={
+            "Authorization": f"Bearer {access_token}",
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "ExMind-OAuth-Server",
+        },
+    )
+    with urlopen(req, timeout=8) as resp:
+        raw = resp.read().decode("utf-8")
+    data = json.loads(raw)
+    if not isinstance(data, dict):
+        return ""
+    return str(data.get("login") or "").strip()
 
 
 def _trim_release_payload(raw_items: list[Any]) -> list[dict[str, Any]]:
@@ -396,6 +437,10 @@ class ReleaseCacheStore:
             return HTTPStatus.NOT_MODIFIED, None, etag, cache_state
         return HTTPStatus.OK, payload, etag, cache_state
 
+    def is_warm(self) -> bool:
+        with self._lock:
+            return self._cached_releases is not None
+
 
 def _b64u_encode(raw: bytes) -> str:
     return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
@@ -458,6 +503,11 @@ class OAuthConfig:
         release_repo: str = "Zsdhak1/ExMind",
         release_cache_ttl_seconds: int = 180,
         github_release_token: str = "",
+        admin_github_logins: list[str] | None = None,
+        admin_password_hash: str = "",
+        admin_token: str = "",
+        telemetry_db_path: str | None = None,
+        telemetry_rate_limit_per_min: int = 60,
     ) -> None:
         self.client_id = client_id.strip()
         self.client_secret = client_secret.strip()
@@ -499,6 +549,118 @@ class OAuthConfig:
         self.release_repo = release_repo.strip() or "Zsdhak1/ExMind"
         self.release_cache_ttl_seconds = max(5, int(release_cache_ttl_seconds))
         self.github_release_token = github_release_token.strip()
+        raw_logins = ["zsdhak1"] if admin_github_logins is None else admin_github_logins
+        self.admin_github_logins = [
+            item.strip().lower() for item in raw_logins if item and item.strip()
+        ]
+        self.admin_password_hash = admin_password_hash.strip()
+        self.admin_token = admin_token.strip()
+        resolved_telemetry = (
+            telemetry_db_path.strip() if telemetry_db_path is not None else ""
+        )
+        self.telemetry_db_path = resolved_telemetry or os.path.join(
+            self.share_store_dir, "telemetry.db"
+        )
+        self.telemetry_rate_limit_per_min = max(1, int(telemetry_rate_limit_per_min))
+
+    @property
+    def admin_github_enabled(self) -> bool:
+        return bool(self.is_configured and self.admin_github_logins)
+
+    @property
+    def admin_password_enabled(self) -> bool:
+        return bool(self.admin_password_hash or self.admin_token)
+
+    def _admin_signing_key(self) -> bytes:
+        return hmac.new(
+            self.cookie_secret, b"exmind-admin-session-v1", hashlib.sha256
+        ).digest()
+
+    def sign_admin_session(
+        self,
+        *,
+        sub: str,
+        method: str,
+        csrf: str | None = None,
+        ttl_seconds: int = ADMIN_SESSION_TTL_SECONDS,
+    ) -> str:
+        payload = {
+            "typ": "admin",
+            "sub": sub,
+            "method": method,
+            "csrf": csrf or secrets.token_urlsafe(32),
+            "exp": int(time.time()) + ttl_seconds,
+        }
+        raw = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
+        encoded = _b64u_encode(raw)
+        sig = hmac.new(
+            self._admin_signing_key(), encoded.encode("ascii"), hashlib.sha256
+        ).digest()
+        return f"{encoded}.{_b64u_encode(sig)}"
+
+    def verify_admin_session(self, token: str) -> dict[str, Any] | None:
+        if "." not in token:
+            return None
+        encoded, sig_b64 = token.split(".", 1)
+        expected_sig = _b64u_encode(
+            hmac.new(
+                self._admin_signing_key(), encoded.encode("ascii"), hashlib.sha256
+            ).digest()
+        )
+        if not hmac.compare_digest(expected_sig, sig_b64):
+            return None
+        try:
+            payload = json.loads(_b64u_decode(encoded).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return None
+        if not isinstance(payload, dict) or payload.get("typ") != "admin":
+            return None
+        exp = payload.get("exp")
+        if not isinstance(exp, (int, float)) or time.time() > exp:
+            return None
+        if (
+            not isinstance(payload.get("sub"), str)
+            or not payload["sub"]
+            or not isinstance(payload.get("method"), str)
+            or not payload["method"]
+            or not isinstance(payload.get("csrf"), str)
+            or not payload["csrf"]
+        ):
+            return None
+        return payload
+
+    def verify_admin_password(self, candidate: str) -> bool:
+        if not candidate:
+            return False
+        matched = False
+        pw_hash = self.admin_password_hash
+        if pw_hash.startswith("pbkdf2_sha256$"):
+            parts = pw_hash.split("$")
+            if len(parts) == 4:
+                try:
+                    iters = int(parts[1])
+                    salt = parts[2]
+                    expected_hex = parts[3].lower()
+                    if 1000 <= iters <= 2_000_000 and salt and expected_hex:
+                        derived = hashlib.pbkdf2_hmac(
+                            "sha256",
+                            candidate.encode("utf-8"),
+                            salt.encode("utf-8"),
+                            iters,
+                        ).hex()
+                        if hmac.compare_digest(derived, expected_hex):
+                            matched = True
+                except (ValueError, OverflowError):
+                    pass
+        elif pw_hash.startswith("sha256:"):
+            expected_hex = pw_hash[len("sha256:"):].strip().lower()
+            if expected_hex:
+                actual_hex = hashlib.sha256(candidate.encode("utf-8")).hexdigest()
+                if hmac.compare_digest(actual_hex, expected_hex):
+                    matched = True
+        if self.admin_token and hmac.compare_digest(self.admin_token, candidate):
+            matched = True
+        return matched
 
     @property
     def is_configured(self) -> bool:
@@ -618,6 +780,21 @@ class OAuthConfig:
                 os.environ.get("RELEASE_CACHE_TTL_SECONDS", "180")
             ),
             github_release_token=os.environ.get("GITHUB_RELEASE_TOKEN", ""),
+            admin_github_logins=(
+                [
+                    x.strip().lower()
+                    for x in os.environ["ADMIN_GITHUB_LOGINS"].split(",")
+                    if x.strip()
+                ]
+                if "ADMIN_GITHUB_LOGINS" in os.environ
+                else None
+            ),
+            admin_password_hash=os.environ.get("ADMIN_PASSWORD_HASH", ""),
+            admin_token=os.environ.get("ADMIN_TOKEN", ""),
+            telemetry_db_path=os.environ.get("TELEMETRY_DB_PATH", "").strip() or None,
+            telemetry_rate_limit_per_min=int(
+                os.environ.get("TELEMETRY_RATE_LIMIT_PER_MIN", "60")
+            ),
         )
 
 
@@ -658,14 +835,6 @@ class NativeOAuthSessionStore:
         ]
         for sid in expired:
             self._sessions.pop(sid, None)
-        if len(self._sessions) >= self._max_sessions:
-            ordered = sorted(
-                self._sessions.items(),
-                key=lambda kv: float(kv[1].get("createdAt", 0)),
-            )
-            drop_count = len(self._sessions) - self._max_sessions + 1
-            for sid, _ in ordered[:drop_count]:
-                self._sessions.pop(sid, None)
 
     def create_session(
         self,
@@ -684,6 +853,14 @@ class NativeOAuthSessionStore:
         user_code_hash = ""
         with self._lock:
             self._prune_locked(now)
+            if len(self._sessions) >= self._max_sessions:
+                ordered = sorted(
+                    self._sessions.items(),
+                    key=lambda kv: float(kv[1].get("createdAt", 0)),
+                )
+                drop_count = len(self._sessions) - self._max_sessions + 1
+                for sid, _ in ordered[:drop_count]:
+                    self._sessions.pop(sid, None)
             if require_user_code:
                 active_code_hashes = {
                     str(item.get("userCodeHash", ""))
@@ -946,6 +1123,7 @@ class _VerifyFailureTracker:
         self._ip_state: dict[str, tuple[int, float, float]] = {}
         # csrf_sid -> (failure_count, last_failure_at)
         self._csrf_state: dict[str, tuple[int, float]] = {}
+        self._inflight_ips: set[str] = set()
         self._last_prune_at = 0.0
 
     def _prune_locked(self, now: float) -> None:
@@ -957,15 +1135,41 @@ class _VerifyFailureTracker:
             self._ip_state.pop(ip, None)
         for sid in [k for k, (_, last_at) in self._csrf_state.items() if last_at < cutoff]:
             self._csrf_state.pop(sid, None)
-        while len(self._ip_state) >= 4096:
-            self._ip_state.pop(next(iter(self._ip_state)))
-        while len(self._csrf_state) >= 4096:
-            self._csrf_state.pop(next(iter(self._csrf_state)))
+        if len(self._ip_state) >= 4096:
+            drop_ip = len(self._ip_state) - 3840
+            for k in list(self._ip_state.keys())[:drop_ip]:
+                self._ip_state.pop(k, None)
+        if len(self._csrf_state) >= 4096:
+            drop_csrf = len(self._csrf_state) - 3840
+            for k in list(self._csrf_state.keys())[:drop_csrf]:
+                self._csrf_state.pop(k, None)
+
+    def acquire_ip_attempt(self, ip: str) -> int:
+        """Atomically check per-IP backoff and reserve an in-flight verify slot.
+
+        Returns 0 when acquired (caller must call release_ip_attempt(ip) in finally).
+        Returns >= 1 (Retry-After seconds) when blocked by backoff or a concurrent attempt.
+        """
+        now = self._clock()
+        with self._lock:
+            entry = self._ip_state.get(ip)
+            if entry is not None:
+                _, _, blocked_until = entry
+                remaining = blocked_until - now
+                if remaining > 0:
+                    return max(1, int(remaining + 0.999))
+            if ip in self._inflight_ips:
+                return 1
+            self._inflight_ips.add(ip)
+            return 0
+
+    def release_ip_attempt(self, ip: str) -> None:
+        with self._lock:
+            self._inflight_ips.discard(ip)
 
     def ip_retry_after(self, ip: str) -> int:
         now = self._clock()
         with self._lock:
-            self._prune_locked(now)
             entry = self._ip_state.get(ip)
             if entry is None:
                 return 0
@@ -980,7 +1184,6 @@ class _VerifyFailureTracker:
             return False
         now = self._clock()
         with self._lock:
-            self._prune_locked(now)
             entry = self._csrf_state.get(csrf_sid)
             if entry is None:
                 return False
@@ -1006,7 +1209,7 @@ class _VerifyFailureTracker:
                 ip_count = prev_ip[0] + 1
             backoff = 0.0
             if ip_count >= 3:
-                backoff = min(self._max_backoff_seconds, float(2 ** (ip_count - 2)))
+                backoff = min(self._max_backoff_seconds, float(1 << min(ip_count - 2, 10)))
             blocked_until = now + backoff
             self._ip_state[ip] = (ip_count, now, blocked_until)
 
@@ -1051,6 +1254,9 @@ class ShareStore:
         self._lock = threading.Lock()
         self._last_prune_at = 0.0
         self._indexed_dir: str | None = None
+        self._init_in_progress = False
+        self._init_event: threading.Event | None = None
+        self._deleted_during_init: set[str] = set()
         self._index: dict[str, tuple[float, int]] = {}
         self._total_bytes = 0
 
@@ -1122,30 +1328,56 @@ class ShareStore:
             pass
         return index, total_bytes
 
-    def _ensure_index_locked(self, directory: str) -> None:
-        if self._indexed_dir == directory:
-            return
-        index, total_bytes = self._scan_directory(directory)
-        self._index = index
-        self._total_bytes = total_bytes
-        self._indexed_dir = directory
-
     def _ensure_index(self, directory: str) -> None:
-        with self._lock:
-            if self._indexed_dir == directory:
-                return
-        scanned_index, _scanned_total = self._scan_directory(directory)
+        while True:
+            with self._lock:
+                if self._indexed_dir == directory:
+                    return
+                if self._init_in_progress:
+                    event = self._init_event
+                else:
+                    self._init_in_progress = True
+                    event = threading.Event()
+                    self._init_event = event
+                    self._deleted_during_init.clear()
+                    break
+            if event is not None:
+                event.wait()
+
+        try:
+            scanned_index, _scanned_total = self._scan_directory(directory)
+        except Exception:
+            with self._lock:
+                self._init_in_progress = False
+                done_event = self._init_event
+                self._init_event = None
+                self._deleted_during_init.clear()
+                if done_event is not None:
+                    done_event.set()
+            raise
+
         with self._lock:
             if self._indexed_dir != directory:
+                deleted = self._deleted_during_init
                 if self._indexed_dir is not None:
-                    self._index = dict(scanned_index)
+                    self._index = {
+                        sid: val
+                        for sid, val in scanned_index.items()
+                        if sid not in deleted
+                    }
                     self._total_bytes = sum(size for _, size in self._index.values())
                 else:
                     for sid, val in scanned_index.items():
-                        if sid not in self._index:
+                        if sid not in self._index and sid not in deleted:
                             self._index[sid] = val
                             self._total_bytes += val[1]
                 self._indexed_dir = directory
+            self._init_in_progress = False
+            done_event = self._init_event
+            self._init_event = None
+            self._deleted_during_init.clear()
+            if done_event is not None:
+                done_event.set()
 
     def _set_index_entry_locked(self, share_id: str, expires_epoch: float, size_bytes: int) -> None:
         prev = self._index.pop(share_id, None)
@@ -1155,6 +1387,8 @@ class ShareStore:
         self._total_bytes += size_bytes
 
     def _remove_from_index_locked(self, share_id: str) -> None:
+        if self._init_in_progress:
+            self._deleted_during_init.add(share_id)
         prev = self._index.pop(share_id, None)
         if prev is not None:
             self._total_bytes = max(0, self._total_bytes - prev[1])
@@ -1175,14 +1409,6 @@ class ShareStore:
                 paths.append(path)
             self._remove_from_index_locked(sid)
         return paths
-
-    def _prune_expired_locked(self, directory: str, now: float, *, force: bool = False) -> None:
-        self._ensure_index_locked(directory)
-        for path in self._collect_expired_locked(directory, now, force=force):
-            try:
-                os.unlink(path)
-            except OSError:
-                pass
 
     def create_share(
         self,
@@ -1474,6 +1700,13 @@ class ShareStore:
             {"ok": True, "shareId": share_id, "deleted": True},
         )
 
+    def stats(self) -> dict[str, int]:
+        with self._lock:
+            return {
+                "count": len(self._index),
+                "totalBytes": self._total_bytes,
+            }
+
 
 class ShareFileStore:
     """File-backed temporary online file relay store with TTL, quota, and safe MIME policy."""
@@ -1496,6 +1729,10 @@ class ShareFileStore:
         self._index: dict[str, tuple[float, int]] = {}
         self._total_bytes = 0
         self._index_ready = False
+        self._init_in_progress = False
+        self._init_event: threading.Event | None = None
+        self._deleted_during_init: set[str] = set()
+        self._inflight: set[str] = set()
         self._last_prune_at = 0.0
 
     def _ensure_dir(self) -> str:
@@ -1542,26 +1779,48 @@ class ShareFileStore:
             pass
         return index, total_bytes
 
-    def _ensure_index_locked(self, target_dir: str) -> None:
-        if self._index_ready:
-            return
-        index, total_bytes = self._scan_directory(target_dir)
-        self._index = index
-        self._total_bytes = total_bytes
-        self._index_ready = True
-
     def _ensure_index(self, target_dir: str) -> None:
-        with self._lock:
-            if self._index_ready:
-                return
-        scanned_index, _scanned_total = self._scan_directory(target_dir)
+        while True:
+            with self._lock:
+                if self._index_ready:
+                    return
+                if self._init_in_progress:
+                    event = self._init_event
+                else:
+                    self._init_in_progress = True
+                    event = threading.Event()
+                    self._init_event = event
+                    self._deleted_during_init.clear()
+                    break
+            if event is not None:
+                event.wait()
+
+        try:
+            scanned_index, _scanned_total = self._scan_directory(target_dir)
+        except Exception:
+            with self._lock:
+                self._init_in_progress = False
+                done_event = self._init_event
+                self._init_event = None
+                self._deleted_during_init.clear()
+                if done_event is not None:
+                    done_event.set()
+            raise
+
         with self._lock:
             if not self._index_ready:
+                deleted = self._deleted_during_init
                 for fid, val in scanned_index.items():
-                    if fid not in self._index:
+                    if fid not in self._index and fid not in deleted:
                         self._index[fid] = val
                         self._total_bytes += val[1]
                 self._index_ready = True
+            self._init_in_progress = False
+            done_event = self._init_event
+            self._init_event = None
+            self._deleted_during_init.clear()
+            if done_event is not None:
+                done_event.set()
 
     def _set_index_locked(self, file_id: str, expires_epoch: float, size_bytes: int) -> None:
         prev = self._index.pop(file_id, None)
@@ -1572,6 +1831,8 @@ class ShareFileStore:
         self._total_bytes += safe_size
 
     def _remove_index_locked(self, file_id: str) -> None:
+        if self._init_in_progress:
+            self._deleted_during_init.add(file_id)
         prev = self._index.pop(file_id, None)
         if prev is not None:
             self._total_bytes = max(0, self._total_bytes - prev[1])
@@ -1590,14 +1851,14 @@ class ShareFileStore:
         if not force and now - self._last_prune_at < SHARE_PRUNE_INTERVAL_SECONDS:
             return []
         self._last_prune_at = now
-        expired = [fid for fid, (exp, _) in self._index.items() if exp <= now]
+        expired = [
+            fid
+            for fid, (exp, _) in self._index.items()
+            if exp <= now and fid not in self._inflight
+        ]
         for fid in expired:
             self._remove_index_locked(fid)
         return expired
-
-    def _prune_expired_locked(self, target_dir: str, now: float, *, force: bool = False) -> None:
-        for fid in self._collect_expired_locked(now, force=force):
-            self._unlink_pair(target_dir, fid)
 
     def create_file(
         self,
@@ -1622,40 +1883,57 @@ class ShareFileStore:
         self._ensure_index(target_dir)
 
         evict_ids: list[str] = []
+        quota_exceeded = False
         file_id = ""
         meta_path = ""
         bin_path = ""
 
         with self._lock:
             evict_ids.extend(self._collect_expired_locked(now))
-            if (
-                len(self._index) >= self._max_count
-                or self._total_bytes + size_bytes > self._max_total_bytes
-            ):
-                evict_ids.extend(self._collect_expired_locked(now, force=True))
+            if size_bytes > self._max_total_bytes:
+                quota_exceeded = True
+            else:
+                if (
+                    len(self._index) >= self._max_count
+                    or self._total_bytes + size_bytes > self._max_total_bytes
+                ):
+                    evict_ids.extend(self._collect_expired_locked(now, force=True))
 
-            while self._index and (
-                len(self._index) >= self._max_count
-                or self._total_bytes + size_bytes > self._max_total_bytes
-            ):
-                oldest_id = min(self._index.items(), key=lambda item: item[1][0])[0]
-                self._remove_index_locked(oldest_id)
-                evict_ids.append(oldest_id)
+                while (
+                    len(self._index) >= self._max_count
+                    or self._total_bytes + size_bytes > self._max_total_bytes
+                ):
+                    evictable = [
+                        item
+                        for item in self._index.items()
+                        if item[0] not in self._inflight
+                    ]
+                    if not evictable:
+                        quota_exceeded = True
+                        break
+                    oldest_id = min(evictable, key=lambda item: item[1][0])[0]
+                    self._remove_index_locked(oldest_id)
+                    evict_ids.append(oldest_id)
 
-            for _ in range(12):
-                candidate = _b64u_encode(secrets.token_bytes(9))
-                paths = self._paths_for_id(target_dir, candidate)
-                if paths is not None and candidate not in self._index:
-                    file_id = candidate
-                    meta_path, bin_path = paths
-                    break
-            if not file_id:
-                raise RuntimeError("failed to allocate file id")
+            if not quota_exceeded:
+                for _ in range(12):
+                    candidate = _b64u_encode(secrets.token_bytes(9))
+                    paths = self._paths_for_id(target_dir, candidate)
+                    if paths is not None and candidate not in self._index:
+                        file_id = candidate
+                        meta_path, bin_path = paths
+                        break
+                if not file_id:
+                    raise RuntimeError("failed to allocate file id")
 
-            self._set_index_locked(file_id, expires_epoch, size_bytes)
+                self._set_index_locked(file_id, expires_epoch, size_bytes)
+                self._inflight.add(file_id)
 
         for fid in evict_ids:
             self._unlink_pair(target_dir, fid)
+
+        if quota_exceeded:
+            raise ShareStorageFullError("Share file storage quota exceeded")
 
         meta = {
             "fileId": file_id,
@@ -1703,6 +1981,9 @@ class ShareFileStore:
             with self._lock:
                 self._remove_index_locked(file_id)
             raise
+        finally:
+            with self._lock:
+                self._inflight.discard(file_id)
 
         return {
             "fileId": file_id,
@@ -1874,6 +2155,13 @@ class ShareFileStore:
             HTTPStatus.OK,
             {"ok": True, "fileId": file_id, "deleted": True},
         )
+
+    def stats(self) -> dict[str, int]:
+        with self._lock:
+            return {
+                "count": len(self._index),
+                "totalBytes": self._total_bytes,
+            }
 
 
 def default_exchange_code(
@@ -2173,7 +2461,11 @@ def build_handler_class(
     release_fetcher: ReleaseFetcher | None = None,
     release_cache: ReleaseCacheStore | None = None,
     verify_failure_tracker: _VerifyFailureTracker | None = None,
+    telemetry_store: TelemetryStore | None = None,
+    github_user_fetcher: GithubUserFetcher = default_fetch_github_user,
+    admin_failure_tracker: _VerifyFailureTracker | None = None,
 ) -> type[BaseHTTPRequestHandler]:
+    server_started_at = time.time()
     store = share_store or ShareStore(
         config.share_store_dir,
         default_ttl_hours=config.share_default_ttl_hours,
@@ -2194,6 +2486,7 @@ def build_handler_class(
         token=config.github_release_token,
         fetcher=release_fetcher or default_fetch_releases,
     )
+    telemetry = telemetry_store or TelemetryStore(config.telemetry_db_path)
     native_sessions = native_store or NativeOAuthSessionStore()
     share_limiter = _RateLimiter(config.share_rate_limit_per_min, window_seconds=60.0)
     share_file_limiter = _RateLimiter(
@@ -2205,7 +2498,20 @@ def build_handler_class(
     native_verify_limiter = _RateLimiter(
         config.native_verify_rate_limit_per_min, window_seconds=60.0
     )
+    telemetry_limiter = _RateLimiter(
+        config.telemetry_rate_limit_per_min, window_seconds=60.0
+    )
+    admin_login_limiter = _RateLimiter(
+        ADMIN_LOGIN_RATE_LIMIT_PER_MIN, window_seconds=60.0
+    )
     failure_tracker = verify_failure_tracker or _VerifyFailureTracker()
+    admin_tracker = admin_failure_tracker or _VerifyFailureTracker()
+
+    def _safe_metric(metric: str) -> None:
+        try:
+            telemetry.record_server_metric(metric)
+        except Exception:
+            pass
 
     class ExMindOAuthHandler(BaseHTTPRequestHandler):
         # Never log query strings (which contain temporary OAuth codes) or tokens.
@@ -2224,9 +2530,9 @@ def build_handler_class(
             if peer in ("127.0.0.1", "::1"):
                 xff = self.headers.get("X-Forwarded-For", "").strip()
                 if xff:
-                    first = xff.split(",", 1)[0].strip()
-                    if first:
-                        return first
+                    last = xff.rsplit(",", 1)[-1].strip()
+                    if last:
+                        return last
             return peer or "unknown"
 
         def _send_share_cors_headers(self) -> None:
@@ -2249,6 +2555,15 @@ def build_handler_class(
         def _is_share_path(path: str) -> bool:
             return path == "/api/share" or path.startswith("/api/share/")
 
+        def _send_telemetry_cors_headers(self) -> None:
+            cors_origin = self._cors_origin_for_request()
+            if not cors_origin:
+                return
+            self.send_header("Access-Control-Allow-Origin", cors_origin)
+            self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Allow-Methods", "POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+
         def _send_json(
             self,
             status: int,
@@ -2256,6 +2571,8 @@ def build_handler_class(
             cors_origin: str | None = None,
             *,
             allow_share_cors: bool = False,
+            allow_telemetry_cors: bool = False,
+            extra_cookies: list[str] | None = None,
         ) -> None:
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             self.send_response(status)
@@ -2264,9 +2581,14 @@ def build_handler_class(
             self._send_common_security_headers()
             if allow_share_cors:
                 self._send_share_cors_headers()
+            elif allow_telemetry_cors:
+                self._send_telemetry_cors_headers()
             elif cors_origin:
                 self.send_header("Access-Control-Allow-Origin", cors_origin)
                 self.send_header("Vary", "Origin")
+            if extra_cookies:
+                for cookie_str in extra_cookies:
+                    self.send_header("Set-Cookie", cookie_str)
             self.end_headers()
             self.wfile.write(body)
 
@@ -2277,6 +2599,7 @@ def build_handler_class(
             *,
             clear_cookie: bool = False,
             set_cookie: str | None = None,
+            extra_cookies: list[str] | None = None,
             csp: str | None = None,
             frame_deny: bool = False,
             retry_after: int | None = None,
@@ -2294,7 +2617,10 @@ def build_handler_class(
             if retry_after is not None and retry_after > 0:
                 self.send_header("Retry-After", str(int(retry_after)))
             self._send_common_security_headers()
-            if set_cookie:
+            if extra_cookies:
+                for cookie_str in extra_cookies:
+                    self.send_header("Set-Cookie", cookie_str)
+            elif set_cookie:
                 self.send_header("Set-Cookie", set_cookie)
             elif clear_cookie:
                 self.send_header("Set-Cookie", self._format_state_cookie("", max_age=0))
@@ -2325,6 +2651,61 @@ def build_handler_class(
                 parts.append("Secure")
             return "; ".join(parts)
 
+        def _format_admin_session_cookie(self, value: str, *, max_age: int) -> str:
+            parts = [
+                f"{ADMIN_SESSION_COOKIE_NAME}={value}",
+                "Path=/admin",
+                f"Max-Age={max_age}",
+                "HttpOnly",
+                "SameSite=Lax",
+            ]
+            if config.secure_cookie:
+                parts.append("Secure")
+            return "; ".join(parts)
+
+        def _format_admin_login_csrf_cookie(self, value: str, *, max_age: int) -> str:
+            parts = [
+                f"{ADMIN_LOGIN_CSRF_COOKIE_NAME}={value}",
+                "Path=/admin/login",
+                f"Max-Age={max_age}",
+                "HttpOnly",
+                "SameSite=Lax",
+            ]
+            if config.secure_cookie:
+                parts.append("Secure")
+            return "; ".join(parts)
+
+        def _parse_cookie_jar(self) -> SimpleCookie:
+            jar = SimpleCookie()
+            try:
+                jar.load(self.headers.get("Cookie", ""))
+            except Exception:
+                jar = SimpleCookie()
+            return jar
+
+        def _read_admin_session(self) -> dict[str, Any] | None:
+            morsel = self._parse_cookie_jar().get(ADMIN_SESSION_COOKIE_NAME)
+            if morsel is None:
+                return None
+            return config.verify_admin_session(morsel.value)
+
+        def _verify_admin_csrf(self, session: dict[str, Any]) -> bool:
+            header_csrf = self.headers.get("X-Admin-Csrf", "").strip()
+            expected_csrf = str(session.get("csrf", ""))
+            return bool(
+                header_csrf
+                and expected_csrf
+                and hmac.compare_digest(expected_csrf, header_csrf)
+            )
+
+        def _admin_github_hint(self) -> str:
+            if not config.admin_github_logins:
+                return ""
+            labels = []
+            for login in config.admin_github_logins:
+                labels.append("@Zsdhak1" if login == "zsdhak1" else f"@{login}")
+            return "仅限 " + ", ".join(labels)
+
         def _cors_origin_for_request(self) -> str | None:
             req_origin = self.headers.get("Origin")
             if not req_origin:
@@ -2336,6 +2717,12 @@ def build_handler_class(
             if self._is_share_path(parsed.path):
                 self.send_response(HTTPStatus.NO_CONTENT)
                 self._send_share_cors_headers()
+                self._send_common_security_headers()
+                self.end_headers()
+                return
+            if parsed.path.startswith("/api/telemetry/"):
+                self.send_response(HTTPStatus.NO_CONTENT)
+                self._send_telemetry_cors_headers()
                 self._send_common_security_headers()
                 self.end_headers()
                 return
@@ -2353,6 +2740,22 @@ def build_handler_class(
 
         def do_POST(self) -> None:
             parsed = urlparse(self.path)
+            if parsed.path == "/api/telemetry/heartbeat":
+                self._handle_telemetry_heartbeat()
+                return
+            if parsed.path == "/api/telemetry/error":
+                self._handle_telemetry_error()
+                return
+            if parsed.path == "/admin/login":
+                self._handle_admin_login_post()
+                return
+            if parsed.path == "/admin/logout":
+                self._handle_admin_logout()
+                return
+            status_match = ADMIN_ERROR_STATUS_PATH_PATTERN.match(parsed.path)
+            if status_match:
+                self._handle_admin_error_status(status_match.group(1))
+                return
             if parsed.path == "/api/share/files":
                 self._handle_share_file_upload()
                 return
@@ -2481,6 +2884,31 @@ def build_handler_class(
                 self._handle_releases_proxy(latest_only=False, query=query)
                 return
 
+            if path in ("/admin", "/admin/"):
+                self._handle_admin_dashboard()
+                return
+
+            if path == "/admin/login":
+                self._handle_admin_login_get()
+                return
+
+            if path == "/admin/auth/github/start":
+                self._handle_admin_github_start()
+                return
+
+            if path == "/admin/api/overview":
+                self._handle_admin_overview(query)
+                return
+
+            if path == "/admin/api/errors":
+                self._handle_admin_errors_list(query)
+                return
+
+            err_match = ADMIN_ERROR_FP_PATH_PATTERN.match(path)
+            if err_match:
+                self._handle_admin_error_detail(err_match.group(1))
+                return
+
             if path.startswith("/api/share/files/"):
                 file_id = unquote(path[len("/api/share/files/"):])
                 self._handle_share_file_get(file_id, query)
@@ -2514,6 +2942,7 @@ def build_handler_class(
                 client_etag=client_etag,
             )
             if status == HTTPStatus.NOT_MODIFIED:
+                _safe_metric("releases_hit")
                 self.send_response(HTTPStatus.NOT_MODIFIED)
                 if etag:
                     self.send_header("ETag", etag)
@@ -2522,6 +2951,8 @@ def build_handler_class(
                 self.send_header("X-Content-Type-Options", "nosniff")
                 self.end_headers()
                 return
+            if status == HTTPStatus.OK:
+                _safe_metric("releases_hit")
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -2628,6 +3059,17 @@ def build_handler_class(
                     mime_type=raw_mime,
                     ttl_hours=ttl_hours,
                 )
+            except ShareStorageFullError:
+                self._send_json(
+                    HTTPStatus.INSUFFICIENT_STORAGE,
+                    {
+                        "ok": False,
+                        "error": "storage_full",
+                        "message": "服务器临时文件存储空间已达上限，请稍后再试或撤销旧文件",
+                    },
+                    allow_share_cors=True,
+                )
+                return
             except Exception:
                 self._send_json(
                     HTTPStatus.INTERNAL_SERVER_ERROR,
@@ -2644,6 +3086,7 @@ def build_handler_class(
             base = config.public_base_url or ""
             view_url = f"{base}/api/share/files/{file_id}"
             download_url = f"{view_url}?download=1"
+            _safe_metric("share_file_upload")
             self._send_json(
                 HTTPStatus.CREATED,
                 {
@@ -2819,6 +3262,7 @@ def build_handler_class(
                 )
                 return
 
+            _safe_metric("share_create")
             self._send_json(
                 HTTPStatus.CREATED,
                 {
@@ -2897,6 +3341,7 @@ def build_handler_class(
                 require_user_code=v2,
             )
             if v2:
+                _safe_metric("oauth_v2_start")
                 verification_url = f"{config.public_base_url}/auth/github/native/verify"
                 self._send_json(
                     HTTPStatus.CREATED,
@@ -2912,6 +3357,7 @@ def build_handler_class(
                 )
                 return
 
+            _safe_metric("oauth_v1_start")
             login_url = (
                 f"{config.public_base_url}/auth/github/login?"
                 + urlencode({"mode": "native", "session": created["sessionId"]})
@@ -3059,7 +3505,7 @@ def build_handler_class(
                 )
                 return
 
-            ip_wait = failure_tracker.ip_retry_after(client_ip)
+            ip_wait = failure_tracker.acquire_ip_attempt(client_ip)
             if ip_wait > 0:
                 self._send_verify_form(
                     HTTPStatus.TOO_MANY_REQUESTS,
@@ -3069,44 +3515,60 @@ def build_handler_class(
                 )
                 return
 
-            if failure_tracker.is_csrf_locked(csrf_sid):
-                self._send_verify_form(
-                    HTTPStatus.TOO_MANY_REQUESTS,
-                    error_message="当前验证页面错误次数过多，请刷新页面后重新输入授权码。",
-                    csrf_sid=csrf_sid,
-                )
-                return
-
-            raw_user_code = (form.get("user_code") or [""])[0]
-            outcome, pending = native_sessions.verify_and_consume_user_code(raw_user_code)
-            if outcome == "empty":
-                self._send_verify_form(
-                    HTTPStatus.BAD_REQUEST,
-                    error_message="请输入 ExMind 中显示的 8 位授权码。",
-                    csrf_sid=csrf_sid,
-                )
-                return
-            if outcome != "ok" or pending is None:
-                csrf_locked, retry_after = failure_tracker.record_failure(
-                    client_ip, csrf_sid
-                )
-                if csrf_locked:
-                    self._send_verify_form(
+            verify_error_response: tuple[int, str, int | None] | None = None
+            pending: dict[str, Any] | None = None
+            try:
+                if failure_tracker.is_csrf_locked(csrf_sid):
+                    verify_error_response = (
                         HTTPStatus.TOO_MANY_REQUESTS,
-                        error_message="当前验证页面错误次数过多，请刷新页面后重新输入授权码。",
-                        csrf_sid=csrf_sid,
-                        retry_after=retry_after or None,
+                        "当前验证页面错误次数过多，请刷新页面后重新输入授权码。",
+                        None,
                     )
-                    return
-                self._send_verify_form(
+                else:
+                    raw_user_code = (form.get("user_code") or [""])[0]
+                    outcome, pending = native_sessions.verify_and_consume_user_code(
+                        raw_user_code
+                    )
+                    if outcome == "empty":
+                        verify_error_response = (
+                            HTTPStatus.BAD_REQUEST,
+                            "请输入 ExMind 中显示的 8 位授权码。",
+                            None,
+                        )
+                    elif outcome != "ok" or pending is None:
+                        csrf_locked, retry_after = failure_tracker.record_failure(
+                            client_ip, csrf_sid
+                        )
+                        if csrf_locked:
+                            verify_error_response = (
+                                HTTPStatus.TOO_MANY_REQUESTS,
+                                "当前验证页面错误次数过多，请刷新页面后重新输入授权码。",
+                                retry_after or None,
+                            )
+                        else:
+                            verify_error_response = (
+                                HTTPStatus.BAD_REQUEST,
+                                "授权码无效或已过期，请核对 ExMind 中显示的授权码后重试。",
+                                retry_after or None,
+                            )
+                    else:
+                        failure_tracker.record_success(client_ip, csrf_sid)
+            finally:
+                failure_tracker.release_ip_attempt(client_ip)
+
+            if verify_error_response is not None or pending is None:
+                status, err_msg, retry_after = verify_error_response or (
                     HTTPStatus.BAD_REQUEST,
-                    error_message="授权码无效或已过期，请核对 ExMind 中显示的授权码后重试。",
+                    "授权码无效或已过期，请核对 ExMind 中显示的授权码后重试。",
+                    None,
+                )
+                self._send_verify_form(
+                    status,
+                    error_message=err_msg,
                     csrf_sid=csrf_sid,
-                    retry_after=retry_after or None,
+                    retry_after=retry_after,
                 )
                 return
-
-            failure_tracker.record_success(client_ip, csrf_sid)
 
             state = secrets.token_urlsafe(32)
             cookie_token = config.sign_state_cookie(
@@ -3271,6 +3733,7 @@ def build_handler_class(
                     "state": state,
                 }
             )
+            _safe_metric("oauth_web_login")
             location = f"{GITHUB_AUTHORIZE_URL}?{authorize_params}"
             self.send_response(HTTPStatus.FOUND)
             self.send_header("Location", location)
@@ -3280,6 +3743,573 @@ def build_handler_class(
             )
             self._send_common_security_headers()
             self.end_headers()
+
+        def _read_bounded_json_body(
+            self, max_bytes: int, *, allow_telemetry_cors: bool = False
+        ) -> dict[str, Any] | None:
+            raw_len = self.headers.get("Content-Length")
+            if raw_len is None:
+                self._send_json(
+                    HTTPStatus.LENGTH_REQUIRED,
+                    {"ok": False, "error": "missing_content_length"},
+                    allow_telemetry_cors=allow_telemetry_cors,
+                )
+                return None
+            try:
+                content_length = int(raw_len.strip())
+            except ValueError:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"ok": False, "error": "invalid_content_length"},
+                    allow_telemetry_cors=allow_telemetry_cors,
+                )
+                return None
+            if content_length <= 0:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"ok": False, "error": "empty_body"},
+                    allow_telemetry_cors=allow_telemetry_cors,
+                )
+                return None
+            if content_length > max_bytes:
+                self.close_connection = True
+                self._send_json(
+                    HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                    {"ok": False, "error": "payload_too_large"},
+                    allow_telemetry_cors=allow_telemetry_cors,
+                )
+                return None
+            raw = self.rfile.read(content_length)
+            try:
+                parsed = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"ok": False, "error": "invalid_json"},
+                    allow_telemetry_cors=allow_telemetry_cors,
+                )
+                return None
+            if not isinstance(parsed, dict):
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"ok": False, "error": "invalid_body"},
+                    allow_telemetry_cors=allow_telemetry_cors,
+                )
+                return None
+            return parsed
+
+        def _handle_telemetry_heartbeat(self) -> None:
+            if not telemetry_limiter.allow(self._client_ip()):
+                self._send_json(
+                    HTTPStatus.TOO_MANY_REQUESTS,
+                    {"ok": False, "error": "rate_limited"},
+                    allow_telemetry_cors=True,
+                )
+                return
+            payload = self._read_bounded_json_body(
+                TELEMETRY_HEARTBEAT_MAX_BYTES, allow_telemetry_cors=True
+            )
+            if payload is None:
+                return
+            try:
+                telemetry.record_heartbeat(payload)
+            except ValueError as exc:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"ok": False, "error": "invalid_payload", "message": str(exc)},
+                    allow_telemetry_cors=True,
+                )
+                return
+            except Exception:
+                self._send_json(
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                    {"ok": False, "error": "store_failed"},
+                    allow_telemetry_cors=True,
+                )
+                return
+            self._send_json(
+                HTTPStatus.OK, {"ok": True}, allow_telemetry_cors=True
+            )
+
+        def _handle_telemetry_error(self) -> None:
+            if not telemetry_limiter.allow(self._client_ip()):
+                self._send_json(
+                    HTTPStatus.TOO_MANY_REQUESTS,
+                    {"ok": False, "error": "rate_limited"},
+                    allow_telemetry_cors=True,
+                )
+                return
+            payload = self._read_bounded_json_body(
+                TELEMETRY_ERROR_MAX_BYTES, allow_telemetry_cors=True
+            )
+            if payload is None:
+                return
+            try:
+                fingerprint = telemetry.record_error(payload)
+            except ValueError as exc:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"ok": False, "error": "invalid_payload", "message": str(exc)},
+                    allow_telemetry_cors=True,
+                )
+                return
+            except Exception:
+                self._send_json(
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                    {"ok": False, "error": "store_failed"},
+                    allow_telemetry_cors=True,
+                )
+                return
+            self._send_json(
+                HTTPStatus.OK,
+                {"ok": True, "fingerprint": fingerprint},
+                allow_telemetry_cors=True,
+            )
+
+        def _send_admin_login_page(
+            self,
+            status: int,
+            *,
+            error_message: str = "",
+            csrf_sid: str | None = None,
+            retry_after: int | None = None,
+            clear_state_cookie: bool = False,
+        ) -> None:
+            sid = csrf_sid or secrets.token_urlsafe(16)
+            csrf_token = secrets.token_urlsafe(32)
+            csrf_cookie_val = config.sign_state_cookie(
+                {
+                    "sid": sid,
+                    "csrf": csrf_token,
+                    "exp": int(time.time()) + STATE_TTL_SECONDS,
+                }
+            )
+            cookies = [
+                self._format_admin_login_csrf_cookie(
+                    csrf_cookie_val, max_age=STATE_TTL_SECONDS
+                )
+            ]
+            if clear_state_cookie:
+                cookies.append(self._format_state_cookie("", max_age=0))
+            body = render_admin_login_html(
+                github_enabled=config.admin_github_enabled,
+                password_enabled=config.admin_password_enabled,
+                csrf_token=csrf_token,
+                error_message=error_message,
+                admin_github_hint=self._admin_github_hint(),
+            )
+            self._send_html(
+                status,
+                body,
+                extra_cookies=cookies,
+                csp=ADMIN_LOGIN_CSP,
+                frame_deny=True,
+                retry_after=retry_after,
+            )
+
+        def _redirect_admin(
+            self, location: str, *, extra_cookies: list[str] | None = None
+        ) -> None:
+            self.send_response(HTTPStatus.FOUND)
+            self.send_header("Location", location)
+            self.send_header("X-Frame-Options", "DENY")
+            if extra_cookies:
+                for cookie_str in extra_cookies:
+                    self.send_header("Set-Cookie", cookie_str)
+            self._send_common_security_headers()
+            self.end_headers()
+
+        def _handle_admin_login_get(self) -> None:
+            if self._read_admin_session() is not None:
+                self._redirect_admin("/admin")
+                return
+            self._send_admin_login_page(HTTPStatus.OK)
+
+        def _handle_admin_login_post(self) -> None:
+            client_ip = self._client_ip()
+            if not admin_login_limiter.allow(client_ip):
+                self._send_admin_login_page(
+                    HTTPStatus.TOO_MANY_REQUESTS,
+                    error_message="登录尝试过于频繁，请稍后再试。",
+                )
+                return
+            if not config.admin_password_enabled:
+                self._send_admin_login_page(
+                    HTTPStatus.FORBIDDEN,
+                    error_message="服务端未启用管理员口令登录。",
+                )
+                return
+
+            form = self._read_small_form_body()
+            if form is None:
+                self._send_admin_login_page(
+                    HTTPStatus.BAD_REQUEST,
+                    error_message="提交的数据格式无效。",
+                )
+                return
+
+            morsel = self._parse_cookie_jar().get(ADMIN_LOGIN_CSRF_COOKIE_NAME)
+            csrf_payload = (
+                config.verify_state_cookie(morsel.value) if morsel is not None else None
+            )
+            form_csrf = (form.get("csrf_token") or [""])[0].strip()
+            cookie_csrf = (
+                str(csrf_payload.get("csrf", ""))
+                if isinstance(csrf_payload, dict)
+                else ""
+            )
+            csrf_sid = (
+                str(csrf_payload.get("sid", ""))
+                if isinstance(csrf_payload, dict)
+                else ""
+            )
+            if (
+                not cookie_csrf
+                or not csrf_sid
+                or not form_csrf
+                or not hmac.compare_digest(cookie_csrf, form_csrf)
+            ):
+                self._send_admin_login_page(
+                    HTTPStatus.FORBIDDEN,
+                    error_message="安全校验失败或页面已过期，请刷新后重试。",
+                )
+                return
+
+            ip_wait = admin_tracker.acquire_ip_attempt(client_ip)
+            if ip_wait > 0:
+                self._send_admin_login_page(
+                    HTTPStatus.TOO_MANY_REQUESTS,
+                    error_message=f"口令错误次数过多，请在 {ip_wait} 秒后重试。",
+                    csrf_sid=csrf_sid,
+                    retry_after=ip_wait,
+                )
+                return
+
+            password = (form.get("password") or [""])[0]
+            auth_ok = False
+            error_resp: tuple[int, str, int | None] | None = None
+            try:
+                if admin_tracker.is_csrf_locked(csrf_sid):
+                    error_resp = (
+                        HTTPStatus.TOO_MANY_REQUESTS,
+                        "当前页面错误次数过多，请刷新页面后重试。",
+                        None,
+                    )
+                elif not config.verify_admin_password(password):
+                    csrf_locked, retry_after = admin_tracker.record_failure(
+                        client_ip, csrf_sid
+                    )
+                    if csrf_locked:
+                        error_resp = (
+                            HTTPStatus.TOO_MANY_REQUESTS,
+                            "当前页面错误次数过多，请刷新页面后重试。",
+                            retry_after or None,
+                        )
+                    else:
+                        error_resp = (
+                            HTTPStatus.UNAUTHORIZED,
+                            "管理员口令不正确。",
+                            retry_after or None,
+                        )
+                else:
+                    admin_tracker.record_success(client_ip, csrf_sid)
+                    auth_ok = True
+            finally:
+                admin_tracker.release_ip_attempt(client_ip)
+
+            if not auth_ok:
+                status, err_msg, retry_after = error_resp or (
+                    HTTPStatus.UNAUTHORIZED,
+                    "管理员口令不正确。",
+                    None,
+                )
+                self._send_admin_login_page(
+                    status,
+                    error_message=err_msg,
+                    csrf_sid=csrf_sid,
+                    retry_after=retry_after,
+                )
+                return
+
+            session_cookie = config.sign_admin_session(
+                sub="admin",
+                method="password",
+            )
+            self._redirect_admin(
+                "/admin",
+                extra_cookies=[
+                    self._format_admin_session_cookie(
+                        session_cookie, max_age=ADMIN_SESSION_TTL_SECONDS
+                    ),
+                    self._format_admin_login_csrf_cookie("", max_age=0),
+                ],
+            )
+
+        def _handle_admin_logout(self) -> None:
+            session = self._read_admin_session()
+            if session is None:
+                self._send_json(
+                    HTTPStatus.UNAUTHORIZED,
+                    {"ok": False, "error": "unauthorized"},
+                )
+                return
+            if not self._verify_admin_csrf(session):
+                self._send_json(
+                    HTTPStatus.FORBIDDEN,
+                    {"ok": False, "error": "csrf_mismatch"},
+                )
+                return
+            self._send_json(
+                HTTPStatus.OK,
+                {"ok": True},
+                extra_cookies=[self._format_admin_session_cookie("", max_age=0)],
+            )
+
+        def _handle_admin_github_start(self) -> None:
+            if not config.admin_github_enabled:
+                self._send_admin_login_page(
+                    HTTPStatus.SERVICE_UNAVAILABLE,
+                    error_message="服务端尚未配置 GitHub OAuth 管理员登录。",
+                )
+                return
+            state = secrets.token_urlsafe(32)
+            cookie_token = config.sign_state_cookie(
+                {
+                    "state": state,
+                    "mode": "admin",
+                    "exp": int(time.time()) + STATE_TTL_SECONDS,
+                }
+            )
+            authorize_params = urlencode(
+                {
+                    "client_id": config.client_id,
+                    "redirect_uri": config.callback_url,
+                    "scope": "read:user",
+                    "state": state,
+                }
+            )
+            location = f"{GITHUB_AUTHORIZE_URL}?{authorize_params}"
+            self._redirect_admin(
+                location,
+                extra_cookies=[
+                    self._format_state_cookie(cookie_token, max_age=STATE_TTL_SECONDS)
+                ],
+            )
+
+        def _handle_admin_callback(self, query: dict[str, list[str]]) -> None:
+            if not config.admin_github_enabled:
+                self._send_admin_login_page(
+                    HTTPStatus.SERVICE_UNAVAILABLE,
+                    error_message="服务端未启用 GitHub OAuth 管理员登录。",
+                    clear_state_cookie=True,
+                )
+                return
+            gh_error = (query.get("error") or [""])[0]
+            if gh_error:
+                desc = (query.get("error_description") or [gh_error])[0]
+                self._send_admin_login_page(
+                    HTTPStatus.UNAUTHORIZED,
+                    error_message=f"GitHub 授权未完成：{desc}",
+                    clear_state_cookie=True,
+                )
+                return
+            code = (query.get("code") or [""])[0].strip()
+            if not code:
+                self._send_admin_login_page(
+                    HTTPStatus.BAD_REQUEST,
+                    error_message="GitHub 未返回授权码（code）。",
+                    clear_state_cookie=True,
+                )
+                return
+            try:
+                token_data = exchanger(
+                    config.client_id,
+                    config.client_secret,
+                    code,
+                    config.callback_url,
+                )
+            except (HTTPError, URLError, TimeoutError, ValueError) as exc:
+                self._send_admin_login_page(
+                    HTTPStatus.BAD_GATEWAY,
+                    error_message=f"向 GitHub 换取令牌失败：{type(exc).__name__}",
+                    clear_state_cookie=True,
+                )
+                return
+
+            access_token = str(token_data.get("access_token", "")).strip()
+            if not access_token:
+                self._send_admin_login_page(
+                    HTTPStatus.BAD_REQUEST,
+                    error_message="GitHub 未返回有效的 access_token。",
+                    clear_state_cookie=True,
+                )
+                return
+
+            login = ""
+            try:
+                login = str(github_user_fetcher(access_token) or "").strip()
+            except (HTTPError, URLError, TimeoutError, ValueError, OSError):
+                self._send_admin_login_page(
+                    HTTPStatus.BAD_GATEWAY,
+                    error_message="获取 GitHub 账号信息失败，请重试。",
+                    clear_state_cookie=True,
+                )
+                return
+            finally:
+                access_token = ""
+
+            if not login or login.lower() not in config.admin_github_logins:
+                label = f"@{login}" if login else "未知账号"
+                self._send_admin_login_page(
+                    HTTPStatus.FORBIDDEN,
+                    error_message=f"{label} 不在控制台管理员白名单内。",
+                    clear_state_cookie=True,
+                )
+                return
+
+            session_cookie = config.sign_admin_session(
+                sub=login,
+                method="github",
+            )
+            self._redirect_admin(
+                "/admin",
+                extra_cookies=[
+                    self._format_admin_session_cookie(
+                        session_cookie, max_age=ADMIN_SESSION_TTL_SECONDS
+                    ),
+                    self._format_state_cookie("", max_age=0),
+                ],
+            )
+
+        def _handle_admin_dashboard(self) -> None:
+            session = self._read_admin_session()
+            if session is None:
+                self._redirect_admin("/admin/login")
+                return
+            body = render_admin_dashboard_html(
+                admin_sub=str(session["sub"]),
+                auth_method=str(session["method"]),
+                csrf_token=str(session["csrf"]),
+            )
+            self._send_html(
+                HTTPStatus.OK,
+                body,
+                csp=ADMIN_CSP,
+                frame_deny=True,
+            )
+
+        def _handle_admin_overview(self, query: dict[str, list[str]]) -> None:
+            if self._read_admin_session() is None:
+                self._send_json(
+                    HTTPStatus.UNAUTHORIZED,
+                    {"ok": False, "error": "unauthorized"},
+                )
+                return
+            raw_days = (query.get("days") or ["7"])[0].strip()
+            try:
+                days = int(raw_days)
+            except ValueError:
+                days = 7
+            if days not in (0, 7, 30):
+                days = 7
+            overview = telemetry.get_overview(days=days)
+            share_stats = store.stats()
+            file_stats = file_store.stats()
+            now_epoch = time.time()
+            payload = {
+                "ok": True,
+                **overview,
+                "uptimeSeconds": max(0, int(now_epoch - server_started_at)),
+                "shareCount": share_stats["count"],
+                "shareBytes": share_stats["totalBytes"],
+                "shareFileCount": file_stats["count"],
+                "shareFileBytes": file_stats["totalBytes"],
+                "telemetryDbBytes": telemetry.get_db_size_bytes(),
+                "allowLegacyNativeOAuth": config.allow_legacy_native_oauth,
+                "releaseCacheWarm": releases_store.is_warm(),
+                "now": int(now_epoch),
+            }
+            self._send_json(HTTPStatus.OK, payload)
+
+        def _handle_admin_errors_list(self, query: dict[str, list[str]]) -> None:
+            if self._read_admin_session() is None:
+                self._send_json(
+                    HTTPStatus.UNAUTHORIZED,
+                    {"ok": False, "error": "unauthorized"},
+                )
+                return
+            raw_limit = (query.get("limit") or ["50"])[0].strip()
+            raw_offset = (query.get("offset") or ["0"])[0].strip()
+            try:
+                limit = int(raw_limit)
+            except ValueError:
+                limit = 50
+            try:
+                offset = int(raw_offset)
+            except ValueError:
+                offset = 0
+            data = telemetry.list_error_groups(
+                status=(query.get("status") or [None])[0],
+                version=(query.get("version") or [None])[0],
+                platform=(query.get("platform") or [None])[0],
+                q=(query.get("q") or [None])[0],
+                limit=limit,
+                offset=offset,
+            )
+            self._send_json(HTTPStatus.OK, {"ok": True, **data})
+
+        def _handle_admin_error_detail(self, fingerprint: str) -> None:
+            if self._read_admin_session() is None:
+                self._send_json(
+                    HTTPStatus.UNAUTHORIZED,
+                    {"ok": False, "error": "unauthorized"},
+                )
+                return
+            detail = telemetry.get_error_group_detail(fingerprint)
+            if detail is None:
+                self._send_json(
+                    HTTPStatus.NOT_FOUND,
+                    {"ok": False, "error": "not_found"},
+                )
+                return
+            self._send_json(HTTPStatus.OK, {"ok": True, **detail})
+
+        def _handle_admin_error_status(self, fingerprint: str) -> None:
+            session = self._read_admin_session()
+            if session is None:
+                self._send_json(
+                    HTTPStatus.UNAUTHORIZED,
+                    {"ok": False, "error": "unauthorized"},
+                )
+                return
+            if not self._verify_admin_csrf(session):
+                self._send_json(
+                    HTTPStatus.FORBIDDEN,
+                    {"ok": False, "error": "csrf_mismatch"},
+                )
+                return
+            payload = self._read_bounded_json_body(1024)
+            if payload is None:
+                return
+            new_status = str(payload.get("status") or "").strip().lower()
+            try:
+                updated = telemetry.update_error_group_status(fingerprint, new_status)
+            except ValueError as exc:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"ok": False, "error": "invalid_status", "message": str(exc)},
+                )
+                return
+            if not updated:
+                self._send_json(
+                    HTTPStatus.NOT_FOUND,
+                    {"ok": False, "error": "not_found"},
+                )
+                return
+            self._send_json(
+                HTTPStatus.OK,
+                {"ok": True, "fingerprint": fingerprint.lower(), "status": new_status},
+            )
 
         def _handle_callback(self, query: dict[str, list[str]]) -> None:
             if not config.is_configured:
@@ -3318,6 +4348,10 @@ def build_handler_class(
 
             if str(cookie_payload.get("mode", "web")) == "native":
                 self._handle_native_callback(query, cookie_payload)
+                return
+
+            if str(cookie_payload.get("mode", "web")) == "admin":
+                self._handle_admin_callback(query)
                 return
 
             target_origin = config.resolve_allowed_origin(str(cookie_payload.get("origin", "")))
@@ -3530,10 +4564,40 @@ def build_handler_class(
     return ExMindOAuthHandler
 
 
+def create_server(
+    config: OAuthConfig,
+    *,
+    exchanger: TokenExchanger = default_exchange_code,
+    share_store: ShareStore | None = None,
+    share_file_store: ShareFileStore | None = None,
+    native_store: NativeOAuthSessionStore | None = None,
+    release_fetcher: ReleaseFetcher | None = None,
+    release_cache: ReleaseCacheStore | None = None,
+    verify_failure_tracker: _VerifyFailureTracker | None = None,
+    telemetry_store: TelemetryStore | None = None,
+    github_user_fetcher: GithubUserFetcher = default_fetch_github_user,
+    admin_failure_tracker: _VerifyFailureTracker | None = None,
+) -> ThreadingHTTPServer:
+    handler_cls = build_handler_class(
+        config,
+        exchanger=exchanger,
+        share_store=share_store,
+        share_file_store=share_file_store,
+        native_store=native_store,
+        release_fetcher=release_fetcher,
+        release_cache=release_cache,
+        verify_failure_tracker=verify_failure_tracker,
+        telemetry_store=telemetry_store,
+        github_user_fetcher=github_user_fetcher,
+        admin_failure_tracker=admin_failure_tracker,
+    )
+    return ThreadingHTTPServer((config.bind_host, config.port), handler_cls)
+
+
 def main() -> None:
     config = OAuthConfig.from_env()
-    handler_cls = build_handler_class(config)
-    server = ThreadingHTTPServer((config.bind_host, config.port), handler_cls)
+    telemetry = TelemetryStore(config.telemetry_db_path)
+    server = create_server(config, telemetry_store=telemetry)
     status = "configured" if config.is_configured else "awaiting_credentials"
     sys.stderr.write(
         f"[exmind-oauth] listening on http://{config.bind_host}:{config.port} ({status})\n"
@@ -3544,6 +4608,7 @@ def main() -> None:
         pass
     finally:
         server.server_close()
+        telemetry.close()
 
 
 if __name__ == "__main__":

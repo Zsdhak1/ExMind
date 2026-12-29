@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
 import 'ai_document_reader_service.dart';
+import 'ssrf_guard.dart';
 
 AiDocumentReaderService createPlatformAiDocumentReaderService() =>
     WebAiDocumentReaderService();
@@ -144,6 +145,18 @@ class WebAiDocumentReaderService implements AiDocumentReaderService {
         kind: 'link',
         status: AiReadSourceStatus.error,
         note: '链接地址格式不正确',
+      );
+    }
+
+    final blocked = await SsrfGuard.validateOutboundUri(uri);
+    if (blocked != null) {
+      return AiExtractedSource(
+        id: sourceId,
+        nodeId: nodeId,
+        label: uri.host.isEmpty ? trimmed : uri.host,
+        kind: 'link',
+        status: AiReadSourceStatus.error,
+        note: blocked,
       );
     }
 

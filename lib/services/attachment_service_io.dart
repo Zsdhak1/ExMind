@@ -76,34 +76,40 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
     }
   }
 
-  static String encodePowerShellUtf16Base64(String script) {
-    final units = script.codeUnits;
-    final bytes = List<int>.filled(units.length * 2, 0);
-    for (var i = 0; i < units.length; i++) {
-      bytes[i * 2] = units[i] & 0xFF;
-      bytes[i * 2 + 1] = (units[i] >> 8) & 0xFF;
+  /// Windows 默认程序打开文件/链接的 PowerShell 命令（通过环境变量传递目标避免命令注入）。
+  static const String windowsOpenCommand =
+      r'Start-Process -FilePath $env:EXMIND_TARGET';
+
+  /// 生成 Windows 资源管理器定位命令（通过环境变量传递目标路径并给 `/select,` 目标加引号以兼容含逗号路径）。
+  static String buildWindowsRevealScript({required bool isFile}) {
+    if (isFile) {
+      return r'''Start-Process -FilePath explorer.exe -ArgumentList ('/select,"' + $env:EXMIND_TARGET + '"')''';
     }
-    return base64Encode(bytes);
+    return r'''Start-Process -FilePath explorer.exe -ArgumentList ('"' + $env:EXMIND_TARGET + '"')''';
   }
 
-  /// 转义 PowerShell 5.1 单引号字符串中的所有单引号字符（含 Unicode 弯引号）。
-  static String _escapePowerShellSingleQuoted(String value) {
-    return value
-        .replaceAll("'", "''")
-        .replaceAll('\u2018', '\u2018\u2018')
-        .replaceAll('\u2019', '\u2019\u2019')
-        .replaceAll('\u201A', '\u201A\u201A')
-        .replaceAll('\u201B', '\u201B\u201B');
+  static AttachmentActionResult? _validateWindowsRevealPath(String path) {
+    if (path.contains('"')) {
+      return const AttachmentActionResult.fail('出于安全策略，已阻止包含引号字符的路径');
+    }
+    return null;
   }
 
-  static String buildWindowsOpenFileScript(String localPath) {
-    final escaped = _escapePowerShellSingleQuoted(localPath);
-    return "Start-Process -LiteralPath '$escaped'";
-  }
-
-  static String buildWindowsOpenUrlScript(Uri uri) {
-    final escaped = _escapePowerShellSingleQuoted(uri.toString());
-    return "Start-Process -FilePath '$escaped'";
+  static ({String? canonicalPath, bool isFile, String? error})
+      _resolveCanonicalExistingPath(String localPath) {
+    final isFile = File(localPath).existsSync();
+    final isDir = !isFile && Directory(localPath).existsSync();
+    if (!isFile && !isDir) {
+      return (canonicalPath: null, isFile: false, error: null);
+    }
+    try {
+      final resolved = isFile
+          ? File(localPath).resolveSymbolicLinksSync()
+          : Directory(localPath).resolveSymbolicLinksSync();
+      return (canonicalPath: resolved, isFile: isFile, error: null);
+    } catch (e) {
+      return (canonicalPath: null, isFile: isFile, error: '$e');
+    }
   }
 
   @override
@@ -116,16 +122,26 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
           validation.reason ?? '出于安全策略，已阻止打开该本地路径',
         );
       }
-      final exists =
-          File(localPath).existsSync() || Directory(localPath).existsSync();
-      if (!exists) {
+      final resolved = _resolveCanonicalExistingPath(localPath);
+      if (resolved.error != null) {
+        return AttachmentActionResult.fail('无法解析目标路径：${resolved.error}');
+      }
+      final canonicalPath = resolved.canonicalPath;
+      if (canonicalPath == null) {
         return AttachmentActionResult.fail('找不到本地文件：$localPath（可能已被移动或删除）');
+      }
+      final canonicalValidation =
+          FilePathSecurity.validateLocalPathForOpen(canonicalPath);
+      if (!canonicalValidation.isAllowed) {
+        return AttachmentActionResult.fail(
+          canonicalValidation.reason ?? '出于安全策略，已阻止打开该目标路径',
+        );
       }
       try {
         if (Platform.isAndroid) {
           final mime = attachment.mimeType?.trim() ?? '';
           final ok = await AndroidPlatformBridge.openLocalFile(
-            path: localPath,
+            path: canonicalPath,
             mimeType: mime.isNotEmpty ? mime : '*/*',
           );
           return ok
@@ -138,19 +154,19 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
               '-NoProfile',
               '-NonInteractive',
               '-Command',
-              r'Start-Process -LiteralPath $env:EXMIND_TARGET',
+              windowsOpenCommand,
             ],
-            environment: <String, String>{'EXMIND_TARGET': localPath},
+            environment: <String, String>{'EXMIND_TARGET': canonicalPath},
           );
           if (res.exitCode != 0) {
             return AttachmentActionResult.fail('打开文件失败：${res.stderr}');
           }
           return AttachmentActionResult.ok('已打开 ${attachment.name}');
         } else if (Platform.isMacOS) {
-          await Process.run('open', <String>[localPath]);
+          await Process.run('open', <String>[canonicalPath]);
           return AttachmentActionResult.ok('已打开 ${attachment.name}');
         } else {
-          await Process.run('xdg-open', <String>[localPath]);
+          await Process.run('xdg-open', <String>[canonicalPath]);
           return AttachmentActionResult.ok('已打开 ${attachment.name}');
         }
       } catch (e) {
@@ -180,7 +196,7 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
               '-NoProfile',
               '-NonInteractive',
               '-Command',
-              r'Start-Process -FilePath $env:EXMIND_TARGET',
+              windowsOpenCommand,
             ],
             environment: <String, String>{'EXMIND_TARGET': uri.toString()},
           );
@@ -213,17 +229,45 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
         validation.reason ?? '出于安全策略，已阻止定位该本地路径',
       );
     }
-    final isFile = File(trimmed).existsSync();
-    final isDir = Directory(trimmed).existsSync();
-    if (!isFile && !isDir) {
+    final resolved = _resolveCanonicalExistingPath(trimmed);
+    if (resolved.error != null) {
+      return AttachmentActionResult.fail('无法解析目标路径：${resolved.error}');
+    }
+    final canonicalPath = resolved.canonicalPath;
+    if (canonicalPath == null) {
       return AttachmentActionResult.fail('路径不存在：$trimmed');
+    }
+    final canonicalValidation =
+        FilePathSecurity.validateLocalPathForRead(canonicalPath);
+    if (!canonicalValidation.isAllowed) {
+      return AttachmentActionResult.fail(
+        canonicalValidation.reason ?? '出于安全策略，已阻止定位该目标路径',
+      );
     }
     try {
       if (Platform.isWindows) {
-        await Process.run(
-          'explorer.exe',
-          isFile ? <String>['/select,$trimmed'] : <String>[trimmed],
-        );
+        final quoteErr = _validateWindowsRevealPath(canonicalPath);
+        if (quoteErr != null) return quoteErr;
+        if (canonicalPath.contains(',') || !resolved.isFile) {
+          final res = await Process.run(
+            'powershell',
+            <String>[
+              '-NoProfile',
+              '-NonInteractive',
+              '-Command',
+              buildWindowsRevealScript(isFile: resolved.isFile),
+            ],
+            environment: <String, String>{'EXMIND_TARGET': canonicalPath},
+          );
+          if (res.exitCode != 0) {
+            return AttachmentActionResult.fail('打开文件夹失败：${res.stderr}');
+          }
+        } else {
+          await Process.run(
+            'explorer.exe',
+            <String>['/select,$canonicalPath'],
+          );
+        }
         return const AttachmentActionResult.ok('已在资源管理器中定位');
       }
       return const AttachmentActionResult.fail('当前系统暂不支持在文件夹中定位');
