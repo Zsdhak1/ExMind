@@ -1767,6 +1767,26 @@ class _SettingsPageState extends State<SettingsPage> {
           ],
         ),
         const SizedBox(height: 16),
+        _buildSubSectionLabel('键盘与交互', colors),
+        _buildResponsiveSettingGroup(
+          stacked: mobileStacked,
+          colors: colors,
+          items: [
+            _ResponsiveSettingItem(
+              rowKey: const ValueKey('settings_single_char_type_to_edit_row'),
+              title: '选中节点直接打字编辑',
+              subtitle: '关闭后，在画布按单字符键不会直接覆盖节点标题（仍可按 F2 或双击进入编辑）',
+              icon: AetherIcons.keyboard,
+              stackOnMobile: false,
+              trailing: AetherSwitch(
+                key: const ValueKey('single_char_type_to_edit_switch'),
+                value: ctrl.singleCharTypeToEditEnabled,
+                onChanged: ctrl.setSingleCharTypeToEditEnabled,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
         ListenableBuilder(
           listenable: Listenable.merge(<Listenable>[
             WebUpdateService.instance,
@@ -3728,104 +3748,119 @@ class _SettingsPageState extends State<SettingsPage> {
                     message: _githubTestResult!,
                   ),
                 ],
-                if (gh.lastSyncMessage != null) ...[
-                  const SizedBox(height: 8),
-                  AetherInlineAlert(
-                    tone: AetherFeedbackTone.info,
-                    message: '最近同步状态：${gh.lastSyncMessage}',
-                  ),
-                ],
-                const SizedBox(height: 14),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    AetherButton(
-                      key: const ValueKey('gh_test_btn'),
-                      label: _testingGitHub ? '测试中...' : '测试仓库连接',
-                      leadingIcon: AetherIcons.sync,
-                      variant: AetherButtonVariant.outlined,
-                      tone: AetherTone.neutral,
-                      size: AetherControlSize.small,
-                      onPressed: _testingGitHub
-                          ? null
-                          : () => unawaited(_runGitHubConnectionTest(toastCtx)),
-                    ),
-                    AetherButton(
-                      key: const ValueKey('gh_push_btn'),
-                      label: ctrl.isSyncingGitHub ? '同步中...' : '立即推送当前项目',
-                      leadingIcon: AetherIcons.cloudUpload,
-                      variant: AetherButtonVariant.tonal,
-                      size: AetherControlSize.small,
-                      onPressed: ctrl.isSyncingGitHub
-                          ? null
-                          : () async {
-                              _syncGitHubConfig();
-                              final res =
-                                  await ctrl.pushActiveProjectToGitHub();
-                              if (!toastCtx.mounted) return;
-                              AetherToastManager.of(toastCtx).show(
-                                res.message,
-                                tone: switch (res.outcome) {
-                                  GitHubPushOutcome.synced =>
-                                    AetherFeedbackTone.success,
-                                  GitHubPushOutcome.conflict =>
-                                    AetherFeedbackTone.warning,
-                                  GitHubPushOutcome.failed =>
-                                    AetherFeedbackTone.danger,
-                                },
-                              );
-                            },
-                    ),
-                    AetherButton(
-                      key: const ValueKey('gh_pull_btn'),
-                      label: '从 GitHub 拉取全部',
-                      leadingIcon: AetherIcons.cloudDownload,
-                      variant: AetherButtonVariant.outlined,
-                      tone: AetherTone.neutral,
-                      size: AetherControlSize.small,
-                      onPressed: ctrl.isSyncingGitHub
-                          ? null
-                          : () async {
-                              _syncGitHubConfig();
-                              try {
-                                final n = await ctrl.pullProjectsFromGitHub();
-                                if (!toastCtx.mounted) return;
-                                AetherToastManager.of(toastCtx).show(
-                                  '已从 GitHub 拉取 $n 个项目',
-                                  tone: AetherFeedbackTone.success,
-                                );
-                              } catch (e) {
-                                if (!toastCtx.mounted) return;
-                                AetherToastManager.of(toastCtx).show(
-                                  '拉取失败：$e',
-                                  tone: AetherFeedbackTone.danger,
-                                );
-                              }
-                            },
-                    ),
-                    AetherButton(
-                      key: const ValueKey('gh_open_audit_log_btn'),
-                      label: ctrl.hasPendingSyncConflict
-                          ? '冲突差异与审计日志'
-                          : '同步审计日志',
-                      leadingIcon: ctrl.hasPendingSyncConflict
-                          ? AetherIcons.warning
-                          : AetherIcons.history,
-                      variant: AetherButtonVariant.text,
-                      tone: ctrl.hasPendingSyncConflict
-                          ? AetherTone.warning
-                          : AetherTone.neutral,
-                      size: AetherControlSize.small,
-                      onPressed: () => unawaited(
-                        showSyncConflictAuditDialog(
-                          toastCtx,
-                          controller: ctrl,
-                          initialTab: ctrl.hasPendingSyncConflict ? 0 : 1,
+                ValueListenableBuilder<bool>(
+                  valueListenable: ctrl.isSyncingGitHubListenable,
+                  builder: (context, isSyncing, _) {
+                    final latestGh = ctrl.githubSyncConfig;
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (latestGh.lastSyncMessage != null) ...[
+                          const SizedBox(height: 8),
+                          AetherInlineAlert(
+                            tone: AetherFeedbackTone.info,
+                            message: '最近同步状态：${latestGh.lastSyncMessage}',
+                          ),
+                        ],
+                        const SizedBox(height: 14),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            AetherButton(
+                              key: const ValueKey('gh_test_btn'),
+                              label: _testingGitHub ? '测试中...' : '测试仓库连接',
+                              leadingIcon: AetherIcons.sync,
+                              variant: AetherButtonVariant.outlined,
+                              tone: AetherTone.neutral,
+                              size: AetherControlSize.small,
+                              onPressed: _testingGitHub
+                                  ? null
+                                  : () => unawaited(
+                                        _runGitHubConnectionTest(toastCtx),
+                                      ),
+                            ),
+                            AetherButton(
+                              key: const ValueKey('gh_push_btn'),
+                              label: isSyncing ? '同步中...' : '立即推送当前项目',
+                              leadingIcon: AetherIcons.cloudUpload,
+                              variant: AetherButtonVariant.tonal,
+                              size: AetherControlSize.small,
+                              onPressed: isSyncing
+                                  ? null
+                                  : () async {
+                                      _syncGitHubConfig();
+                                      final res =
+                                          await ctrl.pushActiveProjectToGitHub();
+                                      if (!toastCtx.mounted) return;
+                                      AetherToastManager.of(toastCtx).show(
+                                        res.message,
+                                        tone: switch (res.outcome) {
+                                          GitHubPushOutcome.synced =>
+                                            AetherFeedbackTone.success,
+                                          GitHubPushOutcome.conflict =>
+                                            AetherFeedbackTone.warning,
+                                          GitHubPushOutcome.failed =>
+                                            AetherFeedbackTone.danger,
+                                        },
+                                      );
+                                    },
+                            ),
+                            AetherButton(
+                              key: const ValueKey('gh_pull_btn'),
+                              label: '从 GitHub 拉取全部',
+                              leadingIcon: AetherIcons.cloudDownload,
+                              variant: AetherButtonVariant.outlined,
+                              tone: AetherTone.neutral,
+                              size: AetherControlSize.small,
+                              onPressed: isSyncing
+                                  ? null
+                                  : () async {
+                                      _syncGitHubConfig();
+                                      try {
+                                        final n =
+                                            await ctrl.pullProjectsFromGitHub();
+                                        if (!toastCtx.mounted) return;
+                                        AetherToastManager.of(toastCtx).show(
+                                          '已从 GitHub 拉取 $n 个项目',
+                                          tone: AetherFeedbackTone.success,
+                                        );
+                                      } catch (e) {
+                                        if (!toastCtx.mounted) return;
+                                        AetherToastManager.of(toastCtx).show(
+                                          '拉取失败：$e',
+                                          tone: AetherFeedbackTone.danger,
+                                        );
+                                      }
+                                    },
+                            ),
+                            AetherButton(
+                              key: const ValueKey('gh_open_audit_log_btn'),
+                              label: ctrl.hasPendingSyncConflict
+                                  ? '冲突差异与审计日志'
+                                  : '同步审计日志',
+                              leadingIcon: ctrl.hasPendingSyncConflict
+                                  ? AetherIcons.warning
+                                  : AetherIcons.history,
+                              variant: AetherButtonVariant.text,
+                              tone: ctrl.hasPendingSyncConflict
+                                  ? AetherTone.warning
+                                  : AetherTone.neutral,
+                              size: AetherControlSize.small,
+                              onPressed: () => unawaited(
+                                showSyncConflictAuditDialog(
+                                  toastCtx,
+                                  controller: ctrl,
+                                  initialTab:
+                                      ctrl.hasPendingSyncConflict ? 0 : 1,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
-                      ),
-                    ),
-                  ],
+                      ],
+                    );
+                  },
                 ),
               ],
             ),

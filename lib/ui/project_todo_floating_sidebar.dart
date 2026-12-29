@@ -110,8 +110,9 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
   List<_ProjectTodoEntry> _cachedTodos = const <_ProjectTodoEntry>[];
   int _cachedDoneCount = 0;
 
-  (int, int, TextScaler, TextDirection)? _cachedPillWidthKey;
+  (int, int, TextScaler, TextDirection)? _cachedPillSizeKey;
   double _cachedPillWidth = 108.0;
+  double _cachedPillHeight = _collapsedHeight;
 
   @override
   void initState() {
@@ -187,7 +188,7 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
     super.dispose();
   }
 
-  double _measurePillWidth(
+  (double, double) _measurePillSize(
     BuildContext context,
     int doneCount,
     int totalCount,
@@ -195,8 +196,8 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
     final textScaler = MediaQuery.textScalerOf(context);
     final textDirection = Directionality.of(context);
     final cacheKey = (doneCount, totalCount, textScaler, textDirection);
-    if (_cachedPillWidthKey == cacheKey) {
-      return _cachedPillWidth;
+    if (_cachedPillSizeKey == cacheKey) {
+      return (_cachedPillWidth, _cachedPillHeight);
     }
     final baseStyle = DefaultTextStyle.of(context).style;
     final titleStyle = baseStyle.merge(
@@ -222,15 +223,23 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
     )..layout();
 
     final badgeWidth = math.max(16.0, badgePainter.width + 8.0);
+    final maxPillWidth = math.max(220.0, 220.0 * textScaler.scale(1.0));
     // 水平内边距 (12*2) + 图标 (14) + 间距 (6*2) + 标题 + 计数徽章 + 亚像素余量 (4)
-    final measured = (24.0 + 14.0 + 12.0 + titlePainter.width + badgeWidth + 4.0)
-        .ceilToDouble()
-        .clamp(108.0, 220.0);
+    final measuredWidth =
+        (24.0 + 14.0 + 12.0 + titlePainter.width + badgeWidth + 4.0)
+            .ceilToDouble()
+            .clamp(108.0, maxPillWidth);
+    final measuredHeight = math.max(
+      _collapsedHeight,
+      (math.max(titlePainter.height, badgePainter.height + 4.0) + 12.0)
+          .ceilToDouble(),
+    );
     titlePainter.dispose();
     badgePainter.dispose();
-    _cachedPillWidthKey = cacheKey;
-    _cachedPillWidth = measured;
-    return measured;
+    _cachedPillSizeKey = cacheKey;
+    _cachedPillWidth = measuredWidth;
+    _cachedPillHeight = measuredHeight;
+    return (measuredWidth, measuredHeight);
   }
 
   double _resolveExpandedHeight(
@@ -582,9 +591,12 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
     final ratio = totalCount == 0 ? 0.0 : doneCount / totalCount;
 
     final needPill = !widget.expanded || _morphCtrl.value < _pillFadeEnd;
-    final pillWidth = needPill
-        ? _measurePillWidth(context, doneCount, totalCount)
-        : _cachedPillWidth;
+    final (pillWidth, pillHeight) = needPill
+        ? _measurePillSize(context, doneCount, totalCount)
+        : (_cachedPillWidth, _cachedPillHeight);
+    final collapsedRadius = pillHeight > _collapsedHeight
+        ? pillHeight / 2.0
+        : _collapsedRadius;
     final pillFill = isDark
         ? colors.surfaceContainerHigh
         : colors.surfaceContainerLowest;
@@ -597,7 +609,8 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
             key: const ValueKey('project_todo_floating_pill'),
             doneCount: doneCount,
             totalCount: totalCount,
-            borderRadius: BorderRadius.circular(_collapsedRadius),
+            minHeight: pillHeight,
+            borderRadius: BorderRadius.circular(collapsedRadius),
             onPressed: widget.onToggleExpanded,
           )
         : null;
@@ -648,6 +661,7 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
         if (constraints.hasBoundedWidth && constraints.maxWidth.isFinite) {
           availW = math.min(availW, constraints.maxWidth);
         }
+        final effectivePillWidth = math.min(pillWidth, availW);
         final expandedWidth = availW.clamp(220.0, _expandedWidth).toDouble();
         final expandedHeight = _resolveExpandedHeight(context, constraints);
         final panelLayoutHeight = math.max(
@@ -663,14 +677,18 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
             animation: _morphCtrl,
             builder: (context, _) {
               final t = _morphCtrl.value.clamp(0.0, 1.0);
-              final currentWidth = ui.lerpDouble(pillWidth, expandedWidth, t)!;
+              final currentWidth = ui.lerpDouble(
+                effectivePillWidth,
+                expandedWidth,
+                t,
+              )!;
               final currentHeight = ui.lerpDouble(
-                _collapsedHeight,
+                pillHeight,
                 expandedHeight,
                 t,
               )!;
               final currentRadius = BorderRadius.circular(
-                ui.lerpDouble(_collapsedRadius, _expandedRadius, t)!,
+                ui.lerpDouble(collapsedRadius, _expandedRadius, t)!,
               );
               final currentElevation = ui.lerpDouble(1.0, 2.0, t)!.round();
               final currentSurfaceHeight = ui.lerpDouble(1.0, 1.5, t)!;
@@ -706,8 +724,8 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
                             Positioned(
                               left: 0,
                               top: 0,
-                              width: pillWidth,
-                              height: _collapsedHeight,
+                              width: effectivePillWidth,
+                              height: pillHeight,
                               child: IgnorePointer(
                                 ignoring: widget.expanded || t > _pillFadeEnd,
                                 child: Opacity(
@@ -766,12 +784,14 @@ class _TodoPillContent extends StatefulWidget {
     super.key,
     required this.doneCount,
     required this.totalCount,
+    required this.minHeight,
     required this.borderRadius,
     required this.onPressed,
   });
 
   final int doneCount;
   final int totalCount;
+  final double minHeight;
   final BorderRadius borderRadius;
   final VoidCallback onPressed;
 
@@ -807,38 +827,56 @@ class _TodoPillContentState extends State<_TodoPillContent> {
             hovered: _hovered,
             pressed: _pressed,
             borderRadius: widget.borderRadius,
-            child: SizedBox.expand(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.center,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      AetherIcon(
-                        AetherIcons.taskAlt,
-                        size: 14,
-                        color: scheme.primary,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: widget.minHeight),
+              child: Center(
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final maxBadgeWidth = constraints.hasBoundedWidth
+                        ? math.max(16.0, constraints.maxWidth - 50.0)
+                        : double.infinity;
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 4,
                       ),
-                      const SizedBox(width: 6),
-                      Text(
-                        '待办',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: colors.onSurface,
-                        ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          AetherIcon(
+                            AetherIcons.taskAlt,
+                            size: 14,
+                            color: scheme.primary,
+                          ),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              '待办',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: colors.onSurface,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxWidth: maxBadgeWidth,
+                            ),
+                            child: AetherBadge(
+                              label: '${widget.doneCount}/${widget.totalCount}',
+                              tone: AetherTone.neutral,
+                              bordered: false,
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 6),
-                      AetherBadge(
-                        label: '${widget.doneCount}/${widget.totalCount}',
-                        tone: AetherTone.neutral,
-                        bordered: false,
-                      ),
-                    ],
-                  ),
+                    );
+                  },
                 ),
               ),
             ),

@@ -5,6 +5,7 @@ import 'package:exmind/models/mind_map_project.dart';
 import 'package:exmind/models/node_chat.dart';
 import 'package:exmind/models/project_index.dart';
 import 'package:exmind/services/harness_bridge_service.dart';
+import 'package:exmind/services/harness_bridge_service_io.dart';
 import 'package:exmind/state/mind_map_controller.dart';
 import 'package:exmind/storage/storage_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -657,6 +658,126 @@ void main() {
       stalledSocket.destroy();
 
       await controller.stopLocalMcpServer();
+    });
+
+    test('默认拒绝浏览器 Origin 反射（403 无 CORS 头），仅放行无 Origin 本地客户端与显式白名单 Origin', () async {
+      final storage = _MemStorage();
+      final controller = MindMapController(
+        storage: storage,
+        persistAppearance: false,
+        enableLocalBridge: false,
+      );
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      await controller.startLocalMcpServer(port: 0);
+      addTearDown(controller.stopLocalMcpServer);
+
+      final client = http.Client();
+      addTearDown(client.close);
+      final base = 'http://127.0.0.1:${controller.mcpActivePort}';
+
+      // 1. 无 Origin 请求（如 exmind_bridge / Codex CLI）正常放行，不依赖鉴权头
+      final nativeProjectsRes = await client.get(Uri.parse('$base/api/projects'));
+      expect(nativeProjectsRes.statusCode, 200);
+      expect(nativeProjectsRes.headers['access-control-allow-origin'], isNull);
+
+      final nativeMcpRes = await client.post(
+        Uri.parse('$base/mcp'),
+        headers: const <String, String>{'Content-Type': 'application/json'},
+        body: jsonEncode(const <String, dynamic>{
+          'jsonrpc': '2.0',
+          'id': 1,
+          'method': 'ping',
+        }),
+      );
+      expect(nativeMcpRes.statusCode, 200);
+
+      // 2. 携带浏览器 Origin: http://localhost:3000 默认返回 403 且不返回 CORS 响应头
+      final originGetRes = await client.get(
+        Uri.parse('$base/api/projects'),
+        headers: const <String, String>{'Origin': 'http://localhost:3000'},
+      );
+      expect(originGetRes.statusCode, 403);
+      expect(originGetRes.headers['access-control-allow-origin'], isNull);
+
+      final originMcpRes = await client.post(
+        Uri.parse('$base/mcp'),
+        headers: const <String, String>{
+          'Content-Type': 'application/json',
+          'Origin': 'http://127.0.0.1:8080',
+        },
+        body: jsonEncode(const <String, dynamic>{
+          'jsonrpc': '2.0',
+          'id': 2,
+          'method': 'ping',
+        }),
+      );
+      expect(originMcpRes.statusCode, 403);
+      expect(originMcpRes.headers['access-control-allow-origin'], isNull);
+
+      final preflightReq = http.Request('OPTIONS', Uri.parse('$base/mcp'))
+        ..headers['Origin'] = 'http://localhost:3000';
+      final preflightRes = await client.send(preflightReq);
+      expect(preflightRes.statusCode, 403);
+      expect(preflightRes.headers['access-control-allow-origin'], isNull);
+
+      // 3. 显式 allowedOrigins 白名单仅放行精确匹配的 scheme + host + port
+      final allowlistedService = IoHarnessBridgeService(
+        allowedOrigins: const <String>{'http://localhost:3000'},
+      );
+      await allowlistedService.start(
+        port: 0,
+        callbacks: HarnessBridgeCallbacks(
+          listProjects: () => const <String, dynamic>{'ok': true},
+          getNodeContext: (_) => const <String, dynamic>{'ok': true},
+          bindSession: (_) => const <String, dynamic>{'ok': true},
+          unbindSession: (_) => const <String, dynamic>{'ok': true},
+          updateTodos: (_) => const <String, dynamic>{'ok': true},
+          reportResult: (_) => const <String, dynamic>{'ok': true},
+          addChildNodes: (_) => const <String, dynamic>{'ok': true},
+        ),
+      );
+      addTearDown(allowlistedService.stop);
+
+      final allowedOriginRes = await client.get(
+        Uri.parse('${allowlistedService.baseUrl}/api/projects'),
+        headers: const <String, String>{'Origin': 'http://localhost:3000'},
+      );
+      expect(allowedOriginRes.statusCode, 200);
+      expect(
+        allowedOriginRes.headers['access-control-allow-origin'],
+        'http://localhost:3000',
+      );
+      expect(allowedOriginRes.headers['vary'], contains('Origin'));
+
+      final allowedPreflightReq = http.Request(
+        'OPTIONS',
+        Uri.parse('${allowlistedService.baseUrl}/mcp'),
+      )..headers['Origin'] = 'http://localhost:3000';
+      final allowedPreflightRes = await client.send(allowedPreflightReq);
+      expect(allowedPreflightRes.statusCode, 204);
+      expect(
+        allowedPreflightRes.headers['access-control-allow-origin'],
+        'http://localhost:3000',
+      );
+
+      for (final rejectedOrigin in const <String>[
+        'http://localhost:3001',
+        'https://localhost:3000',
+        'http://localhost:3000/path',
+        'http://127.0.0.1:3000',
+      ]) {
+        final rejectedRes = await client.get(
+          Uri.parse('${allowlistedService.baseUrl}/api/projects'),
+          headers: <String, String>{'Origin': rejectedOrigin},
+        );
+        expect(
+          rejectedRes.statusCode,
+          403,
+          reason: 'Expected 403 for non-allowlisted origin $rejectedOrigin',
+        );
+        expect(rejectedRes.headers['access-control-allow-origin'], isNull);
+      }
     });
   });
 }

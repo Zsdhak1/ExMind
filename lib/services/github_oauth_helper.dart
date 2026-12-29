@@ -10,14 +10,17 @@ import 'github_oauth_helper_web.dart'
 class NativeBrowserOAuthSession {
   NativeBrowserOAuthSession({
     required this.sessionId,
-    required this.loginUri,
+    required this.userCode,
+    required this.verificationUri,
     required this.tokenFuture,
     required this.triggerImmediatePoll,
     required this.cancel,
   });
 
   final String sessionId;
-  final Uri loginUri;
+  final String userCode;
+  final Uri verificationUri;
+  Uri get loginUri => verificationUri;
   final Future<String?> tokenFuture;
   final void Function() triggerImmediatePoll;
   final void Function() cancel;
@@ -145,20 +148,21 @@ abstract class GitHubOAuthHelper {
   /// 消费原生端在恢复前台瞬间收到的最近一次回调 URI。
   Future<Uri?> consumePendingNativeOAuthCallbackUri() async => null;
 
-  /// 启动原生端一键浏览器 OAuth 授权：
-  /// 1. 向服务端申请短期会话（返回公开 `sessionId` + 仅内存保存的一次性 `pollSecret`）；
-  /// 2. 唤起系统浏览器完成 GitHub 官方授权（Client Secret 全程留在服务端）；
+  /// 启动原生端浏览器 OAuth 授权：
+  /// 1. 向服务端申请短期会话（返回公开 `sessionId`、一次性 `pollSecret`、8 位 `userCode` 与静态 `verificationUrl`）；
+  /// 2. 将 `userCode` 展示给用户并由用户主动打开 `verificationUrl` 输入授权码后再跳转 GitHub 官方授权（Client Secret 全程留在服务端）；
   /// 3. 同时监听 `exmind://auth/github/callback` 回调与应用恢复/短周期轮询，第一时间安全领取 Token。
   Future<NativeBrowserOAuthSession> startNativeBrowserOAuth({
     required Uri baseUri,
     http.Client? client,
     Duration timeout = const Duration(minutes: 5),
     Duration? pollIntervalOverride,
+    bool autoOpenBrowser = false,
   }) async {
     final ownsClient = client == null;
     final httpClient = client ?? http.Client();
     try {
-      final startUri = baseUri.resolve('/auth/github/native/start');
+      final startUri = baseUri.resolve('/auth/github/native/v2/start');
       final startResp = await httpClient
           .post(
             startUri,
@@ -191,9 +195,17 @@ abstract class GitHubOAuthHelper {
 
       final sessionId = (startData['sessionId'] as String? ?? '').trim();
       final pollSecret = (startData['pollSecret'] as String? ?? '').trim();
-      final loginUrlRaw = (startData['loginUrl'] as String? ?? '').trim();
-      final loginUri = Uri.tryParse(loginUrlRaw);
-      if (sessionId.isEmpty || pollSecret.isEmpty || loginUri == null) {
+      final userCode = (startData['userCode'] as String? ?? '').trim();
+      final verificationUrlRaw =
+          (startData['verificationUrl'] as String? ?? '').trim();
+      final verificationUri = Uri.tryParse(verificationUrlRaw);
+      if (sessionId.isEmpty ||
+          pollSecret.isEmpty ||
+          userCode.isEmpty ||
+          verificationUri == null ||
+          (verificationUri.scheme != 'http' &&
+              verificationUri.scheme != 'https') ||
+          verificationUri.host.isEmpty) {
         throw Exception('OAuth 服务端返回的会话参数不完整');
       }
 
@@ -205,9 +217,11 @@ abstract class GitHubOAuthHelper {
       // 清空历史残留回调，避免误触发
       await consumePendingNativeOAuthCallbackUri();
 
-      final opened = await openUrlInBrowser(loginUri);
-      if (!opened) {
-        throw Exception('无法打开系统浏览器，请确认设备已安装可用浏览器或改用 Token 登录');
+      if (autoOpenBrowser) {
+        final opened = await openUrlInBrowser(verificationUri);
+        if (!opened) {
+          throw Exception('无法打开系统浏览器，请确认设备已安装可用浏览器或改用 Token 登录');
+        }
       }
 
       final completer = Completer<String?>();
@@ -343,7 +357,8 @@ abstract class GitHubOAuthHelper {
 
       return NativeBrowserOAuthSession(
         sessionId: sessionId,
-        loginUri: loginUri,
+        userCode: userCode,
+        verificationUri: verificationUri,
         tokenFuture: completer.future,
         triggerImmediatePoll: () {
           if (!finished) {

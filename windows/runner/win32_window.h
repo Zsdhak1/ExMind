@@ -36,6 +36,11 @@ class Win32Window {
   // |Show| is called. Returns true if the window was created successfully.
   bool Create(const std::wstring& title, const Point& origin, const Size& size);
 
+  // Creates a win32 window with |title| and logical |size|, centered within
+  // the work area of the monitor containing the cursor (excluding the taskbar).
+  // Clamps window dimensions to the work area on small or high-DPI screens.
+  bool CreateCentered(const std::wstring& title, const Size& size);
+
   // Show the current window. Returns true if the window was successfully shown.
   bool Show();
 
@@ -86,6 +91,13 @@ class Win32Window {
 
   // Retrieves a class instance pointer for |window|
   static Win32Window* GetThisFromHandle(HWND const window) noexcept;
+
+  // Shared window creation helper taking signed physical pixel coordinates.
+  bool CreateAtPhysicalBounds(const std::wstring& title,
+                              int x,
+                              int y,
+                              int width,
+                              int height);
 
   // Update the window frame's theme to match the system theme.
   static void UpdateTheme(HWND const window);

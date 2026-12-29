@@ -1390,7 +1390,7 @@ extension MindMapControllerAi on MindMapController {
             modelName: modelName,
             contextLabels: attachedLabels,
           );
-          _safeNotify();
+          _bumpAiStreamingDraftsRevision();
         }
 
         final watch = Stopwatch()..start();
@@ -1422,7 +1422,7 @@ extension MindMapControllerAi on MindMapController {
               final nowMs = watch.elapsedMilliseconds;
               if (chunk.done || nowMs - lastNotifyMs >= 32) {
                 lastNotifyMs = nowMs;
-                _safeNotify();
+                _bumpAiStreamingDraftsRevision();
               }
             }
           }
@@ -1430,6 +1430,7 @@ extension MindMapControllerAi on MindMapController {
           watch.stop();
           _aiCancelTokens.remove(chatKey);
           _aiStreamingDrafts.remove(chatKey);
+          _bumpAiStreamingDraftsRevision();
         }
 
         rawContent = contentBuf.toString().trim();
