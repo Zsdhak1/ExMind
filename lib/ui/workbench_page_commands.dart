@@ -534,6 +534,12 @@ extension _WorkbenchCommandsExt on _WorkbenchPageState {
       if (_viewportController.cancelAddRelationship()) {
         return true;
       }
+      if (_viewportController.cancelReconnectRelationship()) {
+        return true;
+      }
+      if (_viewportController.cancelMoveNodes()) {
+        return true;
+      }
       if (_viewportController.cancelConnectToParent()) {
         return true;
       }

@@ -21,6 +21,7 @@ enum NodeContextAction {
   insertParent,
   connectToParent,
   connectToRoot,
+  moveToNode,
   detachFromParent,
   addRelationship,
   addBoundary,
