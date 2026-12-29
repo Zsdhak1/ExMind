@@ -263,57 +263,67 @@ class _MobileSheetChip extends StatelessWidget {
     final radius = BorderRadius.circular(height / 2);
 
     Widget buildChip(VoidCallback? openMenu) {
-      return Material(
-        color: Colors.transparent,
-        child: InkWell(
+      return Container(
+        height: height,
+        decoration: BoxDecoration(
+          color: bg,
           borderRadius: radius,
-          onTap: onSelect,
-          onLongPress: openMenu,
-          child: Container(
-            height: height,
-            padding: EdgeInsets.only(
-              left: 10,
-              right: (selected && openMenu != null) ? 4 : 10,
-            ),
-            decoration: BoxDecoration(
-              color: bg,
+          border: Border.all(color: border),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AetherInteractive(
+              label: sheet.title,
+              button: true,
+              selected: selected,
+              excludeSemantics: true,
               borderRadius: radius,
-              border: Border.all(color: border),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 132),
-                  child: Text(
-                    sheet.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                      color: fg,
-                    ),
-                  ),
+              onTap: onSelect,
+              onLongPress: openMenu,
+              child: Padding(
+                padding: EdgeInsets.only(
+                  left: 10,
+                  right: (selected && openMenu != null) ? 4 : 10,
                 ),
-                if (selected && openMenu != null) ...[
-                  const SizedBox(width: 2),
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: openMenu,
-                    child: Padding(
-                      padding: const EdgeInsets.all(4),
-                      child: AetherIcon(
-                        AetherIcons.moreVert,
-                        size: 14,
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 132),
+                    child: Text(
+                      sheet.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight:
+                            selected ? FontWeight.w600 : FontWeight.w500,
                         color: fg,
                       ),
                     ),
                   ),
-                ],
-              ],
+                ),
+              ),
             ),
-          ),
+            if (selected && openMenu != null) ...[
+              const SizedBox(width: 2),
+              AetherInteractive(
+                label: '${sheet.title} 更多操作',
+                button: true,
+                excludeSemantics: true,
+                borderRadius: BorderRadius.circular(height / 2),
+                onTap: openMenu,
+                child: Padding(
+                  padding: const EdgeInsets.all(4),
+                  child: AetherIcon(
+                    AetherIcons.moreVert,
+                    size: 14,
+                    color: fg,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 2),
+            ],
+          ],
         ),
       );
     }
@@ -654,179 +664,196 @@ class _OutlineNodeTileState extends State<_OutlineNodeTile> {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 1),
       child: MouseRegion(
-        cursor: SystemMouseCursors.click,
         onEnter: (_) => setState(() => _hovered = true),
         onExit: (_) => setState(() {
           _hovered = false;
           _pressed = false;
         }),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: widget.onTap,
-          onDoubleTap: widget.onDoubleTap,
-          onTapDown: (_) => setState(() => _pressed = true),
-          onTapUp: (_) => setState(() => _pressed = false),
-          onTapCancel: () => setState(() => _pressed = false),
-          child: AetherStateLayer(
-            hovered: _hovered,
-            pressed: _pressed,
-            selected: widget.isSelected,
-            color: widget.isSelected ? scheme.primary : null,
-            borderRadius: radius,
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(
-                6 + widget.indent,
-                isTouch ? 9.5 : 5.5,
-                6,
-                isTouch ? 9.5 : 5.5,
-              ),
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: isTouch ? 26 : 18,
-                    height: isTouch ? 26 : 18,
-                    child: widget.showChevron
-                        ? GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: widget.onToggleCollapse,
-                            child: Center(
-                              child: AetherIcon(
-                                node.isCollapsed
-                                    ? AetherIcons.chevronRight
-                                    : AetherIcons.expandMore,
-                                size: isTouch ? 16 : 14,
-                                color: scheme.onSurfaceVariant,
-                              ),
-                            ),
-                          )
-                        : null,
-                  ),
-                  if (node.isTask)
-                    GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: widget.onToggleDone,
-                      child: Padding(
-                        padding: const EdgeInsets.only(right: 5),
-                        child: AetherIcon(
-                          node.isDone
-                              ? AetherIcons.checkBox
-                              : AetherIcons.checkBoxOutlineBlank,
-                          size: 14,
-                          color: node.isDone
-                              ? widget.accent
-                              : scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    )
-                  else
-                    Container(
-                      width: 6.5,
-                      height: 6.5,
-                      margin: const EdgeInsets.only(left: 2, right: 7),
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: widget.isFloating
-                            ? scheme.onSurfaceVariant.withValues(alpha: 0.45)
-                            : widget.accent,
-                      ),
-                    ),
-                  if (node.isDeliverable)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 4),
-                      child: AetherIcon(
-                        AetherIcons.workspacePremium,
-                        size: 12.5,
-                        color: scheme.primary,
-                      ),
-                    ),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          widget.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12.2,
-                            fontWeight: node.isRoot || widget.isSelected
-                                ? FontWeight.w600
-                                : FontWeight.w400,
-                            color: node.isDone
-                                ? scheme.onSurfaceVariant
-                                : (widget.isSelected
-                                    ? scheme.primary
-                                    : scheme.onSurface),
-                            decoration: node.isDone
-                                ? TextDecoration.lineThrough
-                                : null,
-                          ),
-                        ),
-                        if (widget.parentBreadcrumb != null &&
-                            widget.parentBreadcrumb!.isNotEmpty)
-                          Text(
-                            widget.parentBreadcrumb!,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 10,
+        child: AetherStateLayer(
+          hovered: _hovered,
+          pressed: _pressed,
+          selected: widget.isSelected,
+          color: widget.isSelected ? scheme.primary : null,
+          borderRadius: radius,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              6 + widget.indent,
+              isTouch ? 9.5 : 5.5,
+              6,
+              isTouch ? 9.5 : 5.5,
+            ),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: isTouch ? 26 : 18,
+                  height: isTouch ? 26 : 18,
+                  child: widget.showChevron
+                      ? AetherInteractive(
+                          label: node.isCollapsed
+                              ? '展开 ${widget.title}'
+                              : '折叠 ${widget.title}',
+                          button: true,
+                          expanded: !node.isCollapsed,
+                          excludeSemantics: true,
+                          borderRadius: BorderRadius.circular(4),
+                          onTap: widget.onToggleCollapse,
+                          child: Center(
+                            child: AetherIcon(
+                              node.isCollapsed
+                                  ? AetherIcons.chevronRight
+                                  : AetherIcons.expandMore,
+                              size: isTouch ? 16 : 14,
                               color: scheme.onSurfaceVariant,
                             ),
                           ),
+                        )
+                      : null,
+                ),
+                if (node.isTask)
+                  AetherInteractive(
+                    label: widget.title,
+                    checked: node.isDone,
+                    excludeSemantics: true,
+                    borderRadius: BorderRadius.circular(4),
+                    onTap: widget.onToggleDone,
+                    child: Padding(
+                      padding: const EdgeInsets.only(right: 5),
+                      child: AetherIcon(
+                        node.isDone
+                            ? AetherIcons.checkBox
+                            : AetherIcons.checkBoxOutlineBlank,
+                        size: 14,
+                        color: node.isDone
+                            ? widget.accent
+                            : scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  )
+                else
+                  Container(
+                    width: 6.5,
+                    height: 6.5,
+                    margin: const EdgeInsets.only(left: 2, right: 7),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: widget.isFloating
+                          ? scheme.onSurfaceVariant.withValues(alpha: 0.45)
+                          : widget.accent,
+                    ),
+                  ),
+                Expanded(
+                  child: AetherInteractive(
+                    label: widget.title,
+                    button: true,
+                    selected: widget.isSelected,
+                    showStateLayer: false,
+                    borderRadius: BorderRadius.circular(6),
+                    onTap: widget.onTap,
+                    onDoubleTap: widget.onDoubleTap,
+                    child: Row(
+                      children: [
+                        if (node.isDeliverable)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 4),
+                            child: AetherIcon(
+                              AetherIcons.workspacePremium,
+                              size: 12.5,
+                              color: scheme.primary,
+                            ),
+                          ),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                widget.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12.2,
+                                  fontWeight: node.isRoot || widget.isSelected
+                                      ? FontWeight.w600
+                                      : FontWeight.w400,
+                                  color: node.isDone
+                                      ? scheme.onSurfaceVariant
+                                      : (widget.isSelected
+                                          ? scheme.primary
+                                          : scheme.onSurface),
+                                  decoration: node.isDone
+                                      ? TextDecoration.lineThrough
+                                      : null,
+                                ),
+                              ),
+                              if (widget.parentBreadcrumb != null &&
+                                  widget.parentBreadcrumb!.isNotEmpty)
+                                Text(
+                                  widget.parentBreadcrumb!,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        if (widget.isFloating)
+                          Container(
+                            margin: const EdgeInsets.only(left: 4),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 1,
+                            ),
+                            decoration: BoxDecoration(
+                              color: scheme.surfaceContainerHighest,
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(
+                              '自由',
+                              style: TextStyle(
+                                fontSize: 9.5,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                        if (harness != null)
+                          Container(
+                            width: 7,
+                            height: 7,
+                            margin: const EdgeInsets.only(left: 5),
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: _harnessStatusColor(harness.status),
+                            ),
+                          ),
+                        if (node.attachments.isNotEmpty) ...[
+                          const SizedBox(width: 4),
+                          AetherIcon(
+                            AetherIcons.attachFile,
+                            size: 11.5,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ],
+                        if (widget.progress.hasTasks) ...[
+                          const SizedBox(width: 4),
+                          Text(
+                            '${widget.progress.done}/${widget.progress.total}',
+                            style: TextStyle(
+                              fontSize: 10,
+                              color: scheme.onSurfaceVariant,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
-                  if (widget.isFloating)
-                    Container(
-                      margin: const EdgeInsets.only(left: 4),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 4,
-                        vertical: 1,
-                      ),
-                      decoration: BoxDecoration(
-                        color: scheme.surfaceContainerHighest,
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Text(
-                        '自由',
-                        style: TextStyle(
-                          fontSize: 9.5,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                  if (harness != null)
-                    Container(
-                      width: 7,
-                      height: 7,
-                      margin: const EdgeInsets.only(left: 5),
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: _harnessStatusColor(harness.status),
-                      ),
-                    ),
-                  if (node.attachments.isNotEmpty) ...[
-                    const SizedBox(width: 4),
-                    AetherIcon(
-                      AetherIcons.attachFile,
-                      size: 11.5,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ],
-                  if (widget.progress.hasTasks) ...[
-                    const SizedBox(width: 4),
-                    Text(
-                      '${widget.progress.done}/${widget.progress.total}',
-                      style: TextStyle(
-                        fontSize: 10,
-                        color: scheme.onSurfaceVariant,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ],
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),
@@ -1616,7 +1643,7 @@ class _MaterialsTabState extends State<_MaterialsTab> {
   }
 }
 
-class _StateLayerLink extends StatefulWidget {
+class _StateLayerLink extends StatelessWidget {
   const _StateLayerLink({
     required this.onTap,
     required this.child,
@@ -1626,37 +1653,14 @@ class _StateLayerLink extends StatefulWidget {
   final Widget child;
 
   @override
-  State<_StateLayerLink> createState() => _StateLayerLinkState();
-}
-
-class _StateLayerLinkState extends State<_StateLayerLink> {
-  bool _hovered = false;
-  bool _pressed = false;
-
-  @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() {
-        _hovered = false;
-        _pressed = false;
-      }),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        onTapDown: (_) => setState(() => _pressed = true),
-        onTapUp: (_) => setState(() => _pressed = false),
-        onTapCancel: () => setState(() => _pressed = false),
-        child: AetherStateLayer(
-          hovered: _hovered,
-          pressed: _pressed,
-          color: scheme.primary,
-          borderRadius: BorderRadius.circular(6),
-          child: widget.child,
-        ),
-      ),
+    return AetherInteractive(
+      button: true,
+      stateLayerColor: scheme.primary,
+      borderRadius: BorderRadius.circular(6),
+      onTap: onTap,
+      child: child,
     );
   }
 }

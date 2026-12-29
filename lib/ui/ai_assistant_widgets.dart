@@ -1095,7 +1095,7 @@ class _NodeAiChatTabState extends State<NodeAiChatTab> {
 }
 
 /// 紧凑型下拉选择器胶囊（专为 252px 窄侧栏优化，零水平溢出）。
-class _CompactPickerPill extends StatefulWidget {
+class _CompactPickerPill extends StatelessWidget {
   const _CompactPickerPill({
     super.key,
     required this.label,
@@ -1114,109 +1114,86 @@ class _CompactPickerPill extends StatefulWidget {
   final bool expandLabel;
 
   @override
-  State<_CompactPickerPill> createState() => _CompactPickerPillState();
-}
-
-class _CompactPickerPillState extends State<_CompactPickerPill> {
-  bool _hovered = false;
-  bool _pressed = false;
-
-  @override
   Widget build(BuildContext context) {
     final colors = AetherTheme.colorsOf(context);
     final isTouch =
         AetherTheme.metricsOf(context).density == AetherDensity.touch;
     final isDark = colors.scheme.brightness == Brightness.dark;
-    final bg = widget.highlighted
+    final bg = highlighted
         ? colors.primaryContainer.withValues(alpha: isDark ? 0.42 : 0.68)
         : (isDark ? colors.surfaceContainer : colors.surface);
-    final border = widget.highlighted
+    final border = highlighted
         ? colors.primary.withValues(alpha: 0.28)
         : colors.onSurface.withValues(alpha: isDark ? 0.08 : 0.09);
-    final fg =
-        widget.highlighted ? colors.onPrimaryContainer : colors.onSurface;
+    final fg = highlighted ? colors.onPrimaryContainer : colors.onSurface;
     final radius = BorderRadius.circular(8);
 
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() {
-        _hovered = false;
-        _pressed = false;
-      }),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTapDown: (_) => setState(() => _pressed = true),
-        onTapUp: (_) => setState(() => _pressed = false),
-        onTapCancel: () => setState(() => _pressed = false),
-        onTap: widget.onTap,
-        child: AetherStateLayer(
-          hovered: _hovered,
-          pressed: _pressed,
-          color: fg,
+    return AetherInteractive(
+      label: label,
+      button: true,
+      selected: highlighted,
+      excludeSemantics: true,
+      stateLayerColor: fg,
+      borderRadius: radius,
+      onTap: onTap,
+      child: Container(
+        height: isTouch ? 36 : 28,
+        padding: EdgeInsets.only(
+          left: isTouch ? 10 : 8,
+          right: isTouch ? 7 : 5,
+        ),
+        decoration: BoxDecoration(
+          color: bg,
           borderRadius: radius,
-          child: Container(
-            height: isTouch ? 36 : 28,
-            padding: EdgeInsets.only(
-              left: isTouch ? 10 : 8,
-              right: isTouch ? 7 : 5,
-            ),
-            decoration: BoxDecoration(
-              color: bg,
-              borderRadius: radius,
-              border: Border.all(color: border, width: 0.8),
-            ),
-            child: Row(
-              mainAxisSize:
-                  widget.expandLabel ? MainAxisSize.max : MainAxisSize.min,
-              children: [
-                if (widget.leadingIcon != null) ...[
-                  AetherIcon(
-                    widget.leadingIcon!,
-                    size: isTouch ? 14 : 12,
-                    color: widget.leadingIconColor ?? fg,
+          border: Border.all(color: border, width: 0.8),
+        ),
+        child: Row(
+          mainAxisSize: expandLabel ? MainAxisSize.max : MainAxisSize.min,
+          children: [
+            if (leadingIcon != null) ...[
+              AetherIcon(
+                leadingIcon!,
+                size: isTouch ? 14 : 12,
+                color: leadingIconColor ?? fg,
+              ),
+              const SizedBox(width: 4),
+            ],
+            if (expandLabel)
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: isTouch ? 12.5 : 11.5,
+                    fontWeight: FontWeight.w500,
+                    color: fg,
                   ),
-                  const SizedBox(width: 4),
-                ],
-                if (widget.expandLabel)
-                  Expanded(
-                    child: Text(
-                      widget.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: isTouch ? 12.5 : 11.5,
-                        fontWeight: FontWeight.w500,
-                        color: fg,
-                      ),
-                    ),
-                  )
-                else
-                  Flexible(
-                    child: Text(
-                      widget.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: isTouch ? 12.5 : 11.5,
-                        fontWeight: widget.highlighted
-                            ? FontWeight.w600
-                            : FontWeight.w500,
-                        color: fg,
-                      ),
-                    ),
-                  ),
-                const SizedBox(width: 2),
-                AetherIcon(
-                  AetherIcons.expandMore,
-                  size: isTouch ? 16 : 14,
-                  color: widget.highlighted
-                      ? colors.onPrimaryContainer
-                      : colors.onSurfaceVariant,
                 ),
-              ],
+              )
+            else
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: isTouch ? 12.5 : 11.5,
+                    fontWeight:
+                        highlighted ? FontWeight.w600 : FontWeight.w500,
+                    color: fg,
+                  ),
+                ),
+              ),
+            const SizedBox(width: 2),
+            AetherIcon(
+              AetherIcons.expandMore,
+              size: isTouch ? 16 : 14,
+              color: highlighted
+                  ? colors.onPrimaryContainer
+                  : colors.onSurfaceVariant,
             ),
-          ),
+          ],
         ),
       ),
     );
@@ -1347,45 +1324,47 @@ class _CollapsibleReasoningBlock extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          MouseRegion(
-            cursor: SystemMouseCursors.click,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: onToggle,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                child: Row(
-                  children: [
-                    AetherIcon(
-                      AetherIcons.lightbulb,
-                      size: 12,
-                      color: colors.primary,
-                    ),
-                    const SizedBox(width: 5),
-                    Expanded(
-                      child: Text(
-                        streaming
-                            ? '思考过程 (${trimmed.length} 字)...'
-                            : '思考过程 (${trimmed.length} 字)',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w500,
-                          color: colors.onSurfaceVariant,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
+          AetherInteractive(
+            label: streaming
+                ? '思考过程 (${trimmed.length} 字)...'
+                : '思考过程 (${trimmed.length} 字)',
+            button: true,
+            expanded: expanded,
+            toggled: expanded,
+            excludeSemantics: true,
+            borderRadius: BorderRadius.circular(8),
+            onTap: onToggle,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              child: Row(
+                children: [
+                  AetherIcon(
+                    AetherIcons.lightbulb,
+                    size: 12,
+                    color: colors.primary,
+                  ),
+                  const SizedBox(width: 5),
+                  Expanded(
+                    child: Text(
+                      streaming
+                          ? '思考过程 (${trimmed.length} 字)...'
+                          : '思考过程 (${trimmed.length} 字)',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w500,
+                        color: colors.onSurfaceVariant,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
-                    AetherIcon(
-                      expanded
-                          ? AetherIcons.expandLess
-                          : AetherIcons.expandMore,
-                      size: 14,
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ],
-                ),
+                  ),
+                  AetherIcon(
+                    expanded ? AetherIcons.expandLess : AetherIcons.expandMore,
+                    size: 14,
+                    color: colors.onSurfaceVariant,
+                  ),
+                ],
               ),
             ),
           ),

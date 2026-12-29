@@ -1534,7 +1534,12 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
                 ),
                 if (isNarrow && _mobileDrawerOpen) ...[
                   Positioned.fill(
-                    child: GestureDetector(
+                    child: AetherInteractive(
+                      label: '关闭侧边栏',
+                      button: true,
+                      excludeSemantics: true,
+                      showStateLayer: false,
+                      showFocusRing: false,
                       onTap: () => setState(() => _mobileDrawerOpen = false),
                       child: ColoredBox(
                         color: Colors.black.withValues(alpha: 0.36),
@@ -1909,38 +1914,38 @@ class _SwipeActionPane extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Semantics(
-      button: true,
+    return AetherInteractive(
       label: label,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: ColoredBox(
-          color: background,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              spacing: 4,
-              children: [
-                AetherIcon(
-                  icon,
-                  filled: iconFilled,
-                  size: 20,
+      button: true,
+      excludeSemantics: true,
+      borderRadius: BorderRadius.zero,
+      focusRingGap: 0,
+      onTap: onTap,
+      child: ColoredBox(
+        color: background,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            spacing: 4,
+            children: [
+              AetherIcon(
+                icon,
+                filled: iconFilled,
+                size: 20,
+                color: foreground,
+              ),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
                   color: foreground,
                 ),
-                Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: foreground,
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),
@@ -2109,8 +2114,12 @@ class _MobileProjectListCardState extends State<_MobileProjectListCard>
         onFullLeading: summary.isTrashed ? widget.onRestore : widget.onToggleStar,
         onFullTrailing:
             summary.isTrashed ? widget.onPermanentDelete : widget.onMoveToTrash,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
+        child: AetherInteractive(
+          label: summary.name,
+          button: true,
+          selected: widget.isActive,
+          borderRadius: radius,
+          focusRingGap: 0,
           onTap: widget.onOpen,
           onLongPressStart: (details) {
             unawaited(HapticFeedback.mediumImpact());

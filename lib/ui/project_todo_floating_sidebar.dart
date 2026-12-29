@@ -761,7 +761,7 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
   }
 }
 
-class _TodoPillContent extends StatefulWidget {
+class _TodoPillContent extends StatelessWidget {
   const _TodoPillContent({
     super.key,
     required this.doneCount,
@@ -776,70 +776,50 @@ class _TodoPillContent extends StatefulWidget {
   final VoidCallback onPressed;
 
   @override
-  State<_TodoPillContent> createState() => _TodoPillContentState();
-}
-
-class _TodoPillContentState extends State<_TodoPillContent> {
-  bool _hovered = false;
-  bool _pressed = false;
-
-  @override
   Widget build(BuildContext context) {
     final colors = AetherTheme.colorsOf(context);
     final scheme = colors.scheme;
 
     return ExMindTooltip(
       message: '展开项目待办悬浮侧栏 (Ctrl+Shift+T)',
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() {
-          _hovered = false;
-          _pressed = false;
-        }),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: widget.onPressed,
-          onTapDown: (_) => setState(() => _pressed = true),
-          onTapUp: (_) => setState(() => _pressed = false),
-          onTapCancel: () => setState(() => _pressed = false),
-          child: AetherStateLayer(
-            hovered: _hovered,
-            pressed: _pressed,
-            borderRadius: widget.borderRadius,
-            child: SizedBox.expand(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.center,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      AetherIcon(
-                        AetherIcons.taskAlt,
-                        size: 14,
-                        color: scheme.primary,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        '待办',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: colors.onSurface,
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      AetherBadge(
-                        label: '${widget.doneCount}/${widget.totalCount}',
-                        tone: AetherTone.neutral,
-                        bordered: false,
-                      ),
-                    ],
+      child: AetherInteractive(
+        label: '展开项目待办悬浮侧栏 ($doneCount/$totalCount)',
+        button: true,
+        expanded: false,
+        excludeSemantics: true,
+        borderRadius: borderRadius,
+        onTap: onPressed,
+        child: SizedBox.expand(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.center,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  AetherIcon(
+                    AetherIcons.taskAlt,
+                    size: 14,
+                    color: scheme.primary,
                   ),
-                ),
+                  const SizedBox(width: 6),
+                  Text(
+                    '待办',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: colors.onSurface,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  AetherBadge(
+                    label: '$doneCount/$totalCount',
+                    tone: AetherTone.neutral,
+                    bordered: false,
+                  ),
+                ],
               ),
             ),
           ),
@@ -879,45 +859,45 @@ class _TodoItemRowState extends State<_TodoItemRow> {
     final radius = BorderRadius.circular(8);
 
     return MouseRegion(
-      cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() {
         _hovered = false;
         _pressed = false;
       }),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        onTapDown: (_) => setState(() => _pressed = true),
-        onTapUp: (_) => setState(() => _pressed = false),
-        onTapCancel: () => setState(() => _pressed = false),
-        child: AetherStateLayer(
-          hovered: _hovered,
-          pressed: _pressed,
-          selected: widget.isSelected,
-          color: widget.isSelected ? scheme.primary : null,
-          borderRadius: radius,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SizedBox(
-                  width: 22,
-                  height: 22,
-                  child: Center(
-                    child: AetherCheckBox(
-                      key: ValueKey('todo_check_${item.key}'),
-                      value: item.isDone,
-                      size: AetherControlSize.small,
-                      onChanged: widget.onToggleChecked == null
-                          ? null
-                          : (_) => widget.onToggleChecked!(),
-                    ),
+      child: AetherStateLayer(
+        hovered: _hovered,
+        pressed: _pressed,
+        selected: widget.isSelected,
+        color: widget.isSelected ? scheme.primary : null,
+        borderRadius: radius,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: 22,
+                height: 22,
+                child: Center(
+                  child: AetherCheckBox(
+                    key: ValueKey('todo_check_${item.key}'),
+                    value: item.isDone,
+                    size: AetherControlSize.small,
+                    onChanged: widget.onToggleChecked == null
+                        ? null
+                        : (_) => widget.onToggleChecked!(),
                   ),
                 ),
-                const SizedBox(width: 8),
-                Expanded(
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: AetherInteractive(
+                  label: item.title,
+                  button: true,
+                  selected: widget.isSelected,
+                  showStateLayer: false,
+                  borderRadius: BorderRadius.circular(6),
+                  onTap: widget.onTap,
                   child: Padding(
                     padding: const EdgeInsets.only(top: 2),
                     child: Column(
@@ -995,8 +975,8 @@ class _TodoItemRowState extends State<_TodoItemRow> {
                     ),
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),

@@ -42,6 +42,8 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
   final FocusScopeNode _noteFocusScope =
       FocusScopeNode(debugLabel: 'inspector_note_scope');
   final GlobalKey _noteSectionKey = GlobalKey();
+  TextSelection? _cachedTitleSelection;
+  String? _cachedTitleText;
   int _lastHandledFocusNoteToken = 0;
   bool _noteHasFocus = false;
   final AttachmentService _attachmentService = createAttachmentService();
@@ -55,6 +57,7 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
     _lastControllerPreviewNote = widget.controller.inspectorNotePreview;
     _previewNote = _lastControllerPreviewNote;
     _titleController = TextEditingController(text: widget.node.title);
+    _titleController.addListener(_cacheTitleSelection);
     _noteController = AetherTextFieldController(text: widget.node.note);
     _titleFocus.addListener(() {
       if (!_titleFocus.hasFocus) _commitTitle();
@@ -75,6 +78,8 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
         pendingNote: _noteController.text,
       );
       _titleController.text = widget.node.title;
+      _cachedTitleSelection = null;
+      _cachedTitleText = null;
       _noteController.text = widget.node.note;
       _lastControllerPreviewNote = controllerPreview;
       _previewNote = controllerPreview;
@@ -172,20 +177,41 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
     });
   }
 
-  void _insertMarkdownSnippet(String before, String after, String placeholder) {
+  void _cacheTitleSelection() {
     final value = _titleController.value;
     final sel = value.selection;
-    final start = sel.isValid ? sel.start : value.text.length;
-    final end = sel.isValid ? sel.end : value.text.length;
+    if (!sel.isValid) return;
+    if (_titleFocus.hasFocus || !sel.isCollapsed || _cachedTitleText != value.text) {
+      _cachedTitleSelection = sel;
+      _cachedTitleText = value.text;
+    }
+  }
+
+  void _insertMarkdownSnippet(String before, String after, String placeholder) {
+    final value = _titleController.value;
+    var sel = value.selection;
+    final cached = _cachedTitleSelection;
+    if (cached != null &&
+        cached.isValid &&
+        _cachedTitleText == value.text &&
+        (!sel.isValid || (sel.isCollapsed && !cached.isCollapsed))) {
+      sel = cached;
+    }
+    final len = value.text.length;
+    final start = sel.isValid ? sel.start.clamp(0, len) : len;
+    final end = sel.isValid ? sel.end.clamp(start, len) : len;
     final selectedText = value.text.substring(start, end);
     final middle = selectedText.isEmpty ? placeholder : selectedText;
     final nextText = value.text.replaceRange(start, end, '$before$middle$after');
+    final nextSelection = TextSelection(
+      baseOffset: start + before.length,
+      extentOffset: start + before.length + middle.length,
+    );
+    _cachedTitleSelection = nextSelection;
+    _cachedTitleText = nextText;
     _titleController.value = TextEditingValue(
       text: nextText,
-      selection: TextSelection(
-        baseOffset: start + before.length,
-        extentOffset: start + before.length + middle.length,
-      ),
+      selection: nextSelection,
     );
     widget.controller.renameNode(widget.node.id, nextText);
   }
@@ -1267,7 +1293,6 @@ class _MdToolbarButton extends StatelessWidget {
         iconWidget: iconWidget,
         semanticLabel: tooltip,
         size: AetherControlSize.small,
-        canRequestFocus: false,
         onPressed: onPressed,
       ),
     );

@@ -11,6 +11,7 @@ export 'src/core/elevation_shadow.dart';
 export 'src/core/expressive_shape.dart';
 export 'src/core/focus_ring.dart';
 export 'src/core/icon.dart';
+export 'src/core/interactive.dart';
 export 'src/core/state_layer.dart';
 export 'src/core/text.dart';
 export 'src/core/touch_hit_area.dart';

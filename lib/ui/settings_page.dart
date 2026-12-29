@@ -1692,7 +1692,12 @@ class _SettingsPageState extends State<SettingsPage> {
         for (final preset in AppTheme.accentPresets)
           ExMindTooltip(
             message: preset.name,
-            child: GestureDetector(
+            child: AetherInteractive(
+              label: preset.name,
+              button: true,
+              selected: accent == preset.color.toARGB32(),
+              excludeSemantics: true,
+              borderRadius: BorderRadius.circular(swatchDim / 2),
               onTap: () => ctrl.setAccentSeed(preset.color),
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 140),

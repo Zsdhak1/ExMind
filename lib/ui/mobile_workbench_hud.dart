@@ -324,8 +324,11 @@ class MobileWorkbenchTopBar extends StatelessWidget {
             adaptToMobileSheet: true,
             width: 248,
             items: _buildProjectSwitchEntries(),
-            trigger: (_, open) => GestureDetector(
-              behavior: HitTestBehavior.opaque,
+            trigger: (_, open) => AetherInteractive(
+              label: '切换项目：$title',
+              button: true,
+              excludeSemantics: true,
+              borderRadius: BorderRadius.circular(8),
               onTap: open,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
