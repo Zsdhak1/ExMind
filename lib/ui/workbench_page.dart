@@ -37,6 +37,7 @@ import '../services/web_update_service.dart';
 import '../state/mind_map_controller.dart';
 import '../state/onboarding_controller.dart';
 import '../theme/node_palette.dart';
+import '../theme/surface_tuning.dart';
 import 'ai_assistant_widgets.dart';
 import 'app_update_dialog.dart';
 import 'canvas_find_bar.dart';
@@ -301,7 +302,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   String? _cmdCacheSelectedId;
   bool? _cmdCacheIsDark;
   bool? _cmdCacheFocusMode;
-  bool? _cmdCacheLighting;
+  SurfaceStyle? _cmdCacheSurfaceStyle;
   double? _cmdCacheUiScale;
   AetherDensity? _cmdCacheDensity;
   bool? _cmdCacheLeftSidebar;

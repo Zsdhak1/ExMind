@@ -4,7 +4,6 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:aether_ui/aether_ui.dart';
-import 'package:aether_ui/surface_lab.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -447,8 +446,7 @@ class MindMapController extends ChangeNotifier {
   Set<String> get searchHighlightedNodeIds => _searchHighlightedNodeIds;
   String? get searchActiveMatchId => _searchActiveMatchId;
   ThemeMode themeMode = ThemeMode.light;
-  bool _surfaceLightingEnabled = true;
-  AetherFinish _surfaceFinish = AetherFinish.dynamic;
+  SurfaceStyle _surfaceStyle = SurfaceStyle.subtle;
   bool _tactileMotionEnabled = true;
   bool _aiCanvasEffectsEnabled = true;
   bool _singleCharTypeToEditEnabled = true;
@@ -587,8 +585,6 @@ class MindMapController extends ChangeNotifier {
 
   /// 仅供根部主题与光影监听，避免选中节点/拖拽画布时触发 MaterialApp 整棵重建。
   final ValueNotifier<int> appearanceRevision = ValueNotifier<int>(0);
-  final _surfaceTuning = ValueNotifier(SurfaceTuning.defaults);
-  ValueListenable<SurfaceTuning> get surfaceTuning => _surfaceTuning;
 
   /// 仅供整体界面缩放监听，拖动缩放滑块时只做轻量矩阵变换，零主题重建。
   final ValueNotifier<double> uiScaleListenable = ValueNotifier<double>(1.0);
@@ -607,7 +603,6 @@ class MindMapController extends ChangeNotifier {
       _isSyncingGitHubNotifier;
 
   Timer? _appearanceSaveTimer;
-  Timer? _surfaceSaveTimer;
   bool _webEphemeralCredentials = false;
   String? _credentialStorageWarning;
   int _credentialWarningRevision = 0;
@@ -630,8 +625,7 @@ class MindMapController extends ChangeNotifier {
   bool get webEphemeralCredentials => _webEphemeralCredentials;
   String? get credentialStorageWarning => _credentialStorageWarning;
   int get credentialWarningRevision => _credentialWarningRevision;
-  bool get surfaceLightingEnabled => _surfaceLightingEnabled;
-  AetherFinish get surfaceFinish => _surfaceFinish;
+  SurfaceStyle get surfaceStyle => _surfaceStyle;
   bool get tactileMotionEnabled => _tactileMotionEnabled;
   bool get aiCanvasEffectsEnabled => _aiCanvasEffectsEnabled;
   bool get singleCharTypeToEditEnabled => _singleCharTypeToEditEnabled;
@@ -2067,11 +2061,6 @@ class MindMapController extends ChangeNotifier {
       _appearanceSaveTimer = null;
       await _saveAppearancePrefs();
     }
-    if (_surfaceSaveTimer?.isActive ?? false) {
-      _surfaceSaveTimer!.cancel();
-      _surfaceSaveTimer = null;
-      await _saveSurfaceTuning();
-    }
     if (isViewingSharedProject) return;
 
     while (_inFlightSave != null) {
@@ -2166,14 +2155,6 @@ class MindMapController extends ChangeNotifier {
       _appearanceSaveTimer?.cancel();
       _appearanceSaveTimer = null;
     }
-    if (_surfaceSaveTimer?.isActive ?? false) {
-      _surfaceSaveTimer!.cancel();
-      _surfaceSaveTimer = null;
-      unawaited(_saveSurfaceTuning());
-    } else {
-      _surfaceSaveTimer?.cancel();
-      _surfaceSaveTimer = null;
-    }
     _autoSyncTimer?.cancel();
     for (final token in _aiCancelTokens.values) {
       token.cancel();
@@ -2186,7 +2167,6 @@ class MindMapController extends ChangeNotifier {
     _githubSyncService.close();
     unawaited(_harnessBridge.stop());
     appearanceRevision.dispose();
-    _surfaceTuning.dispose();
     uiScaleListenable.dispose();
     _aiCanvasEffect.dispose();
     _aiThinkingNodeIds.dispose();

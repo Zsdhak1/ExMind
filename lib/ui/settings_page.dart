@@ -1,13 +1,11 @@
 import 'dart:async';
 
 import 'package:aether_ui/aether_ui.dart';
-import 'package:aether_ui/surface_lab.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/ai_config.dart';
-import '../models/mind_node.dart';
 import '../services/app_release_update_service.dart';
 import '../services/github_oauth_helper.dart';
 import '../services/github_sync_service.dart';
@@ -15,11 +13,11 @@ import '../services/harness_bridge_service.dart';
 import '../services/web_update_service.dart';
 import '../state/mind_map_controller.dart';
 import '../theme/app_theme.dart';
+import '../theme/surface_tuning.dart';
 import 'app_update_dialog.dart';
 import 'exmind_tooltip.dart';
 import 'github_auth_dialog.dart';
 import 'harness_self_setup_card.dart';
-import 'surface_tuning_panel.dart';
 import 'sync_conflict_audit_dialog.dart';
 import 'workbench_chrome.dart';
 
@@ -122,7 +120,7 @@ class _SettingsPageState extends State<SettingsPage> {
       category: SettingsCategory.surface,
       group: '界面',
       label: '光影与手感',
-      subtitle: '控件光影材质、阻尼回弹与交互预览',
+      subtitle: '控件光影风格、阻尼手感与画布协作动效',
       icon: AetherIcons.layers,
       keyName: 'settings_nav_surface',
     ),
@@ -155,10 +153,7 @@ class _SettingsPageState extends State<SettingsPage> {
   late SettingsCategory _selectedCategory;
   final ScrollController _contentScrollController = ScrollController();
 
-  int _previewSegment = 1;
   int _mcpConfigTab = 0;
-  bool _previewSwitch = true;
-  double _previewSlider = .4;
   bool _testingAi = false;
   String? _aiTestResult;
   bool _aiTestSuccess = false;
@@ -172,9 +167,6 @@ class _SettingsPageState extends State<SettingsPage> {
   String? _githubTestResult;
   bool _githubTestSuccess = false;
 
-  final TextEditingController _previewField = TextEditingController(
-    text: 'ExMind 工作台',
-  );
   late final TextEditingController _aiProviderNameField;
   late final TextEditingController _aiBaseUrlField;
   late final TextEditingController _aiApiKeyField;
@@ -238,7 +230,6 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void dispose() {
     _contentScrollController.dispose();
-    _previewField.dispose();
     _aiProviderNameField.dispose();
     _aiBaseUrlField.dispose();
     _aiApiKeyField.dispose();
@@ -379,44 +370,6 @@ class _SettingsPageState extends State<SettingsPage> {
     if (!toastCtx.mounted) return;
     AetherToastManager.of(toastCtx).show(
       '已复制接入配置到剪贴板',
-      tone: AetherFeedbackTone.success,
-    );
-  }
-
-  void _simulateHarnessPush(BuildContext toastCtx) {
-    final ctrl = widget.controller;
-    final targetId = ctrl.selectedNodeId ?? ctrl.activeProject?.rootNodeId;
-    if (targetId == null) return;
-    ctrl.bindHarnessSession(
-      nodeId: targetId,
-      harnessName: 'Antigravity',
-      sessionId: 'demo-session-01',
-      sessionTitle: 'ExMind 阶段二联调对话',
-      status: 'running',
-      summary: '本地 MCP 联动模拟：正在联调核心模块与单元测试',
-      todos: const <HarnessTodoItem>[
-        HarnessTodoItem(
-          id: 't1',
-          title: '读取导图节点上下文与备注',
-          isDone: true,
-          status: 'done',
-        ),
-        HarnessTodoItem(
-          id: 't2',
-          title: '实时推送当前执行 TodoList',
-          isDone: false,
-          status: 'in_progress',
-        ),
-        HarnessTodoItem(
-          id: 't3',
-          title: '完成后回写摘要并勾选节点',
-          isDone: false,
-          status: 'pending',
-        ),
-      ],
-    );
-    AetherToastManager.of(toastCtx).show(
-      '已向当前节点推送模拟进度，关闭设置即可查看卡片状态',
       tone: AetherFeedbackTone.success,
     );
   }
@@ -2146,17 +2099,18 @@ class _SettingsPageState extends State<SettingsPage> {
     required bool compact,
     required bool mobileStacked,
   }) {
-    final finishWidth = compact ? 204.0 : 256.0;
-    final finishControl = AetherSegmentedControl<AetherFinish>(
+    final styleWidth = compact ? 204.0 : 256.0;
+    final styleControl = AetherSegmentedControl<SurfaceStyle>(
+      key: const ValueKey('surface_style_selector'),
       size: AetherControlSize.small,
       dynamicLift: true,
-      value: ctrl.surfaceFinish,
-      onChanged: ctrl.setSurfaceFinish,
+      value: ctrl.surfaceStyle,
+      onChanged: ctrl.setSurfaceStyle,
       segments: const [
-        AetherSegment(value: AetherFinish.dynamic, label: '动感'),
-        AetherSegment(value: AetherFinish.relief, label: '浮雕'),
-        AetherSegment(value: AetherFinish.shadow, label: '投影'),
-        AetherSegment(value: AetherFinish.flat, label: '纯平'),
+        AetherSegment(value: SurfaceStyle.flat, label: '纯平'),
+        AetherSegment(value: SurfaceStyle.subtle, label: '轻柔'),
+        AetherSegment(value: SurfaceStyle.standard, label: '标准'),
+        AetherSegment(value: SurfaceStyle.expressive, label: '灵动'),
       ],
     );
 
@@ -2168,31 +2122,20 @@ class _SettingsPageState extends State<SettingsPage> {
           colors: colors,
           items: [
             _ResponsiveSettingItem(
-              title: '开启立体光影质感',
-              subtitle: '启用按钮、滑块与开关的边缘高光与柔和投影',
+              title: '表面光影风格',
+              subtitle: '统一控制按钮、滑块与开关的立体光影与层次表现，选择纯平可关闭立体光影',
               icon: AetherIcons.layers,
-              stackOnMobile: false,
-              trailing: AetherSwitch(
-                value: ctrl.surfaceLightingEnabled,
-                onChanged: ctrl.setSurfaceLightingEnabled,
-              ),
+              trailing: SizedBox(width: styleWidth, child: styleControl),
+              mobileControl: styleControl,
             ),
-            if (ctrl.surfaceLightingEnabled)
-              _ResponsiveSettingItem(
-                title: '表面材质模式',
-                subtitle: '切换控件光影与层次表现',
-                icon: AetherIcons.tune,
-                trailing: SizedBox(width: finishWidth, child: finishControl),
-                mobileControl: finishControl,
-              ),
-            if (ctrl.surfaceLightingEnabled &&
-                ctrl.surfaceFinish == AetherFinish.dynamic)
+            if (ctrl.surfaceStyle != SurfaceStyle.flat)
               _ResponsiveSettingItem(
                 title: '阻尼与弹性手感',
                 subtitle: '拖动开关和分段滑块时启用档位吸附回弹',
                 icon: AetherIcons.touchApp,
                 stackOnMobile: false,
                 trailing: AetherSwitch(
+                  key: const ValueKey('tactile_motion_switch'),
                   value: ctrl.tactileMotionEnabled,
                   onChanged: ctrl.setTactileMotionEnabled,
                 ),
@@ -2210,83 +2153,6 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ],
         ),
-        const SizedBox(height: 16),
-        _buildSubSectionLabel('实时手感试玩区', colors),
-        _buildSectionCard(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: 16,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: AetherSegmentedControl<int>(
-                      size: mobileStacked
-                          ? AetherControlSize.small
-                          : AetherControlSize.standard,
-                      dynamicLift: true,
-                      value: _previewSegment,
-                      onChanged: (v) => setState(() => _previewSegment = v),
-                      segments: const [
-                        AetherSegment(value: 0, label: '平面'),
-                        AetherSegment(value: 1, label: '浮雕'),
-                        AetherSegment(value: 2, label: '动感'),
-                      ],
-                    ),
-                  ),
-                  SizedBox(width: mobileStacked ? 12 : 16),
-                  AetherSwitch(
-                    value: _previewSwitch,
-                    onChanged: (v) => setState(() => _previewSwitch = v),
-                  ),
-                ],
-              ),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  AetherButton(
-                    label: '主按钮',
-                    size: AetherControlSize.small,
-                    onPressed: () {},
-                  ),
-                  AetherButton(
-                    label: '次按钮',
-                    variant: AetherButtonVariant.tonal,
-                    size: AetherControlSize.small,
-                    onPressed: () {},
-                  ),
-                  AetherButton(
-                    label: '描边按钮',
-                    variant: AetherButtonVariant.outlined,
-                    tone: AetherTone.neutral,
-                    size: AetherControlSize.small,
-                    onPressed: () {},
-                  ),
-                ],
-              ),
-              AetherSlider(
-                semanticLabel: '试玩滑块',
-                value: _previewSlider,
-                onChanged: (value) => setState(() => _previewSlider = value),
-              ),
-              AetherTextField(
-                controller: _previewField,
-                leadingIcon: AetherIcons.edit,
-                hintText: '输入文本查看聚焦状态',
-                textInputAction: TextInputAction.done,
-                scrollPadding: const EdgeInsets.only(bottom: 96),
-                clearable: true,
-              ),
-            ],
-          ),
-        ),
-        if (ctrl.surfaceLightingEnabled &&
-            ctrl.surfaceFinish != AetherFinish.flat) ...[
-          const SizedBox(height: 16),
-          SurfaceTuningPanel(controller: ctrl),
-        ],
       ],
     );
   }
@@ -3476,14 +3342,6 @@ class _SettingsPageState extends State<SettingsPage> {
                         size: AetherControlSize.small,
                         onPressed: () =>
                             unawaited(_copyMcpSnippet(toastCtx, snippet)),
-                      ),
-                      AetherButton(
-                        label: '模拟上报到当前节点',
-                        leadingIcon: AetherIcons.playArrow,
-                        variant: AetherButtonVariant.outlined,
-                        tone: AetherTone.neutral,
-                        size: AetherControlSize.small,
-                        onPressed: () => _simulateHarnessPush(toastCtx),
                       ),
                     ],
                   ),
