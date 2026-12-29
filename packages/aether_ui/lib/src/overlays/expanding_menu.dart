@@ -257,8 +257,9 @@ class _ExpandingMenuState extends State<AetherExpandingMenu> {
     AetherOverlayController control,
   ) {
     final owner = control._owner!;
-    final a = AetherTheme.of(context);
-    final c = a.colors;
+    final c = AetherTheme.colorsOf(context);
+    final metrics = AetherTheme.metricsOf(context);
+    final shapes = AetherTheme.shapesOf(context);
     final safe = MediaQuery.paddingOf(context);
     final top = safe.top + 8,
         bottom =
@@ -270,10 +271,7 @@ class _ExpandingMenuState extends State<AetherExpandingMenu> {
     final wanted = math.min(
       440.0,
       12 +
-          widget.items.fold<double>(
-            0,
-            (v, item) => v + _stride(item, a.metrics),
-          ),
+          widget.items.fold<double>(0, (v, item) => v + _stride(item, metrics)),
     );
     final before = anchor.top - top, after = bottom - anchor.bottom;
     final above = widget.preferAbove
@@ -314,7 +312,7 @@ class _ExpandingMenuState extends State<AetherExpandingMenu> {
         );
         final height = anchor.height + revealed;
         final radius = BorderRadius.circular(
-          resting + (a.shapes.lg - resting) * w,
+          resting + (shapes.lg - resting) * w,
         );
         final top = above ? anchor.top - revealed : anchor.top;
         final surface = DecoratedBox(

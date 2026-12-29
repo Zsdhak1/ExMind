@@ -329,11 +329,11 @@ Widget _buildDialogSurface({
   bool bottomSafeArea = false,
   double? maxHeight,
 }) {
-  final theme = AetherTheme.of(context);
-  final dark = theme.brightness == Brightness.dark;
+  final colors = AetherTheme.colorsOf(context);
+  final shapes = AetherTheme.shapesOf(context);
+  final dark = colors.scheme.brightness == Brightness.dark;
   final lab = AetherSurfaceLab.maybeOf(context);
-  final radius =
-      borderRadius ?? BorderRadius.circular(theme.shapes.lgIncreased);
+  final radius = borderRadius ?? BorderRadius.circular(shapes.lgIncreased);
   final scroll = SingleChildScrollView(
     padding: padding,
     child: Column(
@@ -365,7 +365,7 @@ Widget _buildDialogSurface({
               width: 36,
               height: 4,
               decoration: BoxDecoration(
-                color: theme.colors.outlineVariant,
+                color: colors.outlineVariant,
                 borderRadius: BorderRadius.circular(2),
               ),
             ),
@@ -392,9 +392,7 @@ Widget _buildDialogSurface({
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
                       colors: [
-                        theme.colors.danger.withValues(
-                          alpha: dark ? 0.14 : 0.08,
-                        ),
+                        colors.danger.withValues(alpha: dark ? 0.14 : 0.08),
                         Colors.transparent,
                       ],
                     ),
@@ -404,13 +402,13 @@ Widget _buildDialogSurface({
             ),
             Positioned(
               top: 0,
-              left: (theme.shapes.lgIncreased * 0.55).roundToDouble(),
-              right: (theme.shapes.lgIncreased * 0.55).roundToDouble(),
+              left: (shapes.lgIncreased * 0.55).roundToDouble(),
+              right: (shapes.lgIncreased * 0.55).roundToDouble(),
               height: 2,
               child: IgnorePointer(
                 child: DecoratedBox(
                   decoration: BoxDecoration(
-                    color: theme.colors.danger.withValues(alpha: 0.85),
+                    color: colors.danger.withValues(alpha: 0.85),
                     borderRadius: BorderRadius.circular(1),
                   ),
                 ),
@@ -425,11 +423,11 @@ Widget _buildDialogSurface({
     child: AetherSurfaceBox(
       lab: lab,
       borderRadius: radius,
-      fill: theme.colors.surfaceContainerHigh,
+      fill: colors.surfaceContainerHigh,
       borderColor: destructive
-          ? theme.colors.danger.withValues(alpha: dark ? 0.45 : 0.35)
+          ? colors.danger.withValues(alpha: dark ? 0.45 : 0.35)
           : null,
-      borderWidth: destructive ? theme.layout.hairline : 0,
+      borderWidth: destructive ? AetherTheme.layoutOf(context).hairline : 0,
       elevation: 4,
       height: 2.0,
       travel: travel,

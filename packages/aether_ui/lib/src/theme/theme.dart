@@ -299,6 +299,8 @@ class AetherTheme extends StatefulWidget {
       context.dependOnInheritedWidgetOfExactType<_InputScope>()!.input;
   static AetherColorPalette colorsOf(BuildContext context) =>
       _read(context, AetherThemeAspect.colors).colors;
+  static double contrastLevelOf(BuildContext context) =>
+      _read(context, AetherThemeAspect.colors).contrastLevel;
   static AetherMetrics metricsOf(BuildContext context) =>
       _read(context, AetherThemeAspect.metrics).metrics;
   static AetherTypography typographyOf(BuildContext context) =>

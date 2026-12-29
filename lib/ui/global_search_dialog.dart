@@ -178,7 +178,7 @@ class _GlobalSearchDialogState extends State<GlobalSearchDialog> {
                     style: TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w600,
-                      color: AetherTheme.of(context).colors.onSurface,
+                      color: AetherTheme.colorsOf(context).onSurface,
                     ),
                   ),
                 ),
@@ -186,7 +186,7 @@ class _GlobalSearchDialogState extends State<GlobalSearchDialog> {
                   '${_hits.length} 条',
                   style: TextStyle(
                     fontSize: 12,
-                    color: AetherTheme.of(context).colors.onSurfaceVariant,
+                    color: AetherTheme.colorsOf(context).onSurfaceVariant,
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
@@ -275,7 +275,7 @@ class _GlobalSearchDialogState extends State<GlobalSearchDialog> {
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
-                          color: AetherTheme.of(context).colors.onSurfaceVariant,
+                          color: AetherTheme.colorsOf(context).onSurfaceVariant,
                         ),
                       ),
                     ),
@@ -298,7 +298,7 @@ class _GlobalSearchDialogState extends State<GlobalSearchDialog> {
 
   Widget _row(int index) {
     final hit = _hits[index];
-    final colors = AetherTheme.of(context).colors;
+    final colors = AetherTheme.colorsOf(context);
     final text = hit.snippet;
     final isExactTitleHit =
         hit.fieldLabel == '标题' && hit.snippet == hit.nodeTitle;

@@ -1155,7 +1155,7 @@ class _TabBarState extends State<AetherTabBar> {
                 decoration: BoxDecoration(
                   color: dark ? c.surfaceContainerLow : c.surfaceContainerHigh,
                   borderRadius: BorderRadius.circular(shapes.md),
-                  border: AetherTheme.of(context).contrastLevel >= 0.8
+                  border: AetherTheme.contrastLevelOf(context) >= 0.8
                       ? Border.all(
                           color: c.outlineVariant,
                           width: AetherTheme.layoutOf(context).hairline,

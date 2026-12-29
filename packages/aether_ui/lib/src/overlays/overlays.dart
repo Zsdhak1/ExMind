@@ -457,9 +457,11 @@ class _Anchor extends State<AetherOverlayAnchor>
         return isToast ? content : IgnorePointer(child: content);
       }
       final input = AetherTheme.inputOf(context);
-      final theme = AetherTheme.of(context);
-      final scrim = theme.colors.scrim;
-      final baseScrim = theme.brightness == Brightness.dark ? 0.46 : 0.32;
+      final colors = AetherTheme.colorsOf(context);
+      final scrim = colors.scrim;
+      final baseScrim = colors.scheme.brightness == Brightness.dark
+          ? 0.46
+          : 0.32;
       final canDismissOutside =
           widget.dismissible && widget.dismissOnOutsideClick;
       final scrimListenable = widget.scrimFactor == null

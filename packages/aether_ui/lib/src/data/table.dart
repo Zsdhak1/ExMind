@@ -332,11 +332,11 @@ class _Table<T> extends State<AetherDataTable<T>> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.model,
     builder: (context, _) {
-      final theme = AetherTheme.of(context);
-      final colors = theme.colors;
-      final shapes = theme.shapes;
-      final reduce = theme.motion.reduceMotion;
-      final dark = theme.brightness == Brightness.dark;
+      final colors = AetherTheme.colorsOf(context);
+      final shapes = AetherTheme.shapesOf(context);
+      final reduce = AetherTheme.motionOf(context).reduceMotion;
+      final dark = colors.scheme.brightness == Brightness.dark;
+      final highContrast = AetherTheme.contrastLevelOf(context) >= 0.8;
       final checks = widget.selectionMode == AetherSelectionMode.checkbox;
       final byId = {for (final c in widget.columns) c.id: c};
       final columns = [for (final id in order) byId[id]!];
@@ -368,7 +368,7 @@ class _Table<T> extends State<AetherDataTable<T>> {
                   ? colors.surfaceContainerLow
                   : colors.surfaceContainerLowest,
               borderRadius: tableRadius,
-              border: theme.contrastLevel >= 0.8
+              border: highContrast
                   ? Border.all(color: colors.outlineVariant, width: hairline)
                   : null,
             ),

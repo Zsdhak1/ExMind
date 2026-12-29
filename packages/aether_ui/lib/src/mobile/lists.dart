@@ -360,9 +360,9 @@ class _Refresh extends State<AetherPullToRefresh> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = AetherTheme.of(context);
-    final colors = theme.colors;
-    final reduce = theme.motion.reduceMotion;
+    final colors = AetherTheme.colorsOf(context);
+    final reduce = AetherTheme.motionOf(context).reduceMotion;
+    final highContrast = AetherTheme.contrastLevelOf(context) >= 0.8;
     final hairline = AetherTheme.layoutOf(context).hairline;
     y.reduceMotion = reduce;
     _pillY.reduceMotion = reduce;
@@ -418,7 +418,7 @@ class _Refresh extends State<AetherPullToRefresh> {
                                   decoration: BoxDecoration(
                                     shape: BoxShape.circle,
                                     color: colors.surfaceContainerHigh,
-                                    border: theme.contrastLevel >= 0.8
+                                    border: highContrast
                                         ? Border.all(
                                             color: (_armed || refreshing)
                                                 ? colors.primary
@@ -519,11 +519,11 @@ class _Wheel extends State<AetherWheelPicker> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = AetherTheme.of(context);
-    final c = theme.colors;
-    final dark = theme.brightness == Brightness.dark;
+    final c = AetherTheme.colorsOf(context);
+    final dark = c.scheme.brightness == Brightness.dark;
     final hairline = AetherTheme.layoutOf(context).hairline;
-    final radius = theme.shapes.md;
+    final radius = AetherTheme.shapesOf(context).md;
+    final highContrast = AetherTheme.contrastLevelOf(context) >= 0.8;
     final frameBg = dark ? c.surfaceContainerHigh : c.surfaceContainerLowest;
     final frameH = widget.rowHeight * widget.visibleRows;
     final fadeH = math.min(frameH * 0.34, widget.rowHeight * 1.15);
@@ -556,7 +556,7 @@ class _Wheel extends State<AetherWheelPicker> {
           decoration: BoxDecoration(
             color: frameBg,
             borderRadius: BorderRadius.circular(radius),
-            border: (_focused || theme.contrastLevel >= 0.8)
+            border: (_focused || highContrast)
                 ? Border.all(
                     color: _focused ? c.primary : c.outlineVariant,
                     width: hairline,

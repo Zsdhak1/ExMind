@@ -88,13 +88,15 @@ class _Zoom extends State<AetherPinchZoomView> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = AetherTheme.of(context);
-    final colors = theme.colors;
-    final dark = theme.brightness == Brightness.dark;
-    final reduceTransparency = theme.accessibility.reduceTransparency;
+    final colors = AetherTheme.colorsOf(context);
+    final dark = colors.scheme.brightness == Brightness.dark;
+    final reduceTransparency = AetherTheme.accessibilityOf(context)
+        .reduceTransparency;
+    final reduceMotion = AetherTheme.motionOf(context).reduceMotion;
+    final highContrast = AetherTheme.contrastLevelOf(context) >= 0.8;
     final hairline = AetherTheme.layoutOf(context).hairline;
     for (final c in [zoom, x, y]) {
-      c.reduceMotion = theme.motion.reduceMotion;
+      c.reduceMotion = reduceMotion;
     }
     return LayoutBuilder(
       builder: (_, limits) {
@@ -189,7 +191,7 @@ class _Zoom extends State<AetherPinchZoomView> {
                                       alpha: reduceTransparency ? 1.0 : 0.94,
                                     ),
                             borderRadius: BorderRadius.circular(18),
-                            border: theme.contrastLevel >= 0.8
+                            border: highContrast
                                 ? Border.all(
                                     color: colors.outlineVariant,
                                     width: hairline,

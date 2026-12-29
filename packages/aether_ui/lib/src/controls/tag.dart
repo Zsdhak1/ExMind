@@ -63,7 +63,7 @@ class _TagState extends State<AetherTag> with _Springs<AetherTag> {
                 : w.tone)
             .resolve(c);
     final plain = w.outlined || filter && !w.checked;
-    final high = AetherTheme.of(context).contrastLevel >= .8;
+    final high = AetherTheme.contrastLevelOf(context) >= .8;
     final hasBorder = plain || (high && filter);
     final bg = !w.enabled
         ? c.surfaceContainer

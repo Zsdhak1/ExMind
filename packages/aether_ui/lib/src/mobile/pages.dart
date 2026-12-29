@@ -337,9 +337,8 @@ class _ListDetailPaneState extends State<AetherListDetailPane> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = AetherTheme.of(context);
-    final colors = theme.colors;
-    final reduce = theme.motion.reduceMotion;
+    final colors = AetherTheme.colorsOf(context);
+    final reduce = AetherTheme.motionOf(context).reduceMotion;
     final active = _handleHovered || _handlePressed;
     return LayoutBuilder(
       builder: (context, limits) {

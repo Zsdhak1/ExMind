@@ -611,7 +611,7 @@ class _ExpanderState extends State<AetherExpander>
     final shapes = AetherTheme.shapesOf(context);
     final m = AetherTheme.metricsOf(context);
     final dark = c.scheme.brightness == Brightness.dark;
-    final highContrast = AetherTheme.of(context).contrastLevel >= 0.8;
+    final highContrast = AetherTheme.contrastLevelOf(context) >= 0.8;
     final cardRadius = shapes.md;
     final cardBg = dark ? c.surfaceContainerHigh : c.surfaceContainerLowest;
     final borderTarget = widget.enabled

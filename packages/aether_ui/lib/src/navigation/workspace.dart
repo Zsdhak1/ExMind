@@ -320,7 +320,7 @@ class _DrawerState extends State<AetherDrawer> {
         final lab = AetherSurfaceLab.maybeOf(context);
         final borderColor = _resizing
             ? accent
-            : (AetherTheme.of(context).contrastLevel >= 0.8
+            : (AetherTheme.contrastLevelOf(context) >= 0.8
                   ? c.outlineVariant
                   : null);
         final innerContent = SafeArea(

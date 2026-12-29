@@ -231,7 +231,7 @@ class _ProjectHistoryDialogState extends State<ProjectHistoryDialog> {
                   style: TextStyle(
                     fontSize: 13.5,
                     fontWeight: FontWeight.w500,
-                    color: AetherTheme.of(context).colors.onSurfaceVariant,
+                    color: AetherTheme.colorsOf(context).onSurfaceVariant,
                   ),
                 ),
                 AetherButton(
