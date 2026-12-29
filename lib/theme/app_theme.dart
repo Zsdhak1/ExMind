@@ -7,6 +7,26 @@ class AppTheme {
 
   static const Color defaultSeed = Color(0xFF3B6EF5);
 
+  /// 窄屏触控密度自动提升断点（小于该宽度时默认将标准密度映射为舒展触控密度）。
+  static const double compactViewportDensityBreakpoint = 600.0;
+
+  /// 判断视口宽度是否处于窄屏触控密度区间。
+  static bool isCompactDensityViewport(double viewportWidth) =>
+      viewportWidth < compactViewportDensityBreakpoint;
+
+  /// 解析当前视口下实际生效的控件密度：
+  /// 窄屏（< 600px）在默认标准密度下自动提升为触控密度，用户显式选择紧凑/舒展时尊重偏好。
+  static AetherDensity resolveEffectiveDensity(
+    AetherDensity configured, {
+    required double viewportWidth,
+  }) {
+    if (isCompactDensityViewport(viewportWidth) &&
+        configured == AetherDensity.standard) {
+      return AetherDensity.touch;
+    }
+    return configured;
+  }
+
   /// 设置页可选的强调色预设。
   static const List<({String name, Color color})> accentPresets = [
     (name: '钴蓝', color: Color(0xFF3B6EF5)),
