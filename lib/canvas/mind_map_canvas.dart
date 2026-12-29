@@ -4358,8 +4358,23 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     final canvasContent = Listener(
       onPointerSignal: (event) {
         if (event is PointerScrollEvent) {
-          final factor = event.scrollDelta.dy < 0 ? 1.1 : 1 / 1.1;
-          _setScale(_scale * factor, event.localPosition);
+          final hw = HardwareKeyboard.instance;
+          final zoomByWheel =
+              widget.controller.canvasWheelMode == CanvasWheelMode.zoom ||
+              hw.isControlPressed ||
+              hw.isMetaPressed;
+          if (zoomByWheel) {
+            if (event.scrollDelta.dy != 0) {
+              final factor = event.scrollDelta.dy < 0 ? 1.1 : 1 / 1.1;
+              _setScale(_scale * factor, event.localPosition);
+            }
+          } else {
+            final delta = event.scrollDelta;
+            final panDelta = hw.isShiftPressed && delta.dx == 0
+                ? Offset(-delta.dy, 0)
+                : Offset(-delta.dx, -delta.dy);
+            _camera.panBy(panDelta);
+          }
         } else if (event is PointerScaleEvent) {
           _setScale(_scale * event.scale, event.localPosition);
         }
@@ -4598,9 +4613,16 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                               doubleTapTolerance) {
                         _lastBlankTapAt = null;
                         _lastBlankTapLocal = null;
-                        widget.controller.addFloatingNodeAt(
-                          _viewportToRelativeToRoot(details.localPosition),
-                        );
+                        switch (widget.controller.canvasBlankDoubleClickAction) {
+                          case CanvasBlankDoubleClickAction.createFloatingNode:
+                            widget.controller.addFloatingNodeAt(
+                              _viewportToRelativeToRoot(details.localPosition),
+                            );
+                          case CanvasBlankDoubleClickAction.fitToScreen:
+                            _fitToScreen();
+                          case CanvasBlankDoubleClickAction.none:
+                            break;
+                        }
                         return;
                       }
                       _lastBlankTapAt = now;

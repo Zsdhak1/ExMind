@@ -47,6 +47,19 @@ part 'mind_map_controller_harness_edits.dart';
 part 'mind_map_controller_nodes.dart';
 part 'mind_map_controller_sync.dart';
 
+/// 画布鼠标滚轮的默认交互模式。
+enum CanvasWheelMode {
+  zoom,
+  pan,
+}
+
+/// 双击空白画布时的默认动作。
+enum CanvasBlankDoubleClickAction {
+  createFloatingNode,
+  fitToScreen,
+  none,
+}
+
 /// 自动排版模式下，拖放目标卡片的落点区域。
 enum DropZone {
   above,
@@ -215,6 +228,9 @@ class MindMapController extends ChangeNotifier {
   static const String _prefAiCanvasEffects = 'exmind.appearance.aiCanvasEffects';
   static const String _prefSingleCharTypeToEdit =
       'exmind.appearance.singleCharTypeToEdit';
+  static const String _prefCanvasWheelMode = 'exmind.appearance.canvasWheelMode';
+  static const String _prefCanvasBlankDoubleClickAction =
+      'exmind.appearance.canvasBlankDoubleClickAction';
   static const String _prefDensity = 'exmind.appearance.density';
   static const String _prefAccentSeed = 'exmind.appearance.accentSeed';
   static const String _prefUiScale = 'exmind.appearance.uiScale';
@@ -452,6 +468,9 @@ class MindMapController extends ChangeNotifier {
   bool _tactileMotionEnabled = true;
   bool _aiCanvasEffectsEnabled = true;
   bool _singleCharTypeToEditEnabled = true;
+  CanvasWheelMode _canvasWheelMode = CanvasWheelMode.zoom;
+  CanvasBlankDoubleClickAction _canvasBlankDoubleClickAction =
+      CanvasBlankDoubleClickAction.createFloatingNode;
   int _aiCanvasEffectSeq = 0;
   final ValueNotifier<AiCanvasEffectEvent?> _aiCanvasEffect =
       ValueNotifier<AiCanvasEffectEvent?>(null);
@@ -635,6 +654,9 @@ class MindMapController extends ChangeNotifier {
   bool get tactileMotionEnabled => _tactileMotionEnabled;
   bool get aiCanvasEffectsEnabled => _aiCanvasEffectsEnabled;
   bool get singleCharTypeToEditEnabled => _singleCharTypeToEditEnabled;
+  CanvasWheelMode get canvasWheelMode => _canvasWheelMode;
+  CanvasBlankDoubleClickAction get canvasBlankDoubleClickAction =>
+      _canvasBlankDoubleClickAction;
   ValueListenable<AiCanvasEffectEvent?> get aiCanvasEffectListenable =>
       _aiCanvasEffect;
   ValueListenable<Set<String>> get aiThinkingNodeIdsListenable =>

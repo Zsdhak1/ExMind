@@ -26,6 +26,21 @@ extension MindMapControllerAppearance on MindMapController {
           prefs.getBool(MindMapController._prefAiCanvasEffects) ?? true;
       _singleCharTypeToEditEnabled =
           prefs.getBool(MindMapController._prefSingleCharTypeToEdit) ?? true;
+      final wheelModeIdx = prefs.getInt(MindMapController._prefCanvasWheelMode);
+      if (wheelModeIdx != null &&
+          wheelModeIdx >= 0 &&
+          wheelModeIdx < CanvasWheelMode.values.length) {
+        _canvasWheelMode = CanvasWheelMode.values[wheelModeIdx];
+      }
+      final blankDoubleClickIdx = prefs.getInt(
+        MindMapController._prefCanvasBlankDoubleClickAction,
+      );
+      if (blankDoubleClickIdx != null &&
+          blankDoubleClickIdx >= 0 &&
+          blankDoubleClickIdx < CanvasBlankDoubleClickAction.values.length) {
+        _canvasBlankDoubleClickAction =
+            CanvasBlankDoubleClickAction.values[blankDoubleClickIdx];
+      }
       _surfaceTuning.value = SurfaceTuning.decode(prefs.get(SurfaceTuning.key));
       final densityIdx = prefs.getInt(MindMapController._prefDensity);
       if (densityIdx != null &&
@@ -683,6 +698,14 @@ extension MindMapControllerAppearance on MindMapController {
         MindMapController._prefSingleCharTypeToEdit,
         _singleCharTypeToEditEnabled,
       );
+      await prefs.setInt(
+        MindMapController._prefCanvasWheelMode,
+        _canvasWheelMode.index,
+      );
+      await prefs.setInt(
+        MindMapController._prefCanvasBlankDoubleClickAction,
+        _canvasBlankDoubleClickAction.index,
+      );
       await prefs.setInt(MindMapController._prefDensity, _density.index);
       await prefs.setInt(
         MindMapController._prefAccentSeed,
@@ -875,6 +898,22 @@ extension MindMapControllerAppearance on MindMapController {
     _scheduleAppearanceSave();
   }
 
+  void setCanvasWheelMode(CanvasWheelMode mode) {
+    if (_canvasWheelMode == mode) return;
+    _canvasWheelMode = mode;
+    _bumpAppearanceRevision();
+    _safeNotify();
+    _scheduleAppearanceSave();
+  }
+
+  void setCanvasBlankDoubleClickAction(CanvasBlankDoubleClickAction action) {
+    if (_canvasBlankDoubleClickAction == action) return;
+    _canvasBlankDoubleClickAction = action;
+    _bumpAppearanceRevision();
+    _safeNotify();
+    _scheduleAppearanceSave();
+  }
+
   void setDensity(AetherDensity value) {
     if (_density == value) return;
     _density = value;
@@ -906,6 +945,9 @@ extension MindMapControllerAppearance on MindMapController {
     _tactileMotionEnabled = true;
     _aiCanvasEffectsEnabled = true;
     _singleCharTypeToEditEnabled = true;
+    _canvasWheelMode = CanvasWheelMode.zoom;
+    _canvasBlankDoubleClickAction =
+        CanvasBlankDoubleClickAction.createFloatingNode;
     _density = AetherDensity.standard;
     _accentSeed = MindMapController._defaultAccentSeed;
     _uiScale = 1.0;
