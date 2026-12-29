@@ -96,6 +96,7 @@ class NodePayload {
     this.imageLocalPath,
     this.imageManagedPath,
     this.imageWebUrl,
+    this.imageAltText,
     this.imageNaturalWidth,
     this.imageNaturalHeight,
     this.thumbnailBase64,
@@ -135,6 +136,7 @@ class NodePayload {
   final String? imageLocalPath;
   final String? imageManagedPath;
   final String? imageWebUrl;
+  final String? imageAltText;
   final double? imageNaturalWidth;
   final double? imageNaturalHeight;
 
@@ -224,6 +226,7 @@ class NodePayload {
     Object? imageLocalPath = _payloadUnset,
     Object? imageManagedPath = _payloadUnset,
     Object? imageWebUrl = _payloadUnset,
+    Object? imageAltText = _payloadUnset,
     Object? imageNaturalWidth = _payloadUnset,
     Object? imageNaturalHeight = _payloadUnset,
     Object? thumbnailBase64 = _payloadUnset,
@@ -268,6 +271,9 @@ class NodePayload {
       imageWebUrl: identical(imageWebUrl, _payloadUnset)
           ? this.imageWebUrl
           : imageWebUrl as String?,
+      imageAltText: identical(imageAltText, _payloadUnset)
+          ? this.imageAltText
+          : imageAltText as String?,
       imageNaturalWidth: identical(imageNaturalWidth, _payloadUnset)
           ? this.imageNaturalWidth
           : imageNaturalWidth as double?,
@@ -367,6 +373,9 @@ class NodePayload {
     if (imageLocalPath != null) map['imageLocalPath'] = imageLocalPath;
     if (imageManagedPath != null) map['imageManagedPath'] = imageManagedPath;
     if (imageWebUrl != null) map['imageWebUrl'] = imageWebUrl;
+    if (imageAltText != null && imageAltText!.trim().isNotEmpty) {
+      map['imageAltText'] = imageAltText;
+    }
     if (imageNaturalWidth != null) map['imageNaturalWidth'] = imageNaturalWidth;
     if (imageNaturalHeight != null) {
       map['imageNaturalHeight'] = imageNaturalHeight;
@@ -429,6 +438,7 @@ class NodePayload {
       imageLocalPath: json['imageLocalPath'] as String?,
       imageManagedPath: json['imageManagedPath'] as String?,
       imageWebUrl: json['imageWebUrl'] as String?,
+      imageAltText: json['imageAltText'] as String?,
       imageNaturalWidth: (json['imageNaturalWidth'] as num?)?.toDouble(),
       imageNaturalHeight: (json['imageNaturalHeight'] as num?)?.toDouble(),
       thumbnailBase64: json['thumbnailBase64'] as String?,
@@ -480,6 +490,7 @@ class NodePayload {
     return imageLocalPath == other.imageLocalPath &&
         imageManagedPath == other.imageManagedPath &&
         imageWebUrl == other.imageWebUrl &&
+        imageAltText == other.imageAltText &&
         imageNaturalWidth == other.imageNaturalWidth &&
         imageNaturalHeight == other.imageNaturalHeight &&
         thumbnailBase64 == other.thumbnailBase64 &&
@@ -519,6 +530,7 @@ class NodePayload {
         imageLocalPath,
         imageManagedPath,
         imageWebUrl,
+        imageAltText,
         imageNaturalWidth,
         imageNaturalHeight,
         thumbnailBase64,

@@ -1939,16 +1939,19 @@ class _MarkdownNodeContentState extends State<MarkdownNodeContent> {
 
     switch (block.type) {
       case MdBlockType.heading:
-        return Text.rich(
-          _buildInlineSpan(
-            block.segments,
-            baseStyle: _headingStyleFor(effectiveBase, block.level),
-            accentColor: widget.accentColor,
-            isInverted: widget.isInverted,
-            scheme: scheme,
-            linkRecognizerFactory: linkFactory,
+        return Semantics(
+          header: true,
+          child: Text.rich(
+            _buildInlineSpan(
+              block.segments,
+              baseStyle: _headingStyleFor(effectiveBase, block.level),
+              accentColor: widget.accentColor,
+              isInverted: widget.isInverted,
+              scheme: scheme,
+              linkRecognizerFactory: linkFactory,
+            ),
+            textAlign: widget.textAlign,
           ),
-          textAlign: widget.textAlign,
         );
 
       case MdBlockType.paragraph:

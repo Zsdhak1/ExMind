@@ -434,29 +434,31 @@ class _AiCanvasEffectsLayerState extends State<AiCanvasEffectsLayer>
           children: [
             // 1. 纯 GPU 世界坐标动效绘制层（思考流光环 / 沿线脉冲 / 斜向扫光 / 收口光波 / 拒绝虚影）
             Positioned.fill(
-              child: IgnorePointer(
-                child: CustomPaint(
-                  painter: _AiCanvasEffectsPainter(
-                    camera: widget.camera,
-                    paintTick: _paintTick,
-                    getElapsedMs: () => _elapsedMs,
-                    getThinkingNodeIds: () => _thinkingNodeIds,
-                    layout: widget.layout,
-                    isDark: isDark,
-                    reduceMotion: _reduceMotion,
-                    growthBursts: _growthBursts,
-                    shimmers: _shimmers,
-                    acceptWaves: _acceptWaves,
-                    rejectShrinks: _rejectShrinks,
-                    reducedFlashes: _reducedFlashes,
-                    thinkingPeriodMs: _thinkingPeriodMs,
-                    growthEdgeMs: _growthEdgeMs,
-                    growthCardMs: _growthCardMs,
-                    growthStaggerMs: _growthStaggerMs,
-                    growthMaxStaggerMs: _growthMaxStaggerMs,
-                    shimmerMs: _shimmerMs,
-                    acceptMs: _acceptMs,
-                    rejectMs: _rejectMs,
+              child: ExcludeSemantics(
+                child: IgnorePointer(
+                  child: CustomPaint(
+                    painter: _AiCanvasEffectsPainter(
+                      camera: widget.camera,
+                      paintTick: _paintTick,
+                      getElapsedMs: () => _elapsedMs,
+                      getThinkingNodeIds: () => _thinkingNodeIds,
+                      layout: widget.layout,
+                      isDark: isDark,
+                      reduceMotion: _reduceMotion,
+                      growthBursts: _growthBursts,
+                      shimmers: _shimmers,
+                      acceptWaves: _acceptWaves,
+                      rejectShrinks: _rejectShrinks,
+                      reducedFlashes: _reducedFlashes,
+                      thinkingPeriodMs: _thinkingPeriodMs,
+                      growthEdgeMs: _growthEdgeMs,
+                      growthCardMs: _growthCardMs,
+                      growthStaggerMs: _growthStaggerMs,
+                      growthMaxStaggerMs: _growthMaxStaggerMs,
+                      shimmerMs: _shimmerMs,
+                      acceptMs: _acceptMs,
+                      rejectMs: _rejectMs,
+                    ),
                   ),
                 ),
               ),

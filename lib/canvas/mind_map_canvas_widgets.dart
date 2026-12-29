@@ -409,43 +409,45 @@ class _CanvasMinimapCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final m = _computeMapping();
-    return Container(
-      width: _width,
-      height: _height,
-      decoration: BoxDecoration(
-        color: isDark
-            ? const Color(0xFF1A1E28).withValues(alpha: 0.90)
-            : Colors.white.withValues(alpha: 0.92),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: (isDark ? Colors.white : Colors.black).withValues(alpha: 0.10),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.36 : 0.10),
-            blurRadius: 14,
-            offset: const Offset(0, 4),
+    return ExcludeSemantics(
+      child: Container(
+        width: _width,
+        height: _height,
+        decoration: BoxDecoration(
+          color: isDark
+              ? const Color(0xFF1A1E28).withValues(alpha: 0.90)
+              : Colors.white.withValues(alpha: 0.92),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: (isDark ? Colors.white : Colors.black).withValues(alpha: 0.10),
           ),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(11),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTapDown: (d) => _jumpToLocal(d.localPosition),
-          onPanStart: (d) => _jumpToLocal(d.localPosition),
-          onPanUpdate: (d) => _jumpToLocal(d.localPosition),
-          child: CustomPaint(
-            painter: _MinimapPainter(
-              camera: camera,
-              viewportSize: viewportSize,
-              layout: layout,
-              rootNodeId: rootNodeId,
-              selectedNodeIds: selectedNodeIds,
-              accentColor: accentColor,
-              isDark: isDark,
-              mapScale: m.scale,
-              mapOrigin: m.origin,
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: isDark ? 0.36 : 0.10),
+              blurRadius: 14,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(11),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapDown: (d) => _jumpToLocal(d.localPosition),
+            onPanStart: (d) => _jumpToLocal(d.localPosition),
+            onPanUpdate: (d) => _jumpToLocal(d.localPosition),
+            child: CustomPaint(
+              painter: _MinimapPainter(
+                camera: camera,
+                viewportSize: viewportSize,
+                layout: layout,
+                rootNodeId: rootNodeId,
+                selectedNodeIds: selectedNodeIds,
+                accentColor: accentColor,
+                isDark: isDark,
+                mapScale: m.scale,
+                mapOrigin: m.origin,
+              ),
             ),
           ),
         ),

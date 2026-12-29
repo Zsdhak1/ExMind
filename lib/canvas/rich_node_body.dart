@@ -36,6 +36,58 @@ AetherIconName iconForNodeKind(NodeKind kind) {
   };
 }
 
+/// 解析图片或文件预览图的无障碍替代文本（优先用户填写的 `imageAltText`，
+/// 其次回退至节点标题或附件文件名，避免 WCAG F30 通用占位词）。
+String resolveMediaSemanticLabel(
+  MindNode node, {
+  int? pageIndex,
+  String? slideTitle,
+}) {
+  final alt = node.payload?.imageAltText?.trim();
+  if (alt != null && alt.isNotEmpty) {
+    return alt;
+  }
+  if (node.kind == NodeKind.file) {
+    final fileName = node.payload?.fileRef?.name.trim();
+    final title = node.title.replaceAll('\n', ' ').trim();
+    final base = (fileName != null && fileName.isNotEmpty)
+        ? fileName
+        : (title.isNotEmpty ? title : '附件文档');
+    final cleanSlide = slideTitle?.replaceAll('\n', ' ').trim();
+    if (cleanSlide != null && cleanSlide.isNotEmpty) {
+      return '$base - $cleanSlide';
+    }
+    if (pageIndex != null) {
+      return '$base 第 $pageIndex 页预览';
+    }
+    return '$base 预览';
+  }
+  final cleanTitle = node.title.replaceAll('\n', ' ').trim();
+  if (cleanTitle.isNotEmpty) {
+    return cleanTitle;
+  }
+  final localPath = node.payload?.effectiveImageLocalPath;
+  if (localPath != null && localPath.isNotEmpty) {
+    final normalized = localPath.replaceAll('\\', '/');
+    final lastSlash = normalized.lastIndexOf('/');
+    final fileName =
+        lastSlash >= 0 ? normalized.substring(lastSlash + 1) : normalized;
+    if (fileName.trim().isNotEmpty) return fileName.trim();
+  }
+  final webUrl = node.payload?.imageWebUrl?.trim();
+  if (webUrl != null && webUrl.isNotEmpty) {
+    final uri = Uri.tryParse(webUrl);
+    if (uri != null && uri.pathSegments.isNotEmpty) {
+      final seg = uri.pathSegments.lastWhere(
+        (s) => s.trim().isNotEmpty,
+        orElse: () => uri.host,
+      );
+      if (seg.trim().isNotEmpty) return seg.trim();
+    }
+  }
+  return '未命名节点图示';
+}
+
 /// 富内容节点「收起收纳态」单行紧凑展示：
 /// 收起时不触发图片解码与 PDF/PPTX 渲染，极致节省画布空间与内存开销。
 class RichNodeCollapsedRow extends StatelessWidget {
@@ -267,6 +319,7 @@ class ImageNodeBody extends StatelessWidget {
                         children: [
                           Image(
                             image: provider,
+                            semanticLabel: resolveMediaSemanticLabel(node),
                             fit: BoxFit.contain,
                             gaplessPlayback: true,
                             filterQuality: FilterQuality.medium,
@@ -275,6 +328,8 @@ class ImageNodeBody extends StatelessWidget {
                               if (cachedThumb != null && !isShowingThumbOnly) {
                                 return Image(
                                   image: cachedThumb.memoryImage,
+                                  semanticLabel:
+                                      resolveMediaSemanticLabel(node),
                                   fit: BoxFit.contain,
                                   gaplessPlayback: true,
                                   filterQuality: FilterQuality.medium,
@@ -292,6 +347,8 @@ class ImageNodeBody extends StatelessWidget {
                               if (cachedThumb != null && !isShowingThumbOnly) {
                                 return Image(
                                   image: cachedThumb.memoryImage,
+                                  semanticLabel:
+                                      resolveMediaSemanticLabel(node),
                                   fit: BoxFit.contain,
                                   gaplessPlayback: true,
                                   filterQuality: FilterQuality.medium,
@@ -1080,6 +1137,10 @@ class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
             children: [
               Image.memory(
                 bytes,
+                semanticLabel: resolveMediaSemanticLabel(
+                  widget.node,
+                  pageIndex: currentPage,
+                ),
                 fit: BoxFit.contain,
                 gaplessPlayback: true,
                 filterQuality: FilterQuality.medium,
@@ -1138,6 +1199,11 @@ class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
                         borderRadius: BorderRadius.circular(4),
                         child: Image.memory(
                           res.imageBytes!,
+                          semanticLabel: resolveMediaSemanticLabel(
+                            widget.node,
+                            pageIndex: res.pageIndex,
+                            slideTitle: res.slideTitle,
+                          ),
                           fit: BoxFit.contain,
                           gaplessPlayback: true,
                         ),
@@ -1730,6 +1796,7 @@ class _MediaLightboxSheetState extends State<MediaLightboxSheet> {
           child: Center(
             child: Image(
               image: provider,
+              semanticLabel: resolveMediaSemanticLabel(widget.node),
               fit: BoxFit.contain,
               filterQuality: FilterQuality.high,
             ),
@@ -1758,6 +1825,10 @@ class _MediaLightboxSheetState extends State<MediaLightboxSheet> {
         child: Center(
           child: Image.memory(
             res.imageBytes!,
+            semanticLabel: resolveMediaSemanticLabel(
+              widget.node,
+              pageIndex: _page,
+            ),
             fit: BoxFit.contain,
             gaplessPlayback: true,
             filterQuality: FilterQuality.high,
@@ -1817,7 +1888,15 @@ class _MediaLightboxSheetState extends State<MediaLightboxSheet> {
                   Center(
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(8),
-                      child: Image.memory(res.imageBytes!, fit: BoxFit.contain),
+                      child: Image.memory(
+                        res.imageBytes!,
+                        semanticLabel: resolveMediaSemanticLabel(
+                          widget.node,
+                          pageIndex: res.pageIndex,
+                          slideTitle: res.slideTitle,
+                        ),
+                        fit: BoxFit.contain,
+                      ),
                     ),
                   ),
                   const SizedBox(height: 16),

@@ -394,4 +394,38 @@ void main() {
       expect(tester.getSize(area), const Size.square(16));
     },
   );
+
+  testWidgets(
+    'AetherTouchHitArea exposes optional semantic role, state, and label',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      await tester.pumpWidget(
+        tree(
+          AetherTouchHitArea(
+            minHitSize: 44,
+            semanticLabel: 'Toggle branch',
+            semanticHint: 'Expands or collapses child nodes',
+            semanticButton: true,
+            semanticExpanded: true,
+            onTap: () {},
+            child: const Text('−'),
+          ),
+        ),
+      );
+      expect(
+        tester.getSemantics(find.byType(AetherTouchHitArea)),
+        matchesSemantics(
+          label: 'Toggle branch',
+          hint: 'Expands or collapses child nodes',
+          isButton: true,
+          hasEnabledState: true,
+          isEnabled: true,
+          hasExpandedState: true,
+          isExpanded: true,
+          hasTapAction: true,
+        ),
+      );
+      semantics.dispose();
+    },
+  );
 }

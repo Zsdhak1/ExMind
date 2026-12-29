@@ -3001,45 +3001,49 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         children: [
           if (resolvedBoundaries.isNotEmpty || resolvedSummaries.isNotEmpty)
             Positioned.fill(
-              child: IgnorePointer(
-                child: RepaintBoundary(
-                  child: CustomPaint(
-                    painter: MindAnnotationsBackdropPainter(
-                      boundaries: resolvedBoundaries,
-                      summaries: resolvedSummaries,
-                      worldOrigin: worldOrigin,
+              child: ExcludeSemantics(
+                child: IgnorePointer(
+                  child: RepaintBoundary(
+                    child: CustomPaint(
+                      painter: MindAnnotationsBackdropPainter(
+                        boundaries: resolvedBoundaries,
+                        summaries: resolvedSummaries,
+                        worldOrigin: worldOrigin,
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
           Positioned.fill(
-            child: IgnorePointer(
-              child: RepaintBoundary(
-                child: TweenAnimationBuilder<double>(
-                  key: ValueKey('edge_sel_${_selectedEdgeChildId ?? 'none'}'),
-                  tween: Tween<double>(
-                    begin: 0.0,
-                    end: _selectedEdgeChildId == null ? 0.0 : 1.0,
-                  ),
-                  duration: AetherTheme.motionOf(context).reduceMotion
-                      ? Duration.zero
-                      : const Duration(milliseconds: 150),
-                  curve: Curves.easeOutCubic,
-                  builder: (context, selProgress, _) => CustomPaint(
-                    painter: MindMapEdgePainter(
-                      edges: layout.edges,
-                      braceGroups: layout.braceGroups,
-                      worldOrigin: worldOrigin,
-                      edgeColor: scheme.outline,
-                      activeEdgeColor: scheme.primary,
-                      dropAccentColor: scheme.primary,
-                      selectedPathIds: selectedPathIds,
-                      focusedIds: effectiveFocusedIds,
-                      dropTarget: null,
-                      hiddenEdgeChildIds: _freeDragSubtreeIds,
-                      selectedEdgeChildId: _selectedEdgeChildId,
-                      edgeSelectionProgress: selProgress,
+            child: ExcludeSemantics(
+              child: IgnorePointer(
+                child: RepaintBoundary(
+                  child: TweenAnimationBuilder<double>(
+                    key: ValueKey('edge_sel_${_selectedEdgeChildId ?? 'none'}'),
+                    tween: Tween<double>(
+                      begin: 0.0,
+                      end: _selectedEdgeChildId == null ? 0.0 : 1.0,
+                    ),
+                    duration: AetherTheme.motionOf(context).reduceMotion
+                        ? Duration.zero
+                        : const Duration(milliseconds: 150),
+                    curve: Curves.easeOutCubic,
+                    builder: (context, selProgress, _) => CustomPaint(
+                      painter: MindMapEdgePainter(
+                        edges: layout.edges,
+                        braceGroups: layout.braceGroups,
+                        worldOrigin: worldOrigin,
+                        edgeColor: scheme.outline,
+                        activeEdgeColor: scheme.primary,
+                        dropAccentColor: scheme.primary,
+                        selectedPathIds: selectedPathIds,
+                        focusedIds: effectiveFocusedIds,
+                        dropTarget: null,
+                        hiddenEdgeChildIds: _freeDragSubtreeIds,
+                        selectedEdgeChildId: _selectedEdgeChildId,
+                        edgeSelectionProgress: selProgress,
+                      ),
                     ),
                   ),
                 ),
@@ -3069,6 +3073,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                   onAddPdfStroke: widget.controller.addInkStroke,
                   onErasePdfStrokes: widget.controller.removeInkStrokesByIds,
                   depth: layout.depths[entry.key] ?? 0,
+                  parentTitle: project.nodes[entry.key]!.parentId == null
+                      ? null
+                      : project.nodes[project.nodes[entry.key]!.parentId!]?.title,
                   accentColor: NodePalette.resolveBranchColor(
                     project,
                     entry.key,
@@ -3207,18 +3214,20 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
               ),
           if (project.inkStrokes.isNotEmpty)
             Positioned.fill(
-              child: RepaintBoundary(
-                child: IgnorePointer(
-                  child: ListenableBuilder(
-                    listenable: Listenable.merge([widget.stylusController]),
-                    builder: (context, _) => CustomPaint(
-                      painter: MindInkLayerPainter(
-                        strokes: project.inkStrokes,
-                        layout: layout,
-                        worldOrigin: worldOrigin,
-                        rootNodeId: project.rootNodeId,
-                        isDark: isDark,
-                        visible: widget.stylusController?.inkVisible ?? true,
+              child: ExcludeSemantics(
+                child: RepaintBoundary(
+                  child: IgnorePointer(
+                    child: ListenableBuilder(
+                      listenable: Listenable.merge([widget.stylusController]),
+                      builder: (context, _) => CustomPaint(
+                        painter: MindInkLayerPainter(
+                          strokes: project.inkStrokes,
+                          layout: layout,
+                          worldOrigin: worldOrigin,
+                          rootNodeId: project.rootNodeId,
+                          isDark: isDark,
+                          visible: widget.stylusController?.inkVisible ?? true,
+                        ),
                       ),
                     ),
                   ),
@@ -3239,6 +3248,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                 child: NodeCard(
                   node: project.nodes[editId]!,
                   depth: layout.depths[editId] ?? 0,
+                  parentTitle: project.nodes[editId]!.parentId == null
+                      ? null
+                      : project.nodes[project.nodes[editId]!.parentId!]?.title,
                   accentColor: NodePalette.resolveBranchColor(
                     project,
                     editId,
@@ -3356,6 +3368,10 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                 );
                 final dimmed =
                     hasFocusFilter && !effectiveFocusedIds.contains(entry.key);
+                final cleanTitle = node.title.replaceAll('\n', ' ').trim();
+                final collapseSemanticLabel = node.isCollapsed
+                    ? '展开分支「$cleanTitle」（隐藏 $hiddenCount 个子节点）'
+                    : '折叠分支「$cleanTitle」';
                 return Positioned(
                   key: ValueKey('collapse_btn_${entry.key}'),
                   left: anchorX - worldOrigin.dx - hitW * 0.5,
@@ -3369,6 +3385,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                       child: AetherTouchHitArea(
                         minHitSize: isTouchViewport ? 44.0 : 28.0,
                         hapticStyle: AetherHapticStyle.selection,
+                        semanticLabel: collapseSemanticLabel,
+                        semanticButton: true,
+                        semanticExpanded: !node.isCollapsed,
                         onTap: () =>
                             widget.controller.toggleCollapse(entry.key),
                         child: Center(
@@ -3479,10 +3498,12 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                                     ? r.copyWithHighlight(true)
                                     : r,
                             ];
-                      return CustomPaint(
-                        painter: MindRelationshipsPainter(
-                          relationships: relsForPaint,
-                          worldOrigin: worldOrigin,
+                      return ExcludeSemantics(
+                        child: CustomPaint(
+                          painter: MindRelationshipsPainter(
+                            relationships: relsForPaint,
+                            worldOrigin: worldOrigin,
+                          ),
                         ),
                       );
                     },
@@ -4236,23 +4257,25 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
               if (_freeDragSubtreeIds.isNotEmpty) ...[
                 Positioned.fill(
                   key: const ValueKey('free_drag_live_edges_layer'),
-                  child: IgnorePointer(
-                    child: CustomPaint(
-                      painter: _FreeDragLiveEdgesPainter(
-                        camera: _camera,
-                        deltaListenable: _freeDragLiveWorldDelta,
-                        edges: layout.edges
-                            .where(
-                              (e) =>
-                                  _freeDragSubtreeIds.contains(e.childId) ||
-                                  _freeDragSubtreeIds.contains(e.parentId),
-                            )
-                            .toList(growable: false),
-                        movingIds: _freeDragSubtreeIds,
-                        edgeColor: scheme.outline,
-                        activeEdgeColor: scheme.primary,
-                        selectedPathIds: selectedPathIds,
-                        focusedIds: effectiveFocusedIds,
+                  child: ExcludeSemantics(
+                    child: IgnorePointer(
+                      child: CustomPaint(
+                        painter: _FreeDragLiveEdgesPainter(
+                          camera: _camera,
+                          deltaListenable: _freeDragLiveWorldDelta,
+                          edges: layout.edges
+                              .where(
+                                (e) =>
+                                    _freeDragSubtreeIds.contains(e.childId) ||
+                                    _freeDragSubtreeIds.contains(e.parentId),
+                              )
+                              .toList(growable: false),
+                          movingIds: _freeDragSubtreeIds,
+                          edgeColor: scheme.outline,
+                          activeEdgeColor: scheme.primary,
+                          selectedPathIds: selectedPathIds,
+                          focusedIds: effectiveFocusedIds,
+                        ),
                       ),
                     ),
                   ),
@@ -4285,6 +4308,13 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                                       child: NodeCard(
                                         node: project.nodes[id]!,
                                         depth: layout.depths[id] ?? 0,
+                                        parentTitle: project.nodes[id]!.parentId ==
+                                                null
+                                            ? null
+                                            : project
+                                                .nodes[
+                                                    project.nodes[id]!.parentId!]
+                                                ?.title,
                                         accentColor:
                                             NodePalette.resolveBranchColor(
                                           project,
@@ -4371,12 +4401,14 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
               // 自动排版拖拽落点高亮独立层（零 worldScene 重绘、零节点树重建）
               Positioned.fill(
                 key: const ValueKey('auto_drag_drop_overlay_layer'),
-                child: IgnorePointer(
-                  child: CustomPaint(
-                    painter: _AutoDragDropOverlayPainter(
-                      camera: _camera,
-                      dragStateListenable: _autoDragOverlay,
-                      accentColor: scheme.primary,
+                child: ExcludeSemantics(
+                  child: IgnorePointer(
+                    child: CustomPaint(
+                      painter: _AutoDragDropOverlayPainter(
+                        camera: _camera,
+                        dragStateListenable: _autoDragOverlay,
+                        accentColor: scheme.primary,
+                      ),
                     ),
                   ),
                 ),
@@ -4420,11 +4452,13 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
               ),
               // 左键框选蓝框覆盖层（纯 CustomPaint，拖动期间不重建节点树）
               Positioned.fill(
-                child: IgnorePointer(
-                  child: CustomPaint(
-                    painter: _MarqueeSelectionPainter(
-                      rectListenable: _marqueeViewportRect,
-                      color: scheme.primary,
+                child: ExcludeSemantics(
+                  child: IgnorePointer(
+                    child: CustomPaint(
+                      painter: _MarqueeSelectionPainter(
+                        rectListenable: _marqueeViewportRect,
+                        color: scheme.primary,
+                      ),
                     ),
                   ),
                 ),
@@ -4432,13 +4466,15 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
               // 8 方向边框/角落无闪烁虚线缩放预览层（60fps 纯 GPU 虚线框 + 实时像素标签，拖动期间零重排零重载）
               Positioned.fill(
                 key: const ValueKey('resize_ghost_preview_layer'),
-                child: IgnorePointer(
-                  child: CustomPaint(
-                    painter: _ResizeGhostPreviewPainter(
-                      camera: _camera,
-                      rectListenable: _resizePreviewWorldRect,
-                      labelListenable: _resizePreviewLabel,
-                      color: scheme.primary,
+                child: ExcludeSemantics(
+                  child: IgnorePointer(
+                    child: CustomPaint(
+                      painter: _ResizeGhostPreviewPainter(
+                        camera: _camera,
+                        rectListenable: _resizePreviewWorldRect,
+                        labelListenable: _resizePreviewLabel,
+                        color: scheme.primary,
+                      ),
                     ),
                   ),
                 ),
@@ -4447,18 +4483,20 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
               if (_isConnectingToParent || _isAddingRelationship)
                 Positioned.fill(
                   key: const ValueKey('connect_parent_preview_layer'),
-                  child: IgnorePointer(
-                    child: CustomPaint(
-                      painter: _ConnectParentPreviewPainter(
-                        camera: _camera,
-                        pointerListenable: _connectPointerLocal,
-                        hoverTargetListenable: _connectHoverTargetId,
-                        sourceNodeIds: _isAddingRelationship
-                            ? <String>[_relationshipSourceId!]
-                            : _connectingNodeIds,
-                        nodeRects: layout.nodeRects,
-                        color: scheme.primary,
-                        isRelationshipMode: _isAddingRelationship,
+                  child: ExcludeSemantics(
+                    child: IgnorePointer(
+                      child: CustomPaint(
+                        painter: _ConnectParentPreviewPainter(
+                          camera: _camera,
+                          pointerListenable: _connectPointerLocal,
+                          hoverTargetListenable: _connectHoverTargetId,
+                          sourceNodeIds: _isAddingRelationship
+                              ? <String>[_relationshipSourceId!]
+                              : _connectingNodeIds,
+                          nodeRects: layout.nodeRects,
+                          color: scheme.primary,
+                          isRelationshipMode: _isAddingRelationship,
+                        ),
                       ),
                     ),
                   ),
@@ -4656,13 +4694,15 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                       return Stack(
                         children: [
                           Positioned.fill(
-                            child: CustomPaint(
-                              painter: _ExternalDropTargetPainter(
-                                camera: _camera,
-                                pointerListenable: _externalDropLocal,
-                                hoverNodeListenable: _externalDropHoverNodeId,
-                                nodeRects: layout.nodeRects,
-                                color: scheme.primary,
+                            child: ExcludeSemantics(
+                              child: CustomPaint(
+                                painter: _ExternalDropTargetPainter(
+                                  camera: _camera,
+                                  pointerListenable: _externalDropLocal,
+                                  hoverNodeListenable: _externalDropHoverNodeId,
+                                  nodeRects: layout.nodeRects,
+                                  color: scheme.primary,
+                                ),
                               ),
                             ),
                           ),

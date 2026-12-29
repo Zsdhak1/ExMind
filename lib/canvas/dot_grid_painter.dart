@@ -340,13 +340,15 @@ class _CanvasDotGridLayerState extends State<CanvasDotGridLayer> {
 
   @override
   Widget build(BuildContext context) {
-    return CustomPaint(
-      painter: CanvasGridPainter(
-        camera: widget.camera,
-        dotColor: widget.dotColor,
-        devicePixelRatio: widget.devicePixelRatio,
-        config: widget.config,
-        shader: widget.forceFallback ? null : _shader,
+    return ExcludeSemantics(
+      child: CustomPaint(
+        painter: CanvasGridPainter(
+          camera: widget.camera,
+          dotColor: widget.dotColor,
+          devicePixelRatio: widget.devicePixelRatio,
+          config: widget.config,
+          shader: widget.forceFallback ? null : _shader,
+        ),
       ),
     );
   }

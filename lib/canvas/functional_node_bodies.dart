@@ -136,55 +136,62 @@ class ChecklistNodeBody extends StatelessWidget {
               separatorBuilder: (_, _) => const SizedBox(height: 4),
               itemBuilder: (_, idx) {
                 final item = items[idx];
-                return InkWell(
-                  key: ValueKey('chk_${node.id}_${item.id}'),
+                return Semantics(
+                  container: true,
+                  checked: item.isDone,
+                  label: item.text,
                   onTap: () => onToggleItem(item.id),
-                  borderRadius: BorderRadius.circular(5),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 1.5),
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 14,
-                          height: 14,
-                          decoration: BoxDecoration(
-                            color: item.isDone ? checkAccent : Colors.transparent,
-                            borderRadius: BorderRadius.circular(3.5),
-                            border: Border.all(
-                              color: item.isDone
-                                  ? checkAccent
-                                  : mutedFg.withValues(alpha: 0.65),
-                              width: 1.3,
+                  excludeSemantics: true,
+                  child: InkWell(
+                    key: ValueKey('chk_${node.id}_${item.id}'),
+                    onTap: () => onToggleItem(item.id),
+                    borderRadius: BorderRadius.circular(5),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 1.5),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 14,
+                            height: 14,
+                            decoration: BoxDecoration(
+                              color: item.isDone ? checkAccent : Colors.transparent,
+                              borderRadius: BorderRadius.circular(3.5),
+                              border: Border.all(
+                                color: item.isDone
+                                    ? checkAccent
+                                    : mutedFg.withValues(alpha: 0.65),
+                                width: 1.3,
+                              ),
+                            ),
+                            child: item.isDone
+                                ? AetherIcon(
+                                    AetherIcons.check,
+                                    size: 10,
+                                    color: isInverted
+                                        ? scheme.surface
+                                        : Colors.white,
+                                  )
+                                : null,
+                          ),
+                          const SizedBox(width: 7),
+                          Expanded(
+                            child: Text(
+                              item.text,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: item.isDone
+                                    ? mutedFg.withValues(alpha: 0.72)
+                                    : fg,
+                                decoration: item.isDone
+                                    ? TextDecoration.lineThrough
+                                    : null,
+                              ),
                             ),
                           ),
-                          child: item.isDone
-                              ? AetherIcon(
-                                  AetherIcons.check,
-                                  size: 10,
-                                  color: isInverted
-                                      ? scheme.surface
-                                      : Colors.white,
-                                )
-                              : null,
-                        ),
-                        const SizedBox(width: 7),
-                        Expanded(
-                          child: Text(
-                            item.text,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: item.isDone
-                                  ? mutedFg.withValues(alpha: 0.72)
-                                  : fg,
-                              decoration: item.isDone
-                                  ? TextDecoration.lineThrough
-                                  : null,
-                            ),
-                          ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 );

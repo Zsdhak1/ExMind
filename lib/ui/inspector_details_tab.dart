@@ -37,8 +37,10 @@ class InspectorDetailsTab extends StatefulWidget {
 
 class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
   late TextEditingController _titleController;
+  late TextEditingController _imageAltController;
   late AetherTextFieldController _noteController;
   final FocusNode _titleFocus = FocusNode();
+  final FocusNode _imageAltFocus = FocusNode();
   final FocusScopeNode _noteFocusScope =
       FocusScopeNode(debugLabel: 'inspector_note_scope');
   final GlobalKey _noteSectionKey = GlobalKey();
@@ -55,9 +57,14 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
     _lastControllerPreviewNote = widget.controller.inspectorNotePreview;
     _previewNote = _lastControllerPreviewNote;
     _titleController = TextEditingController(text: widget.node.title);
+    _imageAltController =
+        TextEditingController(text: widget.node.payload?.imageAltText ?? '');
     _noteController = AetherTextFieldController(text: widget.node.note);
     _titleFocus.addListener(() {
       if (!_titleFocus.hasFocus) _commitTitle();
+    });
+    _imageAltFocus.addListener(() {
+      if (!_imageAltFocus.hasFocus) _commitImageAltText();
     });
     _maybeFocusNoteField();
   }
@@ -73,8 +80,10 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
         prevNode: oldWidget.node,
         pendingTitle: _titleController.text,
         pendingNote: _noteController.text,
+        pendingImageAltText: _imageAltController.text,
       );
       _titleController.text = widget.node.title;
+      _imageAltController.text = widget.node.payload?.imageAltText ?? '';
       _noteController.text = widget.node.note;
       _lastControllerPreviewNote = controllerPreview;
       _previewNote = controllerPreview;
@@ -82,6 +91,10 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
     } else {
       if (!_titleFocus.hasFocus && _titleController.text != widget.node.title) {
         _titleController.text = widget.node.title;
+      }
+      final nextAlt = widget.node.payload?.imageAltText ?? '';
+      if (!_imageAltFocus.hasFocus && _imageAltController.text != nextAlt) {
+        _imageAltController.text = nextAlt;
       }
       if (!_noteHasFocus && _noteController.text != widget.node.note) {
         _noteController.text = widget.node.note;
@@ -131,6 +144,20 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
     }
   }
 
+  void _commitImageAltText([String? rawValue]) {
+    if (widget.node.kind != NodeKind.image) return;
+    final trimmed = (rawValue ?? _imageAltController.text).trim();
+    final nextAlt = trimmed.isEmpty ? null : trimmed;
+    final prevAlt = widget.node.payload?.imageAltText?.trim();
+    final normalizedPrev = (prevAlt == null || prevAlt.isEmpty) ? null : prevAlt;
+    if (nextAlt == normalizedPrev) return;
+    final basePayload = widget.node.payload ?? NodePayload();
+    widget.controller.updateNodePayload(
+      widget.node.id,
+      basePayload.copyWith(imageAltText: nextAlt),
+    );
+  }
+
   void _commitNote() {
     if (_noteController.text != widget.node.note) {
       widget.controller.updateNodeDetails(
@@ -146,11 +173,20 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
     required MindNode prevNode,
     required String pendingTitle,
     required String pendingNote,
+    String? pendingImageAltText,
   }) {
     final titleChanged = pendingTitle.trim().isNotEmpty &&
         pendingTitle.trim() != prevNode.title.trim();
     final noteChanged = pendingNote != prevNode.note;
-    if (!titleChanged && !noteChanged) return;
+    final nextAlt = pendingImageAltText?.trim();
+    final normalizedNextAlt =
+        (nextAlt == null || nextAlt.isEmpty) ? null : nextAlt;
+    final prevAlt = prevNode.payload?.imageAltText?.trim();
+    final normalizedPrevAlt =
+        (prevAlt == null || prevAlt.isEmpty) ? null : prevAlt;
+    final altChanged = prevNode.kind == NodeKind.image &&
+        normalizedNextAlt != normalizedPrevAlt;
+    if (!titleChanged && !noteChanged && !altChanged) return;
 
     Future<void>.microtask(() {
       try {
@@ -165,6 +201,18 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
             note: pendingNote,
             dueDate: current.dueDate,
           );
+        }
+        if (altChanged) {
+          final currentAlt = current.payload?.imageAltText?.trim();
+          final normalizedCurrentAlt =
+              (currentAlt == null || currentAlt.isEmpty) ? null : currentAlt;
+          if (normalizedNextAlt != normalizedCurrentAlt) {
+            final basePayload = current.payload ?? NodePayload();
+            controller.updateNodePayload(
+              prevNode.id,
+              basePayload.copyWith(imageAltText: normalizedNextAlt),
+            );
+          }
         }
       } catch (_) {
         // 忽略控制器已释放的情况（如退出应用时）
@@ -591,10 +639,13 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
       prevNode: widget.node,
       pendingTitle: _titleController.text,
       pendingNote: _noteController.text,
+      pendingImageAltText: _imageAltController.text,
     );
     _titleFocus.dispose();
+    _imageAltFocus.dispose();
     _noteFocusScope.dispose();
     _titleController.dispose();
+    _imageAltController.dispose();
     _noteController.dispose();
     super.dispose();
   }
@@ -794,6 +845,37 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
           ),
         ),
         const SizedBox(height: 16),
+
+        if (node.kind == NodeKind.image) ...[
+          const InspectorSectionHeader(title: '图片无障碍描述'),
+          const SizedBox(height: 8),
+          InspectorSurfaceCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                AetherTextField(
+                  key: const ValueKey('image_alt_text_input'),
+                  controller: _imageAltController,
+                  focusNode: _imageAltFocus,
+                  minLines: 1,
+                  maxLines: 3,
+                  size: AetherControlSize.small,
+                  hintText: '输入图片替代文本（供屏幕阅读器朗读）',
+                  onChanged: _commitImageAltText,
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '留空时将自动回退为节点标题或图片文件名',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: colors.onSurfaceVariant.withValues(alpha: 0.72),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
 
         if (node.kind == NodeKind.file) ...[
           _buildOnlineFileSection(context, colors, node),

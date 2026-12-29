@@ -73,6 +73,7 @@ class NodeCard extends StatefulWidget {
     super.key,
     required this.node,
     required this.depth,
+    this.parentTitle,
     required this.accentColor,
     required this.canvasStyle,
     required this.progress,
@@ -134,6 +135,7 @@ class NodeCard extends StatefulWidget {
   final ValueChanged<List<String>>? onErasePdfStrokes;
   final MindNode node;
   final int depth;
+  final String? parentTitle;
   final Color accentColor;
   final CanvasStyle canvasStyle;
   final TaskProgress progress;
@@ -558,6 +560,7 @@ class _NodeCardState extends State<NodeCard> {
             padding: const EdgeInsets.only(top: 1.5),
             child: _TaskCheckbox(
               checked: widget.node.isDone,
+              label: widget.node.title.replaceAll('\n', ' ').trim(),
               accentColor: isSolid ? textColor : accent,
               onTap: widget.onToggleDone,
             ),
@@ -1091,37 +1094,71 @@ class _NodeCardState extends State<NodeCard> {
       0.0,
       (widget.minEditHeight ?? 0.0) - (harness != null ? 28.0 : 0.0),
     );
-    return AnimatedOpacity(
-      duration: const Duration(milliseconds: 140),
-      opacity: widget.isBeingDragged ? 0.32 : (widget.isDimmed ? 0.22 : 1.0),
-      child: Column(
-        mainAxisSize: widget.isEditing ? MainAxisSize.min : MainAxisSize.max,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Flexible(
-            fit: widget.isEditing ? FlexFit.loose : FlexFit.tight,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                minHeight: widget.isEditing ? minCardH : 0.0,
+    final nodeSemanticLabel = _buildNodeSemanticLabel();
+    return Semantics(
+      container: true,
+      selected: widget.isSelected,
+      label: nodeSemanticLabel,
+      child: AnimatedOpacity(
+        duration: const Duration(milliseconds: 140),
+        opacity: widget.isBeingDragged ? 0.32 : (widget.isDimmed ? 0.22 : 1.0),
+        child: Column(
+          mainAxisSize: widget.isEditing ? MainAxisSize.min : MainAxisSize.max,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Flexible(
+              fit: widget.isEditing ? FlexFit.loose : FlexFit.tight,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  minHeight: widget.isEditing ? minCardH : 0.0,
+                ),
+                child: cardStack,
               ),
-              child: cardStack,
             ),
-          ),
-          if (harness != null) ...[
-            const SizedBox(height: 6),
-            SizedBox(
-              height: 22,
-              child: Center(
-                child: _NodeHarnessCapsule(
-                  binding: harness,
-                  onTap: widget.onTapHarness,
+            if (harness != null) ...[
+              const SizedBox(height: 6),
+              SizedBox(
+                height: 22,
+                child: Center(
+                  child: _NodeHarnessCapsule(
+                    binding: harness,
+                    onTap: widget.onTapHarness,
+                  ),
                 ),
               ),
-            ),
+            ],
           ],
-        ],
+        ),
       ),
     );
+  }
+
+  String _buildNodeSemanticLabel() {
+    final node = widget.node;
+    final cleanTitle = node.title.replaceAll('\n', ' ').trim();
+    final parts = <String>[
+      if (cleanTitle.isNotEmpty) cleanTitle else '未命名节点',
+      node.kind.label,
+      node.isRoot ? '根主题，第 0 层' : '第 ${widget.depth} 层',
+    ];
+    if (!node.isRoot) {
+      final parentName = widget.parentTitle?.replaceAll('\n', ' ').trim();
+      if (parentName != null && parentName.isNotEmpty) {
+        parts.add('父节点：$parentName');
+      } else if (node.parentId != null) {
+        parts.add('子节点');
+      } else {
+        parts.add('自由节点');
+      }
+    }
+    if (node.hasChildren) {
+      parts.add(
+        node.isCollapsed
+            ? '分支已折叠，含 ${widget.hiddenDescendantCount} 个隐藏子节点'
+            : '分支已展开，含 ${node.childrenIds.length} 个子节点',
+      );
+    }
+    return parts.join('，');
   }
 }
 
@@ -1286,11 +1323,13 @@ class _NodeShapePainter extends CustomPainter {
 class _TaskCheckbox extends StatelessWidget {
   const _TaskCheckbox({
     required this.checked,
+    required this.label,
     required this.accentColor,
     required this.onTap,
   });
 
   final bool checked;
+  final String label;
   final Color accentColor;
   final VoidCallback onTap;
 
@@ -1302,6 +1341,9 @@ class _TaskCheckbox extends StatelessWidget {
       minHitSize: touchFriendly ? 40.0 : 24.0,
       hapticStyle: AetherHapticStyle.selection,
       onTap: onTap,
+      semanticLabel: label.isEmpty ? '任务复选框' : '任务：$label',
+      semanticHint: checked ? '取消勾选完成' : '勾选为已完成',
+      semanticChecked: checked,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 120),
         width: 18,

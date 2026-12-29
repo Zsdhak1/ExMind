@@ -21,6 +21,11 @@ class AetherTouchHitArea extends StatefulWidget {
     this.hapticStyle,
     this.haptics,
     this.showDebugBounds = false,
+    this.semanticLabel,
+    this.semanticHint,
+    this.semanticButton,
+    this.semanticChecked,
+    this.semanticExpanded,
   });
   final Widget child;
   final double? minHitSize;
@@ -29,6 +34,11 @@ class AetherTouchHitArea extends StatefulWidget {
   final AetherHapticStyle? hapticStyle;
   final AetherHaptics? haptics;
   final bool showDebugBounds;
+  final String? semanticLabel;
+  final String? semanticHint;
+  final bool? semanticButton;
+  final bool? semanticChecked;
+  final bool? semanticExpanded;
 
   @override
   State<AetherTouchHitArea> createState() => _HitState();
@@ -65,7 +75,7 @@ class _HitState extends State<AetherTouchHitArea> {
         if (mounted) _setPressed(false);
       });
     }
-    return _Bounds(
+    final hitArea = _Bounds(
       minimum:
           widget.minHitSize ?? AetherTheme.metricsOf(context).touchTargetMin,
       debugColor: widget.showDebugBounds
@@ -107,6 +117,25 @@ class _HitState extends State<AetherTouchHitArea> {
           ),
         ),
       ),
+    );
+    final hasSemantics = widget.semanticLabel != null ||
+        widget.semanticHint != null ||
+        widget.semanticButton != null ||
+        widget.semanticChecked != null ||
+        widget.semanticExpanded != null;
+    if (!hasSemantics) return hitArea;
+    return Semantics(
+      container: true,
+      enabled: enabled,
+      button: widget.semanticButton,
+      checked: widget.semanticChecked,
+      expanded: widget.semanticExpanded,
+      label: widget.semanticLabel,
+      hint: widget.semanticHint,
+      onTap: widget.onTap,
+      onLongPress: widget.onLongPress,
+      excludeSemantics: widget.semanticLabel != null,
+      child: hitArea,
     );
   }
 }
