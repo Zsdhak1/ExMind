@@ -290,7 +290,6 @@ class MindMapCanvas extends StatefulWidget {
     this.bottomSafeClearance = 68.0,
     this.hideFloatingQuickBars = false,
     this.onContextMenuOpenChanged,
-    this.onRequestCanvasFocus,
   });
 
   final MindMapController controller;
@@ -343,9 +342,6 @@ class MindMapCanvas extends StatefulWidget {
 
   /// 当空白画布右键菜单或节点共享右键菜单打开/全部关闭时回调外层。
   final ValueChanged<bool>? onContextMenuOpenChanged;
-
-  /// 当用户点击画布空白区域或节点卡片时，通知外层将键盘焦点切回画布 FocusNode。
-  final VoidCallback? onRequestCanvasFocus;
 
   @override
   State<MindMapCanvas> createState() => _MindMapCanvasState();
@@ -2310,7 +2306,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       AetherMenuItem(
         '新建子节点',
         iconWidget: const ExMindGlyphIcon(ExMindGlyph.addChildNode),
-        shortcut: 'Insert',
+        shortcut: 'Tab',
         onPressed: () =>
             _handleContextAction(nodeId, NodeContextAction.addChild),
       ),
@@ -2415,7 +2411,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         AetherMenuItem(
           '插入父节点',
           iconWidget: const ExMindGlyphIcon(ExMindGlyph.insertParentNode),
-          shortcut: 'Ctrl+Shift+P',
+          shortcut: 'Shift+Tab',
           onPressed: () =>
               _handleContextAction(nodeId, NodeContextAction.insertParent),
         ),
@@ -3911,10 +3907,16 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         _trackpadBaseScale = _scale;
       },
       onPointerDown: (event) {
-        if (!widget.controller.isEditing) {
-          widget.onRequestCanvasFocus?.call();
-        }
         if (_startPen(event)) return;
+        if (!widget.controller.isEditing) {
+          final focus = FocusManager.instance.primaryFocus;
+          if (focus != null &&
+              focus is! FocusScopeNode &&
+              focus.context?.findAncestorWidgetOfExactType<MindMapCanvas>() ==
+                  null) {
+            focus.unfocus();
+          }
+        }
         _blankDragKind = event.kind;
         if (_isAddingRelationship) {
           _connectPointerLocal.value = event.localPosition;
@@ -5437,7 +5439,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
           top: childPos.dy,
           child: _QuickAddDotButton(
             key: const ValueKey('quick_add_child'),
-            tooltip: '添加子节点 (Insert)',
+            tooltip: '添加子节点 (Tab)',
             accentColor: accentColor,
             haloColor: surfaceColor,
             onTap: () => widget.controller.addChildNode(node.id),

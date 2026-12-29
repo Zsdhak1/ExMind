@@ -627,7 +627,7 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
           AetherMenuItem(
             '新增子节点',
             iconWidget: const ExMindGlyphIcon(ExMindGlyph.addChildNode),
-            shortcut: 'Insert',
+            shortcut: 'Tab',
             onPressed: hasSelection ? menu.onInsertChild : null,
           ),
           AetherMenuItem(
@@ -645,7 +645,7 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
           AetherMenuItem(
             '包裹父节点',
             iconWidget: const ExMindGlyphIcon(ExMindGlyph.insertParentNode),
-            shortcut: 'Ctrl+Shift+P',
+            shortcut: 'Shift+Tab',
             onPressed: isNonRoot ? menu.onInsertParent : null,
           ),
           AetherMenuItem(
@@ -1387,9 +1387,9 @@ class WorkbenchCenterToolbarPill extends StatelessWidget {
           key: addChildButtonKey,
           child: WorkbenchToolbarIconButton(
             iconWidget: const ExMindGlyphIcon(ExMindGlyph.addChildNode),
-            semanticLabel: '新建子节点 (Insert)',
-            tooltip: '新建子节点 (Insert)',
-            disabledTooltip: '新建子节点 (Insert) · 请先选中一个节点',
+            semanticLabel: '新建子节点 (Tab)',
+            tooltip: '新建子节点 (Tab)',
+            disabledTooltip: '新建子节点 (Tab) · 请先选中一个节点',
             onPressed: hasSelection
                 ? () => controller.addChildNode(selectedNode.id)
                 : null,

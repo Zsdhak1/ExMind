@@ -232,11 +232,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   bool get _allowAutoOnboarding =>
       widget.enableAutoOnboarding ?? widget.controller.persistAppearance;
   final AetherOverlayController _paletteController = AetherOverlayController();
-  final FocusScopeNode _workbenchFocusScopeNode = FocusScopeNode(
-    debugLabel: 'workbench_scope',
-  );
-  final FocusNode _canvasFocusNode = FocusNode(debugLabel: 'mind_map_canvas');
-  bool _wasControllerEditing = false;
+  final FocusNode _shortcutFocusNode = FocusNode(debugLabel: 'workbench');
   final AetherSidePanelController _rightPanelController =
       AetherSidePanelController(initialWidth: _defaultInspectorWidth);
   final AetherSidePanelController _leftPanelController =
@@ -348,34 +344,24 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   @override
   void initState() {
     super.initState();
-    _stableCanvas = FocusTraversalGroup(
-      child: Shortcuts(
-        shortcuts: _buildCanvasShortcuts(),
-        child: Actions(
-          actions: _buildCanvasActions(),
-          child: Focus(
-            focusNode: _canvasFocusNode,
-            autofocus: true,
-            onKeyEvent: _handleCanvasKeyEvent,
-            child: RepaintBoundary(
-              child: ListenableBuilder(
-                listenable: _canvasRebuildListenable,
-                builder: (context, _) {
-                  final mini = _minimapNotifier.value;
-                  final clearance = _canvasClearanceNotifier.value;
-                  return MindMapCanvas(
-                    stylusController: _stylusController,
-                    onOpenPdfPip: _openPdfPip,
-                    controller: widget.controller,
-                    viewportController: _viewportController,
-                    showMinimap: mini.show,
-                    minimapRightInset: mini.rightInset,
-                    topSafeClearance: clearance.top,
-                    bottomSafeClearance: clearance.bottom,
-                    hideFloatingQuickBars: clearance.hideFloatingQuickBars,
-                    onContextMenuOpenChanged: (open) =>
-                        _isCanvasContextMenuOpen = open,
-                    onRequestCanvasFocus: _requestCanvasFocus,
+    _stableCanvas = RepaintBoundary(
+      child: ListenableBuilder(
+        listenable: _canvasRebuildListenable,
+        builder: (context, _) {
+          final mini = _minimapNotifier.value;
+          final clearance = _canvasClearanceNotifier.value;
+          return MindMapCanvas(
+            stylusController: _stylusController,
+            onOpenPdfPip: _openPdfPip,
+            controller: widget.controller,
+            viewportController: _viewportController,
+            showMinimap: mini.show,
+            minimapRightInset: mini.rightInset,
+            topSafeClearance: clearance.top,
+            bottomSafeClearance: clearance.bottom,
+            hideFloatingQuickBars: clearance.hideFloatingQuickBars,
+            onContextMenuOpenChanged: (open) =>
+                _isCanvasContextMenuOpen = open,
             onEditNote: (id) => _openInspectorFor(id, tabIndex: 2),
             onEditStyle: (id) => _openInspectorFor(id, tabIndex: 0),
             onAiDecompose: (id) => unawaited(_runAiDecomposeFor(id)),
@@ -460,10 +446,6 @@ class _WorkbenchPageState extends State<WorkbenchPage>
           );
         },
       ),
-            ),
-          ),
-        ),
-      ),
     );
     if (widget.onboardingController != null) {
       _onboardingController = widget.onboardingController!;
@@ -486,7 +468,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     if (!_onboardingController.isInitialized) {
       unawaited(_onboardingController.initialize());
     }
-    HardwareKeyboard.instance.addHandler(_handleImeHardwareKeyFallback);
+    HardwareKeyboard.instance.addHandler(_handleGlobalKeyEvent);
     _rightPanelController.addListener(_onRightPanelTick);
     _leftPanelController.addListener(_onLeftPanelTick);
     _centerOverlayAnim.addStatusListener(_onCenterOverlayAnimStatus);
@@ -504,7 +486,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
 
   @override
   void dispose() {
-    HardwareKeyboard.instance.removeHandler(_handleImeHardwareKeyFallback);
+    HardwareKeyboard.instance.removeHandler(_handleGlobalKeyEvent);
     _onboardingController.removeListener(_onOnboardingChanged);
     widget.controller.removeListener(_onControllerChangedForDeferred);
     if (_ownsOnboardingController) {
@@ -534,16 +516,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     _todoSheetController.dispose();
     _stylusController.dispose();
     _viewportController.dispose();
-    _canvasFocusNode.dispose();
-    _workbenchFocusScopeNode.dispose();
+    _shortcutFocusNode.dispose();
     super.dispose();
-  }
-
-  void _requestCanvasFocus() {
-    if (!mounted || !_canvasFocusNode.canRequestFocus) return;
-    if (!_canvasFocusNode.hasPrimaryFocus) {
-      _canvasFocusNode.requestFocus();
-    }
   }
 
   void _syncMinimapState() {
@@ -1016,30 +990,6 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   }
 
   void _onControllerChangedForDeferred() {
-    final isEditingNow = widget.controller.isEditing;
-    if (_wasControllerEditing && !isEditingNow) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted ||
-            widget.controller.isEditing ||
-            _hasModalAbove ||
-            _activeCenterOverlay != null ||
-            _showHomePage ||
-            _isTextInputFocused()) {
-          return;
-        }
-        final primary = FocusManager.instance.primaryFocus;
-        if (primary == null ||
-            primary == _workbenchFocusScopeNode ||
-            primary == _canvasFocusNode ||
-            primary == FocusManager.instance.rootScope ||
-            (primary.enclosingScope == _workbenchFocusScopeNode &&
-                primary is FocusScopeNode)) {
-          _requestCanvasFocus();
-        }
-      });
-    }
-    _wasControllerEditing = isEditingNow;
-
     final project = widget.controller.activeProject;
     if (project == null) return;
     final relCount = project.relationships.length;
@@ -2513,16 +2463,11 @@ class _WorkbenchPageState extends State<WorkbenchPage>
           child: AetherCommandPalette(
             controller: _paletteController,
             model: _buildCommandModel(ctrl),
-            enableShortcut: false,
-            child: Shortcuts(
-              shortcuts: _buildWorkbenchGlobalShortcuts(),
-              child: Actions(
-                actions: _buildWorkbenchGlobalActions(),
-                child: FocusScope(
-                  node: _workbenchFocusScopeNode,
-                  autofocus: true,
-                  onKeyEvent: _handleWorkbenchRootKeyEvent,
-                  child: Scaffold(
+            enableShortcut: true,
+            child: Focus(
+              focusNode: _shortcutFocusNode,
+              autofocus: true,
+              child: Scaffold(
                 body: AetherWindowHitScope(
                   enabled: window != null && !ctrl.isLoading,
                   titleBarHeight:
@@ -3949,8 +3894,6 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                           },
                         ),
               ),
-            ),
-          ),
             ),
           ),
         ),
