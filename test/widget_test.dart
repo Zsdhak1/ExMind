@@ -441,6 +441,8 @@ void main() {
     // 点击顶部搜索按钮打开 AetherCommandPalette
     await tester.tap(findExMindTooltip('快捷搜索定位 (Ctrl+K)'));
     await tester.pumpAndSettle();
+    await tester.enterText(find.byType(EditableText), '光影设置');
+    await tester.pumpAndSettle();
     expect(find.text('外观与光影设置'), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();

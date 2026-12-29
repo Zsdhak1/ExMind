@@ -17,75 +17,199 @@ class AetherCommandItem {
   final VoidCallback onPressed;
 }
 
+class _IndexedField {
+  const _IndexedField._(this.raw, this.lower, this.boundaries);
+
+  static final Uint8List _emptyBoundaries = Uint8List(0);
+
+  factory _IndexedField.from(String text) {
+    if (text.isEmpty) {
+      return _IndexedField._(text, '', _emptyBoundaries);
+    }
+    final lower = text.toLowerCase();
+    final len = lower.length;
+    if (len == 0) {
+      return _IndexedField._(text, lower, _emptyBoundaries);
+    }
+    final boundaries = Uint8List(len);
+    boundaries[0] = 1;
+    final origLen = text.length;
+    for (var pos = 1; pos < len; pos++) {
+      if (pos >= origLen) break;
+      final prev = text.codeUnitAt(pos - 1);
+      final curr = text.codeUnitAt(pos);
+      final bool isBoundary;
+      if (prev < 128 && curr < 128) {
+        isBoundary =
+            _isAsciiBoundary(prev) ||
+            (prev >= 0x61 && prev <= 0x7A && curr >= 0x41 && curr <= 0x5A);
+      } else {
+        final prevChar = text[pos - 1];
+        isBoundary =
+            AetherCommandModel._boundary.hasMatch(prevChar) ||
+            (prevChar.toUpperCase() != prevChar &&
+                text[pos].toLowerCase() != text[pos]);
+      }
+      if (isBoundary) boundaries[pos] = 1;
+    }
+    return _IndexedField._(text, lower, boundaries);
+  }
+
+  static bool _isAsciiBoundary(int c) =>
+      c == 0x20 ||
+      (c >= 0x09 && c <= 0x0D) ||
+      c == 0x2F ||
+      c == 0x5C ||
+      c == 0x5F ||
+      c == 0x2E ||
+      c == 0x3A ||
+      c == 0x2D;
+
+  final String raw;
+  final String lower;
+  final Uint8List boundaries;
+}
+
+class _IndexedCommandItem {
+  const _IndexedCommandItem({
+    required this.title,
+    required this.keywords,
+    required this.subtitle,
+    required this.groupIndex,
+  });
+
+  final _IndexedField title;
+  final _IndexedField keywords;
+  final _IndexedField subtitle;
+  final int groupIndex;
+}
+
 /// Stable group order, then field relevance and usage within each group.
 class AetherCommandModel {
   AetherCommandModel(Iterable<AetherCommandItem> commands)
-    : items = List.unmodifiable(commands);
+    : items = List.unmodifiable(commands) {
+    final groupIndexByName = <String, int>{};
+    final groups = <_IndexedField>[];
+    final indexed = <_IndexedCommandItem>[];
+    for (final item in items) {
+      final groupIndex = groupIndexByName.putIfAbsent(item.group, () {
+        final idx = groups.length;
+        groups.add(_IndexedField.from(item.group));
+        return idx;
+      });
+      indexed.add(
+        _IndexedCommandItem(
+          title: _IndexedField.from(item.title),
+          keywords: _IndexedField.from(item.keywords),
+          subtitle: _IndexedField.from(item.subtitle),
+          groupIndex: groupIndex,
+        ),
+      );
+    }
+    _groups = groups;
+    _indexed = indexed;
+  }
+
   final List<AetherCommandItem> items;
+  late final List<_IndexedField> _groups;
+  late final List<_IndexedCommandItem> _indexed;
   final _usage = <AetherCommandItem, ({int count, int sequence})>{};
   int _sequence = 0;
   static final _boundary = RegExp(r'[\s/\\_.:\-]');
-  static double _score(String q, String text) {
-    final lower = text.toLowerCase();
+
+  static double _score(String q, List<int> qUnits, _IndexedField field) {
+    final lower = field.lower;
+    final len = lower.length;
+    final qLen = qUnits.length;
+    if (len < qLen) return 0;
+    final boundaries = field.boundaries;
     int first = -1, last = -2;
     double score = 0;
-    for (var i = 0; i < q.length; i++) {
-      final pos = lower.indexOf(q[i], last < 0 ? 0 : last + 1);
-      if (pos < 0) return 0;
+    for (var i = 0; i < qLen; i++) {
+      final target = qUnits[i];
+      var pos = last < 0 ? 0 : last + 1;
+      while (pos < len && lower.codeUnitAt(pos) != target) {
+        pos++;
+      }
+      if (pos >= len) return 0;
       if (i == 0) first = pos;
       if (pos == last + 1) score += 15;
-      if (pos == 0 ||
-          _boundary.hasMatch(text[pos - 1]) ||
-          (text[pos - 1].toUpperCase() != text[pos - 1] &&
-              text[pos].toLowerCase() != text[pos])) {
-        score += 20;
-      }
+      if (boundaries[pos] != 0) score += 20;
       score += 5;
       last = pos;
     }
-    score += lower == q
-        ? 200
-        : lower.startsWith(q)
-        ? 120
-        : lower.contains(q)
-        ? 60
-        : 0;
+    if (len == qLen) {
+      score += 200;
+    } else if (first == 0 && last == qLen - 1) {
+      score += 120;
+    } else if (last - first + 1 == qLen || lower.contains(q)) {
+      score += 60;
+    }
     return math.max(
       1,
-      score + math.max(0, 20 - first) - .5 * (last - first + 1 - q.length),
+      score + math.max(0, 20 - first) - .5 * (last - first + 1 - qLen),
     );
   }
 
   Map<String, List<AetherCommandItem>> search([String query = '']) {
     final q = query.trim().toLowerCase();
-    final groups = <String, List<(int, double)>>{};
-    for (final (i, item) in items.indexed) {
-      final entries = groups.putIfAbsent(item.group, () => []);
-      final score = q.isEmpty
-          ? 0.0
-          : [
-              _score(q, item.title),
-              .75 * _score(q, item.keywords),
-              .5 * _score(q, item.subtitle),
-              .35 * _score(q, item.group),
-            ].reduce(math.max);
-      if (q.isNotEmpty && score == 0) continue;
-      final usage = _usage[item];
-      entries.add((
-        i,
-        score +
+    final groupCount = _groups.length;
+    if (groupCount == 0) return <String, List<AetherCommandItem>>{};
+    final buckets = List<List<(int, double)>?>.filled(groupCount, null);
+
+    if (q.isEmpty) {
+      for (var i = 0; i < items.length; i++) {
+        final item = items[i];
+        final g = _indexed[i].groupIndex;
+        final usage = _usage[item];
+        final total = usage == null
+            ? 0.0
+            : (usage.count * 25 + math.min(50, usage.sequence * 2)).toDouble();
+        (buckets[g] ??= <(int, double)>[]).add((i, total));
+      }
+    } else {
+      final qUnits = q.codeUnits;
+      final groupScores = List<double>.filled(groupCount, 0.0);
+      for (var g = 0; g < groupCount; g++) {
+        final gf = _groups[g];
+        if (gf.lower.isNotEmpty) {
+          groupScores[g] = .35 * _score(q, qUnits, gf);
+        }
+      }
+      for (var i = 0; i < items.length; i++) {
+        final indexed = _indexed[i];
+        double score = groupScores[indexed.groupIndex];
+        if (indexed.title.lower.isNotEmpty) {
+          final s = _score(q, qUnits, indexed.title);
+          if (s > score) score = s;
+        }
+        if (indexed.keywords.lower.isNotEmpty) {
+          final s = .75 * _score(q, qUnits, indexed.keywords);
+          if (s > score) score = s;
+        }
+        if (indexed.subtitle.lower.isNotEmpty) {
+          final s = .5 * _score(q, qUnits, indexed.subtitle);
+          if (s > score) score = s;
+        }
+        if (score == 0) continue;
+        final usage = _usage[items[i]];
+        final total =
+            score +
             (usage == null
                 ? 0
-                : usage.count * 25 + math.min(50, usage.sequence * 2)),
-      ));
+                : usage.count * 25 + math.min(50, usage.sequence * 2));
+        (buckets[indexed.groupIndex] ??= <(int, double)>[]).add((i, total));
+      }
     }
+
     final results = <String, List<AetherCommandItem>>{};
-    for (final group in groups.entries) {
-      if (group.value.isEmpty) continue;
-      group.value.sort(
+    for (var g = 0; g < groupCount; g++) {
+      final entries = buckets[g];
+      if (entries == null || entries.isEmpty) continue;
+      entries.sort(
         (a, b) => a.$2 == b.$2 ? a.$1.compareTo(b.$1) : b.$2.compareTo(a.$2),
       );
-      results[group.key] = [for (final entry in group.value) items[entry.$1]];
+      results[_groups[g].raw] = [for (final entry in entries) items[entry.$1]];
     }
     return results;
   }
@@ -218,7 +342,12 @@ class _Results extends StatefulWidget {
   State<_Results> createState() => _ResultsState();
 }
 
+typedef _GroupHeaderLayout = ({String label, double top, double height});
+
 class _ResultsState extends State<_Results> {
+  static const double _headerHeight = 28.0;
+  static const double _overscanExtent = 200.0;
+
   final input = FocusNode(),
       scroll = ScrollController(),
       hover = AetherHoverIndicatorController();
@@ -226,6 +355,18 @@ class _ResultsState extends State<_Results> {
   int index = 0;
   List<AetherCommandItem> rows = [];
   List<Rect> rects = [];
+
+  AetherCommandModel? _cachedModel;
+  String? _cachedQuery;
+  int _cachedSequence = -1;
+  Map<String, List<AetherCommandItem>>? _cachedGroups;
+
+  bool _layoutDirty = true;
+  double _cachedWidth = -1;
+  double _cachedRowHeight = -1;
+  double _totalHeight = 0;
+  List<_GroupHeaderLayout> _headers = const [];
+
   @override
   void initState() {
     super.initState();
@@ -242,6 +383,136 @@ class _ResultsState extends State<_Results> {
     scroll.dispose();
     input.dispose();
     super.dispose();
+  }
+
+  void _ensureSearchCache() {
+    final model = widget.model;
+    if (_cachedGroups != null &&
+        identical(_cachedModel, model) &&
+        _cachedQuery == query &&
+        _cachedSequence == model._sequence) {
+      return;
+    }
+    _cachedModel = model;
+    _cachedQuery = query;
+    _cachedSequence = model._sequence;
+    _cachedGroups = model.search(query);
+    _layoutDirty = true;
+  }
+
+  void _ensureLayoutCache(double maxWidth, double rowHeight) {
+    if (!_layoutDirty &&
+        _cachedWidth == maxWidth &&
+        _cachedRowHeight == rowHeight) {
+      return;
+    }
+    _layoutDirty = false;
+    _cachedWidth = maxWidth;
+    _cachedRowHeight = rowHeight;
+
+    final groups = _cachedGroups!;
+    final nextHeaders = <_GroupHeaderLayout>[];
+    final nextRows = <AetherCommandItem>[];
+    final nextRects = <Rect>[];
+    double y = 0;
+    for (final group in groups.entries) {
+      if (group.key.isNotEmpty) {
+        nextHeaders.add((label: group.key, top: y, height: _headerHeight));
+        y += _headerHeight;
+      }
+      for (final item in group.value) {
+        nextRows.add(item);
+        nextRects.add(Rect.fromLTWH(0, y, maxWidth, rowHeight));
+        y += rowHeight;
+      }
+    }
+    _headers = nextHeaders;
+    rows = nextRows;
+    rects = nextRects;
+    _totalHeight = y;
+  }
+
+  static int _hitTestRow(List<Rect> rects, Offset position) {
+    if (rects.isEmpty) return -1;
+    final y = position.dy;
+    int lo = 0;
+    int hi = rects.length - 1;
+    while (lo <= hi) {
+      final mid = (lo + hi) >> 1;
+      final r = rects[mid];
+      if (y < r.top) {
+        hi = mid - 1;
+      } else if (y >= r.bottom) {
+        lo = mid + 1;
+      } else {
+        return r.contains(position) ? mid : -1;
+      }
+    }
+    return -1;
+  }
+
+  static int _firstVisibleHeader(
+    List<_GroupHeaderLayout> headers,
+    double minY,
+  ) {
+    int lo = 0;
+    int hi = headers.length;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      final h = headers[mid];
+      if (h.top + h.height <= minY) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo;
+  }
+
+  static int _endVisibleHeader(
+    List<_GroupHeaderLayout> headers,
+    double maxY,
+    int start,
+  ) {
+    int lo = start;
+    int hi = headers.length;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (headers[mid].top < maxY) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo;
+  }
+
+  static int _firstVisibleRow(List<Rect> rects, double minY) {
+    int lo = 0;
+    int hi = rects.length;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (rects[mid].bottom <= minY) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo;
+  }
+
+  static int _endVisibleRow(List<Rect> rects, double maxY, int start) {
+    int lo = start;
+    int hi = rects.length;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (rects[mid].top < maxY) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo;
   }
 
   void execute(int i) {
@@ -305,7 +576,7 @@ class _ResultsState extends State<_Results> {
 
   void _updateHover(PointerEvent e, BorderRadius radius) {
     if (e.kind == PointerDeviceKind.touch || hover.hoverSuppressed) return;
-    final i = rects.indexWhere((r) => r.contains(e.localPosition));
+    final i = _hitTestRow(rects, e.localPosition);
     hover.pointerEnter();
     if (i < 0 || i == index) {
       hover.emptySpace();
@@ -316,7 +587,7 @@ class _ResultsState extends State<_Results> {
 
   @override
   Widget build(BuildContext context) {
-    final groups = widget.model.search(query);
+    _ensureSearchCache();
     final c = AetherTheme.colorsOf(context),
         shapes = AetherTheme.shapesOf(context),
         t = Theme.of(context).textTheme;
@@ -346,47 +617,7 @@ class _ResultsState extends State<_Results> {
           Expanded(
             child: LayoutBuilder(
               builder: (_, box) {
-                final headers = <Widget>[], children = <Widget>[];
-                rows = [];
-                rects = [];
-                double y = 0;
-                for (final group in groups.entries) {
-                  if (group.key.isNotEmpty) {
-                    headers.add(
-                      Positioned(
-                        left: 12,
-                        top: y,
-                        height: 28,
-                        right: 8,
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: Text(
-                            group.key,
-                            style: t.labelMedium?.copyWith(color: c.primary),
-                          ),
-                        ),
-                      ),
-                    );
-                    y += 28;
-                  }
-                  for (final item in group.value) {
-                    final i = rows.length;
-                    rows.add(item);
-                    rects.add(Rect.fromLTWH(0, y, box.maxWidth, h));
-                    y += h;
-                    children.add(
-                      _CommandRow(
-                        item: item,
-                        selected: index == i,
-                        radius: pillRadius,
-                        onTap: () {
-                          index = i;
-                          execute(i);
-                        },
-                      ),
-                    );
-                  }
-                }
+                _ensureLayoutCache(box.maxWidth, h);
                 if (rows.isEmpty) {
                   return const Center(child: Text('No matching commands'));
                 }
@@ -394,54 +625,109 @@ class _ResultsState extends State<_Results> {
                 return SingleChildScrollView(
                   controller: scroll,
                   child: SizedBox(
-                    height: y,
+                    height: _totalHeight,
                     width: box.maxWidth,
                     child: MouseRegion(
                       onEnter: (e) => _updateHover(e, pillRadius),
                       onHover: (e) => _updateHover(e, pillRadius),
                       onExit: (_) => hover.pointerExit(),
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          Positioned.fill(
-                            child: AetherHoverIndicatorLayer(
-                              controller: hover,
-                              borderRadius: pillRadius,
-                              lightAlpha: 0.06,
-                              darkAlpha: 0.09,
-                            ),
-                          ),
-                          Positioned.fromRect(
-                            rect: rects[index],
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                color: c.primaryContainer,
-                                borderRadius: pillRadius,
+                      child: ListenableBuilder(
+                        listenable: scroll,
+                        builder: (_, _) {
+                          final scrollOffset = scroll.hasClients
+                              ? scroll.offset
+                              : 0.0;
+                          final viewportHeight =
+                              scroll.hasClients &&
+                                  scroll.position.hasViewportDimension
+                              ? scroll.position.viewportDimension
+                              : box.maxHeight;
+                          final minY = scrollOffset - _overscanExtent;
+                          final maxY =
+                              scrollOffset + viewportHeight + _overscanExtent;
+                          final headerStart = _firstVisibleHeader(
+                            _headers,
+                            minY,
+                          );
+                          final headerEnd = _endVisibleHeader(
+                            _headers,
+                            maxY,
+                            headerStart,
+                          );
+                          final rowStart = _firstVisibleRow(rects, minY);
+                          final rowEnd = _endVisibleRow(rects, maxY, rowStart);
+                          return Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              Positioned.fill(
+                                child: AetherHoverIndicatorLayer(
+                                  controller: hover,
+                                  borderRadius: pillRadius,
+                                  lightAlpha: 0.06,
+                                  darkAlpha: 0.09,
+                                ),
                               ),
-                              child: Align(
-                                alignment: Alignment.centerLeft,
-                                child: Padding(
-                                  padding: const EdgeInsets.only(left: 3),
-                                  child: FractionallySizedBox(
-                                    heightFactor: 0.52,
-                                    child: Container(
-                                      width: 3,
-                                      decoration: BoxDecoration(
-                                        color: c.primary,
-                                        borderRadius: BorderRadius.circular(
-                                          1.5,
+                              Positioned.fromRect(
+                                rect: rects[index],
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    color: c.primaryContainer,
+                                    borderRadius: pillRadius,
+                                  ),
+                                  child: Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: Padding(
+                                      padding: const EdgeInsets.only(left: 3),
+                                      child: FractionallySizedBox(
+                                        heightFactor: 0.52,
+                                        child: Container(
+                                          width: 3,
+                                          decoration: BoxDecoration(
+                                            color: c.primary,
+                                            borderRadius: BorderRadius.circular(
+                                              1.5,
+                                            ),
+                                          ),
                                         ),
                                       ),
                                     ),
                                   ),
                                 ),
                               ),
-                            ),
-                          ),
-                          ...headers,
-                          for (final (i, r) in rects.indexed)
-                            Positioned.fromRect(rect: r, child: children[i]),
-                        ],
+                              for (var i = headerStart; i < headerEnd; i++)
+                                Positioned(
+                                  key: ValueKey(('h', i)),
+                                  left: 12,
+                                  top: _headers[i].top,
+                                  height: _headers[i].height,
+                                  right: 8,
+                                  child: Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: Text(
+                                      _headers[i].label,
+                                      style: t.labelMedium?.copyWith(
+                                        color: c.primary,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              for (var i = rowStart; i < rowEnd; i++)
+                                Positioned.fromRect(
+                                  key: ValueKey(i),
+                                  rect: rects[i],
+                                  child: _CommandRow(
+                                    item: rows[i],
+                                    selected: index == i,
+                                    radius: pillRadius,
+                                    onTap: () {
+                                      index = i;
+                                      execute(i);
+                                    },
+                                  ),
+                                ),
+                            ],
+                          );
+                        },
                       ),
                     ),
                   ),
