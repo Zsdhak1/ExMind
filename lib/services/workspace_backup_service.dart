@@ -9,6 +9,7 @@ import '../models/node_chat.dart';
 import '../models/project_index.dart';
 import '../state/mind_map_controller.dart';
 import 'bounded_zip_reader.dart';
+import 'file_path_security.dart';
 
 enum WorkspaceRestoreMode { merge, overwriteMatching }
 
@@ -166,7 +167,9 @@ abstract final class WorkspaceBackupService {
         } else if (path == 'index.json') {
           backup.index = ProjectIndex.fromJson(json);
         } else if (path.startsWith('projects/')) {
-          final project = MindMapProject.fromJson(json);
+          final sanitized =
+              FilePathSecurity.sanitizeProjectJsonForUntrustedInput(json);
+          final project = MindMapProject.fromJson(sanitized);
           if (json['id'] == null ||
               project.id.isEmpty ||
               project.rootNode == null ||

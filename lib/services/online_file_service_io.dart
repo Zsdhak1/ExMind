@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../models/mind_node.dart';
 import 'attachment_service.dart';
+import 'file_path_security.dart';
 import 'online_file_service.dart';
 
 OnlineFileService createPlatformOnlineFileService() => IoOnlineFileService();
@@ -20,6 +21,9 @@ class IoOnlineFileService extends OnlineFileService {
   }) async {
     final path = localPath?.trim();
     if (path != null && path.isNotEmpty) {
+      if (FilePathSecurity.isBlockedUncOrDevicePath(path)) {
+        return null;
+      }
       final file = File(path);
       if (await file.exists()) {
         final len = await file.length();
@@ -45,6 +49,14 @@ class IoOnlineFileService extends OnlineFileService {
       }
     }
     if (bytes != null && bytes.isNotEmpty) {
+      if (!FilePathSecurity.isAllowedOnlineOpenExtension(fileName)) {
+        return false;
+      }
+      final resolvedName = FilePathSecurity.sanitizeOnlineOpenFileName(fileName);
+      if (resolvedName.isEmpty ||
+          !FilePathSecurity.isAllowedOnlineOpenExtension(resolvedName)) {
+        return false;
+      }
       try {
         final temp = await getTemporaryDirectory();
         final dir = Directory(
@@ -53,10 +65,6 @@ class IoOnlineFileService extends OnlineFileService {
         if (!await dir.exists()) {
           await dir.create(recursive: true);
         }
-        final safeName = fileName
-            .replaceAll(RegExp(r'[\x00-\x1F\x7F<>:"/\\|?*]+'), '_')
-            .trim();
-        final resolvedName = safeName.isEmpty ? 'file.bin' : safeName;
         final hash = OnlineFileService.computeSha256Hex(bytes).substring(0, 12);
         final outFile = File(
           '${dir.path}${Platform.pathSeparator}${hash}_$resolvedName',

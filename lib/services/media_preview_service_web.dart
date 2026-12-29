@@ -151,6 +151,7 @@ class WebMediaPreviewService implements MediaPreviewService {
     String? mimeType,
     int page = 1,
     int targetWidth = 520,
+    bool allowOfficeAutomation = true,
   }) async {
     return const FilePreviewResult(
       status: FilePreviewStatus.unsupported,

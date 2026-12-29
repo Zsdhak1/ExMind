@@ -4,6 +4,7 @@ import 'dart:io';
 import '../models/mind_node.dart';
 import 'android_platform_bridge.dart';
 import 'attachment_service.dart';
+import 'file_path_security.dart';
 
 AttachmentService createPlatformAttachmentService() => IoAttachmentService();
 
@@ -109,6 +110,12 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
   Future<AttachmentActionResult> openAttachment(AttachmentRef attachment) async {
     final localPath = attachment.localPath?.trim();
     if (localPath != null && localPath.isNotEmpty) {
+      final validation = FilePathSecurity.validateLocalPathForOpen(localPath);
+      if (!validation.isAllowed) {
+        return AttachmentActionResult.fail(
+          validation.reason ?? '出于安全策略，已阻止打开该本地路径',
+        );
+      }
       final exists =
           File(localPath).existsSync() || Directory(localPath).existsSync();
       if (!exists) {
@@ -199,6 +206,12 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
     final trimmed = localPath.trim();
     if (trimmed.isEmpty) {
       return const AttachmentActionResult.fail('没有可定位的本地路径');
+    }
+    final validation = FilePathSecurity.validateLocalPathForOpen(trimmed);
+    if (!validation.isAllowed) {
+      return AttachmentActionResult.fail(
+        validation.reason ?? '出于安全策略，已阻止定位该本地路径',
+      );
     }
     final isFile = File(trimmed).existsSync();
     final isDir = Directory(trimmed).existsSync();
