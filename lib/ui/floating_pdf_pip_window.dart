@@ -279,6 +279,7 @@ class _FloatingPdfPipWindowState extends State<FloatingPdfPipWindow> {
     final radius = BorderRadius.circular(16);
     final title = widget.node.payload?.fileRef?.name ?? widget.node.title;
     final barHeight = math.min(40.0, height / 3);
+    final gripWidth = math.min(width * 0.25, 32.0);
     return Positioned(
       left: position.dx,
       top: position.dy,
@@ -304,88 +305,69 @@ class _FloatingPdfPipWindowState extends State<FloatingPdfPipWindow> {
                     minWidth: width,
                     minHeight: barHeight,
                   ),
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(minWidth: width),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 4),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const SizedBox(width: 8),
-                                const ExMindGlyphIcon(
-                                  ExMindGlyph.pdfPipWindow,
-                                  size: 16,
-                                ),
-                                const SizedBox(width: 8),
-                                ConstrainedBox(
-                                  constraints: BoxConstraints(
-                                    maxWidth: math.max(80.0, width - 196.0),
-                                  ),
-                                  child: Text(
-                                    title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                _button(
-                                  'pip_prev_page_btn',
-                                  '上一页',
-                                  AetherIcons.chevronLeft,
-                                  _page > 1 ? () => _flip(-1) : null,
-                                ),
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 4,
-                                  ),
-                                  child: Text(
-                                    '$_page/$_totalPages',
-                                    maxLines: 1,
-                                    style: const TextStyle(
-                                      fontSize: 12,
-                                      fontFeatures: [
-                                        FontFeature.tabularFigures(),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                                _button(
-                                  'pip_next_page_btn',
-                                  '下一页',
-                                  AetherIcons.chevronRight,
-                                  _page < _totalPages ? () => _flip(1) : null,
-                                ),
-                                _button(
-                                  'pip_expand_btn',
-                                  '全屏查看',
-                                  AetherIcons.fullscreen,
-                                  widget.onExpandLightbox,
-                                ),
-                                _button(
-                                  'pip_close_btn',
-                                  '关闭小窗',
-                                  AetherIcons.close,
-                                  widget.onClose,
-                                ),
-                              ],
-                            ),
-                          ],
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Row(
+                      children: [
+                        const SizedBox(width: 8),
+                        const ExMindGlyphIcon(
+                          ExMindGlyph.pdfPipWindow,
+                          size: 16,
                         ),
-                      ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        _button(
+                          'pip_prev_page_btn',
+                          '上一页',
+                          AetherIcons.chevronLeft,
+                          _page > 1 ? () => _flip(-1) : null,
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxWidth: math.max(32.0, width - 168.0),
+                            ),
+                            child: Text(
+                              '$_page/$_totalPages',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontFeatures: [FontFeature.tabularFigures()],
+                              ),
+                            ),
+                          ),
+                        ),
+                        _button(
+                          'pip_next_page_btn',
+                          '下一页',
+                          AetherIcons.chevronRight,
+                          _page < _totalPages ? () => _flip(1) : null,
+                        ),
+                        _button(
+                          'pip_expand_btn',
+                          '全屏查看',
+                          AetherIcons.fullscreen,
+                          widget.onExpandLightbox,
+                        ),
+                        _button(
+                          'pip_close_btn',
+                          '关闭小窗',
+                          AetherIcons.close,
+                          widget.onClose,
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -403,36 +385,29 @@ class _FloatingPdfPipWindowState extends State<FloatingPdfPipWindow> {
                   child: Row(
                     children: [
                       Expanded(
-                        child: SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Padding(
-                                padding: const EdgeInsets.only(
-                                  left: 8,
-                                  right: 4,
-                                ),
-                                child: Text(
-                                  '手指滑翻页 · 笔尖直批注',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    color: colors.onSurfaceVariant,
-                                  ),
-                                ),
-                              ),
-                              AetherButton(
-                                key: const ValueKey('pip_create_node_btn'),
-                                label: '从当前页新建节点',
-                                size: AetherControlSize.small,
-                                variant: AetherButtonVariant.text,
-                                onPressed: () =>
-                                    widget.onCreateNodeFromPage(_page),
-                              ),
-                            ],
+                        child: Padding(
+                          padding: const EdgeInsets.only(left: 8),
+                          child: Text(
+                            '手指滑翻页 · 笔尖直批注',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: colors.onSurfaceVariant,
+                            ),
                           ),
+                        ),
+                      ),
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: math.max(0.0, width - gripWidth),
+                        ),
+                        child: AetherButton(
+                          key: const ValueKey('pip_create_node_btn'),
+                          label: '从当前页新建节点',
+                          size: AetherControlSize.small,
+                          variant: AetherButtonVariant.text,
+                          onPressed: () => widget.onCreateNodeFromPage(_page),
                         ),
                       ),
                       GestureDetector(
@@ -461,7 +436,7 @@ class _FloatingPdfPipWindowState extends State<FloatingPdfPipWindow> {
                           );
                         }),
                         child: CustomPaint(
-                          size: Size(math.min(width * 0.25, 32.0), barHeight),
+                          size: Size(gripWidth, barHeight),
                           painter: _Grip(colors.onSurfaceVariant),
                         ),
                       ),

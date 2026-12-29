@@ -56,13 +56,18 @@ class _MemStorage implements ProjectStorageRepository {
   ) async {}
 }
 
-Widget _wrapScaled(Widget child, {required TextScaler textScaler}) {
+Widget _wrapScaled(
+  Widget child, {
+  required TextScaler textScaler,
+  AetherDensity density = AetherDensity.standard,
+}) {
   final theme = AetherThemeData(
     brightness: Brightness.light,
+    density: density,
     reduceMotion: true,
   );
   return MaterialApp(
-    key: ValueKey(textScaler),
+    key: ValueKey((textScaler, density)),
     theme: theme.toThemeData(),
     builder: (context, home) => MediaQuery(
       data: MediaQuery.of(context).copyWith(textScaler: textScaler),
@@ -75,9 +80,16 @@ Widget _wrapScaled(Widget child, {required TextScaler textScaler}) {
   );
 }
 
+void _expectRectInside(Rect inner, Rect outer, {String? reason}) {
+  expect(inner.left, greaterThanOrEqualTo(outer.left - 0.5), reason: reason);
+  expect(inner.right, lessThanOrEqualTo(outer.right + 0.5), reason: reason);
+  expect(inner.top, greaterThanOrEqualTo(outer.top - 0.5), reason: reason);
+  expect(inner.bottom, lessThanOrEqualTo(outer.bottom + 0.5), reason: reason);
+}
+
 void main() {
   testWidgets(
-    'ProjectTodoFloatingSidebar pill expands at 200% text scale without FittedBox downscaling',
+    'ProjectTodoFloatingSidebar pill expands at 200% text scale and clamps within availW without FittedBox or SingleChildScrollView',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(1280, 800));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -123,7 +135,8 @@ void main() {
       await controller.initialize();
       addTearDown(controller.dispose);
 
-      Widget buildSidebar() => Stack(
+      var toggled = false;
+      Widget buildSidebar({double? maxExpandedWidth}) => Stack(
         children: [
           Positioned(
             left: 16,
@@ -131,8 +144,9 @@ void main() {
             child: ProjectTodoFloatingSidebar(
               controller: controller,
               expanded: false,
+              maxExpandedWidth: maxExpandedWidth,
               maxExpandedHeight: 420.0,
-              onToggleExpanded: () {},
+              onToggleExpanded: () => toggled = true,
               onFocusNode: (_) {},
             ),
           ),
@@ -161,24 +175,51 @@ void main() {
         find.descendant(of: pillFinder, matching: find.byType(FittedBox)),
         findsNothing,
       );
+      expect(
+        find.descendant(
+          of: pillFinder,
+          matching: find.byType(SingleChildScrollView),
+        ),
+        findsNothing,
+      );
       final scaledSize = tester.getSize(
         find.byKey(const ValueKey('project_todo_floating_surface')),
       );
       expect(scaledSize.height, greaterThan(baseSize.height));
       expect(scaledSize.width, greaterThan(baseSize.width));
+
+      // Narrow 360dp viewport + tight maxExpandedWidth + touch density + 2x scale
+      await tester.binding.setSurfaceSize(const Size(360, 640));
+      await tester.pumpWidget(
+        _wrapScaled(
+          buildSidebar(maxExpandedWidth: 120.0),
+          textScaler: const TextScaler.linear(2.0),
+          density: AetherDensity.touch,
+        ),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+
+      final clampedSize = tester.getSize(
+        find.byKey(const ValueKey('project_todo_floating_surface')),
+      );
+      expect(clampedSize.width, lessThanOrEqualTo(120.0));
+
+      await tester.tap(pillFinder);
+      await tester.pump();
+      expect(toggled, isTrue);
     },
   );
 
   testWidgets(
-    'FloatingPdfPipWindow renders header and footer at 200% text scale without FittedBox',
+    'FloatingPdfPipWindow keeps header/footer actions visible, clickable, right-aligned, and draggable across minWidth, 360dp, 480dp, 2x scale, and touch density',
     (tester) async {
-      await tester.binding.setSurfaceSize(const Size(1024, 768));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
       final node = MindNode(
         id: 'pdf_scale',
         kind: NodeKind.file,
-        title: 'Accessibility_Report.pdf',
+        title: 'Accessibility_Report_Very_Long_File_Name.pdf',
         payload: NodePayload(
           pageCount: 12,
           previewPage: 3,
@@ -186,42 +227,161 @@ void main() {
         ),
       );
 
-      Widget buildPip() => Stack(
+      var createdPage = -1;
+      var expanded = false;
+      var closed = false;
+
+      Widget buildPip(Size viewport) => Stack(
         children: [
           FloatingPdfPipWindow(
             node: node,
-            viewportSize: const Size(1024, 768),
+            viewportSize: viewport,
             pdfStrokes: const [],
             onChangePage: (_, {pageCount, aspectRatio}) {},
             onAddStroke: (_) {},
             onEraseStrokes: (_) {},
-            onCreateNodeFromPage: (_) {},
-            onExpandLightbox: () {},
-            onClose: () {},
+            onCreateNodeFromPage: (p) => createdPage = p,
+            onExpandLightbox: () => expanded = true,
+            onClose: () => closed = true,
             onResolveOnlineFileBytes: (_) async => null,
           ),
         ],
       );
 
+      // 1. Desktop 1024x768 at 100% scale: verify primary button is right-aligned next to resize handle
+      await tester.binding.setSurfaceSize(const Size(1024, 768));
       await tester.pumpWidget(
-        _wrapScaled(buildPip(), textScaler: const TextScaler.linear(2.0)),
+        _wrapScaled(
+          buildPip(const Size(1024, 768)),
+          textScaler: TextScaler.noScaling,
+        ),
       );
       await tester.pump();
       expect(tester.takeException(), isNull);
 
       final pipFinder = find.byKey(const ValueKey('floating_pdf_pip_window'));
+      final expandBtn = find.byKey(const ValueKey('pip_expand_btn'));
+      final closeBtn = find.byKey(const ValueKey('pip_close_btn'));
+      final createBtn = find.byKey(const ValueKey('pip_create_node_btn'));
+      final resizeHandle = find.byKey(const ValueKey('pip_resize_handle'));
+
       expect(
         find.descendant(of: pipFinder, matching: find.byType(FittedBox)),
         findsNothing,
       );
-      expect(find.text('Accessibility_Report.pdf'), findsOneWidget);
-      expect(find.text('3/12'), findsOneWidget);
-      expect(find.text('从当前页新建节点'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: pipFinder,
+          matching: find.byType(SingleChildScrollView),
+        ),
+        findsNothing,
+      );
+
+      final pipRect100 = tester.getRect(pipFinder);
+      final createRect100 = tester.getRect(createBtn);
+      final gripRect100 = tester.getRect(resizeHandle);
+      _expectRectInside(createRect100, pipRect100);
+      expect((gripRect100.left - createRect100.right).abs(), lessThanOrEqualTo(2.0));
+
+      // Verify horizontal drag on header moves the PiP window (not stolen by scroll)
+      final headerDragStart = Offset(
+        pipRect100.left + 48,
+        pipRect100.top + 16,
+      );
+      await tester.dragFrom(headerDragStart, const Offset(-80, 0));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      final pipRectAfterDrag = tester.getRect(pipFinder);
+      expect(pipRectAfterDrag.left, lessThan(pipRect100.left - 20));
+
+      // 2. Test matrix: 360dp (minWidth ~259.2dp), 480dp, 1024dp x 1.0x/1.5x/2.0x x standard/touch
+      final cases = <(Size, TextScaler, AetherDensity)>[
+        (const Size(360, 640), TextScaler.noScaling, AetherDensity.standard),
+        (
+          const Size(360, 640),
+          const TextScaler.linear(1.5),
+          AetherDensity.standard,
+        ),
+        (
+          const Size(360, 640),
+          const TextScaler.linear(2.0),
+          AetherDensity.standard,
+        ),
+        (
+          const Size(360, 640),
+          const TextScaler.linear(2.0),
+          AetherDensity.touch,
+        ),
+        (
+          const Size(480, 800),
+          const TextScaler.linear(2.0),
+          AetherDensity.touch,
+        ),
+        (
+          const Size(1024, 768),
+          const TextScaler.linear(2.0),
+          AetherDensity.standard,
+        ),
+      ];
+
+      for (final (viewport, scaler, density) in cases) {
+        createdPage = -1;
+        expanded = false;
+        closed = false;
+
+        await tester.binding.setSurfaceSize(viewport);
+        await tester.pumpWidget(
+          _wrapScaled(
+            buildPip(viewport),
+            textScaler: scaler,
+            density: density,
+          ),
+        );
+        await tester.pump();
+        expect(
+          tester.takeException(),
+          isNull,
+          reason: 'No overflow at $viewport $scaler $density',
+        );
+
+        final pipRect = tester.getRect(pipFinder);
+        final expandRect = tester.getRect(expandBtn);
+        final closeRect = tester.getRect(closeBtn);
+        final createRect = tester.getRect(createBtn);
+
+        _expectRectInside(
+          expandRect,
+          pipRect,
+          reason: 'expand btn visible at $viewport $scaler $density',
+        );
+        _expectRectInside(
+          closeRect,
+          pipRect,
+          reason: 'close btn visible at $viewport $scaler $density',
+        );
+        _expectRectInside(
+          createRect,
+          pipRect,
+          reason: 'create btn visible at $viewport $scaler $density',
+        );
+
+        await tester.tap(createBtn);
+        await tester.pump();
+        expect(createdPage, 3);
+
+        await tester.tap(expandBtn);
+        await tester.pump();
+        expect(expanded, isTrue);
+
+        await tester.tap(closeBtn);
+        await tester.pump();
+        expect(closed, isTrue);
+      }
     },
   );
 
   testWidgets(
-    'DrillDownBreadcrumbBar scales measured breadcrumb width with active textScaler',
+    'DrillDownBreadcrumbBar scales measured breadcrumb width and avoids overflow at 360dp/480dp with 2x scale and touch density',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(1280, 800));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -231,23 +391,41 @@ void main() {
         MindNode(id: 'n2', title: 'Child'),
       ];
 
-      Widget buildBar() => Center(
-        child: DrillDownBreadcrumbBar(
-          breadcrumb: nodes,
-          onSelectAncestor: (_) {},
-          onExit: () {},
-        ),
+      Widget buildBar({
+        required List<MindNode> breadcrumb,
+        required VoidCallback onExit,
+      }) => Stack(
+        children: [
+          Positioned(
+            top: 16,
+            left: 16,
+            right: 16,
+            child: Center(
+              child: DrillDownBreadcrumbBar(
+                breadcrumb: breadcrumb,
+                onSelectAncestor: (_) {},
+                onExit: onExit,
+              ),
+            ),
+          ),
+        ],
       );
 
       await tester.pumpWidget(
-        _wrapScaled(buildBar(), textScaler: TextScaler.noScaling),
+        _wrapScaled(
+          buildBar(breadcrumb: nodes, onExit: () {}),
+          textScaler: TextScaler.noScaling,
+        ),
       );
       await tester.pump();
       expect(tester.takeException(), isNull);
       final baseWidth = tester.getSize(find.byType(AetherBreadcrumbBar)).width;
 
       await tester.pumpWidget(
-        _wrapScaled(buildBar(), textScaler: const TextScaler.linear(2.0)),
+        _wrapScaled(
+          buildBar(breadcrumb: nodes, onExit: () {}),
+          textScaler: const TextScaler.linear(2.0),
+        ),
       );
       await tester.pump();
       expect(tester.takeException(), isNull);
@@ -256,6 +434,48 @@ void main() {
           .width;
 
       expect(scaledWidth, greaterThan(baseWidth));
+
+      // Narrow 360dp and 480dp viewports with long breadcrumb, 2x scale, and standard/touch density
+      final longNodes = <MindNode>[
+        MindNode(id: 'n1', title: '根节点项目架构总览'),
+        MindNode(id: 'n2', title: '交互体验与无障碍适配'),
+        MindNode(id: 'n3', title: '窄屏缩放布局验证分支'),
+      ];
+
+      for (final viewport in const [Size(360, 640), Size(480, 800)]) {
+        for (final density in const [
+          AetherDensity.standard,
+          AetherDensity.touch,
+        ]) {
+          var exited = false;
+          await tester.binding.setSurfaceSize(viewport);
+          await tester.pumpWidget(
+            _wrapScaled(
+              buildBar(breadcrumb: longNodes, onExit: () => exited = true),
+              textScaler: const TextScaler.linear(2.0),
+              density: density,
+            ),
+          );
+          await tester.pump();
+          expect(
+            tester.takeException(),
+            isNull,
+            reason: 'No overflow at $viewport $density',
+          );
+
+          final exitBtn = find.byKey(const ValueKey('exit_drill_down_btn'));
+          final exitRect = tester.getRect(exitBtn);
+          _expectRectInside(
+            exitRect,
+            Offset.zero & viewport,
+            reason: 'exit btn inside viewport at $viewport $density',
+          );
+
+          await tester.tap(exitBtn);
+          await tester.pump();
+          expect(exited, isTrue);
+        }
+      }
     },
   );
 }

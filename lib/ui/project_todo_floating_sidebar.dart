@@ -11,9 +11,18 @@ import '../models/mind_node.dart';
 import '../state/mind_map_controller.dart';
 import 'exmind_tooltip.dart';
 
-enum _TodoFilter { all, undone, done, withDue }
+enum _TodoFilter {
+  all,
+  undone,
+  done,
+  withDue,
+}
 
-enum _TodoEntryKind { taskNode, checklistItem, harnessTodo }
+enum _TodoEntryKind {
+  taskNode,
+  checklistItem,
+  harnessTodo,
+}
 
 class _ProjectTodoEntry {
   const _ProjectTodoEntry({
@@ -194,9 +203,11 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
     final titleStyle = baseStyle.merge(
       const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
     );
-    final badgeStyle = AetherTheme.typographyOf(
-      context,
-    ).style(AetherTypeRole.labelSmall, emphasized: true, tabularNumbers: true);
+    final badgeStyle = AetherTheme.typographyOf(context).style(
+      AetherTypeRole.labelSmall,
+      emphasized: true,
+      tabularNumbers: true,
+    );
 
     final titlePainter = TextPainter(
       text: TextSpan(text: '待办', style: titleStyle),
@@ -246,10 +257,8 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
       return requested;
     }
     if (constraints.hasBoundedHeight && constraints.maxHeight.isFinite) {
-      final bounded = constraints.maxHeight.clamp(
-        _collapsedHeight,
-        double.infinity,
-      );
+      final bounded = constraints.maxHeight
+          .clamp(_collapsedHeight, double.infinity);
       _lastBoundedExpandedHeight = bounded;
       return bounded;
     }
@@ -374,7 +383,11 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
           padding: const EdgeInsets.fromLTRB(12, 10, 8, 8),
           child: Row(
             children: [
-              AetherIcon(AetherIcons.taskAlt, size: 15, color: scheme.primary),
+              AetherIcon(
+                AetherIcons.taskAlt,
+                size: 15,
+                color: scheme.primary,
+              ),
               const SizedBox(width: 6),
               Text(
                 '项目待办',
@@ -504,8 +517,7 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
                     final item = filtered[idx];
                     final isSelected =
                         widget.controller.selectedNodeId == item.nodeId;
-                    final canToggle =
-                        item.kind == _TodoEntryKind.taskNode ||
+                    final canToggle = item.kind == _TodoEntryKind.taskNode ||
                         (item.kind == _TodoEntryKind.checklistItem &&
                             item.itemId != null);
                     return _TodoItemRow(
@@ -649,6 +661,7 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
         if (constraints.hasBoundedWidth && constraints.maxWidth.isFinite) {
           availW = math.min(availW, constraints.maxWidth);
         }
+        final effectivePillWidth = math.min(pillWidth, availW);
         final expandedWidth = availW.clamp(220.0, _expandedWidth).toDouble();
         final expandedHeight = _resolveExpandedHeight(context, constraints);
         final panelLayoutHeight = math.max(
@@ -664,7 +677,11 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
             animation: _morphCtrl,
             builder: (context, _) {
               final t = _morphCtrl.value.clamp(0.0, 1.0);
-              final currentWidth = ui.lerpDouble(pillWidth, expandedWidth, t)!;
+              final currentWidth = ui.lerpDouble(
+                effectivePillWidth,
+                expandedWidth,
+                t,
+              )!;
               final currentHeight = ui.lerpDouble(
                 pillHeight,
                 expandedHeight,
@@ -679,10 +696,8 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
 
               final pillOpacity = (1.0 - (t / _pillFadeEnd)).clamp(0.0, 1.0);
               final panelOpacity =
-                  ((t - _panelFadeStart) / (1.0 - _panelFadeStart)).clamp(
-                    0.0,
-                    1.0,
-                  );
+                  ((t - _panelFadeStart) / (1.0 - _panelFadeStart))
+                      .clamp(0.0, 1.0);
               final showPill = pillContent != null && t < _pillFadeEnd;
               final showPanel =
                   panelContent != null && (t > 0.0 || widget.expanded);
@@ -709,7 +724,7 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
                             Positioned(
                               left: 0,
                               top: 0,
-                              width: pillWidth,
+                              width: effectivePillWidth,
                               height: pillHeight,
                               child: IgnorePointer(
                                 ignoring: widget.expanded || t > _pillFadeEnd,
@@ -815,40 +830,53 @@ class _TodoPillContentState extends State<_TodoPillContent> {
             child: ConstrainedBox(
               constraints: BoxConstraints(minHeight: widget.minHeight),
               child: Center(
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 4,
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        AetherIcon(
-                          AetherIcons.taskAlt,
-                          size: 14,
-                          color: scheme.primary,
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          '待办',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: colors.onSurface,
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final maxBadgeWidth = constraints.hasBoundedWidth
+                        ? math.max(16.0, constraints.maxWidth - 50.0)
+                        : double.infinity;
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 4,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          AetherIcon(
+                            AetherIcons.taskAlt,
+                            size: 14,
+                            color: scheme.primary,
                           ),
-                        ),
-                        const SizedBox(width: 6),
-                        AetherBadge(
-                          label: '${widget.doneCount}/${widget.totalCount}',
-                          tone: AetherTone.neutral,
-                          bordered: false,
-                        ),
-                      ],
-                    ),
-                  ),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              '待办',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: colors.onSurface,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxWidth: maxBadgeWidth,
+                            ),
+                            child: AetherBadge(
+                              label: '${widget.doneCount}/${widget.totalCount}',
+                              tone: AetherTone.neutral,
+                              bordered: false,
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
                 ),
               ),
             ),
@@ -942,9 +970,8 @@ class _TodoItemRowState extends State<_TodoItemRow> {
                             height: 1.32,
                             fontWeight: FontWeight.w500,
                             color: item.isDone
-                                ? scheme.onSurfaceVariant.withValues(
-                                    alpha: 0.65,
-                                  )
+                                ? scheme.onSurfaceVariant
+                                    .withValues(alpha: 0.65)
                                 : colors.onSurface,
                             decoration: item.isDone
                                 ? TextDecoration.lineThrough
@@ -962,9 +989,8 @@ class _TodoItemRowState extends State<_TodoItemRow> {
                                 ),
                                 margin: const EdgeInsets.only(right: 5),
                                 decoration: BoxDecoration(
-                                  color: scheme.onSurface.withValues(
-                                    alpha: 0.07,
-                                  ),
+                                  color:
+                                      scheme.onSurface.withValues(alpha: 0.07),
                                   borderRadius: BorderRadius.circular(4),
                                 ),
                                 child: Text(
@@ -984,9 +1010,8 @@ class _TodoItemRowState extends State<_TodoItemRow> {
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   fontSize: 10.5,
-                                  color: scheme.onSurfaceVariant.withValues(
-                                    alpha: 0.8,
-                                  ),
+                                  color: scheme.onSurfaceVariant
+                                      .withValues(alpha: 0.8),
                                 ),
                               ),
                             ),
