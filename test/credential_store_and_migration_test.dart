@@ -65,9 +65,11 @@ class _ThrowingCredentialStore implements CredentialStore {
     this.failDelete = false,
   });
 
-  final bool failRead;
-  final bool failWrite;
-  final bool failDelete;
+  bool failRead;
+  bool failWrite;
+  bool failDelete;
+  @override
+  bool get isEphemeral => false;
   final Map<String, String> values = <String, String>{};
 
   @override
@@ -472,6 +474,287 @@ void main() {
       ctrl.setUiScale(1.10);
       await ctrl.flushSave();
       expect(prefs.getDouble('exmind.appearance.uiScale'), closeTo(1.10, 0.001));
+      expect(prefs.getString('exmind.ai.apiKey'), 'sk-keep-until-write-succeeds');
+      expect(ctrl.credentialStorageWarning, isNotNull);
+    });
+
+    test(
+        'primary JSON keys (ai.config_v2, github.syncConfig, share.linkHistory.v1) are NOT wiped when CredentialStore write fails and appearance prefs are saved',
+        () async {
+      final now = DateTime.utc(2026, 12, 28, 12, 0);
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'exmind.appearance.themeMode': ThemeMode.dark.index,
+        'exmind.appearance.uiScale': 1.0,
+        'exmind.ai.apiKey': 'sk-keep-standalone',
+        'exmind.ai.config_v2': jsonEncode(<String, dynamic>{
+          'baseUrl': 'https://api.openai.com/v1',
+          'apiKey': 'sk-keep-openai-v2',
+          'model': 'gpt-4o-mini',
+          'temperature': 0.5,
+          'activeProviderId': 'p_openai',
+          'activeModelId': 'gpt-4o-mini',
+          'providers': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'id': 'deepseek',
+              'name': 'DeepSeek',
+              'baseUrl': 'https://api.deepseek.com/v1',
+              'apiKey': 'sk-keep-deepseek-v2',
+              'models': <Map<String, dynamic>>[
+                <String, dynamic>{'id': 'deepseek-chat'},
+              ],
+            },
+            <String, dynamic>{
+              'id': 'p_openai',
+              'name': 'OpenAI',
+              'baseUrl': 'https://api.openai.com/v1',
+              'apiKey': 'sk-keep-openai-v2',
+              'models': <Map<String, dynamic>>[
+                <String, dynamic>{'id': 'gpt-4o-mini'},
+              ],
+            },
+          ],
+        }),
+        'exmind.github.syncConfig': jsonEncode(<String, dynamic>{
+          'enabled': true,
+          'owner': 'octocat',
+          'repo': 'vault',
+          'branch': 'main',
+          'basePath': 'exmind-data',
+          'token': 'ghp_keep_on_write_failure',
+          'authMethod': 'pat',
+        }),
+        'exmind.share.linkHistory.v1': jsonEncode(<Map<String, dynamic>>[
+          <String, dynamic>{
+            'id': 'share_keep_1',
+            'kind': 'mindMap',
+            'url': 'https://exmind.hljup.cn/?share=share_keep_1',
+            'title': 'Protected Share',
+            'createdAt': now.toIso8601String(),
+            'expiresAt': now.add(const Duration(hours: 72)).toIso8601String(),
+            'sizeBytes': 1024,
+            'deleteToken': 'share_keep_del_tok',
+            'uploadedFiles': <Map<String, dynamic>>[
+              <String, dynamic>{
+                'fileId': 'file_keep_1',
+                'fileName': 'plan.pdf',
+                'deleteToken': 'file_keep_del_tok',
+              },
+            ],
+          },
+        ]),
+      });
+
+      final storage = _MemStorage();
+      final flakyStore = _ThrowingCredentialStore(
+        failRead: true,
+        failWrite: true,
+        failDelete: true,
+      );
+      final ctrl = MindMapController(
+        storage: storage,
+        credentialStore: flakyStore,
+        persistAppearance: true,
+      );
+      await ctrl.initialize();
+
+      // Warning surfaced on migration write failure
+      expect(ctrl.credentialStorageWarning, isNotNull);
+      expect(ctrl.credentialWarningRevision, greaterThan(0));
+      final revAfterInit = ctrl.credentialWarningRevision;
+
+      // User changes appearance settings (scale + theme) while keystore is still broken
+      ctrl.setUiScale(1.15);
+      ctrl.setThemeMode(ThemeMode.light);
+      await ctrl.flushSave();
+      expect(ctrl.credentialWarningRevision, greaterThan(revAfterInit));
+      ctrl.dispose();
+
+      // Appearance prefs updated, while ALL plaintext secrets remain intact in SharedPreferences
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getDouble('exmind.appearance.uiScale'), closeTo(1.15, 0.001));
+      expect(prefs.getInt('exmind.appearance.themeMode'), ThemeMode.light.index);
+      expect(prefs.getString('exmind.ai.apiKey'), 'sk-keep-standalone');
+      expect(prefs.getString('exmind.ai.config_v2'), contains('sk-keep-openai-v2'));
+      expect(prefs.getString('exmind.ai.config_v2'), contains('sk-keep-deepseek-v2'));
+      expect(
+        prefs.getString('exmind.github.syncConfig'),
+        contains('ghp_keep_on_write_failure'),
+      );
+      expect(
+        prefs.getString('exmind.share.linkHistory.v1'),
+        contains('share_keep_del_tok'),
+      );
+      expect(
+        prefs.getString('exmind.share.linkHistory.v1'),
+        contains('file_keep_del_tok'),
+      );
+
+      // Restarting while keystore is still broken still recovers every secret
+      final stillBrokenCtrl = MindMapController(
+        storage: storage,
+        credentialStore: flakyStore,
+        persistAppearance: true,
+      );
+      await stillBrokenCtrl.initialize();
+      expect(stillBrokenCtrl.aiConfig.apiKey, 'sk-keep-openai-v2');
+      expect(
+        stillBrokenCtrl.aiConfig.resolvedProviders
+            .firstWhere((p) => p.id == 'deepseek')
+            .apiKey,
+        'sk-keep-deepseek-v2',
+      );
+      expect(
+        stillBrokenCtrl.githubSyncConfig.token,
+        'ghp_keep_on_write_failure',
+      );
+      expect(
+        stillBrokenCtrl.shareLinkRecords.first.deleteToken,
+        'share_keep_del_tok',
+      );
+      expect(
+        stillBrokenCtrl.shareLinkRecords.first.uploadedFiles.first.deleteToken,
+        'file_keep_del_tok',
+      );
+      stillBrokenCtrl.dispose();
+
+      // Once keystore recovers, next launch migrates cleanly and scrubs SharedPreferences
+      flakyStore
+        ..failRead = false
+        ..failWrite = false
+        ..failDelete = false;
+      final recoveredCtrl = MindMapController(
+        storage: storage,
+        credentialStore: flakyStore,
+        persistAppearance: true,
+      );
+      addTearDown(recoveredCtrl.dispose);
+      await recoveredCtrl.initialize();
+
+      expect(recoveredCtrl.credentialStorageWarning, isNull);
+      expect(recoveredCtrl.aiConfig.apiKey, 'sk-keep-openai-v2');
+      expect(
+        recoveredCtrl.githubSyncConfig.token,
+        'ghp_keep_on_write_failure',
+      );
+      expect(
+        recoveredCtrl.shareLinkRecords.first.deleteToken,
+        'share_keep_del_tok',
+      );
+      expect(prefs.containsKey('exmind.ai.apiKey'), isFalse);
+      final dumpAfterRecovery = jsonEncode(<String, Object?>{
+        for (final k in prefs.getKeys()) k: prefs.get(k),
+      });
+      expect(dumpAfterRecovery, isNot(contains('sk-keep-openai-v2')));
+      expect(dumpAfterRecovery, isNot(contains('sk-keep-deepseek-v2')));
+      expect(dumpAfterRecovery, isNot(contains('ghp_keep_on_write_failure')));
+      expect(dumpAfterRecovery, isNot(contains('share_keep_del_tok')));
+      expect(dumpAfterRecovery, isNot(contains('file_keep_del_tok')));
+    });
+
+    test(
+        'Web ephemeral CredentialStore preserves existing SharedPreferences secrets by default and only migrates to session store when explicitly opted in',
+        () async {
+      final now = DateTime.utc(2026, 12, 28, 12, 0);
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'exmind.ai.config_v2': jsonEncode(<String, dynamic>{
+          'baseUrl': 'https://api.deepseek.com/v1',
+          'apiKey': 'sk-web-existing-key',
+          'model': 'deepseek-chat',
+          'temperature': 0.5,
+          'activeProviderId': 'deepseek',
+          'activeModelId': 'deepseek-chat',
+          'providers': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'id': 'deepseek',
+              'name': 'DeepSeek',
+              'baseUrl': 'https://api.deepseek.com/v1',
+              'apiKey': 'sk-web-existing-key',
+              'models': <Map<String, dynamic>>[
+                <String, dynamic>{'id': 'deepseek-chat'},
+              ],
+            },
+          ],
+        }),
+        'exmind.github.syncConfig': jsonEncode(<String, dynamic>{
+          'enabled': true,
+          'owner': 'webuser',
+          'repo': 'vault',
+          'token': 'ghp_web_persistent_token',
+          'authMethod': 'oauth',
+        }),
+        'exmind.share.linkHistory.v1': jsonEncode(<Map<String, dynamic>>[
+          <String, dynamic>{
+            'id': 'share_web_1',
+            'kind': 'mindMap',
+            'url': 'https://exmind.hljup.cn/?share=share_web_1',
+            'title': 'Web Share',
+            'createdAt': now.toIso8601String(),
+            'expiresAt': now.add(const Duration(hours: 72)).toIso8601String(),
+            'sizeBytes': 512,
+            'deleteToken': 'web_share_del_tok',
+          },
+        ]),
+      });
+
+      final storage = _MemStorage();
+      final ephemeralStore = InMemoryCredentialStore(null, true);
+      final ctrl = MindMapController(
+        storage: storage,
+        credentialStore: ephemeralStore,
+        persistAppearance: true,
+      );
+      addTearDown(ctrl.dispose);
+      await ctrl.initialize();
+
+      // Default Web behavior: preserves existing localStorage persistence across tab closes
+      expect(ctrl.usesEphemeralCredentialStore, isTrue);
+      expect(ctrl.webEphemeralCredentials, isFalse);
+      expect(ctrl.aiConfig.apiKey, 'sk-web-existing-key');
+      expect(ctrl.githubSyncConfig.token, 'ghp_web_persistent_token');
+      expect(ctrl.shareLinkRecords.first.deleteToken, 'web_share_del_tok');
+      expect(ephemeralStore.snapshot, isEmpty);
+
+      // Saving appearance prefs still preserves Web credentials in SharedPreferences
+      ctrl.setUiScale(1.20);
+      await ctrl.flushSave();
+      final prefs = await SharedPreferences.getInstance();
+      expect(
+        prefs.getString('exmind.ai.config_v2'),
+        contains('sk-web-existing-key'),
+      );
+      expect(
+        prefs.getString('exmind.github.syncConfig'),
+        contains('ghp_web_persistent_token'),
+      );
+      expect(
+        prefs.getString('exmind.share.linkHistory.v1'),
+        contains('web_share_del_tok'),
+      );
+
+      // Explicitly opting into ephemeral session mode moves secrets to session store & scrubs prefs
+      ctrl.setWebEphemeralCredentials(true);
+      await ctrl.flushSave();
+      expect(ctrl.webEphemeralCredentials, isTrue);
+      final scrubbedDump = jsonEncode(<String, Object?>{
+        for (final k in prefs.getKeys()) k: prefs.get(k),
+      });
+      expect(scrubbedDump, isNot(contains('sk-web-existing-key')));
+      expect(scrubbedDump, isNot(contains('ghp_web_persistent_token')));
+      expect(scrubbedDump, isNot(contains('web_share_del_tok')));
+      final sessionDump = jsonEncode(ephemeralStore.snapshot);
+      expect(sessionDump, contains('sk-web-existing-key'));
+      expect(sessionDump, contains('ghp_web_persistent_token'));
+      expect(sessionDump, contains('web_share_del_tok'));
+
+      // Explicitly opting back out restores persistent storage & cleans up ephemeral store
+      ctrl.setWebEphemeralCredentials(false);
+      await ctrl.flushSave();
+      expect(ctrl.webEphemeralCredentials, isFalse);
+      expect(
+        prefs.getString('exmind.github.syncConfig'),
+        contains('ghp_web_persistent_token'),
+      );
+      expect(ephemeralStore.snapshot, isEmpty);
     });
   });
 

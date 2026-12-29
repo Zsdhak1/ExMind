@@ -13,6 +13,9 @@ class FlutterSecureStorageCredentialStore implements CredentialStore {
   final FlutterSecureStorage _storage;
 
   @override
+  bool get isEphemeral => false;
+
+  @override
   Future<String?> read(String key) => _storage.read(key: key);
 
   @override

@@ -8,6 +8,9 @@ class WebSessionCredentialStore implements CredentialStore {
   final Map<String, String> _memoryFallback = <String, String>{};
 
   @override
+  bool get isEphemeral => true;
+
+  @override
   Future<String?> read(String key) async {
     try {
       final stored = web.window.sessionStorage.getItem(key);

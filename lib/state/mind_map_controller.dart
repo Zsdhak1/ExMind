@@ -230,6 +230,8 @@ class MindMapController extends ChangeNotifier {
   static const int _maxShareLinkHistoryCount = 100;
   static const String _prefGitHubSyncAudit = 'exmind.github.syncAudit.v1';
   static const int _maxSyncAuditEntries = 100;
+  static const String _prefWebEphemeralCredentials =
+      'exmind.security.webEphemeralCredentials';
   static const String _secretAiApiKeys = 'exmind.secret.ai.apiKeys';
   static const String _secretGitHubToken = 'exmind.secret.github.token';
   static const String _secretShareDeleteTokens =
@@ -587,6 +589,12 @@ class MindMapController extends ChangeNotifier {
 
   Timer? _appearanceSaveTimer;
   Timer? _surfaceSaveTimer;
+  bool _webEphemeralCredentials = false;
+  String? _credentialStorageWarning;
+  int _credentialWarningRevision = 0;
+  bool _hadStoredAiSecret = false;
+  bool _hadStoredGitHubSecret = false;
+  bool _hadStoredShareSecret = false;
 
   MindMapProject? _freeDragStartSnapshot;
   String? _freeDragNodeId;
@@ -599,6 +607,10 @@ class MindMapController extends ChangeNotifier {
   String? _lastCopiedPlainText;
 
   bool get isDisposed => _disposed;
+  bool get usesEphemeralCredentialStore => _credentialStore.isEphemeral;
+  bool get webEphemeralCredentials => _webEphemeralCredentials;
+  String? get credentialStorageWarning => _credentialStorageWarning;
+  int get credentialWarningRevision => _credentialWarningRevision;
   bool get surfaceLightingEnabled => _surfaceLightingEnabled;
   AetherFinish get surfaceFinish => _surfaceFinish;
   bool get tactileMotionEnabled => _tactileMotionEnabled;
