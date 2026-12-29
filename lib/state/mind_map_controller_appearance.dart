@@ -899,6 +899,58 @@ extension MindMapControllerAppearance on MindMapController {
     _scheduleAppearanceSave();
   }
 
+  void resetThemeAndLayoutSettings() {
+    themeMode = ThemeMode.light;
+    _density = AetherDensity.standard;
+    _accentSeed = MindMapController._defaultAccentSeed;
+    _uiScale = 1.0;
+    uiScaleListenable.value = 1.0;
+    _bumpAppearanceRevision();
+    _safeNotify();
+    _scheduleAppearanceSave();
+  }
+
+  void resetSurfaceSettings() {
+    _surfaceLightingEnabled = true;
+    _surfaceFinish = AetherFinish.dynamic;
+    _tactileMotionEnabled = true;
+    setSurfaceTuning(SurfaceTuning.defaults);
+    _bumpAppearanceRevision();
+    _safeNotify();
+    _scheduleAppearanceSave();
+  }
+
+  void resetAppearanceAndSurfaceSettings() {
+    themeMode = ThemeMode.light;
+    _density = AetherDensity.standard;
+    _accentSeed = MindMapController._defaultAccentSeed;
+    _uiScale = 1.0;
+    uiScaleListenable.value = 1.0;
+    _surfaceLightingEnabled = true;
+    _surfaceFinish = AetherFinish.dynamic;
+    _tactileMotionEnabled = true;
+    setSurfaceTuning(SurfaceTuning.defaults);
+    _bumpAppearanceRevision();
+    _safeNotify();
+    _scheduleAppearanceSave();
+  }
+
+  void resetEditingSettings() {
+    _singleCharTypeToEditEnabled = true;
+    _bumpAppearanceRevision();
+    _safeNotify();
+    _scheduleAppearanceSave();
+  }
+
+  void resetAiCanvasEffectsSettings() {
+    _aiCanvasEffectsEnabled = true;
+    _bumpAppearanceRevision();
+    _safeNotify();
+    _scheduleAppearanceSave();
+  }
+
+  /// Compatibility wrapper that resets all appearance, surface, editing, and AI
+  /// canvas effect preferences together.
   void resetAppearanceSettings() {
     themeMode = ThemeMode.light;
     _surfaceLightingEnabled = true;

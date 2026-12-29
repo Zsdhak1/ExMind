@@ -668,7 +668,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // 滚动到版本与更新区域（SettingsPage 包含左侧导航和右侧内容两个滚动容器）
+      // 切换到「隐私与关于」分类再定位版本与更新区域
+      await tester.tap(find.byKey(const ValueKey('settings_nav_privacy_about')));
+      await tester.pumpAndSettle();
       final betaSwitchFinder = find.byKey(
         const ValueKey('settings_beta_channel_switch'),
       );
@@ -747,6 +749,9 @@ void main() {
           ),
         ),
       );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('settings_nav_privacy_about')));
       await tester.pumpAndSettle();
 
       final downgradeNotice = find.byKey(

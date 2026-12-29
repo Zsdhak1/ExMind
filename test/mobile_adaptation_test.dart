@@ -336,11 +336,12 @@ void main() {
     expect(find.byKey(const ValueKey('settings_category_sidebar')), findsNothing);
 
     for (final navKey in const <String>[
+      'settings_nav_general',
       'settings_nav_appearance',
-      'settings_nav_surface',
       'settings_nav_ai',
       'settings_nav_mcp',
       'settings_nav_cloud_sync',
+      'settings_nav_privacy_about',
     ]) {
       final tab = find.byKey(ValueKey(navKey));
       await tester.ensureVisible(tab);

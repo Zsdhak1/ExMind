@@ -66,7 +66,7 @@ void main() {
     }
 
     await tap(findExMindTooltip('外观与光影设置'));
-    await tap(find.byKey(const ValueKey('settings_nav_surface')));
+    await tap(find.byKey(const ValueKey('settings_nav_appearance')));
     expect(find.text('随动幅度'), findsNothing);
     final header = find.text('高级手感与光影');
     await tap(header);
