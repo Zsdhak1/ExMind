@@ -32,6 +32,7 @@ class _WebAppReleasePlatformDelegate implements AppReleasePlatformDelegate {
     required String fileName,
     required void Function(int received, int total) onProgress,
     required bool Function() isCancelled,
+    bool Function(Uri uri)? validateUri,
   }) async {
     throw UnsupportedError('Web 端不使用原生二进制包更新');
   }

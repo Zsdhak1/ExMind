@@ -30,16 +30,16 @@ class WindowsUpdaterLauncher {
     return '${base.path}$sep$updatesFolderName$sep$logFileName';
   }
 
-  /// 优先使用更新包内自带的最新版 `exmind_updater.exe`，其次回退到当前安装目录已有副本。
+  /// 优先使用当前安装目录中已受信任的 `exmind_updater.exe`，仅在旧版安装缺失时回退到更新包内副本。
   static File? resolveUpdaterExecutable({
     required Directory payloadDir,
     required Directory installDir,
   }) {
     final sep = Platform.pathSeparator;
-    final fromPayload = File('${payloadDir.path}$sep$updaterExeName');
-    if (fromPayload.existsSync()) return fromPayload;
     final fromInstall = File('${installDir.path}$sep$updaterExeName');
     if (fromInstall.existsSync()) return fromInstall;
+    final fromPayload = File('${payloadDir.path}$sep$updaterExeName');
+    if (fromPayload.existsSync()) return fromPayload;
     return null;
   }
 
@@ -352,6 +352,8 @@ class _IoAppReleasePlatformDelegate implements AppReleasePlatformDelegate {
     return dir;
   }
 
+  static const int _maxDownloadRedirects = 5;
+
   @override
   Future<String> downloadToTempFile({
     required http.Client client,
@@ -360,7 +362,14 @@ class _IoAppReleasePlatformDelegate implements AppReleasePlatformDelegate {
     required String fileName,
     required void Function(int received, int total) onProgress,
     required bool Function() isCancelled,
+    bool Function(Uri uri)? validateUri,
   }) async {
+    final uriValidator =
+        validateUri ?? AppReleaseUpdateService.isAllowedDownloadUri;
+    if (!uriValidator(url)) {
+      throw HttpException('拒绝访问不受信任的下载地址：$url', uri: url);
+    }
+
     final dir = await _updateCacheDir(versionTag);
     final safeName = fileName.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
     final outFile = File('${dir.path}${Platform.pathSeparator}$safeName');
@@ -369,11 +378,48 @@ class _IoAppReleasePlatformDelegate implements AppReleasePlatformDelegate {
       await partFile.delete();
     }
 
-    final req = http.Request('GET', url);
-    req.headers['User-Agent'] = 'ExMind-AutoUpdater';
-    final streamed = await client.send(req).timeout(const Duration(seconds: 30));
+    var currentUri = url;
+    http.StreamedResponse? streamed;
+    for (var hop = 0; hop <= _maxDownloadRedirects; hop++) {
+      if (!uriValidator(currentUri)) {
+        throw HttpException('拒绝重定向到不受信任的下载地址：$currentUri', uri: currentUri);
+      }
+      final req = http.Request('GET', currentUri)
+        ..followRedirects = false
+        ..maxRedirects = 0;
+      req.headers['User-Agent'] = 'ExMind-AutoUpdater';
+      final response =
+          await client.send(req).timeout(const Duration(seconds: 30));
+      final status = response.statusCode;
+      if (status == 301 ||
+          status == 302 ||
+          status == 303 ||
+          status == 307 ||
+          status == 308) {
+        await response.stream.drain<void>();
+        final location = (response.headers['location'] ?? '').trim();
+        if (location.isEmpty) {
+          throw HttpException('下载重定向缺少目标地址', uri: currentUri);
+        }
+        currentUri = currentUri.resolve(location);
+        if (!uriValidator(currentUri)) {
+          throw HttpException('拒绝重定向到不受信任的下载地址：$currentUri', uri: currentUri);
+        }
+        if (hop == _maxDownloadRedirects) {
+          throw HttpException('下载重定向次数过多', uri: currentUri);
+        }
+        continue;
+      }
+      streamed = response;
+      break;
+    }
+
+    if (streamed == null) {
+      throw HttpException('下载重定向次数过多', uri: currentUri);
+    }
     if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
-      throw HttpException('下载失败（HTTP ${streamed.statusCode}）', uri: url);
+      await streamed.stream.drain<void>();
+      throw HttpException('下载失败（HTTP ${streamed.statusCode}）', uri: currentUri);
     }
 
     final total = streamed.contentLength ?? 0;

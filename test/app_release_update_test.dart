@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:aether_ui/aether_ui.dart';
 import 'package:archive/archive.dart';
+import 'package:cryptography/cryptography.dart' as crypt;
 import 'package:exmind/canvas/markdown_node_content.dart';
 import 'package:exmind/models/mind_map_project.dart';
 import 'package:exmind/models/node_chat.dart';
@@ -64,6 +65,33 @@ class _MemStorage implements ProjectStorageRepository {
       _projects[project.id] = project;
 }
 
+class _TestReleaseSigner {
+  _TestReleaseSigner._(this._keyPair, this.publicKeyBytes);
+
+  final crypt.SimpleKeyPair _keyPair;
+  final Uint8List publicKeyBytes;
+
+  static Future<_TestReleaseSigner> generate() async {
+    final algorithm = crypt.Ed25519();
+    final keyPair = await algorithm.newKeyPair();
+    final publicKey = await keyPair.extractPublicKey();
+    return _TestReleaseSigner._(
+      keyPair,
+      Uint8List.fromList(publicKey.bytes),
+    );
+  }
+
+  Future<String> signBase64(String content) async {
+    final raw = await signRaw(Uint8List.fromList(utf8.encode(content)));
+    return '${base64Encode(raw)}\n';
+  }
+
+  Future<Uint8List> signRaw(Uint8List bytes) async {
+    final sig = await crypt.Ed25519().sign(bytes, keyPair: _keyPair);
+    return Uint8List.fromList(sig.bytes);
+  }
+}
+
 class _FakePlatformDelegate implements AppReleasePlatformDelegate {
   _FakePlatformDelegate({
     this.isWindows = true,
@@ -109,6 +137,7 @@ class _FakePlatformDelegate implements AppReleasePlatformDelegate {
     required String fileName,
     required void Function(int received, int total) onProgress,
     required bool Function() isCancelled,
+    bool Function(Uri uri)? validateUri,
   }) async {
     if (onDownload != null) {
       return onDownload!(
@@ -230,8 +259,11 @@ void main() {
     });
 
     test('完整检测 -> SHA256 校验 -> beforeInstall 保存回调 -> 启动安装闭环', () async {
+      final signer = await _TestReleaseSigner.generate();
       final payload = Uint8List.fromList(utf8.encode('valid-windows-release-zip'));
       final expectedSha = AppReleaseUpdateService.sha256HexOfBytes(payload);
+      final sumsContent = '$expectedSha  ExMind-v1.2.0-windows-x64.zip\n';
+      final sumsSig = await signer.signBase64(sumsContent);
 
       final client = MockClient((req) async {
         if (req.url.path.endsWith('/releases/latest')) {
@@ -255,7 +287,13 @@ void main() {
                     'name': 'SHA256SUMS.txt',
                     'browser_download_url':
                         'https://github.com/Zsdhak1/ExMind/releases/download/v1.2.0/SHA256SUMS.txt',
-                    'size': 128,
+                    'size': sumsContent.length,
+                  },
+                  <String, Object?>{
+                    'name': 'SHA256SUMS.txt.sig',
+                    'browser_download_url':
+                        'https://github.com/Zsdhak1/ExMind/releases/download/v1.2.0/SHA256SUMS.txt.sig',
+                    'size': sumsSig.length,
                   },
                 ],
               }),
@@ -267,10 +305,10 @@ void main() {
           );
         }
         if (req.url.path.endsWith('SHA256SUMS.txt')) {
-          return http.Response(
-            '$expectedSha  ExMind-v1.2.0-windows-x64.zip\n',
-            200,
-          );
+          return http.Response(sumsContent, 200);
+        }
+        if (req.url.path.endsWith('SHA256SUMS.txt.sig')) {
+          return http.Response(sumsSig, 200);
         }
         return http.Response('not found', 404);
       });
@@ -283,6 +321,7 @@ void main() {
         currentVersion: const AppVersionInfo(version: '1.0.0', buildId: 'b1'),
         httpClient: client,
         platformDelegate: delegate,
+        releaseSigningPublicKey: signer.publicKeyBytes,
       );
 
       final hasUpdate = await service.checkForUpdate();
@@ -307,11 +346,20 @@ void main() {
     });
 
     test('SHA256 不匹配时严格中止安装并上报错误', () async {
+      final signer = await _TestReleaseSigner.generate();
       final payload = Uint8List.fromList(utf8.encode('tampered-bytes'));
       const wrongSha =
           '0000000000000000000000000000000000000000000000000000000000000000';
+      const sumsContent = '$wrongSha  ExMind-v1.3.0-windows-x64.zip\n';
+      final sumsSig = await signer.signBase64(sumsContent);
 
       final client = MockClient((req) async {
+        if (req.url.path.endsWith('SHA256SUMS.txt')) {
+          return http.Response(sumsContent, 200);
+        }
+        if (req.url.path.endsWith('SHA256SUMS.txt.sig')) {
+          return http.Response(sumsSig, 200);
+        }
         return http.Response(
           jsonEncode(<String, Object?>{
             'version': '1.3.0',
@@ -322,6 +370,16 @@ void main() {
                 'url': 'https://example.com/ExMind-v1.3.0-windows-x64.zip',
                 'size': payload.length,
                 'sha256': wrongSha,
+              },
+              <String, Object?>{
+                'name': 'SHA256SUMS.txt',
+                'url': 'https://example.com/SHA256SUMS.txt',
+                'size': sumsContent.length,
+              },
+              <String, Object?>{
+                'name': 'SHA256SUMS.txt.sig',
+                'url': 'https://example.com/SHA256SUMS.txt.sig',
+                'size': sumsSig.length,
               },
             ],
           }),
@@ -338,6 +396,7 @@ void main() {
         httpClient: client,
         platformDelegate: delegate,
         releaseApiUri: Uri.parse('https://example.com/latest.json'),
+        releaseSigningPublicKey: signer.publicKeyBytes,
       );
 
       expect(await service.checkForUpdate(), isTrue);
@@ -361,6 +420,7 @@ void main() {
       bool draft = false,
       String assetName = '',
       int size = 1024,
+      bool includeChecksumAssets = false,
     }) {
       final resolvedAsset = assetName.isEmpty
           ? 'ExMind-$tag-windows-x64.zip'
@@ -380,13 +440,31 @@ void main() {
                 'https://github.com/Zsdhak1/ExMind/releases/download/$tag/$resolvedAsset',
             'size': size,
           },
+          if (includeChecksumAssets) ...<Map<String, Object?>>[
+            <String, Object?>{
+              'name': 'SHA256SUMS.txt',
+              'browser_download_url':
+                  'https://github.com/Zsdhak1/ExMind/releases/download/$tag/SHA256SUMS.txt',
+              'size': 128,
+            },
+            <String, Object?>{
+              'name': 'SHA256SUMS.txt.sig',
+              'browser_download_url':
+                  'https://github.com/Zsdhak1/ExMind/releases/download/$tag/SHA256SUMS.txt.sig',
+              'size': 96,
+            },
+          ],
         ],
       };
     }
 
     test('默认正式版通道绝不推送测试版；开启后正确比较 beta.10 > beta.2 并可下载安装；关闭立即清零防串扰',
         () async {
+      final signer = await _TestReleaseSigner.generate();
       final payload = Uint8List.fromList(utf8.encode('beta-10-zip-bytes'));
+      final expectedSha = AppReleaseUpdateService.sha256HexOfBytes(payload);
+      final beta10Sums = '$expectedSha  ExMind-v1.1.0-beta.10-windows-x64.zip\n';
+      final beta10Sig = await signer.signBase64(beta10Sums);
       final requestedPaths = <String>[];
 
       final client = MockClient((req) async {
@@ -414,17 +492,25 @@ void main() {
                   tag: 'v1.1.0-beta.2',
                   prerelease: true,
                   size: payload.length,
+                  includeChecksumAssets: true,
                 ),
                 makeGhRelease(
                   tag: 'v1.1.0-beta.10',
                   prerelease: true,
                   size: payload.length,
+                  includeChecksumAssets: true,
                 ),
                 makeGhRelease(tag: 'v1.0.0', prerelease: false),
               ]),
             ),
             200,
           );
+        }
+        if (req.url.path.endsWith('SHA256SUMS.txt')) {
+          return http.Response(beta10Sums, 200);
+        }
+        if (req.url.path.endsWith('SHA256SUMS.txt.sig')) {
+          return http.Response(beta10Sig, 200);
         }
         return http.Response('not found', 404);
       });
@@ -438,6 +524,7 @@ void main() {
         httpClient: client,
         platformDelegate: delegate,
         persistPreferences: true,
+        releaseSigningPublicKey: signer.publicKeyBytes,
       );
       addTearDown(service.dispose);
 
@@ -767,7 +854,7 @@ void main() {
   });
 
   group('Windows 独立原生更新程序（WindowsUpdaterLauncher）测试', () {
-    test('优先定位更新包中的 exmind_updater.exe，缺失时回退安装目录，均缺失返回 null', () async {
+    test('优先定位已安装目录中的 exmind_updater.exe，缺失时回退更新包副本，均缺失返回 null', () async {
       final root = await Directory.systemTemp.createTemp('exmind_upd_test_');
       addTearDown(() async {
         if (await root.exists()) await root.delete(recursive: true);
@@ -787,27 +874,27 @@ void main() {
         isNull,
       );
 
-      // 2. 仅安装目录存在 -> 回退安装目录
-      final installUpdater = File(
-        '${installDir.path}${Platform.pathSeparator}${WindowsUpdaterLauncher.updaterExeName}',
-      );
-      await installUpdater.writeAsString('old-updater');
-      final resolvedFallback = WindowsUpdaterLauncher.resolveUpdaterExecutable(
-        payloadDir: payloadDir,
-        installDir: installDir,
-      );
-      expect(resolvedFallback?.path, installUpdater.path);
-
-      // 3. 更新包内存在新版更新程序 -> 优先使用更新包内副本
+      // 2. 仅更新包内存在 -> 回退更新包内副本
       final payloadUpdater = File(
         '${payloadDir.path}${Platform.pathSeparator}${WindowsUpdaterLauncher.updaterExeName}',
       );
       await payloadUpdater.writeAsString('new-updater');
+      final resolvedFallback = WindowsUpdaterLauncher.resolveUpdaterExecutable(
+        payloadDir: payloadDir,
+        installDir: installDir,
+      );
+      expect(resolvedFallback?.path, payloadUpdater.path);
+
+      // 3. 已安装目录存在受信任副本 -> 优先使用已安装目录副本，防止未受信任载荷抢先替换提权更新器
+      final installUpdater = File(
+        '${installDir.path}${Platform.pathSeparator}${WindowsUpdaterLauncher.updaterExeName}',
+      );
+      await installUpdater.writeAsString('installed-updater');
       final resolvedPreferred = WindowsUpdaterLauncher.resolveUpdaterExecutable(
         payloadDir: payloadDir,
         installDir: installDir,
       );
-      expect(resolvedPreferred?.path, payloadUpdater.path);
+      expect(resolvedPreferred?.path, installUpdater.path);
     });
 
     test('命令行参数构建完整透传中文与空格路径，不含任何 shell/PowerShell 包装', () {
@@ -1186,6 +1273,9 @@ void main() {
       );
 
       // 2. 校验阶段切换通道
+      final signer = await _TestReleaseSigner.generate();
+      final sumsContent = '$expectedSha  ExMind-v1.2.0-beta.2-windows-x64.zip\n';
+      final sumsSig = await signer.signBase64(sumsContent);
       delegate.deletedTempPaths.clear();
       useVerifyGate = true;
       await service.setIncludeBetaUpdates(true, recheck: false);
@@ -1203,7 +1293,13 @@ void main() {
                       'name': 'SHA256SUMS.txt',
                       'browser_download_url':
                           'https://github.com/Zsdhak1/ExMind/releases/download/v1.2.0-beta.2/SHA256SUMS.txt',
-                      'size': 128,
+                      'size': sumsContent.length,
+                    },
+                    <String, Object?>{
+                      'name': 'SHA256SUMS.txt.sig',
+                      'browser_download_url':
+                          'https://github.com/Zsdhak1/ExMind/releases/download/v1.2.0-beta.2/SHA256SUMS.txt.sig',
+                      'size': sumsSig.length,
                     },
                   ],
                 ),
@@ -1213,10 +1309,10 @@ void main() {
           );
         }
         if (req.url.path.endsWith('SHA256SUMS.txt')) {
-          return http.Response(
-            '$expectedSha  ExMind-v1.2.0-beta.2-windows-x64.zip\n',
-            200,
-          );
+          return http.Response(sumsContent, 200);
+        }
+        if (req.url.path.endsWith('SHA256SUMS.txt.sig')) {
+          return http.Response(sumsSig, 200);
         }
         return http.Response('not found', 404);
       });
@@ -1226,6 +1322,7 @@ void main() {
         platformDelegate: delegate,
         initialIncludeBeta: true,
         persistPreferences: false,
+        releaseSigningPublicKey: signer.publicKeyBytes,
       );
       addTearDown(service2.dispose);
       expect(await service2.checkForUpdate(), isTrue);
@@ -1245,8 +1342,16 @@ void main() {
 
     test('downloadUpdate 补拉 SHA256SUMS.txt：成功时放行，无法解析或不匹配时删除临时包并报错',
         () async {
+      final signer = await _TestReleaseSigner.generate();
       final payload = Uint8List.fromList(utf8.encode('verified-update-zip'));
       final expectedSha = AppReleaseUpdateService.sha256HexOfBytes(payload);
+      final validSums = '$expectedSha  ExMind-v1.4.0-windows-x64.zip\n';
+      final validSig = await signer.signBase64(validSums);
+      final missingEntrySums = '$expectedSha  Other-File.zip\n';
+      final missingEntrySig = await signer.signBase64(missingEntrySums);
+      const mismatchSums =
+          '0000000000000000000000000000000000000000000000000000000000000000  ExMind-v1.4.0-windows-x64.zip\n';
+      final mismatchSig = await signer.signBase64(mismatchSums);
       var checksumMode = 'fail_check';
 
       final client = MockClient((req) async {
@@ -1265,6 +1370,12 @@ void main() {
                           'https://github.com/Zsdhak1/ExMind/releases/download/v1.4.0/SHA256SUMS.txt',
                       'size': 128,
                     },
+                    <String, Object?>{
+                      'name': 'SHA256SUMS.txt.sig',
+                      'browser_download_url':
+                          'https://github.com/Zsdhak1/ExMind/releases/download/v1.4.0/SHA256SUMS.txt.sig',
+                      'size': 96,
+                    },
                   ],
                 ),
               ),
@@ -1278,22 +1389,24 @@ void main() {
             return http.Response('transient error', 503);
           }
           if (checksumMode == 'valid') {
-            return http.Response(
-              '$expectedSha  ExMind-v1.4.0-windows-x64.zip\n',
-              200,
-            );
+            return http.Response(validSums, 200);
           }
           if (checksumMode == 'missing_entry') {
-            return http.Response(
-              '$expectedSha  Other-File.zip\n',
-              200,
-            );
+            return http.Response(missingEntrySums, 200);
           }
           if (checksumMode == 'mismatch') {
-            return http.Response(
-              '0000000000000000000000000000000000000000000000000000000000000000  ExMind-v1.4.0-windows-x64.zip\n',
-              200,
-            );
+            return http.Response(mismatchSums, 200);
+          }
+        }
+        if (req.url.path.endsWith('SHA256SUMS.txt.sig')) {
+          if (checksumMode == 'valid') {
+            return http.Response(validSig, 200);
+          }
+          if (checksumMode == 'missing_entry') {
+            return http.Response(missingEntrySig, 200);
+          }
+          if (checksumMode == 'mismatch') {
+            return http.Response(mismatchSig, 200);
           }
         }
         return http.Response('not found', 404);
@@ -1305,6 +1418,7 @@ void main() {
         httpClient: client,
         platformDelegate: delegate,
         persistPreferences: false,
+        releaseSigningPublicKey: signer.publicKeyBytes,
       );
       addTearDown(service.dispose);
 
@@ -1476,6 +1590,7 @@ void main() {
           fileName: fileName,
           onProgress: (_, _) {},
           isCancelled: () => false,
+          validateUri: (uri) => uri.host == '127.0.0.1',
         ),
         throwsA(anyOf(isA<HttpException>(), isA<http.ClientException>())),
       );
@@ -1770,6 +1885,418 @@ void main() {
       expect(service.lastError, contains('每小时上限'));
       expect(service.lastError, contains('恢复'));
       expect(service.lastError, contains('登录 GitHub'));
+    });
+  });
+
+  group('HTTPS 白名单、强制 SHA-256 与 Ed25519 分离签名安全回归测试', () {
+    test('downloadUpdate 拒绝缺少 SHA256SUMS.txt 的发布（即便清单包含未签名 sha256 字段）',
+        () async {
+      final signer = await _TestReleaseSigner.generate();
+      final payload = Uint8List.fromList(utf8.encode('unsigned-release-zip'));
+      final sha = AppReleaseUpdateService.sha256HexOfBytes(payload);
+
+      final client = MockClient((req) async {
+        if (req.url.path.endsWith('/releases/latest')) {
+          return http.Response.bytes(
+            utf8.encode(
+              jsonEncode(<String, Object?>{
+                'tag_name': 'v2.0.0',
+                'name': 'ExMind v2.0.0',
+                'prerelease': false,
+                'assets': <Map<String, Object?>>[
+                  <String, Object?>{
+                    'name': 'ExMind-v2.0.0-windows-x64.zip',
+                    'browser_download_url':
+                        'https://github.com/Zsdhak1/ExMind/releases/download/v2.0.0/ExMind-v2.0.0-windows-x64.zip',
+                    'size': payload.length,
+                    'sha256': sha,
+                  },
+                ],
+              }),
+            ),
+            200,
+          );
+        }
+        return http.Response('not found', 404);
+      });
+
+      final delegate = _FakePlatformDelegate(fakePayload: payload);
+      final service = AppReleaseUpdateService(
+        currentVersion: const AppVersionInfo(version: '1.0.0', buildId: 's1'),
+        httpClient: client,
+        platformDelegate: delegate,
+        persistPreferences: false,
+        releaseSigningPublicKey: signer.publicKeyBytes,
+      );
+      addTearDown(service.dispose);
+
+      expect(await service.checkForUpdate(), isTrue);
+      expect(await service.downloadUpdate(), isFalse);
+      expect(service.phase, AppUpdatePhase.error);
+      expect(service.lastError, contains('SHA256SUMS.txt'));
+      expect(service.isReadyToInstall, isFalse);
+      expect(
+        delegate.deletedTempPaths,
+        contains('/tmp/v2.0.0/ExMind-v2.0.0-windows-x64.zip'),
+      );
+    });
+
+    test('downloadUpdate 拒绝 http:// 或非白名单域名的下载地址且不触发文件下载', () async {
+      final signer = await _TestReleaseSigner.generate();
+      final payload = Uint8List.fromList(utf8.encode('evil-payload'));
+      final sha = AppReleaseUpdateService.sha256HexOfBytes(payload);
+      final sumsContent = '$sha  ExMind-v2.0.1-windows-x64.zip\n';
+      final sumsSig = await signer.signBase64(sumsContent);
+
+      for (final badUrl in const <String>[
+        'http://github.com/Zsdhak1/ExMind/releases/download/v2.0.1/ExMind-v2.0.1-windows-x64.zip',
+        'https://evil.attacker.example/ExMind-v2.0.1-windows-x64.zip',
+        'https://exmind.hljup.cn/ExMind-v2.0.1-windows-x64.zip',
+        'https://github.com@evil.attacker.example/ExMind-v2.0.1-windows-x64.zip',
+      ]) {
+        var downloadInvoked = false;
+        var checksumFetched = false;
+        final client = MockClient((req) async {
+          if (req.url.path.endsWith('/releases/latest')) {
+            return http.Response.bytes(
+              utf8.encode(
+                jsonEncode(<String, Object?>{
+                  'tag_name': 'v2.0.1',
+                  'name': 'ExMind v2.0.1',
+                  'prerelease': false,
+                  'assets': <Map<String, Object?>>[
+                    <String, Object?>{
+                      'name': 'ExMind-v2.0.1-windows-x64.zip',
+                      'browser_download_url': badUrl,
+                      'size': payload.length,
+                    },
+                    <String, Object?>{
+                      'name': 'SHA256SUMS.txt',
+                      'browser_download_url':
+                          'https://github.com/Zsdhak1/ExMind/releases/download/v2.0.1/SHA256SUMS.txt',
+                      'size': sumsContent.length,
+                    },
+                    <String, Object?>{
+                      'name': 'SHA256SUMS.txt.sig',
+                      'browser_download_url':
+                          'https://github.com/Zsdhak1/ExMind/releases/download/v2.0.1/SHA256SUMS.txt.sig',
+                      'size': sumsSig.length,
+                    },
+                  ],
+                }),
+              ),
+              200,
+            );
+          }
+          if (req.url.path.endsWith('SHA256SUMS.txt') ||
+              req.url.path.endsWith('SHA256SUMS.txt.sig')) {
+            checksumFetched = true;
+          }
+          return http.Response('not found', 404);
+        });
+
+        final delegate = _FakePlatformDelegate(
+          fakePayload: payload,
+          onDownload: ({
+            required http.Client client,
+            required Uri url,
+            required String versionTag,
+            required String fileName,
+            required void Function(int received, int total) onProgress,
+            required bool Function() isCancelled,
+          }) async {
+            downloadInvoked = true;
+            return '/tmp/$versionTag/$fileName';
+          },
+        );
+        final service = AppReleaseUpdateService(
+          currentVersion: const AppVersionInfo(version: '1.0.0', buildId: 's1'),
+          httpClient: client,
+          platformDelegate: delegate,
+          persistPreferences: false,
+          releaseSigningPublicKey: signer.publicKeyBytes,
+        );
+
+        expect(await service.checkForUpdate(), isTrue);
+        expect(checksumFetched, isFalse);
+        expect(await service.downloadUpdate(), isFalse);
+        expect(downloadInvoked, isFalse);
+        expect(service.phase, AppUpdatePhase.error);
+        expect(service.lastError, contains('不受信任'));
+        service.dispose();
+      }
+    });
+
+    test('downloadUpdate 拒绝缺失或无效的 Ed25519 分离签名，放行合法签名及显式配置的受信任镜像',
+        () async {
+      final trustedSigner = await _TestReleaseSigner.generate();
+      final untrustedSigner = await _TestReleaseSigner.generate();
+      final payload = Uint8List.fromList(utf8.encode('signed-release-zip'));
+      final sha = AppReleaseUpdateService.sha256HexOfBytes(payload);
+      final sumsContent = '$sha  ExMind-v2.1.0-windows-x64.zip\n';
+      final validSig = await trustedSigner.signBase64(sumsContent);
+      final wrongKeySig = await untrustedSigner.signBase64(sumsContent);
+
+      // 1. 缺失 SHA256SUMS.txt.sig -> 拒绝
+      {
+        final client = MockClient((req) async {
+          if (req.url.path.endsWith('/releases/latest')) {
+            return http.Response.bytes(
+              utf8.encode(
+                jsonEncode(<String, Object?>{
+                  'tag_name': 'v2.1.0',
+                  'assets': <Map<String, Object?>>[
+                    <String, Object?>{
+                      'name': 'ExMind-v2.1.0-windows-x64.zip',
+                      'browser_download_url':
+                          'https://github.com/Zsdhak1/ExMind/releases/download/v2.1.0/ExMind-v2.1.0-windows-x64.zip',
+                      'size': payload.length,
+                    },
+                    <String, Object?>{
+                      'name': 'SHA256SUMS.txt',
+                      'browser_download_url':
+                          'https://github.com/Zsdhak1/ExMind/releases/download/v2.1.0/SHA256SUMS.txt',
+                      'size': sumsContent.length,
+                    },
+                  ],
+                }),
+              ),
+              200,
+            );
+          }
+          if (req.url.path.endsWith('SHA256SUMS.txt')) {
+            return http.Response(sumsContent, 200);
+          }
+          return http.Response('not found', 404);
+        });
+        final delegate = _FakePlatformDelegate(fakePayload: payload);
+        final service = AppReleaseUpdateService(
+          currentVersion: const AppVersionInfo(version: '1.0.0', buildId: 's1'),
+          httpClient: client,
+          platformDelegate: delegate,
+          persistPreferences: false,
+          releaseSigningPublicKey: trustedSigner.publicKeyBytes,
+        );
+        expect(await service.checkForUpdate(), isTrue);
+        expect(await service.downloadUpdate(), isFalse);
+        expect(service.phase, AppUpdatePhase.error);
+        expect(service.lastError, contains('SHA256SUMS.txt.sig'));
+        expect(delegate.deletedTempPaths, isNotEmpty);
+        service.dispose();
+      }
+
+      // 2. 使用错误私钥签名的 SHA256SUMS.txt.sig -> 拒绝
+      {
+        final client = MockClient((req) async {
+          if (req.url.path.endsWith('/releases/latest')) {
+            return http.Response.bytes(
+              utf8.encode(
+                jsonEncode(<String, Object?>{
+                  'tag_name': 'v2.1.0',
+                  'assets': <Map<String, Object?>>[
+                    <String, Object?>{
+                      'name': 'ExMind-v2.1.0-windows-x64.zip',
+                      'browser_download_url':
+                          'https://github.com/Zsdhak1/ExMind/releases/download/v2.1.0/ExMind-v2.1.0-windows-x64.zip',
+                      'size': payload.length,
+                    },
+                    <String, Object?>{
+                      'name': 'SHA256SUMS.txt',
+                      'browser_download_url':
+                          'https://github.com/Zsdhak1/ExMind/releases/download/v2.1.0/SHA256SUMS.txt',
+                      'size': sumsContent.length,
+                    },
+                    <String, Object?>{
+                      'name': 'SHA256SUMS.txt.sig',
+                      'browser_download_url':
+                          'https://github.com/Zsdhak1/ExMind/releases/download/v2.1.0/SHA256SUMS.txt.sig',
+                      'size': wrongKeySig.length,
+                    },
+                  ],
+                }),
+              ),
+              200,
+            );
+          }
+          if (req.url.path.endsWith('SHA256SUMS.txt')) {
+            return http.Response(sumsContent, 200);
+          }
+          if (req.url.path.endsWith('SHA256SUMS.txt.sig')) {
+            return http.Response(wrongKeySig, 200);
+          }
+          return http.Response('not found', 404);
+        });
+        final delegate = _FakePlatformDelegate(fakePayload: payload);
+        final service = AppReleaseUpdateService(
+          currentVersion: const AppVersionInfo(version: '1.0.0', buildId: 's1'),
+          httpClient: client,
+          platformDelegate: delegate,
+          persistPreferences: false,
+          releaseSigningPublicKey: trustedSigner.publicKeyBytes,
+        );
+        expect(await service.checkForUpdate(), isTrue);
+        expect(service.availableRelease?.matchedAsset?.sha256, isNull);
+        expect(await service.downloadUpdate(), isFalse);
+        expect(service.phase, AppUpdatePhase.error);
+        expect(service.lastError, contains('签名'));
+        expect(delegate.deletedTempPaths, isNotEmpty);
+        service.dispose();
+      }
+
+      // 3. 显式配置的受信任镜像域名 + 合法 Ed25519 签名 -> 放行
+      {
+        final client = MockClient((req) async {
+          if (req.url.path.endsWith('/releases/latest')) {
+            return http.Response.bytes(
+              utf8.encode(
+                jsonEncode(<String, Object?>{
+                  'tag_name': 'v2.1.0',
+                  'assets': <Map<String, Object?>>[
+                    <String, Object?>{
+                      'name': 'ExMind-v2.1.0-windows-x64.zip',
+                      'browser_download_url':
+                          'https://mirror.trusted.example/releases/v2.1.0/ExMind-v2.1.0-windows-x64.zip',
+                      'size': payload.length,
+                    },
+                    <String, Object?>{
+                      'name': 'SHA256SUMS.txt',
+                      'browser_download_url':
+                          'https://mirror.trusted.example/releases/v2.1.0/SHA256SUMS.txt',
+                      'size': sumsContent.length,
+                    },
+                    <String, Object?>{
+                      'name': 'SHA256SUMS.txt.sig',
+                      'browser_download_url':
+                          'https://mirror.trusted.example/releases/v2.1.0/SHA256SUMS.txt.sig',
+                      'size': validSig.length,
+                    },
+                  ],
+                }),
+              ),
+              200,
+            );
+          }
+          if (req.url.path.endsWith('SHA256SUMS.txt')) {
+            return http.Response(sumsContent, 200);
+          }
+          if (req.url.path.endsWith('SHA256SUMS.txt.sig')) {
+            return http.Response(validSig, 200);
+          }
+          return http.Response('not found', 404);
+        });
+        final delegate = _FakePlatformDelegate(fakePayload: payload);
+        final service = AppReleaseUpdateService(
+          currentVersion: const AppVersionInfo(version: '1.0.0', buildId: 's1'),
+          httpClient: client,
+          platformDelegate: delegate,
+          persistPreferences: false,
+          allowedDownloadHosts: const <String>['mirror.trusted.example'],
+          releaseSigningPublicKey: trustedSigner.publicKeyBytes,
+        );
+        expect(await service.checkForUpdate(), isTrue);
+        expect(await service.downloadUpdate(), isTrue);
+        expect(service.phase, AppUpdatePhase.readyToInstall);
+        service.dispose();
+      }
+    });
+
+    test('downloadToTempFile 拦截非 HTTPS / 非白名单地址及不安全重定向，放行白名单 HTTPS 重定向',
+        () async {
+      final delegate = createAppReleasePlatformDelegate();
+      final tag = 'test_redir_${DateTime.now().microsecondsSinceEpoch}';
+      final updateDir = Directory(
+        '${Directory.systemTemp.path}${Platform.pathSeparator}'
+        'exmind_updates${Platform.pathSeparator}$tag',
+      );
+      addTearDown(() async {
+        if (await updateDir.exists()) {
+          await updateDir.delete(recursive: true);
+        }
+      });
+
+      // 1. 拒绝初始 http:// 或非白名单域名（不发送任何请求）
+      var sentRequests = 0;
+      final neverSendClient = MockClient((req) async {
+        sentRequests++;
+        return http.Response('unexpected', 200);
+      });
+      await expectLater(
+        delegate.downloadToTempFile(
+          client: neverSendClient,
+          url: Uri.parse('http://github.com/Zsdhak1/ExMind/releases/download/v2.0.0/pkg.zip'),
+          versionTag: tag,
+          fileName: 'pkg.zip',
+          onProgress: (_, _) {},
+          isCancelled: () => false,
+        ),
+        throwsA(isA<HttpException>()),
+      );
+      await expectLater(
+        delegate.downloadToTempFile(
+          client: neverSendClient,
+          url: Uri.parse('https://evil.example.com/pkg.zip'),
+          versionTag: tag,
+          fileName: 'pkg.zip',
+          onProgress: (_, _) {},
+          isCancelled: () => false,
+        ),
+        throwsA(isA<HttpException>()),
+      );
+      expect(sentRequests, 0);
+
+      // 2. 拒绝从 github.com 重定向到非白名单或 http:// 目标
+      final badRedirectClient = MockClient((req) async {
+        expect(req.followRedirects, isFalse);
+        if (req.url.host == 'github.com') {
+          return http.Response(
+            '',
+            302,
+            headers: const <String, String>{
+              'location': 'https://evil.example.com/malicious.zip',
+            },
+          );
+        }
+        return http.Response('should not reach evil host', 200);
+      });
+      await expectLater(
+        delegate.downloadToTempFile(
+          client: badRedirectClient,
+          url: Uri.parse('https://github.com/Zsdhak1/ExMind/releases/download/v2.0.0/pkg.zip'),
+          versionTag: tag,
+          fileName: 'pkg.zip',
+          onProgress: (_, _) {},
+          isCancelled: () => false,
+        ),
+        throwsA(isA<HttpException>()),
+      );
+
+      // 3. 放行从 github.com 重定向到 release-assets.githubusercontent.com
+      final goodRedirectClient = MockClient((req) async {
+        expect(req.followRedirects, isFalse);
+        if (req.url.host == 'github.com') {
+          return http.Response(
+            '',
+            302,
+            headers: const <String, String>{
+              'location':
+                  'https://release-assets.githubusercontent.com/github-production-release-asset/pkg.zip',
+            },
+          );
+        }
+        if (req.url.host == 'release-assets.githubusercontent.com') {
+          return http.Response.bytes(utf8.encode('trusted-zip-content'), 200);
+        }
+        return http.Response('not found', 404);
+      });
+      final savedPath = await delegate.downloadToTempFile(
+        client: goodRedirectClient,
+        url: Uri.parse('https://github.com/Zsdhak1/ExMind/releases/download/v2.0.0/pkg.zip'),
+        versionTag: tag,
+        fileName: 'pkg.zip',
+        onProgress: (_, _) {},
+        isCancelled: () => false,
+      );
+      expect(await File(savedPath).readAsString(), 'trusted-zip-content');
     });
   });
 }

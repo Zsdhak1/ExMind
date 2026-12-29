@@ -369,7 +369,7 @@ jobs:
           path: release-staging
           merge-multiple: true
 
-      - name: Generate SHA256SUMS.txt and latest.json manifest
+      - name: Generate SHA256SUMS.txt, sign with Ed25519, and build latest.json manifest
         shell: bash
         env:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
@@ -378,8 +378,11 @@ jobs:
           RELEASE_BUILD_ID: ${{ needs.prepare.outputs.build_id }}
           RELEASE_BUILT_AT: ${{ needs.prepare.outputs.built_at }}
           RELEASE_REPO: ${{ github.repository }}
+          RELEASE_SIGNING_PRIVATE_KEY_B64: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY_BASE64 }}
         run: |
           set -euo pipefail
+          umask 077
+          : "${RELEASE_SIGNING_PRIVATE_KEY_B64:?Missing RELEASE_SIGNING_PRIVATE_KEY_BASE64}"
           cd release-staging
           FILES=()
           for f in ExMind-*; do
@@ -391,6 +394,17 @@ jobs:
             exit 1
           fi
           sha256sum "${FILES[@]}" > SHA256SUMS.txt
+
+          SIGNING_KEY="$(mktemp)"
+          VERIFY_PUB="$(mktemp)"
+          trap 'rm -f "${SIGNING_KEY}" "${VERIFY_PUB}" SHA256SUMS.txt.sig.bin' EXIT
+          printf '%s' "${RELEASE_SIGNING_PRIVATE_KEY_B64}" | base64 --decode > "${SIGNING_KEY}"
+          openssl pkeyutl -sign -inkey "${SIGNING_KEY}" -rawin -in SHA256SUMS.txt -out SHA256SUMS.txt.sig.bin
+          openssl pkey -in "${SIGNING_KEY}" -pubout -out "${VERIFY_PUB}"
+          openssl pkeyutl -verify -pubin -inkey "${VERIFY_PUB}" -rawin -in SHA256SUMS.txt -sigfile SHA256SUMS.txt.sig.bin
+          base64 -w 0 SHA256SUMS.txt.sig.bin > SHA256SUMS.txt.sig
+          printf '\n' >> SHA256SUMS.txt.sig
+          rm -f SHA256SUMS.txt.sig.bin
 
           python3 - <<'PY'
           import hashlib, json, os, pathlib
@@ -411,6 +425,14 @@ jobs:
                   "size": p.stat().st_size,
                   "sha256": h,
                   "url": f"https://github.com/{repo}/releases/download/{tag}/{p.name}",
+              })
+
+          for extra_name in ("SHA256SUMS.txt", "SHA256SUMS.txt.sig"):
+              extra_path = pathlib.Path(extra_name)
+              assets.append({
+                  "name": extra_name,
+                  "size": extra_path.stat().st_size,
+                  "url": f"https://github.com/{repo}/releases/download/{tag}/{extra_name}",
               })
 
           manifest = {
@@ -442,4 +464,5 @@ jobs:
           files: |
             release-staging/ExMind-*
             release-staging/SHA256SUMS.txt
+            release-staging/SHA256SUMS.txt.sig
             release-staging/latest.json

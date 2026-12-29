@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
+import 'package:cryptography/cryptography.dart' as crypt;
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -203,6 +204,7 @@ abstract class AppReleasePlatformDelegate {
     required String fileName,
     required void Function(int received, int total) onProgress,
     required bool Function() isCancelled,
+    bool Function(Uri uri)? validateUri,
   });
 
   /// 计算已下载文件的 SHA-256 十六进制摘要。
@@ -248,6 +250,35 @@ class AppReleaseUpdateService extends ChangeNotifier {
 
   static const String betaChannelPrefsKey = 'exmind.update.include_beta_channel';
 
+  /// 默认受信任的更新包与校验文件下载域名白名单（仅允许 HTTPS）。
+  static const Set<String> defaultAllowedDownloadHosts = <String>{
+    'github.com',
+    'objects.githubusercontent.com',
+    'release-assets.githubusercontent.com',
+  };
+
+  /// 可选逗号分隔的受信任镜像下载域名（通过 `--dart-define=EXMIND_UPDATE_ALLOWED_HOSTS=...` 注入）。
+  static const String extraAllowedDownloadHostsEnv = String.fromEnvironment(
+    'EXMIND_UPDATE_ALLOWED_HOSTS',
+    defaultValue: '',
+  );
+
+  /// 内置离线 Ed25519 发布签名公钥（32 字节 Base64）。
+  ///
+  /// 正式发版流水线需在 GitHub Secrets 配置对应的 `RELEASE_SIGNING_PRIVATE_KEY_BASE64`，
+  /// 也可在构建时通过 `--dart-define=EXMIND_RELEASE_PUBLIC_KEY=<base64>` 轮换公钥。
+  static const String defaultReleaseSigningPublicKeyBase64 =
+      'ReUYW71E//RkpUkCNBsW9bdwUaS6l0aYpdI+K2tpoPw=';
+
+  static const String configuredReleaseSigningPublicKeyBase64 =
+      String.fromEnvironment(
+    'EXMIND_RELEASE_PUBLIC_KEY',
+    defaultValue: '',
+  );
+
+  static final RegExp _sha256HexPattern = RegExp(r'^[a-f0-9]{64}$');
+  static const int _maxValidatedRedirects = 5;
+
   AppReleaseUpdateService({
     AppVersionInfo? currentVersion,
     http.Client? httpClient,
@@ -259,6 +290,9 @@ class AppReleaseUpdateService extends ChangeNotifier {
     this._authTokenProvider,
     bool initialIncludeBeta = false,
     bool? persistPreferences,
+    Iterable<String>? allowedDownloadHosts,
+    List<int>? releaseSigningPublicKey,
+    String? releaseSigningPublicKeyBase64,
     this.checkInterval = const Duration(minutes: 30),
     this.initialDelay = const Duration(seconds: 8),
   })  : _currentVersion = currentVersion ?? AppVersionInfo.current,
@@ -279,6 +313,17 @@ class AppReleaseUpdateService extends ChangeNotifier {
                         (repository ?? defaultRepo).trim() == defaultRepo)
                     ? Uri.tryParse(defaultProxyBaseUrl.trim())
                     : null)),
+        _allowedDownloadHosts = _buildAllowedDownloadHosts(
+          extraHosts: allowedDownloadHosts,
+          customManifestUri: releaseApiUri ??
+              (customManifestUrl.trim().isNotEmpty
+                  ? Uri.tryParse(customManifestUrl.trim())
+                  : null),
+        ),
+        _releaseSigningPublicKey = _resolveSigningPublicKey(
+          rawKey: releaseSigningPublicKey,
+          base64Key: releaseSigningPublicKeyBase64,
+        ),
         _includeBetaUpdates = initialIncludeBeta,
         _persistPreferences =
             persistPreferences ?? (httpClient == null && platformDelegate == null);
@@ -290,10 +335,131 @@ class AppReleaseUpdateService extends ChangeNotifier {
   final String _repository;
   final Uri? _customUri;
   final Uri? _proxyBaseUri;
+  final Set<String> _allowedDownloadHosts;
+  final Uint8List? _releaseSigningPublicKey;
   String? Function()? _authTokenProvider;
   final bool _persistPreferences;
   final Duration checkInterval;
   final Duration initialDelay;
+
+  static Set<String> _buildAllowedDownloadHosts({
+    Iterable<String>? extraHosts,
+    Uri? customManifestUri,
+  }) {
+    final hosts = <String>{...defaultAllowedDownloadHosts};
+    for (final raw in extraAllowedDownloadHostsEnv.split(',')) {
+      final normalized = raw.trim().toLowerCase();
+      if (normalized.isNotEmpty) {
+        hosts.add(normalized);
+      }
+    }
+    if (extraHosts != null) {
+      for (final raw in extraHosts) {
+        final normalized = raw.trim().toLowerCase();
+        if (normalized.isNotEmpty) {
+          hosts.add(normalized);
+        }
+      }
+    }
+    if (customManifestUri != null &&
+        customManifestUri.scheme.toLowerCase() == 'https' &&
+        customManifestUri.host.isNotEmpty) {
+      hosts.add(customManifestUri.host.toLowerCase());
+    }
+    return Set<String>.unmodifiable(hosts);
+  }
+
+  static Uint8List? _resolveSigningPublicKey({
+    List<int>? rawKey,
+    String? base64Key,
+  }) {
+    if (rawKey != null) {
+      return rawKey.length == 32 ? Uint8List.fromList(rawKey) : null;
+    }
+    final candidate = (base64Key ?? '').trim().isNotEmpty
+        ? base64Key!.trim()
+        : (configuredReleaseSigningPublicKeyBase64.trim().isNotEmpty
+            ? configuredReleaseSigningPublicKeyBase64.trim()
+            : defaultReleaseSigningPublicKeyBase64);
+    return decodeEd25519PublicKey(candidate);
+  }
+
+  /// 校验下载/校验文件 URI 是否为受信任的 HTTPS 域名白名单地址。
+  static bool isAllowedDownloadUri(
+    Uri? uri, {
+    Set<String> allowedHosts = defaultAllowedDownloadHosts,
+  }) {
+    if (uri == null) return false;
+    if (uri.scheme.toLowerCase() != 'https') return false;
+    if (uri.host.isEmpty || uri.userInfo.isNotEmpty) return false;
+    if (uri.hasPort && uri.port != 443) return false;
+    return allowedHosts.contains(uri.host.toLowerCase());
+  }
+
+  /// 使用当前服务实例配置的受信任域名白名单校验下载 URI。
+  bool isTrustedDownloadUri(Uri? uri) =>
+      isAllowedDownloadUri(uri, allowedHosts: _allowedDownloadHosts);
+
+  /// 校验字符串是否为合法的 64 位小写十六进制 SHA-256 摘要。
+  static bool isValidSha256Hex(String value) =>
+      _sha256HexPattern.hasMatch(value.trim().toLowerCase());
+
+  /// 解码 Base64 编码的 32 字节 Ed25519 公钥。
+  static Uint8List? decodeEd25519PublicKey(String rawBase64) {
+    final trimmed = rawBase64.trim();
+    if (trimmed.isEmpty) return null;
+    try {
+      final decoded = base64Decode(trimmed);
+      if (decoded.length != 32) return null;
+      return Uint8List.fromList(decoded);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 解码 64 字节 Ed25519 分离签名（同时兼容原始 64 字节二进制与 Base64 文本格式）。
+  static Uint8List? decodeEd25519Signature(Uint8List rawBytes) {
+    if (rawBytes.length == 64) {
+      return rawBytes;
+    }
+    try {
+      final text = utf8.decode(rawBytes, allowMalformed: false).trim();
+      if (text.isEmpty) return null;
+      final decoded = base64Decode(text);
+      if (decoded.length != 64) return null;
+      return Uint8List.fromList(decoded);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 使用固定 Ed25519 公钥验证 `SHA256SUMS.txt` 的分离签名。
+  static Future<bool> verifyDetachedSignature({
+    required Uint8List messageBytes,
+    required Uint8List signatureBytes,
+    required Uint8List publicKeyBytes,
+  }) async {
+    if (publicKeyBytes.length != 32) return false;
+    final decodedSig = decodeEd25519Signature(signatureBytes);
+    if (decodedSig == null) return false;
+    try {
+      final algorithm = crypt.Ed25519();
+      final publicKey = crypt.SimplePublicKey(
+        publicKeyBytes,
+        type: crypt.KeyPairType.ed25519,
+      );
+      final signature = crypt.Signature(
+        decodedSig,
+        publicKey: publicKey,
+      );
+      return await algorithm.verify(
+        messageBytes,
+        signature: signature,
+      );
+    } catch (_) {
+      return false;
+    }
+  }
 
   final Map<String, String> _etagByEndpoint = <String, String>{};
   final Map<String, List<AppReleaseInfo>> _cachedReleasesByEndpoint =
@@ -626,7 +792,13 @@ class AppReleaseUpdateService extends ChangeNotifier {
   }
 
   List<Uri> _resolveCandidateUris({required bool includeBeta}) {
-    if (_customUri != null) return <Uri>[_customUri];
+    if (_customUri != null) {
+      if (_customUri.scheme.toLowerCase() != 'https' ||
+          _customUri.host.isEmpty) {
+        return const <Uri>[];
+      }
+      return <Uri>[_customUri];
+    }
     final direct = Uri.parse(
       includeBeta
           ? 'https://api.github.com/repos/$_repository/releases?per_page=20'
@@ -634,7 +806,7 @@ class AppReleaseUpdateService extends ChangeNotifier {
     );
     final proxy = _proxyBaseUri;
     if (proxy != null &&
-        proxy.hasScheme &&
+        proxy.scheme.toLowerCase() == 'https' &&
         proxy.host.isNotEmpty &&
         _repository == defaultRepo) {
       final base = proxy.toString().replaceAll(RegExp(r'/+$'), '');
@@ -646,6 +818,112 @@ class AppReleaseUpdateService extends ChangeNotifier {
       return <Uri>[proxyUri, direct];
     }
     return <Uri>[direct];
+  }
+
+  /// 发起严格校验 HTTPS 域名白名单及每一跳重定向目标的 GET 请求（用于拉取校验清单与签名文件）。
+  Future<http.Response> _getValidatedDownloadResource(
+    Uri initialUri, {
+    Duration timeout = const Duration(seconds: 10),
+  }) async {
+    var currentUri = initialUri;
+    for (var hop = 0; hop <= _maxValidatedRedirects; hop++) {
+      if (!isTrustedDownloadUri(currentUri)) {
+        throw FormatException('拒绝访问不受信任的下载地址：$currentUri');
+      }
+      final req = http.Request('GET', currentUri)
+        ..followRedirects = false
+        ..maxRedirects = 0;
+      req.headers['User-Agent'] = 'ExMind-AutoUpdater';
+      final streamed = await _httpClient.send(req).timeout(timeout);
+      final status = streamed.statusCode;
+      if (status == 301 ||
+          status == 302 ||
+          status == 303 ||
+          status == 307 ||
+          status == 308) {
+        await streamed.stream.drain<void>();
+        final location = (streamed.headers['location'] ?? '').trim();
+        if (location.isEmpty) {
+          throw FormatException('下载重定向缺少 Location 目标地址');
+        }
+        currentUri = currentUri.resolve(location);
+        if (hop == _maxValidatedRedirects) {
+          throw FormatException('下载重定向次数过多');
+        }
+        continue;
+      }
+      return await http.Response.fromStream(streamed).timeout(timeout);
+    }
+    throw FormatException('下载重定向次数过多');
+  }
+
+  /// 下载并校验 `SHA256SUMS.txt` 与 `SHA256SUMS.txt.sig`（强制 HTTPS 白名单 + Ed25519 签名验证）。
+  Future<({Map<String, String>? sums, String? error})>
+      _fetchAndVerifySignedChecksums(AppReleaseInfo release) async {
+    final publicKey = _releaseSigningPublicKey;
+    if (publicKey == null || publicKey.length != 32) {
+      return (sums: null, error: '内置发布签名公钥无效，已拒绝安装以保障安全');
+    }
+
+    final checksumAsset = release.assets.cast<ReleaseAssetInfo?>().firstWhere(
+          (a) => a != null && a.name.toUpperCase() == 'SHA256SUMS.TXT',
+          orElse: () => null,
+        );
+    if (checksumAsset == null || checksumAsset.downloadUrl.isEmpty) {
+      return (sums: null, error: '发布版本缺少 SHA256SUMS.txt 校验清单，已拒绝安装以保障安全');
+    }
+
+    final signatureAsset = release.assets.cast<ReleaseAssetInfo?>().firstWhere(
+          (a) => a != null && a.name.toUpperCase() == 'SHA256SUMS.TXT.SIG',
+          orElse: () => null,
+        );
+    if (signatureAsset == null || signatureAsset.downloadUrl.isEmpty) {
+      return (
+        sums: null,
+        error: '发布版本缺少 SHA256SUMS.txt.sig 数字签名文件，已拒绝安装以保障安全',
+      );
+    }
+
+    final checksumUri = Uri.tryParse(checksumAsset.downloadUrl);
+    final signatureUri = Uri.tryParse(signatureAsset.downloadUrl);
+    if (!isTrustedDownloadUri(checksumUri) ||
+        !isTrustedDownloadUri(signatureUri)) {
+      return (
+        sums: null,
+        error: '校验清单或签名文件下载地址不受信任（仅允许受信任 HTTPS 发布源）',
+      );
+    }
+
+    try {
+      final sumRes = await _getValidatedDownloadResource(checksumUri!);
+      if (sumRes.statusCode != 200) {
+        return (
+          sums: null,
+          error: '未能获取安装包 SHA-256 校验清单（HTTP ${sumRes.statusCode}），已拒绝安装以保障安全',
+        );
+      }
+      final sigRes = await _getValidatedDownloadResource(signatureUri!);
+      if (sigRes.statusCode != 200) {
+        return (
+          sums: null,
+          error: '未能获取安装包数字签名文件（HTTP ${sigRes.statusCode}），已拒绝安装以保障安全',
+        );
+      }
+
+      final validSignature = await verifyDetachedSignature(
+        messageBytes: sumRes.bodyBytes,
+        signatureBytes: sigRes.bodyBytes,
+        publicKeyBytes: publicKey,
+      );
+      if (!validSignature) {
+        return (sums: null, error: 'SHA256SUMS.txt 数字签名验证失败，已拒绝安装以保障安全');
+      }
+
+      final parsed = parseSha256Sums(utf8.decode(sumRes.bodyBytes));
+      return (sums: parsed, error: null);
+    } catch (_) {
+      return (sums: null, error: '拉取或验证签名校验清单失败，已拒绝安装以保障安全');
+    }
   }
 
   Map<String, String> _buildRequestHeaders(
@@ -929,27 +1207,16 @@ class AppReleaseUpdateService extends ChangeNotifier {
         architectures: archs,
       );
 
-      // 若发布包附带 SHA256SUMS.txt，顺手解析目标包的校验和
-      if (matched != null && (matched.sha256 == null || matched.sha256!.isEmpty)) {
-        final checksumAsset = release.assets.cast<ReleaseAssetInfo?>().firstWhere(
-              (a) => a != null && a.name.toUpperCase() == 'SHA256SUMS.TXT',
-              orElse: () => null,
-            );
-        if (checksumAsset != null && checksumAsset.downloadUrl.isNotEmpty) {
-          try {
-            final sumRes = await _httpClient
-                .get(Uri.parse(checksumAsset.downloadUrl))
-                .timeout(const Duration(seconds: 10));
-            if (sumRes.statusCode == 200) {
-              final map = parseSha256Sums(utf8.decode(sumRes.bodyBytes));
-              final expected = map[matched.name];
-              if (expected != null && expected.isNotEmpty) {
-                matched = matched.copyWith(sha256: expected);
-              }
-            }
-          } catch (_) {
-            // 校验清单读取失败时不阻断发现新版本
-          }
+      // 仅当安装包与校验/签名文件均来自受信任 HTTPS 发布源且通过 Ed25519 验签时，才预填充 SHA-256 摘要
+      if (matched != null &&
+          isTrustedDownloadUri(Uri.tryParse(matched.downloadUrl))) {
+        final verified = await _fetchAndVerifySignedChecksums(release);
+        if (_disposed || _channelEpoch != requestEpoch) {
+          return false;
+        }
+        final expected = (verified.sums?[matched.name] ?? '').trim().toLowerCase();
+        if (isValidSha256Hex(expected)) {
+          matched = matched.copyWith(sha256: expected);
         }
       }
 
@@ -1018,6 +1285,14 @@ class AppReleaseUpdateService extends ChangeNotifier {
     }
     if (isDownloading || isInstalling) return false;
 
+    final assetUri = Uri.tryParse(asset.downloadUrl);
+    if (!isTrustedDownloadUri(assetUri)) {
+      _lastError = '更新包下载地址不受信任（仅允许受信任 HTTPS 发布源），已拒绝下载';
+      _phase = AppUpdatePhase.error;
+      _safeNotify();
+      return false;
+    }
+
     final requestEpoch = _channelEpoch;
     _cancelRequested = false;
     _downloadedBytes = 0;
@@ -1032,7 +1307,7 @@ class AppReleaseUpdateService extends ChangeNotifier {
     try {
       final path = await _platform.downloadToTempFile(
         client: _httpClient,
-        url: Uri.parse(asset.downloadUrl),
+        url: assetUri!,
         versionTag: release.tagName,
         fileName: asset.name,
         onProgress: (received, total) {
@@ -1043,6 +1318,7 @@ class AppReleaseUpdateService extends ChangeNotifier {
         },
         isCancelled: () =>
             _cancelRequested || _disposed || _channelEpoch != requestEpoch,
+        validateUri: isTrustedDownloadUri,
       );
       downloadedPath = path;
 
@@ -1060,85 +1336,71 @@ class AppReleaseUpdateService extends ChangeNotifier {
         return false;
       }
 
-      var expectedSha = asset.sha256?.trim().toLowerCase() ?? '';
-      final checksumAsset = release.assets.cast<ReleaseAssetInfo?>().firstWhere(
-            (a) => a != null && a.name.toUpperCase() == 'SHA256SUMS.TXT',
-            orElse: () => null,
-          );
-      if (expectedSha.isEmpty && checksumAsset != null) {
-        if (checksumAsset.downloadUrl.isNotEmpty) {
-          try {
-            final sumRes = await _httpClient
-                .get(Uri.parse(checksumAsset.downloadUrl))
-                .timeout(const Duration(seconds: 10));
-            if (_disposed || _channelEpoch != requestEpoch) {
-              await _deleteTempFileSafely(path);
-              return false;
-            }
-            if (_cancelRequested) {
-              await _deleteTempFileSafely(path);
-              _phase = _availableRelease != null
-                  ? AppUpdatePhase.available
-                  : AppUpdatePhase.idle;
-              _statusMessage = '已取消下载';
-              _safeNotify();
-              return false;
-            }
-            if (sumRes.statusCode == 200) {
-              final map = parseSha256Sums(utf8.decode(sumRes.bodyBytes));
-              expectedSha = (map[asset.name] ?? '').trim().toLowerCase();
-            }
-          } catch (_) {
-            if (_disposed || _channelEpoch != requestEpoch) {
-              await _deleteTempFileSafely(path);
-              return false;
-            }
-            if (_cancelRequested) {
-              await _deleteTempFileSafely(path);
-              _phase = _availableRelease != null
-                  ? AppUpdatePhase.available
-                  : AppUpdatePhase.idle;
-              _statusMessage = '已取消下载';
-              _safeNotify();
-              return false;
-            }
-          }
-        }
-        if (expectedSha.isEmpty) {
-          await _deleteTempFileSafely(path);
-          _lastError = '未能获取安装包 SHA-256 校验值，已拒绝安装以保障安全';
-          _phase = AppUpdatePhase.error;
-          _safeNotify();
-          return false;
-        }
+      _phase = AppUpdatePhase.verifying;
+      _statusMessage = '正在验证数字签名并校验安装包完整性 (SHA-256)...';
+      _safeNotify();
+
+      final verified = await _fetchAndVerifySignedChecksums(release);
+      if (_disposed || _channelEpoch != requestEpoch) {
+        await _deleteTempFileSafely(path);
+        return false;
+      }
+      if (_cancelRequested) {
+        await _deleteTempFileSafely(path);
+        _phase = _availableRelease != null
+            ? AppUpdatePhase.available
+            : AppUpdatePhase.idle;
+        _statusMessage = '已取消下载';
+        _safeNotify();
+        return false;
+      }
+      if (verified.sums == null) {
+        await _deleteTempFileSafely(path);
+        _lastError = verified.error ?? '未能验证安装包数字签名与校验清单，已拒绝安装以保障安全';
+        _phase = AppUpdatePhase.error;
+        _safeNotify();
+        return false;
       }
 
-      if (expectedSha.isNotEmpty) {
-        _phase = AppUpdatePhase.verifying;
-        _statusMessage = '正在校验安装包完整性 (SHA-256)...';
+      final expectedSha = (verified.sums![asset.name] ?? '').trim().toLowerCase();
+      if (!isValidSha256Hex(expectedSha)) {
+        await _deleteTempFileSafely(path);
+        _lastError = '未能获取有效的安装包 SHA-256 校验值，已拒绝安装以保障安全';
+        _phase = AppUpdatePhase.error;
         _safeNotify();
-        final actualSha =
-            (await _platform.computeFileSha256(path)).trim().toLowerCase();
-        if (_disposed || _channelEpoch != requestEpoch) {
-          await _deleteTempFileSafely(path);
-          return false;
-        }
-        if (_cancelRequested) {
-          await _deleteTempFileSafely(path);
-          _phase = _availableRelease != null
-              ? AppUpdatePhase.available
-              : AppUpdatePhase.idle;
-          _statusMessage = '已取消下载';
-          _safeNotify();
-          return false;
-        }
-        if (actualSha != expectedSha) {
-          await _deleteTempFileSafely(path);
-          _lastError = '安装包 SHA-256 校验失败，请重试下载';
-          _phase = AppUpdatePhase.error;
-          _safeNotify();
-          return false;
-        }
+        return false;
+      }
+
+      final manifestSha = asset.sha256?.trim().toLowerCase() ?? '';
+      if (manifestSha.isNotEmpty && manifestSha != expectedSha) {
+        await _deleteTempFileSafely(path);
+        _lastError = '安装包 SHA-256 校验值与签名清单不一致，已拒绝安装以保障安全';
+        _phase = AppUpdatePhase.error;
+        _safeNotify();
+        return false;
+      }
+
+      final actualSha =
+          (await _platform.computeFileSha256(path)).trim().toLowerCase();
+      if (_disposed || _channelEpoch != requestEpoch) {
+        await _deleteTempFileSafely(path);
+        return false;
+      }
+      if (_cancelRequested) {
+        await _deleteTempFileSafely(path);
+        _phase = _availableRelease != null
+            ? AppUpdatePhase.available
+            : AppUpdatePhase.idle;
+        _statusMessage = '已取消下载';
+        _safeNotify();
+        return false;
+      }
+      if (actualSha != expectedSha) {
+        await _deleteTempFileSafely(path);
+        _lastError = '安装包 SHA-256 校验失败，请重试下载';
+        _phase = AppUpdatePhase.error;
+        _safeNotify();
+        return false;
       }
 
       if (_disposed || _channelEpoch != requestEpoch) {
