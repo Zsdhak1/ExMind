@@ -9,6 +9,7 @@ import 'package:pdfrx/pdfrx.dart';
 import 'package:uuid/uuid.dart';
 
 import 'android_platform_bridge.dart';
+import 'file_path_security.dart';
 import 'media_preview_service.dart';
 
 MediaPreviewService createPlatformMediaPreviewService() =>
@@ -269,7 +270,10 @@ if ([System.Windows.Forms.Clipboard]::ContainsImage()) {
   @override
   Future<LocalFileStatInfo> statLocalFile(String localPath) async {
     final trimmed = localPath.trim();
-    if (trimmed.isEmpty) return const LocalFileStatInfo(exists: false);
+    if (trimmed.isEmpty ||
+        !FilePathSecurity.validateLocalPathForRead(trimmed).isAllowed) {
+      return const LocalFileStatInfo(exists: false);
+    }
     try {
       final file = File(trimmed);
       if (!await file.exists()) {
@@ -290,8 +294,13 @@ if ([System.Windows.Forms.Clipboard]::ContainsImage()) {
   Future<({double width, double height})?> probeImageFileDimensions(
     String localPath,
   ) async {
+    final trimmed = localPath.trim();
+    if (trimmed.isEmpty ||
+        !FilePathSecurity.validateLocalPathForRead(trimmed).isAllowed) {
+      return null;
+    }
     try {
-      final file = File(localPath);
+      final file = File(trimmed);
       if (!await file.exists()) return null;
       final raf = await file.open();
       try {
@@ -338,12 +347,20 @@ if ([System.Windows.Forms.Clipboard]::ContainsImage()) {
     String? mimeType,
     int page = 1,
     int targetWidth = 520,
+    bool allowOfficeAutomation = true,
   }) async {
     final path = localPath?.trim() ?? '';
     if (path.isEmpty) {
       return const FilePreviewResult(
         status: FilePreviewStatus.missing,
         message: '未关联本地文件路径',
+      );
+    }
+    final validation = FilePathSecurity.validateLocalPathForRead(path);
+    if (!validation.isAllowed) {
+      return FilePreviewResult(
+        status: FilePreviewStatus.unsupported,
+        message: validation.reason ?? '出于安全策略，已阻止访问该文件路径',
       );
     }
     final stat = await statLocalFile(path);
@@ -377,6 +394,7 @@ if ([System.Windows.Forms.Clipboard]::ContainsImage()) {
         stat: stat,
         page: safePage,
         targetWidth: bucketWidth,
+        allowOfficeAutomation: allowOfficeAutomation,
       );
       if (res.status == FilePreviewStatus.readyImage ||
           res.status == FilePreviewStatus.readyText ||
@@ -401,6 +419,7 @@ if ([System.Windows.Forms.Clipboard]::ContainsImage()) {
     required LocalFileStatInfo stat,
     required int page,
     required int targetWidth,
+    required bool allowOfficeAutomation,
   }) async {
     final badge = describeFileType(fileName, mimeType);
     switch (badge.category) {
@@ -412,7 +431,9 @@ if ([System.Windows.Forms.Clipboard]::ContainsImage()) {
           modeLabel: 'PDF 预览',
         );
       case 'ppt':
-        final convertedPdf = await _convertOfficeToCachedPdf(path, stat);
+        final convertedPdf = allowOfficeAutomation
+            ? await _convertOfficeToCachedPdf(path, stat)
+            : null;
         if (convertedPdf != null) {
           return _renderPdfPage(
             pdfPath: convertedPdf,
@@ -421,7 +442,7 @@ if ([System.Windows.Forms.Clipboard]::ContainsImage()) {
             modeLabel: 'PPT 幻灯片预览',
           );
         }
-        if (path.toLowerCase().endsWith('.pptx')) {
+        if (FilePathSecurity.extractNormalizedExtension(path) == 'pptx') {
           final bytes = await File(path).readAsBytes();
           return parsePptxBytesFallback(bytes, page: page);
         }
@@ -430,7 +451,9 @@ if ([System.Windows.Forms.Clipboard]::ContainsImage()) {
           message: '当前环境未检测到 PowerPoint / LibreOffice，旧版 .ppt 暂需使用系统程序打开',
         );
       case 'doc':
-        final convertedPdf = await _convertOfficeToCachedPdf(path, stat);
+        final convertedPdf = allowOfficeAutomation
+            ? await _convertOfficeToCachedPdf(path, stat)
+            : null;
         if (convertedPdf != null) {
           return _renderPdfPage(
             pdfPath: convertedPdf,
@@ -439,7 +462,7 @@ if ([System.Windows.Forms.Clipboard]::ContainsImage()) {
             modeLabel: 'DOC 文档预览',
           );
         }
-        if (path.toLowerCase().endsWith('.docx')) {
+        if (FilePathSecurity.extractNormalizedExtension(path) == 'docx') {
           final bytes = await File(path).readAsBytes();
           return parseDocxBytesFallback(bytes);
         }
@@ -553,12 +576,43 @@ if ([System.Windows.Forms.Clipboard]::ContainsImage()) {
     }
   }
 
+  /// 校验并解析可用于本机 Office 自动转 PDF 的规范化本地文件路径。
+  ///
+  /// 拒绝 UNC/设备路径、不存在或非普通文件、符号链接指向 UNC/设备路径，
+  /// 以及规范化路径扩展名不在 Office 白名单内的文件。
+  static String? verifyOfficeConversionSourcePath(String sourcePath) {
+    final trimmed = sourcePath.trim();
+    if (!FilePathSecurity.validateLocalPathForRead(trimmed).isAllowed) {
+      return null;
+    }
+    try {
+      final file = File(trimmed);
+      if (!file.existsSync()) return null;
+      final canonical = file.resolveSymbolicLinksSync();
+      if (!FilePathSecurity.validateLocalPathForRead(canonical).isAllowed) {
+        return null;
+      }
+      if (!FilePathSecurity.isAllowedOfficeConversionExtension(canonical)) {
+        return null;
+      }
+      if (FileSystemEntity.typeSync(canonical) != FileSystemEntityType.file) {
+        return null;
+      }
+      return canonical;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<String?> _convertOfficeToCachedPdf(
     String sourcePath,
     LocalFileStatInfo stat,
   ) async {
     if (!Platform.isWindows) return null;
-    final key = '${sourcePath.toLowerCase()}|${stat.modifiedMs}|${stat.sizeBytes}';
+    final verifiedSource = verifyOfficeConversionSourcePath(sourcePath);
+    if (verifiedSource == null) return null;
+    final key =
+        '${verifiedSource.toLowerCase()}|${stat.modifiedMs}|${stat.sizeBytes}';
     final hash = _fnv1aHex(key);
     final cacheDir = await _previewCacheDir();
     final outPdf = File('${cacheDir.path}${Platform.pathSeparator}$hash.pdf');
@@ -569,7 +623,7 @@ if ([System.Windows.Forms.Clipboard]::ContainsImage()) {
     final existing = _officeConvertInflight[hash];
     if (existing != null) return existing;
 
-    final future = _runOfficePdfConversion(sourcePath, outPdf);
+    final future = _runOfficePdfConversion(verifiedSource, outPdf);
     _officeConvertInflight[hash] = future;
     try {
       return await future;
@@ -661,6 +715,9 @@ if ([System.Windows.Forms.Clipboard]::ContainsImage()) {
   }
 
   Future<String?> _runOfficePdfConversion(String sourcePath, File outPdf) async {
+    final verifiedSource = verifyOfficeConversionSourcePath(sourcePath);
+    if (verifiedSource == null) return null;
+
     // 1. 优先尝试 LibreOffice 无头转换（完全无窗口闪动、速度快）
     if (_hasSoffice != false) {
       try {
@@ -687,7 +744,7 @@ if ([System.Windows.Forms.Clipboard]::ContainsImage()) {
             'pdf',
             '--outdir',
             tempSub.path,
-            sourcePath,
+            verifiedSource,
           ],
           timeout: _officeConvertTimeout,
         );
@@ -723,11 +780,9 @@ if ([System.Windows.Forms.Clipboard]::ContainsImage()) {
     }
 
     // 2. Windows PowerPoint / Word COM 后台导出 PDF（不弹窗）
-    final lower = sourcePath.toLowerCase();
-    final isPpt = lower.endsWith('.ppt') ||
-        lower.endsWith('.pptx') ||
-        lower.endsWith('.ppsx');
-    final isDoc = lower.endsWith('.doc') || lower.endsWith('.docx');
+    final ext = FilePathSecurity.extractNormalizedExtension(verifiedSource);
+    final isPpt = ext == 'ppt' || ext == 'pptx' || ext == 'ppsx';
+    final isDoc = ext == 'doc' || ext == 'docx';
     if (!isPpt && !isDoc) return null;
 
     final script = isPpt
@@ -770,7 +825,7 @@ try {
           script,
         ],
         environment: <String, String>{
-          'EXMIND_OFFICE_SRC': sourcePath,
+          'EXMIND_OFFICE_SRC': verifiedSource,
           'EXMIND_OFFICE_DST': tempOut.path,
         },
         timeout: _officeConvertTimeout,

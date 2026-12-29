@@ -10,6 +10,10 @@ import '../models/node_payload.dart';
 import 'github_sync_service.dart';
 import 'online_file_service_web.dart'
     if (dart.library.io) 'online_file_service_io.dart' as impl;
+import 'ssrf_guard.dart';
+
+/// 出站 URI SSRF 校验回调：返回 `null` 表示允许，非空字符串表示拦截原因。
+typedef OutboundUriValidator = Future<String?> Function(Uri uri);
 
 /// 跨平台有界字节 LRU 缓存（同时限制条目数与总字节数，防止大图/PDF 撑爆内存）。
 class BoundedByteCache {
@@ -71,6 +75,8 @@ abstract class OnlineFileService {
 
   static const int maxOnlineFileBytes = 20 * 1024 * 1024;
   static const Duration _httpTimeout = Duration(seconds: 45);
+  static const int _maxRedirects = 3;
+  static const Set<int> _redirectStatusCodes = <int>{301, 302, 303, 307, 308};
 
   final BoundedByteCache _remoteCache = BoundedByteCache(
     maxEntries: 8,
@@ -126,12 +132,17 @@ abstract class OnlineFileService {
     int maxBytes = maxOnlineFileBytes,
   });
 
+  /// 校验出站远程文件 URI（默认使用平台感知的 SSRF 校验器，可在子类或测试中覆写）。
+  Future<String?> validateRemoteUri(Uri uri) =>
+      SsrfGuard.validateOutboundUri(uri);
+
   /// 按优先级从公网直链或绑定的 GitHub 同步仓库拉取文件字节（带并发去重与有界内存缓存）。
   Future<Uint8List?> fetchRemoteFileBytes({
     required NodePayload payload,
     GitHubSyncConfig? githubConfig,
     GitHubSyncService? githubService,
     http.Client? httpClient,
+    OutboundUriValidator? uriValidator,
     bool allowGitHubFallback = true,
   }) async {
     final dlUrl = payload.onlineDownloadUrl?.trim() ?? '';
@@ -157,6 +168,7 @@ abstract class OnlineFileService {
       githubConfig: githubConfig,
       githubService: githubService,
       httpClient: httpClient,
+      uriValidator: uriValidator,
       allowGitHubFallback: allowGitHubFallback,
     );
     _inflightFetch[cacheKey] = future;
@@ -173,6 +185,7 @@ abstract class OnlineFileService {
     GitHubSyncConfig? githubConfig,
     GitHubSyncService? githubService,
     http.Client? httpClient,
+    OutboundUriValidator? uriValidator,
     required bool allowGitHubFallback,
   }) async {
     final candidates = <String>[];
@@ -194,22 +207,96 @@ abstract class OnlineFileService {
     if (candidates.isNotEmpty) {
       final ownsClient = httpClient == null;
       final client = httpClient ?? http.Client();
+      final validator = uriValidator ?? validateRemoteUri;
       try {
         for (final rawUrl in candidates) {
           try {
-            final resp = await client
-                .get(Uri.parse(rawUrl))
-                .timeout(_httpTimeout);
-            if (resp.statusCode != 200) continue;
-            if (resp.bodyBytes.isEmpty ||
-                resp.bodyBytes.length > maxOnlineFileBytes) {
+            final initialUri = Uri.tryParse(rawUrl);
+            if (initialUri == null) continue;
+            var currentUri = initialUri;
+
+            http.StreamedResponse? finalResponse;
+            for (var hop = 0; hop <= _maxRedirects; hop++) {
+              final blockedReason = await validator(currentUri);
+              if (blockedReason != null) {
+                finalResponse = null;
+                break;
+              }
+
+              final request = http.Request('GET', currentUri)
+                ..followRedirects = false;
+              final resp = await client.send(request).timeout(_httpTimeout);
+              if (_redirectStatusCodes.contains(resp.statusCode)) {
+                unawaited(
+                  resp.stream
+                      .listen((_) {}, onError: (_) {}, cancelOnError: true)
+                      .cancel(),
+                );
+                if (hop >= _maxRedirects) {
+                  finalResponse = null;
+                  break;
+                }
+                final location = resp.headers['location']?.trim();
+                if (location == null || location.isEmpty) {
+                  finalResponse = null;
+                  break;
+                }
+                try {
+                  currentUri = currentUri.resolve(location);
+                } on FormatException {
+                  finalResponse = null;
+                  break;
+                }
+                continue;
+              }
+              finalResponse = resp;
+              break;
+            }
+
+            if (finalResponse == null) continue;
+            if (finalResponse.statusCode != 200) {
+              unawaited(
+                finalResponse.stream
+                    .listen((_) {}, onError: (_) {}, cancelOnError: true)
+                    .cancel(),
+              );
               continue;
             }
-            final ctype = (resp.headers['content-type'] ?? '').toLowerCase();
+            final ctype =
+                (finalResponse.headers['content-type'] ?? '').toLowerCase();
             if (!expectsHtml && ctype.contains('text/html')) {
+              unawaited(
+                finalResponse.stream
+                    .listen((_) {}, onError: (_) {}, cancelOnError: true)
+                    .cancel(),
+              );
               continue;
             }
-            final data = Uint8List.fromList(resp.bodyBytes);
+            final declaredLength = finalResponse.contentLength;
+            if (declaredLength != null &&
+                declaredLength > maxOnlineFileBytes) {
+              unawaited(
+                finalResponse.stream
+                    .listen((_) {}, onError: (_) {}, cancelOnError: true)
+                    .cancel(),
+              );
+              continue;
+            }
+
+            final builder = BytesBuilder(copy: false);
+            var exceededLimit = false;
+            await for (final chunk
+                in finalResponse.stream.timeout(_httpTimeout)) {
+              if (builder.length + chunk.length > maxOnlineFileBytes) {
+                exceededLimit = true;
+                break;
+              }
+              builder.add(chunk);
+            }
+            if (exceededLimit || builder.isEmpty) {
+              continue;
+            }
+            final data = builder.takeBytes();
             _remoteCache.put(cacheKey, data);
             return data;
           } catch (_) {
@@ -263,7 +350,6 @@ abstract class OnlineFileService {
     if (trimmed.isEmpty) return false;
     final uri = Uri.tryParse(trimmed);
     if (uri == null) return false;
-    final scheme = uri.scheme.toLowerCase();
-    return (scheme == 'http' || scheme == 'https') && uri.host.isNotEmpty;
+    return SsrfGuard.validateHttpUriSync(uri) == null;
   }
 }

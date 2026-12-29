@@ -434,12 +434,103 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.getSize(pip), const Size(480, 620));
 
-      // Size preset: compact (280 x 360)
+      // Size preset: compact (280 x 360) -> collapses controls into title bar
       await tester.tap(controlsBtn);
       await tester.pumpAndSettle();
       await tester.tap(find.text('紧凑 (280 × 360)'));
       await tester.pumpAndSettle();
       expect(tester.getSize(pip), const Size(280, 360));
+      expect(
+        find.descendant(
+          of: controlsBtn,
+          matching: find.byType(AetherIconButton),
+        ),
+        findsNothing,
+      );
+      expect(tester.getSize(controlsBtn).width, greaterThanOrEqualTo(24));
+      expect(tester.getSize(controlsBtn).height, greaterThanOrEqualTo(24));
+
+      // Tapping the collapsed title-bar trigger still opens the menu to restore Standard
+      await tester.tap(controlsBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('标准 (360 × 480)'));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(pip), const Size(360, 480));
+      expect(find.byType(AetherIconButton), findsNWidgets(5));
+    },
+  );
+
+  testWidgets(
+    'FloatingPdfPipWindow collapses controls into title bar on narrow 360dp viewport without squeezing title or blocking drag',
+    (tester) async {
+      const viewport = Size(360, 640);
+      await tester.binding.setSurfaceSize(viewport);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final node = MindNode(
+        id: 'pdf_narrow',
+        title: 'Accessibility_Report_Long_Name.pdf',
+        kind: NodeKind.file,
+        payload: NodePayload(pageCount: 12, previewPage: 3),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AetherTheme(
+            data: AetherThemeData(),
+            child: AetherOverlayHost(
+              child: Scaffold(
+                body: SizedBox(
+                  width: viewport.width,
+                  height: viewport.height,
+                  child: Stack(
+                    children: [
+                      FloatingPdfPipWindow(
+                        node: node,
+                        viewportSize: viewport,
+                        pdfStrokes: const <MindInkStroke>[],
+                        onChangePage: (_, {pageCount, aspectRatio}) {},
+                        onAddStroke: (_) {},
+                        onEraseStrokes: (_) {},
+                        onCreateNodeFromPage: (_) {},
+                        onExpandLightbox: () {},
+                        onClose: () {},
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      final pip = find.byKey(const ValueKey('floating_pdf_pip_window'));
+      final controlsBtn = find.byKey(const ValueKey('pip_window_controls_btn'));
+      final titleFinder = find.text('Accessibility_Report_Long_Name.pdf');
+
+      // Only the 4 core header icon buttons are shown; 5th button is collapsed into title bar.
+      expect(find.byType(AetherIconButton), findsNWidgets(4));
+      expect(controlsBtn, findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('小窗位置与尺寸')), findsOneWidget);
+      expect(tester.getSize(controlsBtn).width, greaterThanOrEqualTo(24));
+      expect(tester.getSize(controlsBtn).height, greaterThanOrEqualTo(24));
+      expect(tester.getSize(titleFinder).width, greaterThanOrEqualTo(40));
+
+      // Header pan-drag still moves the PiP window cleanly.
+      final beforeDrag = tester.getTopLeft(pip);
+      final headerDragStart = tester.getCenter(controlsBtn);
+      await tester.dragFrom(headerDragStart, const Offset(-40, 0));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(pip).dx, lessThan(beforeDrag.dx - 10));
+
+      // Single tap on the title-bar trigger opens the single-pointer AetherMenu.
+      await tester.tap(controlsBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('移至左上角'));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(pip), const Offset(16, 64));
     },
   );
 }
