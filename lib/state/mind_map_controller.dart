@@ -280,6 +280,7 @@ class MindMapController extends ChangeNotifier {
   static const String _prefMcpEnabled = 'exmind.mcp.enabled';
   static const String _prefMcpPort = 'exmind.mcp.port';
   static const String _prefMcpStageReview = 'exmind.mcp.stage_review';
+  static const String _prefTrayKeepAlive = 'exmind.tray.keepAlive';
   static const String _prefCustomTemplates = 'exmind.templates.custom';
   static const String _prefGitHubSyncConfig = 'exmind.github.syncConfig';
   static const String _prefOnboardingCompleted = 'exmind.onboarding.completed';
@@ -507,6 +508,7 @@ class MindMapController extends ChangeNotifier {
   bool _tactileMotionEnabled = true;
   bool _aiCanvasEffectsEnabled = true;
   bool _singleCharTypeToEditEnabled = true;
+  bool _trayKeepAliveEnabled = true;
   int _aiCanvasEffectSeq = 0;
   final ValueNotifier<AiCanvasEffectEvent?> _aiCanvasEffect =
       ValueNotifier<AiCanvasEffectEvent?>(null);
@@ -717,6 +719,21 @@ class MindMapController extends ChangeNotifier {
   bool get tactileMotionEnabled => _tactileMotionEnabled;
   bool get aiCanvasEffectsEnabled => _aiCanvasEffectsEnabled;
   bool get singleCharTypeToEditEnabled => _singleCharTypeToEditEnabled;
+  bool get trayKeepAliveEnabled => _trayKeepAliveEnabled;
+
+  /// 退入系统托盘后台保活前主动释放非必需内存缓存与撤销栈（保留活动项目、索引与本地 MCP 服务）。
+  Future<void> releaseMemoryForBackgroundTray() async {
+    if (_disposed) return;
+    await flushSave(scheduleAutoSync: false);
+    _projectPreviewCache.clear();
+    _nonActiveDeliverablesCache.clear();
+    GlobalSearchService.clearCache(this);
+    _clearUndoAndSheetStacks();
+    _copiedSubtrees = const <_CopiedNodeTree>[];
+    _lastCopiedPlainText = null;
+    _lastHashedProject = null;
+    _lastHashedProjectValue = null;
+  }
   ValueListenable<AiCanvasEffectEvent?> get aiCanvasEffectListenable =>
       _aiCanvasEffect;
   ValueListenable<Set<String>> get aiThinkingNodeIdsListenable =>

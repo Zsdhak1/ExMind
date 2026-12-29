@@ -44,6 +44,8 @@ extension MindMapControllerAppearance on MindMapController {
           prefs.getBool(MindMapController._prefAiCanvasEffects) ?? true;
       _singleCharTypeToEditEnabled =
           prefs.getBool(MindMapController._prefSingleCharTypeToEdit) ?? true;
+      _trayKeepAliveEnabled =
+          prefs.getBool(MindMapController._prefTrayKeepAlive) ?? true;
       _surfaceTuning.value = SurfaceTuning.decode(prefs.get(SurfaceTuning.key));
       final densityIdx = prefs.getInt(MindMapController._prefDensity);
       if (densityIdx != null &&
@@ -794,6 +796,10 @@ extension MindMapControllerAppearance on MindMapController {
         MindMapController._prefMcpStageReview,
         _mcpStageEditsForReview,
       );
+      await prefs.setBool(
+        MindMapController._prefTrayKeepAlive,
+        _trayKeepAliveEnabled,
+      );
       await prefs.setString(
         MindMapController._prefCustomTemplates,
         NodeTemplate.encodeCustomList(_customTemplates),
@@ -961,6 +967,13 @@ extension MindMapControllerAppearance on MindMapController {
     if (_singleCharTypeToEditEnabled == enabled) return;
     _singleCharTypeToEditEnabled = enabled;
     _bumpAppearanceRevision();
+    _safeNotify();
+    _scheduleAppearanceSave();
+  }
+
+  void setTrayKeepAliveEnabled(bool enabled) {
+    if (_trayKeepAliveEnabled == enabled) return;
+    _trayKeepAliveEnabled = enabled;
     _safeNotify();
     _scheduleAppearanceSave();
   }
