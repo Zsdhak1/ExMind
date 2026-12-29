@@ -11,7 +11,13 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 from http.server import ThreadingHTTPServer
 from unittest import mock
 
-from oauth_server import OAuthConfig, ReleaseCacheStore, ShareStore, build_handler_class
+from oauth_server import (
+    OAuthConfig,
+    ReleaseCacheStore,
+    ShareFileStore,
+    ShareStore,
+    build_handler_class,
+)
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -1210,6 +1216,363 @@ class OAuthServerTest(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+    def test_release_cache_warm_concurrent_readers_do_not_block_during_refresh(self):
+        fake_now = [100.0]
+        fetch_started = threading.Event()
+        allow_finish = threading.Event()
+        calls = []
+        sample_releases = [
+            {
+                "tag_name": "v1.2.0",
+                "name": "ExMind v1.2.0",
+                "body": "notes",
+                "published_at": "2026-12-27T00:00:00Z",
+                "html_url": "https://github.com/Zsdhak1/ExMind/releases/tag/v1.2.0",
+                "prerelease": False,
+                "draft": False,
+                "assets": [],
+            }
+        ]
+
+        def slow_fetcher(repo, etag, token):
+            calls.append((repo, etag))
+            if len(calls) == 1:
+                return 200, sample_releases, '"etag_v1"'
+            fetch_started.set()
+            allow_finish.wait(timeout=2.0)
+            return 304, None, '"etag_v1"'
+
+        cache = ReleaseCacheStore(
+            "Zsdhak1/ExMind",
+            ttl_seconds=60,
+            fetcher=slow_fetcher,
+            clock=lambda: fake_now[0],
+        )
+        # Warm cache
+        status, payload, _etag, state = cache.get_releases()
+        self.assertEqual(status, 200)
+        self.assertEqual(state, "miss")
+        self.assertEqual(len(payload), 1)
+
+        # Expire TTL and start slow refresh on a background thread
+        fake_now[0] += 120.0
+        refresher_result = []
+
+        def run_refresh():
+            refresher_result.append(cache.get_releases())
+
+        refresher = threading.Thread(target=run_refresh, daemon=True)
+        refresher.start()
+        self.assertTrue(fetch_started.wait(timeout=1.0))
+
+        # Concurrent readers must receive stale snapshot immediately without blocking
+        reader_results = []
+        reader_errors = []
+
+        def run_reader():
+            try:
+                t0 = time.perf_counter()
+                res = cache.get_releases()
+                elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                reader_results.append((res, elapsed_ms))
+            except Exception as exc:  # pragma: no cover
+                reader_errors.append(exc)
+
+        readers = [threading.Thread(target=run_reader, daemon=True) for _ in range(4)]
+        for t in readers:
+            t.start()
+        for t in readers:
+            t.join(timeout=0.5)
+            self.assertFalse(
+                t.is_alive(),
+                "Warm concurrent reader blocked on ReleaseCacheStore lock during refresh",
+            )
+
+        allow_finish.set()
+        refresher.join(timeout=2.0)
+
+        self.assertFalse(reader_errors)
+        self.assertEqual(len(reader_results), 4)
+        for (r_status, r_payload, _r_etag, r_state), elapsed_ms in reader_results:
+            self.assertEqual(r_status, 200)
+            self.assertEqual(r_state, "stale")
+            self.assertEqual(r_payload[0]["tag_name"], "v1.2.0")
+            self.assertLess(elapsed_ms, 200.0)
+
+        self.assertEqual(len(refresher_result), 1)
+        self.assertEqual(refresher_result[0][0], 200)
+        self.assertEqual(refresher_result[0][3], "revalidated")
+        self.assertEqual(len(calls), 2)
+
+    def test_release_cache_cold_misses_coalesce_singleflight(self):
+        # 1. Cold-cache success coalesces to a single upstream fetch
+        fetch_started = threading.Event()
+        allow_finish = threading.Event()
+        calls = []
+        sample_releases = [
+            {
+                "tag_name": "v2.0.0",
+                "name": "ExMind v2.0.0",
+                "body": "stable",
+                "published_at": "2026-12-28T00:00:00Z",
+                "html_url": "https://github.com/Zsdhak1/ExMind/releases/tag/v2.0.0",
+                "prerelease": False,
+                "draft": False,
+                "assets": [],
+            }
+        ]
+
+        def cold_fetcher(repo, etag, token):
+            calls.append((repo, etag))
+            fetch_started.set()
+            allow_finish.wait(timeout=2.0)
+            return 200, sample_releases, '"etag_cold"'
+
+        cache = ReleaseCacheStore(
+            "Zsdhak1/ExMind",
+            ttl_seconds=60,
+            fetcher=cold_fetcher,
+            clock=lambda: 100.0,
+        )
+        barrier = threading.Barrier(6)
+        results = []
+        lock = threading.Lock()
+
+        def worker():
+            barrier.wait()
+            res = cache.get_releases()
+            with lock:
+                results.append(res)
+
+        threads = [threading.Thread(target=worker, daemon=True) for _ in range(6)]
+        for t in threads:
+            t.start()
+        self.assertTrue(fetch_started.wait(timeout=1.0))
+        time.sleep(0.05)
+        allow_finish.set()
+        for t in threads:
+            t.join(timeout=2.0)
+            self.assertFalse(t.is_alive())
+
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(results), 6)
+        states = [r[3] for r in results]
+        self.assertEqual(states.count("miss"), 1)
+        self.assertEqual(states.count("hit"), 5)
+        for r_status, r_payload, _etag, _state in results:
+            self.assertEqual(r_status, 200)
+            self.assertEqual(r_payload[0]["tag_name"], "v2.0.0")
+
+        # 2. Cold-cache error also coalesces to a single upstream fetch and returns 502
+        err_started = threading.Event()
+        err_allow = threading.Event()
+        err_calls = []
+
+        def failing_fetcher(repo, etag, token):
+            err_calls.append(repo)
+            err_started.set()
+            err_allow.wait(timeout=2.0)
+            return 503, None, None
+
+        err_cache = ReleaseCacheStore(
+            "Zsdhak1/ExMind",
+            ttl_seconds=60,
+            fetcher=failing_fetcher,
+            clock=lambda: 100.0,
+        )
+        err_barrier = threading.Barrier(4)
+        err_results = []
+
+        def err_worker():
+            err_barrier.wait()
+            res = err_cache.get_releases()
+            with lock:
+                err_results.append(res)
+
+        err_threads = [threading.Thread(target=err_worker, daemon=True) for _ in range(4)]
+        for t in err_threads:
+            t.start()
+        self.assertTrue(err_started.wait(timeout=1.0))
+        time.sleep(0.05)
+        err_allow.set()
+        for t in err_threads:
+            t.join(timeout=2.0)
+            self.assertFalse(t.is_alive())
+
+        self.assertEqual(len(err_calls), 1)
+        self.assertEqual(len(err_results), 4)
+        for r_status, r_payload, _etag, r_state in err_results:
+            self.assertEqual(r_status, 502)
+            self.assertEqual(r_state, "error")
+            self.assertEqual(r_payload["error"], "upstream_failed")
+
+    def test_share_store_concurrent_read_and_head_during_slow_write(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = ShareStore(tmpdir)
+            small = store.create_share(
+                project={"id": "p_small", "nodes": {}},
+                title="Small Share",
+            )
+            small_id = small["shareId"]
+
+            # 1. Index fast path for head_share does not open/parse the JSON file
+            with mock.patch(
+                "builtins.open",
+                side_effect=AssertionError("open() should not be called on indexed head_share"),
+            ):
+                head_status, head_size = store.head_share(small_id)
+            self.assertEqual(head_status, 200)
+            self.assertGreater(head_size, 0)
+
+            # 2. Concurrent get_share and head_share must not block during slow create_share I/O
+            write_in_progress = threading.Event()
+            allow_replace = threading.Event()
+            real_replace = os.replace
+
+            def gated_replace(src, dst):
+                if ".tmp_share_" in os.path.basename(src):
+                    write_in_progress.set()
+                    allow_replace.wait(timeout=2.0)
+                return real_replace(src, dst)
+
+            writer_result = []
+            with mock.patch("oauth_server.os.replace", side_effect=gated_replace):
+                writer = threading.Thread(
+                    target=lambda: writer_result.append(
+                        store.create_share(
+                            project={"id": "p_big", "blob": "A" * 65536},
+                            title="Big Share",
+                        )
+                    ),
+                    daemon=True,
+                )
+                writer.start()
+                self.assertTrue(write_in_progress.wait(timeout=1.0))
+
+                read_results = []
+
+                def concurrent_reads():
+                    read_results.append(("get", store.get_share(small_id)))
+                    read_results.append(("head", store.head_share(small_id)))
+
+                reader = threading.Thread(target=concurrent_reads, daemon=True)
+                reader.start()
+                reader.join(timeout=0.5)
+                blocked = reader.is_alive()
+                allow_replace.set()
+                writer.join(timeout=2.0)
+                if blocked:
+                    reader.join(timeout=1.0)
+                self.assertFalse(
+                    blocked,
+                    "ShareStore get_share/head_share blocked on lock during concurrent create_share",
+                )
+
+            self.assertEqual(read_results[0][1][0], 200)
+            self.assertEqual(read_results[0][1][1]["shareId"], small_id)
+            self.assertEqual(read_results[1][1][0], 200)
+            self.assertGreater(read_results[1][1][1], 0)
+            self.assertEqual(len(writer_result), 1)
+            new_status, new_payload = store.get_share(writer_result[0]["shareId"])
+            self.assertEqual(new_status, 200)
+            self.assertEqual(new_payload["title"], "Big Share")
+
+            # 3. Failed os.replace rolls back reserved index entry and total_bytes
+            before_count = len(store._index)
+            before_bytes = store._total_bytes
+            with mock.patch("oauth_server.os.replace", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    store.create_share(project={"id": "p_fail"}, title="Fail Share")
+            self.assertEqual(len(store._index), before_count)
+            self.assertEqual(store._total_bytes, before_bytes)
+
+    def test_share_file_store_concurrent_read_and_head_during_slow_write(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = ShareFileStore(tmpdir)
+            small = store.create_file(
+                raw_bytes=b"hello small relay",
+                file_name="small.txt",
+                mime_type="text/plain",
+                ttl_hours=24,
+            )
+            small_id = small["fileId"]
+
+            write_in_progress = threading.Event()
+            allow_replace = threading.Event()
+            replace_order = []
+            real_replace = os.replace
+
+            def gated_replace(src, dst):
+                replace_order.append(dst)
+                if dst.endswith(".bin"):
+                    write_in_progress.set()
+                    allow_replace.wait(timeout=2.0)
+                return real_replace(src, dst)
+
+            writer_result = []
+            with mock.patch("oauth_server.os.replace", side_effect=gated_replace):
+                writer = threading.Thread(
+                    target=lambda: writer_result.append(
+                        store.create_file(
+                            raw_bytes=b"B" * 131072,
+                            file_name="big.bin",
+                            mime_type="application/octet-stream",
+                            ttl_hours=24,
+                        )
+                    ),
+                    daemon=True,
+                )
+                writer.start()
+                self.assertTrue(write_in_progress.wait(timeout=1.0))
+
+                read_results = []
+
+                def concurrent_reads():
+                    read_results.append(("get", store.get_file(small_id)))
+                    read_results.append(("head", store.head_file(small_id)))
+
+                reader = threading.Thread(target=concurrent_reads, daemon=True)
+                reader.start()
+                reader.join(timeout=0.5)
+                blocked = reader.is_alive()
+                allow_replace.set()
+                writer.join(timeout=2.0)
+                if blocked:
+                    reader.join(timeout=1.0)
+                self.assertFalse(
+                    blocked,
+                    "ShareFileStore get_file/head_file blocked on lock during concurrent create_file",
+                )
+
+            self.assertEqual(read_results[0][1][0], 200)
+            self.assertEqual(read_results[0][1][2], b"hello small relay")
+            self.assertEqual(read_results[1][1][0], 200)
+            self.assertEqual(read_results[1][1][1]["sizeBytes"], len(b"hello small relay"))
+            # Verify atomic publication order: .bin replaced before .meta.json
+            self.assertEqual(len(replace_order), 2)
+            self.assertTrue(replace_order[0].endswith(".bin"))
+            self.assertTrue(replace_order[1].endswith(".meta.json"))
+
+            # Verify rollback when .meta.json replace fails
+            before_count = len(store._index)
+            before_bytes = store._total_bytes
+
+            def fail_meta_replace(src, dst):
+                if dst.endswith(".meta.json"):
+                    raise OSError("meta replace failed")
+                return real_replace(src, dst)
+
+            with mock.patch("oauth_server.os.replace", side_effect=fail_meta_replace):
+                with self.assertRaises(OSError):
+                    store.create_file(
+                        raw_bytes=b"orphan check",
+                        file_name="fail.bin",
+                        mime_type="application/octet-stream",
+                        ttl_hours=24,
+                    )
+            self.assertEqual(len(store._index), before_count)
+            self.assertEqual(store._total_bytes, before_bytes)
 
 
 if __name__ == "__main__":

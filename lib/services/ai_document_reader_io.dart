@@ -10,6 +10,8 @@ import 'package:pdfrx/pdfrx.dart';
 import 'ai_document_reader_service.dart';
 import 'file_path_security.dart';
 import 'media_preview_service.dart';
+import 'ssrf_guard.dart';
+import 'ssrf_guard_io.dart';
 
 AiDocumentReaderService createPlatformAiDocumentReaderService() =>
     IoAiDocumentReaderService();
@@ -551,113 +553,11 @@ class IoAiDocumentReaderService implements AiDocumentReaderService {
   }
 
   /// 判断 IP 地址是否属于本机回环、私网、链路本地、元数据、组播或保留地址段（防 SSRF）。
-  static bool isBlockedAddress(InternetAddress addr) {
-    final bytes = addr.rawAddress;
-    if (bytes.length == 4) {
-      return _isBlockedIpv4(bytes[0], bytes[1], bytes[2], bytes[3]);
-    }
-    if (bytes.length == 16) {
-      var allZero = true;
-      for (var i = 0; i < 16; i++) {
-        if (bytes[i] != 0) {
-          allZero = false;
-          break;
-        }
-      }
-      if (allZero) return true; // ::
+  static bool isBlockedAddress(InternetAddress addr) =>
+      isBlockedInternetAddress(addr);
 
-      var isLoopback = true;
-      for (var i = 0; i < 15; i++) {
-        if (bytes[i] != 0) {
-          isLoopback = false;
-          break;
-        }
-      }
-      if (isLoopback && bytes[15] == 1) return true; // ::1
-
-      var isIpv4Mapped = true;
-      for (var i = 0; i < 10; i++) {
-        if (bytes[i] != 0) {
-          isIpv4Mapped = false;
-          break;
-        }
-      }
-      if (isIpv4Mapped && bytes[10] == 0xff && bytes[11] == 0xff) {
-        return _isBlockedIpv4(bytes[12], bytes[13], bytes[14], bytes[15]);
-      }
-
-      if (bytes[0] == 0xfe && (bytes[1] & 0xc0) == 0x80) return true; // fe80::/10
-      if ((bytes[0] & 0xfe) == 0xfc) return true; // fc00::/7
-      if (bytes[0] == 0xff) return true; // ff00::/8
-      return false;
-    }
-    return true;
-  }
-
-  static bool _isBlockedIpv4(int b0, int b1, int b2, int b3) {
-    if (b0 == 0) return true; // 0.0.0.0/8
-    if (b0 == 10) return true; // 10.0.0.0/8
-    if (b0 == 100 && b1 >= 64 && b1 <= 127) return true; // 100.64.0.0/10
-    if (b0 == 127) return true; // 127.0.0.0/8
-    if (b0 == 169 && b1 == 254) return true; // 169.254.0.0/16
-    if (b0 == 172 && b1 >= 16 && b1 <= 31) return true; // 172.16.0.0/12
-    if (b0 == 192 && b1 == 168) return true; // 192.168.0.0/16
-    if (b0 >= 224) return true; // 224.0.0.0/4 multicast + 240.0.0.0/4 reserved
-    return false;
-  }
-
-  static bool _isBlockedHostName(String host) {
-    var normalized = host.trim().toLowerCase();
-    if (normalized.startsWith('[') && normalized.endsWith(']')) {
-      normalized = normalized.substring(1, normalized.length - 1);
-    }
-    if (normalized.endsWith('.')) {
-      normalized = normalized.substring(0, normalized.length - 1);
-    }
-    return normalized.isEmpty ||
-        normalized == 'localhost' ||
-        normalized.endsWith('.localhost');
-  }
-
-  static Future<String?> _validateTargetUri(Uri uri) async {
-    if (!uri.hasScheme ||
-        (uri.scheme != 'http' && uri.scheme != 'https') ||
-        uri.host.isEmpty) {
-      return '链接地址格式不正确';
-    }
-    var cleanHost = uri.host.trim();
-    if (cleanHost.startsWith('[') && cleanHost.endsWith(']')) {
-      cleanHost = cleanHost.substring(1, cleanHost.length - 1);
-    }
-    if (_isBlockedHostName(cleanHost)) {
-      return '已拦截访问本机地址（SSRF 防护）';
-    }
-    final literal = InternetAddress.tryParse(cleanHost);
-    if (literal != null) {
-      if (isBlockedAddress(literal)) {
-        return '已拦截访问内网或保留 IP 地址（SSRF 防护）';
-      }
-      return null;
-    }
-    final List<InternetAddress> addrs;
-    try {
-      addrs = await InternetAddress.lookup(cleanHost)
-          .timeout(const Duration(seconds: 5));
-    } on TimeoutException {
-      return '域名解析超时';
-    } catch (e) {
-      return '域名解析失败：$e';
-    }
-    if (addrs.isEmpty) {
-      return '未能解析目标域名地址';
-    }
-    for (final addr in addrs) {
-      if (isBlockedAddress(addr)) {
-        return '已拦截访问内网或保留 IP 地址（SSRF 防护）';
-      }
-    }
-    return null;
-  }
+  static Future<String?> _validateTargetUri(Uri uri) =>
+      SsrfGuard.validateOutboundUri(uri);
 
   @override
   Future<AiExtractedSource> readWebLinkText({
