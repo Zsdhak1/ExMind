@@ -3910,6 +3910,15 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       },
       onPointerDown: (event) {
         if (_startPen(event)) return;
+        if (!widget.controller.isEditing) {
+          final focus = FocusManager.instance.primaryFocus;
+          if (focus != null &&
+              focus is! FocusScopeNode &&
+              focus.context?.findAncestorWidgetOfExactType<MindMapCanvas>() ==
+                  null) {
+            focus.unfocus();
+          }
+        }
         _blankDragKind = event.kind;
         if (_isAddingRelationship) {
           _connectPointerLocal.value = event.localPosition;
