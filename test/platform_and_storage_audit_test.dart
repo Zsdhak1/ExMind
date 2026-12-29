@@ -199,9 +199,17 @@ void main() {
         'summary': 'x' * (2 * 1024 * 1024 + 128),
       });
 
+      final authHeaders = <String, String>{
+        'Authorization': 'Bearer ${service.authToken}',
+      };
+      final authJsonHeaders = <String, String>{
+        'Authorization': 'Bearer ${service.authToken}',
+        'Content-Type': 'application/json',
+      };
+
       final mcpRes = await client.post(
         Uri.parse(service.mcpEndpointUrl),
-        headers: const <String, String>{'Content-Type': 'application/json'},
+        headers: authJsonHeaders,
         body: oversizedPayload,
       );
       expect(mcpRes.statusCode, HttpStatus.requestEntityTooLarge);
@@ -211,7 +219,7 @@ void main() {
 
       final hookRes = await client.post(
         Uri.parse('${service.hookBaseUrl}/report'),
-        headers: const <String, String>{'Content-Type': 'application/json'},
+        headers: authJsonHeaders,
         body: oversizedPayload,
       );
       expect(hookRes.statusCode, HttpStatus.requestEntityTooLarge);
@@ -222,6 +230,7 @@ void main() {
       // /api/hook/unbind 允许空请求体
       final unbindRes = await client.post(
         Uri.parse('${service.hookBaseUrl}/unbind'),
+        headers: authHeaders,
       );
       expect(unbindRes.statusCode, HttpStatus.ok);
       expect(unbindCalled, true);
