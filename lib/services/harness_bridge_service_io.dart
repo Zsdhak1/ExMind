@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:url_launcher/url_launcher.dart';
@@ -35,7 +34,6 @@ class IoHarnessBridgeService implements HarnessBridgeService {
 
   static const int _maxRequestBodyBytes = 2 * 1024 * 1024;
   static const int _maxSseClients = 32;
-  static const int _authTokenByteLength = 32;
   static const Duration _bodyReadTimeout = Duration(seconds: 15);
   static final RegExp _controlCharRegex = RegExp(r'[\x00-\x1F\x7F]');
 
@@ -44,7 +42,6 @@ class IoHarnessBridgeService implements HarnessBridgeService {
   HarnessServerState _state = HarnessServerState.stopped;
   int _activePort = HarnessBridgeService.defaultPort;
   String? _lastError;
-  String? _authToken;
   final Set<HttpResponse> _sseClients = <HttpResponse>{};
   Timer? _sseHeartbeatTimer;
 
@@ -62,32 +59,6 @@ class IoHarnessBridgeService implements HarnessBridgeService {
 
   @override
   String? get lastError => _lastError;
-
-  @override
-  String? get authToken => _authToken;
-
-  static String _generateBearerToken() {
-    final random = Random.secure();
-    final bytes = Uint8List(_authTokenByteLength);
-    for (var i = 0; i < bytes.length; i++) {
-      bytes[i] = random.nextInt(256);
-    }
-    return base64UrlEncode(bytes).replaceAll('=', '');
-  }
-
-  static bool _constantTimeEquals(String a, String b) {
-    final aBytes = utf8.encode(a);
-    final bBytes = utf8.encode(b);
-    final maxLen =
-        aBytes.length > bBytes.length ? aBytes.length : bBytes.length;
-    var diff = aBytes.length ^ bBytes.length;
-    for (var i = 0; i < maxLen; i++) {
-      final x = i < aBytes.length ? aBytes[i] : 0;
-      final y = i < bBytes.length ? bBytes[i] : 0;
-      diff |= x ^ y;
-    }
-    return diff == 0;
-  }
 
   static String? _normalizeOrigin(String raw) {
     final trimmed = raw.trim();
@@ -135,11 +106,9 @@ class IoHarnessBridgeService implements HarnessBridgeService {
       );
       _server = server;
       _activePort = server.port;
-      _authToken = _generateBearerToken();
       _state = HarnessServerState.running;
       unawaited(_serve(server));
     } catch (error) {
-      _authToken = null;
       _state = HarnessServerState.error;
       _lastError = '无法监听 127.0.0.1:$safePort（可能已被其他程序占用）：$error';
     }
@@ -222,7 +191,6 @@ class IoHarnessBridgeService implements HarnessBridgeService {
         // 忽略关闭异常
       }
     }
-    _authToken = null;
     _state = HarnessServerState.stopped;
   }
 
@@ -322,22 +290,6 @@ class IoHarnessBridgeService implements HarnessBridgeService {
     return _allowedOrigins.contains(normalized);
   }
 
-  bool _hasValidBearerToken(HttpRequest request) {
-    final expected = _authToken;
-    if (expected == null || expected.isEmpty) return false;
-    final raw = request.headers.value(HttpHeaders.authorizationHeader);
-    if (raw == null) return false;
-    final trimmed = raw.trim();
-    const prefix = 'bearer ';
-    if (trimmed.length <= prefix.length) return false;
-    if (trimmed.substring(0, prefix.length).toLowerCase() != prefix) {
-      return false;
-    }
-    final provided = trimmed.substring(prefix.length).trim();
-    if (provided.isEmpty) return false;
-    return _constantTimeEquals(provided, expected);
-  }
-
   Future<void> _handleRequest(HttpRequest request) async {
     final response = request.response;
     if (!_isAllowedLocalHost(request)) {
@@ -364,7 +316,7 @@ class IoHarnessBridgeService implements HarnessBridgeService {
       response.headers.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
       response.headers.set(
         'Access-Control-Allow-Headers',
-        'Authorization, Content-Type, Accept, Mcp-Session-Id',
+        'Content-Type, Accept, Mcp-Session-Id',
       );
     }
 
@@ -388,6 +340,7 @@ class IoHarnessBridgeService implements HarnessBridgeService {
     final method = request.method.toUpperCase();
 
     if (method == 'GET' && path == '/health') {
+      final projects = await callbacks.listProjects();
       final revInfo = callbacks.getRevisionInfo?.call() ?? const <String, dynamic>{};
       await _writeJson(response, HttpStatus.ok, <String, dynamic>{
         'ok': true,
@@ -395,22 +348,12 @@ class IoHarnessBridgeService implements HarnessBridgeService {
         'version': ExMindMcpProtocol.serverVersion,
         'port': _activePort,
         'capabilities': ExMindMcpProtocol.serverCapabilities,
-        'revision': revInfo['revision'] ?? 0,
+        'revision': revInfo['revision'] ?? projects['revision'] ?? 0,
         'bootId': ?revInfo['bootId'],
+        'activeProjectId': projects['activeProjectId'],
+        'activeSheetId': projects['activeSheetId'],
+        'selectedNodeId': projects['selectedNodeId'],
       });
-      return;
-    }
-
-    if (!_hasValidBearerToken(request)) {
-      response.headers.set(
-        HttpHeaders.wwwAuthenticateHeader,
-        'Bearer realm="${ExMindMcpProtocol.serverName}"',
-      );
-      await _writeJson(
-        response,
-        HttpStatus.unauthorized,
-        const <String, dynamic>{'ok': false, 'error': 'Unauthorized'},
-      );
       return;
     }
 

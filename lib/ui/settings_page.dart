@@ -3231,19 +3231,14 @@ class _SettingsPageState extends State<SettingsPage> {
     return Builder(
       builder: (toastCtx) {
         final snippet = switch (_mcpConfigTab) {
-          1 => ExMindMcpProtocol.buildCodexTomlConfig(
-              ctrl.mcpEndpointUrl,
-              authToken: ctrl.mcpAuthToken,
-            ),
+          1 => ExMindMcpProtocol.buildCodexTomlConfig(ctrl.mcpEndpointUrl),
           2 => ExMindMcpProtocol.buildHookCurlSnippet(
               ctrl.hookBaseUrl,
               nodeId: ctrl.selectedNodeId,
-              authToken: ctrl.mcpAuthToken,
             ),
           3 => ExMindMcpProtocol.buildAgentRulesSnippet(ctrl.mcpEndpointUrl),
           _ => ExMindMcpProtocol.buildMcpClientConfigJson(
               ctrl.mcpEndpointUrl,
-              authToken: ctrl.mcpAuthToken,
             ),
         };
         return Column(

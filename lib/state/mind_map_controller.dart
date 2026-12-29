@@ -688,7 +688,6 @@ class MindMapController extends ChangeNotifier {
   int projectRevisionOf(String projectId) => _projectRevisions[projectId] ?? 1;
   HarnessServerState get mcpServerState => _harnessBridge.state;
   String? get mcpServerError => _harnessBridge.lastError;
-  String? get mcpAuthToken => _harnessBridge.authToken;
   String get mcpEndpointUrl => _harnessBridge.mcpEndpointUrl;
   String get hookBaseUrl => _harnessBridge.hookBaseUrl;
   bool get hasInternalClipboard => _copiedSubtrees.isNotEmpty;

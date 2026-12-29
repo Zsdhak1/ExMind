@@ -136,7 +136,6 @@ abstract class HarnessBridgeService {
   HarnessServerState get state;
   int get activePort;
   String? get lastError;
-  String? get authToken => null;
 
   String get baseUrl => 'http://127.0.0.1:$activePort';
   String get mcpEndpointUrl => '$baseUrl/mcp';
@@ -836,46 +835,27 @@ class ExMindMcpProtocol {
   }
 
   /// 生成可直接复制到 Antigravity / 通用 MCP 客户端的 Streamable HTTP 配置片段。
-  static String buildMcpClientConfigJson(String mcpUrl, {String? authToken}) {
-    final cleanToken = authToken?.trim() ?? '';
+  static String buildMcpClientConfigJson(String mcpUrl) {
     return const JsonEncoder.withIndent('  ').convert(<String, dynamic>{
       'mcpServers': <String, dynamic>{
         'exmind': <String, dynamic>{
           'type': 'streamable-http',
           'url': mcpUrl,
-          if (cleanToken.isNotEmpty)
-            'headers': <String, String>{
-              'Authorization': 'Bearer $cleanToken',
-            },
         },
       },
     });
   }
 
   /// 生成 Codex CLI（~/.codex/config.toml）一键复制配置片段。
-  static String buildCodexTomlConfig(String mcpUrl, {String? authToken}) {
-    final cleanToken = authToken?.trim() ?? '';
-    if (cleanToken.isEmpty) {
-      return '''[mcp_servers.exmind]
-url = "$mcpUrl"''';
-    }
+  static String buildCodexTomlConfig(String mcpUrl) {
     return '''[mcp_servers.exmind]
-url = "$mcpUrl"
-http_headers = { Authorization = "Bearer $cleanToken" }''';
+url = "$mcpUrl"''';
   }
 
   /// 生成轻量 HTTP Hook 上报示例（PowerShell / curl 通用，适合 DeepSeek Harness 或脚本兜底）。
-  static String buildHookCurlSnippet(
-    String hookBaseUrl, {
-    String? nodeId,
-    String? authToken,
-  }) {
+  static String buildHookCurlSnippet(String hookBaseUrl, {String? nodeId}) {
     final targetNode = (nodeId ?? '').trim().isEmpty ? '' : '"nodeId":"$nodeId",';
-    final cleanToken = authToken?.trim() ?? '';
-    final authHeader = cleanToken.isEmpty
-        ? ''
-        : ' -H "Authorization: Bearer $cleanToken"';
-    return '''curl -X POST "$hookBaseUrl/todos"$authHeader -H "Content-Type: application/json" -d '{$targetNode"harnessName":"DeepSeek Harness","sessionId":"ds-001","sessionTitle":"后端协议联调对话","status":"running","summary":"正在执行联调","todos":[{"id":"1","title":"检查协议字段","isDone":true,"status":"done"},{"id":"2","title":"运行集成验证","isDone":false,"status":"in_progress"}]}' ''';
+    return '''curl -X POST "$hookBaseUrl/todos" -H "Content-Type: application/json" -d '{$targetNode"harnessName":"DeepSeek Harness","sessionId":"ds-001","sessionTitle":"后端协议联调对话","status":"running","summary":"正在执行联调","todos":[{"id":"1","title":"检查协议字段","isDone":true,"status":"done"},{"id":"2","title":"运行集成验证","isDone":false,"status":"in_progress"}]}' ''';
   }
 
   /// 生成可直接写入 AGENTS.md / 客户端全局规则的 Agent 主动同步协作守则。

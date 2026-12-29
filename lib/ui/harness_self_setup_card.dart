@@ -90,7 +90,6 @@ class _HarnessSelfSetupCardState extends State<HarnessSelfSetupCard> {
       hookBaseUrl: ctrl.hookBaseUrl,
       mcpPort: mcpPort,
       activeProjectName: ctrl.activeProject?.name,
-      authToken: ctrl.mcpAuthToken,
     );
     final insetBg = isDark
         ? colors.surfaceContainerHigh

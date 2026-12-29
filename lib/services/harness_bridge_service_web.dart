@@ -22,9 +22,6 @@ class WebHarnessBridgeService implements HarnessBridgeService {
   String? get lastError => null;
 
   @override
-  String? get authToken => null;
-
-  @override
   String get baseUrl => 'http://127.0.0.1:$activePort';
 
   @override
