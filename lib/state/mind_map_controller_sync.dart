@@ -344,6 +344,8 @@ extension MindMapControllerGitHubSync on MindMapController {
       final currentLocalHash = computeProjectSemanticHash(current);
 
       if (currentLocalHash == remoteHash) {
+        final hadRemoteSha =
+            _githubSyncConfig.remoteShas.containsKey(projectId);
         final nextShas = Map<String, String>.from(_githubSyncConfig.remoteShas)
           ..[projectId] = remoteSha;
         final nextHashes =
@@ -364,6 +366,9 @@ extension MindMapControllerGitHubSync on MindMapController {
           remoteSha: remoteSha,
         );
         await _persistSyncStateImmediately();
+        if (!hadRemoteSha) {
+          _safeNotify();
+        }
         return false;
       }
 
@@ -702,10 +707,14 @@ extension MindMapControllerGitHubSync on MindMapController {
 
       final prevConflict = _pendingSyncConflict;
       if (res.outcome == GitHubPushOutcome.synced) {
+        final hadRemoteSha =
+            _githubSyncConfig.remoteShas.containsKey(project.id);
         final nextShas = Map<String, String>.from(_githubSyncConfig.remoteShas);
         if (res.remoteSha != null && res.remoteSha!.isNotEmpty) {
           nextShas[project.id] = res.remoteSha!;
         }
+        final remoteShaKeyAdded =
+            !hadRemoteSha && nextShas.containsKey(project.id);
         final nextHashes =
             Map<String, String>.from(_githubSyncConfig.syncedContentHashes)
               ..[project.id] = computeProjectSemanticHash(project);
@@ -731,7 +740,7 @@ extension MindMapControllerGitHubSync on MindMapController {
           remoteSha: res.remoteSha,
         );
         await _persistSyncStateImmediately();
-        if (prevConflict != null) {
+        if (prevConflict != null || remoteShaKeyAdded) {
           _safeNotify();
         }
       } else if (res.outcome == GitHubPushOutcome.conflict) {

@@ -15,6 +15,7 @@ import 'package:exmind/state/mind_map_controller.dart';
 import 'package:exmind/storage/storage_repository.dart';
 import 'package:exmind/theme/app_theme.dart';
 import 'package:exmind/ui/ai_assistant_widgets.dart';
+import 'package:exmind/ui/sync_conflict_audit_dialog.dart';
 import 'package:exmind/ui/workbench_chrome.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -203,19 +204,22 @@ Widget _buildHarness({
     home: Scaffold(
       body: Column(
         children: [
-          WorkbenchLeftHeaderPill(
-            controller: controller,
-            showLeftSidebar: false,
-            runningHarnessCount: 0,
-            onToggleLeftSidebar: () {},
-            onProjectMenuChanged: (_) {},
-            onCreateProject: () {},
-            onAiGenerateProject: () {},
-            onImportExport: () {},
-            onRenameProject: () {},
-            onDeleteProject: () {},
-            onOpenGitHubAuth: () {},
-            onOpenCloudSyncSettings: () {},
+          ListenableBuilder(
+            listenable: controller,
+            builder: (context, _) => WorkbenchLeftHeaderPill(
+              controller: controller,
+              showLeftSidebar: false,
+              runningHarnessCount: 0,
+              onToggleLeftSidebar: () {},
+              onProjectMenuChanged: (_) {},
+              onCreateProject: () {},
+              onAiGenerateProject: () {},
+              onImportExport: () {},
+              onRenameProject: () {},
+              onDeleteProject: () {},
+              onOpenGitHubAuth: () {},
+              onOpenCloudSyncSettings: () {},
+            ),
           ),
           Expanded(
             child: Row(
@@ -258,9 +262,16 @@ void main() {
       final ai = _ControllableStreamAiService();
       Completer<void>? syncGate;
       var shaSeq = 1;
+      String? lastRemoteSha;
       final mockClient = MockClient((request) async {
         if (request.url.path.contains('/contents/')) {
           if (request.method == 'GET') {
+            if (lastRemoteSha != null) {
+              return http.Response(
+                jsonEncode(<String, dynamic>{'sha': lastRemoteSha}),
+                200,
+              );
+            }
             return http.Response('Not Found', 404);
           }
           if (request.method == 'PUT') {
@@ -268,9 +279,10 @@ void main() {
             if (gate != null) {
               await gate.future;
             }
+            lastRemoteSha = 'sha_${shaSeq++}';
             return http.Response(
               jsonEncode(<String, dynamic>{
-                'content': <String, dynamic>{'sha': 'sha_${shaSeq++}'},
+                'content': <String, dynamic>{'sha': lastRemoteSha},
               }),
               200,
             );
@@ -350,9 +362,11 @@ void main() {
       await tester.pumpAndSettle();
 
       // 2) Autosave cycle: toggling isSaving true -> false triggers 0
-      //    MindMapCanvas rebuilds while save AetherBadge tone updates.
+      //    MindMapCanvas rebuilds while save AetherBadge tone updates AND
+      //    _TopBarGitHubSyncBadge clears 「待同步」 when autoSyncOnSave is off.
       ctrl.renameNode(rootId, '待自动保存节点');
       await tester.pump();
+      expect(find.text('待同步'), findsOneWidget);
       final buildsBeforeSave = canvasBuilds;
 
       storage.saveGate = Completer<void>();
@@ -379,30 +393,174 @@ void main() {
         savedBadges.any((b) => b.dot && b.tone == AetherTone.success),
         isTrue,
       );
+      expect(find.text('待同步'), findsNothing);
+      expect(find.text('已同步'), findsOneWidget);
 
-      // 3) GitHub sync cycle: toggling isSyncingGitHub true -> false triggers 0
-      //    MindMapCanvas rebuilds while sync busy indicator updates.
-      final buildsBeforeSync = canvasBuilds;
-      final activeSyncGate = Completer<void>();
-      syncGate = activeSyncGate;
-      final syncFuture = ctrl.pushActiveProjectToGitHub();
+      // 3a) First GitHub push (new project added to remoteShas): notifies main
+      //     controller once so home page cards refresh 「已云同步」 badge.
+      final buildsBeforeFirstSync = canvasBuilds;
+      final firstSyncGate = Completer<void>();
+      syncGate = firstSyncGate;
+      final firstSyncFuture = ctrl.pushActiveProjectToGitHub();
       await tester.pump();
 
       expect(ctrl.isSyncingGitHub, isTrue);
-      expect(canvasBuilds, buildsBeforeSync);
+      expect(canvasBuilds, buildsBeforeFirstSync);
       expect(find.byType(AetherBusyIndicator), findsOneWidget);
       expect(find.text('同步中'), findsOneWidget);
 
-      activeSyncGate.complete();
+      firstSyncGate.complete();
       syncGate = null;
-      final pushRes = await syncFuture;
-      expect(pushRes.outcome, GitHubPushOutcome.synced);
+      final firstPushRes = await firstSyncFuture;
+      expect(firstPushRes.outcome, GitHubPushOutcome.synced);
       await tester.pump();
 
       expect(ctrl.isSyncingGitHub, isFalse);
-      expect(canvasBuilds, buildsBeforeSync);
+      expect(
+        ctrl.githubSyncConfig.remoteShas.containsKey(ctrl.activeProject!.id),
+        isTrue,
+      );
+      expect(canvasBuilds, buildsBeforeFirstSync + 1);
       expect(find.byType(AetherBusyIndicator), findsNothing);
       expect(find.text('已同步'), findsOneWidget);
+
+      // 3b) Subsequent GitHub sync cycle (already in remoteShas): toggling
+      //     isSyncingGitHub true -> false triggers 0 MindMapCanvas rebuilds
+      //     while sync busy indicator updates.
+      final buildsBeforeSteadySync = canvasBuilds;
+      final steadySyncGate = Completer<void>();
+      syncGate = steadySyncGate;
+      final steadySyncFuture = ctrl.pushActiveProjectToGitHub();
+      await tester.pump();
+
+      expect(ctrl.isSyncingGitHub, isTrue);
+      expect(canvasBuilds, buildsBeforeSteadySync);
+      expect(find.byType(AetherBusyIndicator), findsOneWidget);
+      expect(find.text('同步中'), findsOneWidget);
+
+      steadySyncGate.complete();
+      syncGate = null;
+      final steadyPushRes = await steadySyncFuture;
+      expect(steadyPushRes.outcome, GitHubPushOutcome.synced);
+      await tester.pump();
+
+      expect(ctrl.isSyncingGitHub, isFalse);
+      expect(canvasBuilds, buildsBeforeSteadySync);
+      expect(find.byType(AetherBusyIndicator), findsNothing);
+      expect(find.text('已同步'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'SyncConflictAuditDialog 打开期间静默推送后实时刷新审计计数与审计日志',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final storage = _ControllableMemStorage();
+      final ai = _ControllableStreamAiService();
+      var shaSeq = 1;
+      String? lastRemoteSha;
+      final mockClient = MockClient((request) async {
+        if (request.url.path.contains('/contents/')) {
+          if (request.method == 'GET') {
+            if (lastRemoteSha != null) {
+              return http.Response(
+                jsonEncode(<String, dynamic>{'sha': lastRemoteSha}),
+                200,
+              );
+            }
+            return http.Response('Not Found', 404);
+          }
+          if (request.method == 'PUT') {
+            lastRemoteSha = 'sha_${shaSeq++}';
+            return http.Response(
+              jsonEncode(<String, dynamic>{
+                'content': <String, dynamic>{'sha': lastRemoteSha},
+              }),
+              200,
+            );
+          }
+        }
+        return http.Response('Not Found', 404);
+      });
+
+      final ctrl = MindMapController(
+        storage: storage,
+        aiService: ai,
+        githubSyncService: GitHubSyncService(client: mockClient),
+        persistAppearance: false,
+        enableLocalBridge: false,
+      );
+      await ctrl.initialize();
+      addTearDown(ctrl.dispose);
+
+      ctrl.updateGitHubSyncConfig(
+        const GitHubSyncConfig(
+          enabled: true,
+          owner: 'alice',
+          repo: 'exmind-vault',
+          token: 'ghp_valid_token',
+          autoSyncOnSave: false,
+        ),
+      );
+
+      // Initial push so the project is already in remoteShas (next push will
+      // NOT call _safeNotify() on the main controller).
+      final firstRes = await ctrl.pushActiveProjectToGitHub();
+      expect(firstRes.outcome, GitHubPushOutcome.synced);
+      expect(ctrl.syncAuditLog.length, 1);
+
+      final aether = AppTheme.aetherData(
+        brightness: Brightness.light,
+        seedColor: AppTheme.defaultSeed,
+        density: AetherDensity.standard,
+      );
+      late BuildContext hostContext;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.enhanceMaterialTheme(aether.toThemeData()),
+          builder: (context, inner) => AetherTheme(
+            data: aether,
+            child: AetherOverlayHost(child: inner!),
+          ),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) {
+                hostContext = context;
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      unawaited(
+        showSyncConflictAuditDialog(
+          hostContext,
+          controller: ctrl,
+          initialTab: 1,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('同步审计 (1)'), findsOneWidget);
+
+      // Push again while the dialog remains open: main controller does not
+      // notify, yet isSyncingGitHubListenable refreshes the open dialog live.
+      var mainNotifies = 0;
+      void onMainNotify() => mainNotifies++;
+      ctrl.addListener(onMainNotify);
+      addTearDown(() => ctrl.removeListener(onMainNotify));
+
+      final secondRes = await ctrl.pushActiveProjectToGitHub();
+      expect(secondRes.outcome, GitHubPushOutcome.synced);
+      await tester.pumpAndSettle();
+
+      expect(mainNotifies, 0);
+      expect(ctrl.syncAuditLog.length, 2);
+      expect(find.text('同步审计 (2)'), findsOneWidget);
     },
   );
 
