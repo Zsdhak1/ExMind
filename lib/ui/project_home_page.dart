@@ -1678,9 +1678,9 @@ class _HomeAiStatusTile extends StatelessWidget {
     return AetherListItem(
       key: const ValueKey('home_ai_status_tile'),
       title: 'AI 助手',
+      subtitle: modelLabel,
       leadingIcon: AetherIcons.autoAwesome,
       tone: configured ? AetherTone.primary : AetherTone.neutral,
-      trailingText: modelLabel,
       trailingIcon: AetherIcons.chevronRight,
       onPressed: onPressed,
     );
