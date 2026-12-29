@@ -606,6 +606,7 @@ class MindMapProject {
   factory MindMapProject.createEmpty({
     required String id,
     required String name,
+    CanvasStyle? canvasStyle,
   }) {
     final now = DateTime.now().toUtc();
     const rootId = 'root';
@@ -622,6 +623,7 @@ class MindMapProject {
       name: name,
       rootNodeId: rootId,
       nodes: nodes,
+      canvasStyle: canvasStyle ?? const CanvasStyle(),
       createdAt: now,
       updatedAt: now,
     );

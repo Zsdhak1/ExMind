@@ -26,6 +26,9 @@ extension MindMapControllerAppearance on MindMapController {
           prefs.getBool(MindMapController._prefAiCanvasEffects) ?? true;
       _singleCharTypeToEditEnabled =
           prefs.getBool(MindMapController._prefSingleCharTypeToEdit) ?? true;
+      _defaultCanvasStyle = _decodeDefaultCanvasStyle(
+        prefs.getString(MindMapController._prefDefaultCanvasStyle),
+      );
       _surfaceTuning.value = SurfaceTuning.decode(prefs.get(SurfaceTuning.key));
       final densityIdx = prefs.getInt(MindMapController._prefDensity);
       if (densityIdx != null &&
@@ -683,6 +686,10 @@ extension MindMapControllerAppearance on MindMapController {
         MindMapController._prefSingleCharTypeToEdit,
         _singleCharTypeToEditEnabled,
       );
+      await prefs.setString(
+        MindMapController._prefDefaultCanvasStyle,
+        _encodeDefaultCanvasStyle(_defaultCanvasStyle),
+      );
       await prefs.setInt(MindMapController._prefDensity, _density.index);
       await prefs.setInt(
         MindMapController._prefAccentSeed,
@@ -875,6 +882,115 @@ extension MindMapControllerAppearance on MindMapController {
     _scheduleAppearanceSave();
   }
 
+  static const Set<String> _validDefaultCanvasFonts = <String>{
+    'default',
+    'serif',
+    'mono',
+  };
+
+  static CanvasStyle _sanitizeDefaultCanvasStyle(CanvasStyle style) {
+    final validScheme = NodePalette.colorSchemes.any(
+      (s) => s.id == style.colorSchemeId,
+    );
+    final validFont = _validDefaultCanvasFonts.contains(style.globalFontFamily);
+    return CanvasStyle(
+      structure: style.structure,
+      colorSchemeId: validScheme ? style.colorSchemeId : 'colorful',
+      globalFontFamily: validFont ? style.globalFontFamily : 'default',
+      showGrid: style.showGrid,
+      compactLayout: style.compactLayout,
+    );
+  }
+
+  static String _encodeDefaultCanvasStyle(CanvasStyle style) {
+    final normalized = _sanitizeDefaultCanvasStyle(style);
+    return jsonEncode(<String, dynamic>{
+      'structure': normalized.structure.name,
+      'colorSchemeId': normalized.colorSchemeId,
+      'globalFontFamily': normalized.globalFontFamily,
+      'showGrid': normalized.showGrid,
+      'compactLayout': normalized.compactLayout,
+    });
+  }
+
+  static CanvasStyle _decodeDefaultCanvasStyle(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return const CanvasStyle();
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) return const CanvasStyle();
+
+      MapStructure structure = MapStructure.logicRight;
+      if (decoded.containsKey('structure')) {
+        final rawStructure = decoded['structure'];
+        if (rawStructure is! String) return const CanvasStyle();
+        final matched = MapStructure.values.where(
+          (e) => e.name == rawStructure,
+        );
+        if (matched.isEmpty) return const CanvasStyle();
+        structure = matched.first;
+      }
+
+      String colorSchemeId = 'colorful';
+      if (decoded.containsKey('colorSchemeId')) {
+        final rawScheme = decoded['colorSchemeId'];
+        if (rawScheme is! String) return const CanvasStyle();
+        final validScheme = NodePalette.colorSchemes.any(
+          (s) => s.id == rawScheme,
+        );
+        if (!validScheme) return const CanvasStyle();
+        colorSchemeId = rawScheme;
+      }
+
+      final rawFont = decoded['globalFontFamily'];
+      final globalFontFamily =
+          rawFont is String && _validDefaultCanvasFonts.contains(rawFont)
+              ? rawFont
+              : 'default';
+
+      final rawShowGrid = decoded['showGrid'];
+      final showGrid = rawShowGrid is bool ? rawShowGrid : true;
+
+      final rawCompactLayout = decoded['compactLayout'];
+      final compactLayout = rawCompactLayout is bool ? rawCompactLayout : false;
+
+      return CanvasStyle(
+        structure: structure,
+        colorSchemeId: colorSchemeId,
+        globalFontFamily: globalFontFamily,
+        showGrid: showGrid,
+        compactLayout: compactLayout,
+      );
+    } catch (_) {
+      return const CanvasStyle();
+    }
+  }
+
+  void setDefaultCanvasStyle(CanvasStyle style) {
+    final normalized = _sanitizeDefaultCanvasStyle(style);
+    if (_defaultCanvasStyle == normalized) return;
+    _defaultCanvasStyle = normalized;
+    _bumpAppearanceRevision();
+    _safeNotify();
+    _scheduleAppearanceSave();
+  }
+
+  void updateDefaultCanvasStyle(
+    CanvasStyle Function(CanvasStyle current) updater,
+  ) {
+    setDefaultCanvasStyle(updater(_defaultCanvasStyle));
+  }
+
+  bool saveActiveCanvasStyleAsDefault() {
+    final active = _activeProject;
+    if (active == null) return false;
+    setDefaultCanvasStyle(active.canvasStyle);
+    return true;
+  }
+
+  void resetDefaultCanvasStyle() {
+    setDefaultCanvasStyle(const CanvasStyle());
+  }
+
   void setDensity(AetherDensity value) {
     if (_density == value) return;
     _density = value;
@@ -906,6 +1022,7 @@ extension MindMapControllerAppearance on MindMapController {
     _tactileMotionEnabled = true;
     _aiCanvasEffectsEnabled = true;
     _singleCharTypeToEditEnabled = true;
+    _defaultCanvasStyle = const CanvasStyle();
     _density = AetherDensity.standard;
     _accentSeed = MindMapController._defaultAccentSeed;
     _uiScale = 1.0;

@@ -394,6 +394,69 @@ class InspectorCanvasTab extends StatelessWidget {
         ),
         const SizedBox(height: 16),
 
+        const InspectorSectionHeader(title: '新建项目默认'),
+        const SizedBox(height: 8),
+        InspectorSurfaceCard(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                '将当前结构、配色、字体、点阵网格与紧凑型布局保存为新建项目默认样式，不影响已有项目。',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  height: 1.45,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: AetherButton(
+                  key: const ValueKey('inspector_save_default_canvas_style_btn'),
+                  label: '设为新建项目默认',
+                  leadingIcon: AetherIcons.bookmark,
+                  variant: AetherButtonVariant.tonal,
+                  tone: AetherTone.primary,
+                  size: AetherControlSize.small,
+                  pill: false,
+                  onPressed: () {
+                    if (controller.saveActiveCanvasStyleAsDefault()) {
+                      AetherToastManager.of(context).show(
+                        '已保存为新建项目默认样式',
+                        tone: AetherFeedbackTone.success,
+                      );
+                    }
+                  },
+                ),
+              ),
+              const SizedBox(height: 6),
+              SizedBox(
+                width: double.infinity,
+                child: AetherButton(
+                  key: const ValueKey(
+                    'inspector_reset_default_canvas_style_btn',
+                  ),
+                  label: '恢复新建项目默认',
+                  leadingIcon: AetherIcons.restartAlt,
+                  variant: AetherButtonVariant.text,
+                  tone: AetherTone.neutral,
+                  size: AetherControlSize.small,
+                  pill: false,
+                  onPressed: () {
+                    controller.resetDefaultCanvasStyle();
+                    AetherToastManager.of(context).show(
+                      '已恢复新建项目默认样式',
+                      tone: AetherFeedbackTone.info,
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+
         InspectorCustomPropsSection(
           title: '项目级自定义属性',
           props: project.customProps,
