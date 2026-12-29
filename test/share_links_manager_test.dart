@@ -224,6 +224,8 @@ void main() {
         ],
       );
       final encoded = ShareLinkRecord.encodeList(<ShareLinkRecord>[valid]);
+      expect(encoded, isNot(contains('secret_tok_1')));
+      expect(encoded, isNot(contains('file_tok_1')));
       final rawList = jsonDecode(encoded) as List<dynamic>;
       rawList.add(<String, dynamic>{'id': '', 'url': 'bad'});
       rawList.add('not-a-map');
@@ -233,9 +235,18 @@ void main() {
       final item = decoded.first;
       expect(item.id, 'share_abc123');
       expect(item.kind, ShareLinkKind.mindMap);
-      expect(item.deleteToken, 'secret_tok_1');
+      expect(item.deleteToken, isNull);
       expect(item.uploadedFiles, hasLength(1));
       expect(item.uploadedFiles.first.fileName, 'spec.pdf');
+      expect(item.uploadedFiles.first.deleteToken, '');
+
+      final encodedWithSecrets = ShareLinkRecord.encodeList(
+        <ShareLinkRecord>[valid],
+        includeSecrets: true,
+      );
+      final decodedWithSecrets = ShareLinkRecord.decodeList(encodedWithSecrets);
+      expect(decodedWithSecrets.first.deleteToken, 'secret_tok_1');
+      expect(decodedWithSecrets.first.uploadedFiles.first.deleteToken, 'file_tok_1');
       expect(item.isActiveAt(now), isTrue);
       expect(item.formatRemaining(now), '剩余 3 天');
       expect(item.isExpiredAt(now.add(const Duration(hours: 73))), isTrue);
