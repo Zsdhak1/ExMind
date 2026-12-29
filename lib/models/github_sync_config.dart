@@ -147,14 +147,14 @@ class GitHubSyncConfig {
     );
   }
 
-  Map<String, dynamic> toJson() {
+  Map<String, dynamic> toJson({bool includeSecrets = false}) {
     return <String, dynamic>{
       'enabled': enabled,
       'owner': owner,
       'repo': repo,
       'branch': branch,
       'basePath': basePath,
-      'token': token,
+      if (includeSecrets) 'token': token,
       if (oauthClientId.trim().isNotEmpty) 'oauthClientId': oauthClientId.trim(),
       if (accountLogin != null) 'accountLogin': accountLogin,
       if (accountName != null) 'accountName': accountName,
@@ -170,7 +170,8 @@ class GitHubSyncConfig {
     };
   }
 
-  String encodeJson() => jsonEncode(toJson());
+  String encodeJson({bool includeSecrets = false}) =>
+      jsonEncode(toJson(includeSecrets: includeSecrets));
 
   static GitHubSyncConfig decodeJson(String? raw) {
     if (raw == null || raw.trim().isEmpty) return const GitHubSyncConfig();

@@ -112,6 +112,7 @@ $requiredFiles = @(
   'flutter_windows.dll',
   'aether_window_plugin.dll',
   'desktop_drop_plugin.dll',
+  'flutter_secure_storage_windows_plugin.dll',
   'url_launcher_windows_plugin.dll',
   'pdfium.dll',
   'pdfrx_pdfium_gate.dll',

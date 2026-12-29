@@ -98,15 +98,27 @@ void main() {
       expect(switched.reasoningEffort, AiReasoningEffort.high);
       expect(switched.reasoningEffort.apiValue, 'high');
 
-      // JSON 持久化与恢复
-      final restored = AiConfig.fromJson(switched.toJson());
+      // JSON 持久化与恢复：默认 toJson 剥离明文 apiKey，includeSecrets: true 保留完整字段
+      final safeJson = switched.toJson();
+      expect(safeJson.containsKey('apiKey'), false);
+      expect(
+        (safeJson['providers'] as List<dynamic>)
+            .every((p) => !(p as Map<String, dynamic>).containsKey('apiKey')),
+        true,
+      );
+      final restoredSafe = AiConfig.fromJson(safeJson);
+      expect(restoredSafe.activeProviderId, 'p_openai');
+      expect(restoredSafe.activeModelId, 'o4-mini');
+      expect(restoredSafe.apiKey, '');
+      expect(restoredSafe.reasoningEffort, AiReasoningEffort.high);
+      expect(restoredSafe.customSystemPrompt, '输出尽量简洁');
+      expect(restoredSafe.contextCharBudget, 24000);
+      expect(restoredSafe.enableStreaming, false);
+
+      final restored = AiConfig.fromJson(switched.toJson(includeSecrets: true));
       expect(restored.activeProviderId, 'p_openai');
       expect(restored.activeModelId, 'o4-mini');
       expect(restored.apiKey, 'sk-openai');
-      expect(restored.reasoningEffort, AiReasoningEffort.high);
-      expect(restored.customSystemPrompt, '输出尽量简洁');
-      expect(restored.contextCharBudget, 24000);
-      expect(restored.enableStreaming, false);
 
       // 旧式 copyWith(baseUrl/apiKey/model) 同步更新当前激活服务商条目
       final legacyUpdated = restored.copyWith(

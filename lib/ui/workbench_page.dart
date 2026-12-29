@@ -222,6 +222,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
 
   String? _lastOnboardingFocusNodeId;
   int _lastOnboardingToastRevision = 0;
+  int _lastCredentialWarningRevision = 0;
   bool _deferredDialogOpen = false;
   OnboardingMode _lastOnboardingMode = OnboardingMode.none;
   String? _trackedAnnotationProjectId;
@@ -991,6 +992,26 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   }
 
   void _onControllerChangedForDeferred() {
+    if (widget.controller.credentialWarningRevision !=
+        _lastCredentialWarningRevision) {
+      _lastCredentialWarningRevision =
+          widget.controller.credentialWarningRevision;
+      final warningMsg = widget.controller.credentialStorageWarning;
+      if (warningMsg != null && warningMsg.isNotEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          try {
+            AetherToastManager.of(context).show(
+              warningMsg,
+              tone: AetherFeedbackTone.warning,
+            );
+          } catch (_) {
+            // 允许在无 overlay host 环境下安全跳过 toast。
+          }
+        });
+      }
+    }
+
     final project = widget.controller.activeProject;
     if (project == null) return;
     final relCount = project.relationships.length;

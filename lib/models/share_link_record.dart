@@ -26,18 +26,32 @@ class ShareUploadedFileRecord {
   final String fileName;
   final String deleteToken;
 
-  Map<String, dynamic> toJson() => <String, dynamic>{
+  ShareUploadedFileRecord copyWith({
+    String? fileId,
+    String? fileName,
+    String? deleteToken,
+  }) {
+    return ShareUploadedFileRecord(
+      fileId: fileId ?? this.fileId,
+      fileName: fileName ?? this.fileName,
+      deleteToken: deleteToken ?? this.deleteToken,
+    );
+  }
+
+  Map<String, dynamic> toJson({bool includeSecrets = false}) =>
+      <String, dynamic>{
         'fileId': fileId,
         'fileName': fileName,
-        'deleteToken': deleteToken,
+        if (includeSecrets && deleteToken.isNotEmpty)
+          'deleteToken': deleteToken,
       };
 
   static ShareUploadedFileRecord? fromJson(dynamic raw) {
     if (raw is! Map) return null;
     final map = Map<String, dynamic>.from(raw);
     final fileId = map['fileId']?.toString().trim() ?? '';
+    if (fileId.isEmpty) return null;
     final deleteToken = map['deleteToken']?.toString().trim() ?? '';
-    if (fileId.isEmpty || deleteToken.isEmpty) return null;
     final fileName = map['fileName']?.toString().trim();
     return ShareUploadedFileRecord(
       fileId: fileId,
@@ -161,7 +175,8 @@ class ShareLinkRecord {
     );
   }
 
-  Map<String, dynamic> toJson() => <String, dynamic>{
+  Map<String, dynamic> toJson({bool includeSecrets = false}) =>
+      <String, dynamic>{
         'id': id,
         'kind': kind.name,
         'url': url,
@@ -171,10 +186,12 @@ class ShareLinkRecord {
         'createdAt': createdAt.toUtc().toIso8601String(),
         'expiresAt': expiresAt.toUtc().toIso8601String(),
         'sizeBytes': sizeBytes,
-        if (deleteToken != null && deleteToken!.isNotEmpty)
+        if (includeSecrets && deleteToken != null && deleteToken!.isNotEmpty)
           'deleteToken': deleteToken,
         if (uploadedFiles.isNotEmpty)
-          'uploadedFiles': uploadedFiles.map((e) => e.toJson()).toList(),
+          'uploadedFiles': uploadedFiles
+              .map((e) => e.toJson(includeSecrets: includeSecrets))
+              .toList(),
         if (revokedAt != null) 'revokedAt': revokedAt!.toUtc().toIso8601String(),
         if (lastCheckedAt != null)
           'lastCheckedAt': lastCheckedAt!.toUtc().toIso8601String(),
@@ -242,8 +259,15 @@ class ShareLinkRecord {
     return DateTime.tryParse(raw.trim());
   }
 
-  static String encodeList(List<ShareLinkRecord> items) {
-    return jsonEncode(items.map((e) => e.toJson()).toList(growable: false));
+  static String encodeList(
+    List<ShareLinkRecord> items, {
+    bool includeSecrets = false,
+  }) {
+    return jsonEncode(
+      items
+          .map((e) => e.toJson(includeSecrets: includeSecrets))
+          .toList(growable: false),
+    );
   }
 
   static List<ShareLinkRecord> decodeList(String? raw) {

@@ -189,12 +189,12 @@ class AiProviderProfile {
     );
   }
 
-  Map<String, dynamic> toJson() {
+  Map<String, dynamic> toJson({bool includeSecrets = false}) {
     return <String, dynamic>{
       'id': id,
       'name': name,
       'baseUrl': baseUrl,
-      'apiKey': apiKey,
+      if (includeSecrets) 'apiKey': apiKey,
       'models': models.map((m) => m.toJson()).toList(),
     };
   }
@@ -818,14 +818,44 @@ class AiConfig {
     );
   }
 
-  Map<String, dynamic> toJson() {
+  /// 将安全存储中读取到的各服务商 API Key 合并回配置模型。
+  AiConfig withProviderApiKeys(Map<String, String> apiKeysByProviderId) {
+    if (apiKeysByProviderId.isEmpty) return this;
+    final list = resolvedProviders;
+    final updatedList = list.map((profile) {
+      final secret = apiKeysByProviderId[profile.id];
+      if (secret == null) return profile;
+      return profile.copyWith(apiKey: secret);
+    }).toList(growable: false);
+    final activeId = activeProvider.id;
+    final nextActive = updatedList.firstWhere(
+      (p) => p.id == activeId,
+      orElse: () => updatedList.first,
+    );
+    return AiConfig(
+      baseUrl: nextActive.baseUrl,
+      apiKey: nextActive.apiKey,
+      model: effectiveModelId,
+      temperature: temperature,
+      providers: List<AiProviderProfile>.unmodifiable(updatedList),
+      activeProviderId: nextActive.id,
+      activeModelId: activeModel.id,
+      reasoningEffort: reasoningEffort,
+      contextCharBudget: contextCharBudget,
+      customSystemPrompt: customSystemPrompt,
+      enableStreaming: enableStreaming,
+    );
+  }
+
+  Map<String, dynamic> toJson({bool includeSecrets = false}) {
     final list = resolvedProviders;
     return <String, dynamic>{
       'baseUrl': effectiveBaseUrl,
-      'apiKey': effectiveApiKey,
+      if (includeSecrets) 'apiKey': effectiveApiKey,
       'model': effectiveModelId,
       'temperature': temperature,
-      'providers': list.map((p) => p.toJson()).toList(),
+      'providers':
+          list.map((p) => p.toJson(includeSecrets: includeSecrets)).toList(),
       'activeProviderId': activeProvider.id,
       'activeModelId': activeModel.id,
       'reasoningEffort': reasoningEffort.name,

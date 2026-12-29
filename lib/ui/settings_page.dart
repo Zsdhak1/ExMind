@@ -2031,8 +2031,64 @@ class _SettingsPageState extends State<SettingsPage> {
                         ),
                       ),
                     ),
+                    if (kIsWeb || ctrl.usesEphemeralCredentialStore)
+                      _ResponsiveSettingItem(
+                        rowKey: const ValueKey(
+                          'settings_web_ephemeral_credentials_row',
+                        ),
+                        title: '仅在当前标签页保留敏感凭证（安全模式）',
+                        subtitle: ctrl.webEphemeralCredentials
+                            ? '已开启：AI Key、GitHub Token 与分享撤销令牌仅存于 sessionStorage，关闭标签页后自动清除'
+                            : '默认关闭：凭证保留在浏览器本地存储，关闭标签页后仍维持登录态与 72 小时分享管理权限；公共设备建议开启',
+                        icon: AetherIcons.lock,
+                        stackOnMobile: false,
+                        trailing: Builder(
+                          builder: (toastCtx) => AetherSwitch(
+                            key: const ValueKey(
+                              'settings_web_ephemeral_credentials_switch',
+                            ),
+                            value: ctrl.webEphemeralCredentials,
+                            onChanged: (enabled) {
+                              ctrl.setWebEphemeralCredentials(enabled);
+                              if (!toastCtx.mounted) return;
+                              try {
+                                AetherToastManager.of(toastCtx).show(
+                                  enabled
+                                      ? '已开启仅当前标签页保留凭证：关闭标签页后将自动登出并清除本地密钥'
+                                      : '已切回跨标签页保留凭证：重新打开标签页将保持登录态',
+                                  tone: AetherFeedbackTone.info,
+                                );
+                              } catch (_) {
+                                // 允许无 Toast 宿主的单测环境安全忽略提示
+                              }
+                            },
+                          ),
+                        ),
+                      ),
                   ],
                 ),
+                if ((kIsWeb || ctrl.usesEphemeralCredentialStore) &&
+                    ctrl.webEphemeralCredentials)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 10),
+                    child: AetherInlineAlert(
+                      key: ValueKey('settings_web_ephemeral_notice'),
+                      tone: AetherFeedbackTone.info,
+                      title: '当前标签页会话存储模式已开启',
+                      message:
+                          '关闭此浏览器标签页后，AI API Key、GitHub 登录凭证以及已创建分享链接的撤销令牌将被浏览器自动清除，下次访问需重新登录或填写。',
+                    ),
+                  ),
+                if (ctrl.credentialStorageWarning != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: AetherInlineAlert(
+                      key: const ValueKey('settings_credential_warning_alert'),
+                      tone: AetherFeedbackTone.warning,
+                      title: '安全存储写入受限',
+                      message: ctrl.credentialStorageWarning!,
+                    ),
+                  ),
                 if (!kIsWeb && nativeUpdater.includeBetaUpdates)
                   const Padding(
                     padding: EdgeInsets.only(top: 10),

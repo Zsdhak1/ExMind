@@ -28,6 +28,7 @@ import '../models/tutorial_project_factory.dart';
 import '../services/ai_document_reader_service.dart';
 import '../services/ai_service.dart';
 import '../services/attachment_service.dart';
+import '../services/credential_store.dart';
 import '../services/github_sync_service.dart';
 import '../services/global_search_service.dart';
 import '../services/harness_bridge_service.dart';
@@ -184,6 +185,7 @@ class MindMapController extends ChangeNotifier {
   MindMapController({
     required this._storage,
     ProjectSnapshotRepository? snapshotRepository,
+    CredentialStore? credentialStore,
     AiService? aiService,
     AiConfig? initialAiConfig,
     HarnessBridgeService? harnessBridge,
@@ -193,6 +195,10 @@ class MindMapController extends ChangeNotifier {
   })  : _snapshots = snapshotRepository ?? (persistAppearance
             ? createPlatformSnapshotRepository()
             : InMemoryProjectSnapshotRepository()),
+        _credentialStore = credentialStore ??
+            (persistAppearance
+                ? createPlatformCredentialStore()
+                : InMemoryCredentialStore()),
         _aiService = aiService ?? HttpAiService(),
         _aiConfig = initialAiConfig ?? const AiConfig(),
         _harnessBridge = harnessBridge ?? createHarnessBridgeService(),
@@ -227,6 +233,12 @@ class MindMapController extends ChangeNotifier {
   static const int _maxShareLinkHistoryCount = 100;
   static const String _prefGitHubSyncAudit = 'exmind.github.syncAudit.v1';
   static const int _maxSyncAuditEntries = 100;
+  static const String _prefWebEphemeralCredentials =
+      'exmind.security.webEphemeralCredentials';
+  static const String _secretAiApiKeys = 'exmind.secret.ai.apiKeys';
+  static const String _secretGitHubToken = 'exmind.secret.github.token';
+  static const String _secretShareDeleteTokens =
+      'exmind.secret.share.deleteTokens';
   static const Color _defaultAccentSeed = Color(0xFF3B6EF5);
   static const double _freeDragActivationThreshold = 3.0;
 
@@ -236,6 +248,7 @@ class MindMapController extends ChangeNotifier {
 
   final ProjectStorageRepository _storage;
   final ProjectSnapshotRepository _snapshots;
+  final CredentialStore _credentialStore;
   final _lastAutomaticSnapshot = <String, DateTime>{};
 
   ProjectStorageRepository get storage => _storage;
@@ -595,6 +608,12 @@ class MindMapController extends ChangeNotifier {
 
   Timer? _appearanceSaveTimer;
   Timer? _surfaceSaveTimer;
+  bool _webEphemeralCredentials = false;
+  String? _credentialStorageWarning;
+  int _credentialWarningRevision = 0;
+  bool _hadStoredAiSecret = false;
+  bool _hadStoredGitHubSecret = false;
+  bool _hadStoredShareSecret = false;
 
   MindMapProject? _freeDragStartSnapshot;
   String? _freeDragNodeId;
@@ -607,6 +626,10 @@ class MindMapController extends ChangeNotifier {
   String? _lastCopiedPlainText;
 
   bool get isDisposed => _disposed;
+  bool get usesEphemeralCredentialStore => _credentialStore.isEphemeral;
+  bool get webEphemeralCredentials => _webEphemeralCredentials;
+  String? get credentialStorageWarning => _credentialStorageWarning;
+  int get credentialWarningRevision => _credentialWarningRevision;
   bool get surfaceLightingEnabled => _surfaceLightingEnabled;
   AetherFinish get surfaceFinish => _surfaceFinish;
   bool get tactileMotionEnabled => _tactileMotionEnabled;

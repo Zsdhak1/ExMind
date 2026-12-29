@@ -42,12 +42,24 @@ extension MindMapControllerAppearance on MindMapController {
         _uiScale = savedScale.clamp(0.75, 1.50);
         uiScaleListenable.value = _uiScale;
       }
+      _webEphemeralCredentials =
+          prefs.getBool(MindMapController._prefWebEphemeralCredentials) ??
+              false;
+      final useCredentialStore = _useCredentialStoreForPersistence;
       final rawAiConfigV2 = prefs.getString(MindMapController._prefAiConfigV2);
+      final hasLegacyApiKeyPref =
+          prefs.containsKey(MindMapController._prefAiApiKey);
+      final legacyStandaloneApiKey =
+          prefs.getString(MindMapController._prefAiApiKey)?.trim() ?? '';
       if (rawAiConfigV2 != null && rawAiConfigV2.trim().isNotEmpty) {
         try {
           final decoded = jsonDecode(rawAiConfigV2);
           if (decoded is Map<String, dynamic>) {
             _aiConfig = AiConfig.fromJson(decoded);
+            if (_aiConfig.apiKey.trim().isEmpty &&
+                legacyStandaloneApiKey.isNotEmpty) {
+              _aiConfig = _aiConfig.copyWith(apiKey: legacyStandaloneApiKey);
+            }
           } else {
             _loadLegacyAiConfig(prefs);
           }
@@ -56,6 +68,15 @@ extension MindMapControllerAppearance on MindMapController {
         }
       } else {
         _loadLegacyAiConfig(prefs);
+      }
+      final migrationFailures = <String>[];
+      if (useCredentialStore) {
+        final aiMigrated = await _loadAndMigrateAiSecrets(
+          prefs,
+          rawAiConfigV2: rawAiConfigV2,
+          hasLegacyApiKeyPref: hasLegacyApiKeyPref,
+        );
+        if (!aiMigrated) migrationFailures.add('AI API Key');
       }
       _mcpEnabled = prefs.getBool(MindMapController._prefMcpEnabled) ?? true;
       final savedMcpPort = prefs.getInt(MindMapController._prefMcpPort);
@@ -67,18 +88,39 @@ extension MindMapControllerAppearance on MindMapController {
       _customTemplates = NodeTemplate.decodeCustomList(
         prefs.getString(MindMapController._prefCustomTemplates),
       );
-      _githubSyncConfig = GitHubSyncConfig.decodeJson(
-        prefs.getString(MindMapController._prefGitHubSyncConfig),
-      );
+      final rawGitHubSyncConfig =
+          prefs.getString(MindMapController._prefGitHubSyncConfig);
+      _githubSyncConfig = GitHubSyncConfig.decodeJson(rawGitHubSyncConfig);
+      if (useCredentialStore) {
+        final ghMigrated = await _loadAndMigrateGitHubSecret(
+          prefs,
+          rawGitHubSyncConfig: rawGitHubSyncConfig,
+        );
+        if (!ghMigrated) migrationFailures.add('GitHub Token');
+      }
       _onboardingCompleted =
           prefs.getBool(MindMapController._prefOnboardingCompleted) ?? false;
       final savedNotePreview =
           prefs.getBool(MindMapController._prefInspectorNotePreview) ?? false;
       final notePreviewChanged = savedNotePreview != _inspectorNotePreview;
       _inspectorNotePreview = savedNotePreview;
-      _shareLinkRecords = ShareLinkRecord.decodeList(
-        prefs.getString(MindMapController._prefShareLinkHistory),
-      );
+      final rawShareHistory =
+          prefs.getString(MindMapController._prefShareLinkHistory);
+      _shareLinkRecords = ShareLinkRecord.decodeList(rawShareHistory);
+      if (useCredentialStore) {
+        final shareMigrated = await _loadAndMigrateShareSecrets(
+          prefs,
+          rawShareHistory: rawShareHistory,
+        );
+        if (!shareMigrated) migrationFailures.add('分享撤销令牌');
+      }
+      if (migrationFailures.isNotEmpty) {
+        _reportCredentialStorageFailure(
+          '系统安全存储写入失败（${migrationFailures.join('、')}），已保留原有本地凭证配置，请检查系统密钥库后重试。',
+        );
+      } else {
+        _clearCredentialStorageWarning();
+      }
       _syncAuditLog = SyncAuditEntry.decodeList(
         prefs.getString(MindMapController._prefGitHubSyncAudit),
       );
@@ -86,6 +128,452 @@ extension MindMapControllerAppearance on MindMapController {
       if (notePreviewChanged) _safeNotify();
     } catch (_) {
       // 忽略偏好读取异常，回退默认外观设置。
+    }
+  }
+
+  /// 是否使用 [CredentialStore] 持久化敏感凭证：
+  /// - 原生平台（非临时存储）始终启用；
+  /// - Web 端（临时 `sessionStorage`）仅在用户显式开启「仅当前标签页保留凭证」时启用，
+  ///   默认保留现有 `localStorage` 跨标签页登录态，避免升级后关标签即登出。
+  bool get _useCredentialStoreForPersistence =>
+      !_credentialStore.isEphemeral || _webEphemeralCredentials;
+
+  void _reportCredentialStorageFailure(String message) {
+    _credentialStorageWarning = message;
+    _credentialWarningRevision++;
+    _safeNotify();
+  }
+
+  void _clearCredentialStorageWarning() {
+    if (_credentialStorageWarning == null) return;
+    _credentialStorageWarning = null;
+    _safeNotify();
+  }
+
+  void setWebEphemeralCredentials(bool enabled) {
+    if (_webEphemeralCredentials == enabled) return;
+    _webEphemeralCredentials = enabled;
+    _safeNotify();
+    _scheduleAppearanceSave();
+  }
+
+  Future<String?> _safeCredentialRead(String key) async {
+    try {
+      return await _credentialStore.read(key);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<bool> _safeCredentialWrite(String key, String value) async {
+    try {
+      await _credentialStore.write(key, value);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> _safeCredentialDelete(String key) async {
+    try {
+      await _credentialStore.delete(key);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Map<String, String> _decodeStringMap(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return const <String, String>{};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return const <String, String>{};
+      final result = <String, String>{};
+      for (final entry in decoded.entries) {
+        final k = entry.key.toString().trim();
+        final v = entry.value?.toString().trim() ?? '';
+        if (k.isNotEmpty && v.isNotEmpty) {
+          result[k] = v;
+        }
+      }
+      return result;
+    } catch (_) {
+      return const <String, String>{};
+    }
+  }
+
+  bool _rawAiConfigContainsApiKey(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return false;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return false;
+      if (decoded.containsKey('apiKey')) return true;
+      final providers = decoded['providers'];
+      if (providers is List) {
+        for (final item in providers) {
+          if (item is Map && item.containsKey('apiKey')) return true;
+        }
+      }
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  bool _rawGitHubConfigContainsToken(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return false;
+    try {
+      final decoded = jsonDecode(raw);
+      return decoded is Map && decoded.containsKey('token');
+    } catch (_) {
+      return false;
+    }
+  }
+
+  bool _rawShareHistoryContainsDeleteToken(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return false;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return false;
+      for (final item in decoded) {
+        if (item is! Map) continue;
+        if (item.containsKey('deleteToken')) return true;
+        final files = item['uploadedFiles'];
+        if (files is List) {
+          for (final file in files) {
+            if (file is Map && file.containsKey('deleteToken')) return true;
+          }
+        }
+      }
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> _loadAndMigrateAiSecrets(
+    SharedPreferences prefs, {
+    required String? rawAiConfigV2,
+    required bool hasLegacyApiKeyPref,
+  }) async {
+    final storedKeys = _decodeStringMap(
+      await _safeCredentialRead(MindMapController._secretAiApiKeys),
+    );
+    if (storedKeys.isNotEmpty) {
+      _hadStoredAiSecret = true;
+    }
+    final mergedKeys = <String, String>{...storedKeys};
+    var hasLegacySecretsToPersist = false;
+    for (final profile in _aiConfig.resolvedProviders) {
+      final legacyKey = profile.apiKey.trim();
+      if (legacyKey.isNotEmpty && !mergedKeys.containsKey(profile.id)) {
+        mergedKeys[profile.id] = legacyKey;
+        hasLegacySecretsToPersist = true;
+      }
+    }
+    if (mergedKeys.isNotEmpty) {
+      _aiConfig = _aiConfig.withProviderApiKeys(mergedKeys);
+    }
+
+    var persisted = true;
+    if (hasLegacySecretsToPersist) {
+      persisted = await _safeCredentialWrite(
+        MindMapController._secretAiApiKeys,
+        jsonEncode(mergedKeys),
+      );
+      if (persisted) {
+        _hadStoredAiSecret = true;
+      }
+    }
+    if (!persisted) return false;
+
+    final rawHadApiKey = _rawAiConfigContainsApiKey(rawAiConfigV2);
+    if (hasLegacyApiKeyPref) {
+      await prefs.remove(MindMapController._prefAiApiKey);
+    }
+    if (rawHadApiKey || (rawAiConfigV2 == null && hasLegacyApiKeyPref)) {
+      await prefs.setString(
+        MindMapController._prefAiConfigV2,
+        jsonEncode(_aiConfig.toJson()),
+      );
+    }
+    return true;
+  }
+
+  Future<bool> _loadAndMigrateGitHubSecret(
+    SharedPreferences prefs, {
+    required String? rawGitHubSyncConfig,
+  }) async {
+    final legacyToken = _githubSyncConfig.token.trim();
+    final storedToken =
+        (await _safeCredentialRead(MindMapController._secretGitHubToken))
+                ?.trim() ??
+            '';
+    if (storedToken.isNotEmpty) {
+      _hadStoredGitHubSecret = true;
+    }
+    final effectiveToken = storedToken.isNotEmpty ? storedToken : legacyToken;
+    if (effectiveToken != _githubSyncConfig.token) {
+      _githubSyncConfig = _githubSyncConfig.copyWith(token: effectiveToken);
+    }
+
+    var persisted = true;
+    if (legacyToken.isNotEmpty && storedToken.isEmpty) {
+      persisted = await _safeCredentialWrite(
+        MindMapController._secretGitHubToken,
+        legacyToken,
+      );
+      if (persisted) {
+        _hadStoredGitHubSecret = true;
+      }
+    }
+    if (!persisted) return false;
+
+    if (_rawGitHubConfigContainsToken(rawGitHubSyncConfig)) {
+      await prefs.setString(
+        MindMapController._prefGitHubSyncConfig,
+        _githubSyncConfig.encodeJson(),
+      );
+    }
+    return true;
+  }
+
+  Future<bool> _loadAndMigrateShareSecrets(
+    SharedPreferences prefs, {
+    required String? rawShareHistory,
+  }) async {
+    final storedShareTokens = <String, String>{};
+    final storedFileTokens = <String, String>{};
+    final rawSecret = await _safeCredentialRead(
+      MindMapController._secretShareDeleteTokens,
+    );
+    if (rawSecret != null && rawSecret.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawSecret);
+        if (decoded is Map) {
+          final rawShares = decoded['shares'];
+          if (rawShares is Map) {
+            for (final entry in rawShares.entries) {
+              final k = entry.key.toString().trim();
+              final v = entry.value?.toString().trim() ?? '';
+              if (k.isNotEmpty && v.isNotEmpty) storedShareTokens[k] = v;
+            }
+          }
+          final rawFiles = decoded['files'];
+          if (rawFiles is Map) {
+            for (final entry in rawFiles.entries) {
+              final k = entry.key.toString().trim();
+              final v = entry.value?.toString().trim() ?? '';
+              if (k.isNotEmpty && v.isNotEmpty) storedFileTokens[k] = v;
+            }
+          }
+        }
+      } catch (_) {}
+    }
+    if (storedShareTokens.isNotEmpty || storedFileTokens.isNotEmpty) {
+      _hadStoredShareSecret = true;
+    }
+
+    final mergedShareTokens = <String, String>{...storedShareTokens};
+    final mergedFileTokens = <String, String>{...storedFileTokens};
+    var hasLegacySecretsToPersist = false;
+
+    for (final record in _shareLinkRecords) {
+      final legacyShareToken = record.deleteToken?.trim() ?? '';
+      if (legacyShareToken.isNotEmpty &&
+          !mergedShareTokens.containsKey(record.id)) {
+        mergedShareTokens[record.id] = legacyShareToken;
+        hasLegacySecretsToPersist = true;
+      }
+      for (final file in record.uploadedFiles) {
+        final fileKey = '${record.id}::${file.fileId}';
+        final legacyFileToken = file.deleteToken.trim();
+        if (legacyFileToken.isNotEmpty &&
+            !mergedFileTokens.containsKey(fileKey)) {
+          mergedFileTokens[fileKey] = legacyFileToken;
+          hasLegacySecretsToPersist = true;
+        }
+      }
+    }
+
+    if (mergedShareTokens.isNotEmpty || mergedFileTokens.isNotEmpty) {
+      _shareLinkRecords = List<ShareLinkRecord>.unmodifiable(
+        _shareLinkRecords.map((record) {
+          final nextDeleteToken =
+              mergedShareTokens[record.id] ?? record.deleteToken;
+          final nextFiles = record.uploadedFiles
+              .map((file) {
+                final fileKey = '${record.id}::${file.fileId}';
+                final token = mergedFileTokens[fileKey];
+                if (token == null || token == file.deleteToken) return file;
+                return file.copyWith(deleteToken: token);
+              })
+              .toList(growable: false);
+          return record.copyWith(
+            deleteToken: nextDeleteToken,
+            uploadedFiles: List<ShareUploadedFileRecord>.unmodifiable(
+              nextFiles,
+            ),
+          );
+        }),
+      );
+    }
+
+    var persisted = true;
+    if (hasLegacySecretsToPersist) {
+      persisted = await _safeCredentialWrite(
+        MindMapController._secretShareDeleteTokens,
+        jsonEncode(<String, dynamic>{
+          'shares': mergedShareTokens,
+          'files': mergedFileTokens,
+        }),
+      );
+      if (persisted) {
+        _hadStoredShareSecret = true;
+      }
+    }
+    if (!persisted) return false;
+
+    if (_rawShareHistoryContainsDeleteToken(rawShareHistory)) {
+      await prefs.setString(
+        MindMapController._prefShareLinkHistory,
+        ShareLinkRecord.encodeList(_shareLinkRecords),
+      );
+    }
+    return true;
+  }
+
+  Future<({
+    bool aiSaved,
+    bool githubSaved,
+    bool shareSaved,
+    List<String> failedDomains,
+  })> _saveSecretsToCredentialStore({
+    required bool existingAiHasPlaintext,
+    required bool existingGitHubHasPlaintext,
+    required bool existingShareHasPlaintext,
+  }) async {
+    final failedDomains = <String>[];
+
+    final aiKeys = <String, String>{};
+    for (final profile in _aiConfig.resolvedProviders) {
+      final key = profile.apiKey.trim();
+      if (key.isNotEmpty) {
+        aiKeys[profile.id] = key;
+      }
+    }
+    bool aiSaved;
+    if (aiKeys.isNotEmpty) {
+      aiSaved = await _safeCredentialWrite(
+        MindMapController._secretAiApiKeys,
+        jsonEncode(aiKeys),
+      );
+      if (aiSaved) {
+        _hadStoredAiSecret = true;
+      } else {
+        failedDomains.add('AI API Key');
+      }
+    } else if (_hadStoredAiSecret || existingAiHasPlaintext) {
+      aiSaved = await _safeCredentialDelete(MindMapController._secretAiApiKeys);
+      if (aiSaved) {
+        _hadStoredAiSecret = false;
+      } else {
+        failedDomains.add('AI API Key');
+      }
+    } else {
+      aiSaved = true;
+    }
+
+    final ghToken = _githubSyncConfig.token.trim();
+    bool githubSaved;
+    if (ghToken.isNotEmpty) {
+      githubSaved = await _safeCredentialWrite(
+        MindMapController._secretGitHubToken,
+        ghToken,
+      );
+      if (githubSaved) {
+        _hadStoredGitHubSecret = true;
+      } else {
+        failedDomains.add('GitHub Token');
+      }
+    } else if (_hadStoredGitHubSecret || existingGitHubHasPlaintext) {
+      githubSaved =
+          await _safeCredentialDelete(MindMapController._secretGitHubToken);
+      if (githubSaved) {
+        _hadStoredGitHubSecret = false;
+      } else {
+        failedDomains.add('GitHub Token');
+      }
+    } else {
+      githubSaved = true;
+    }
+
+    final shareTokens = <String, String>{};
+    final fileTokens = <String, String>{};
+    for (final record in _shareLinkRecords) {
+      final tok = record.deleteToken?.trim() ?? '';
+      if (tok.isNotEmpty) {
+        shareTokens[record.id] = tok;
+      }
+      for (final file in record.uploadedFiles) {
+        final fTok = file.deleteToken.trim();
+        if (fTok.isNotEmpty) {
+          fileTokens['${record.id}::${file.fileId}'] = fTok;
+        }
+      }
+    }
+    bool shareSaved;
+    if (shareTokens.isNotEmpty || fileTokens.isNotEmpty) {
+      shareSaved = await _safeCredentialWrite(
+        MindMapController._secretShareDeleteTokens,
+        jsonEncode(<String, dynamic>{
+          'shares': shareTokens,
+          'files': fileTokens,
+        }),
+      );
+      if (shareSaved) {
+        _hadStoredShareSecret = true;
+      } else {
+        failedDomains.add('分享撤销令牌');
+      }
+    } else if (_hadStoredShareSecret || existingShareHasPlaintext) {
+      shareSaved = await _safeCredentialDelete(
+        MindMapController._secretShareDeleteTokens,
+      );
+      if (shareSaved) {
+        _hadStoredShareSecret = false;
+      } else {
+        failedDomains.add('分享撤销令牌');
+      }
+    } else {
+      shareSaved = true;
+    }
+
+    return (
+      aiSaved: aiSaved,
+      githubSaved: githubSaved,
+      shareSaved: shareSaved,
+      failedDomains: failedDomains,
+    );
+  }
+
+  Future<void> _clearEphemeralCredentialStore() async {
+    if (_hadStoredAiSecret) {
+      if (await _safeCredentialDelete(MindMapController._secretAiApiKeys)) {
+        _hadStoredAiSecret = false;
+      }
+    }
+    if (_hadStoredGitHubSecret) {
+      if (await _safeCredentialDelete(MindMapController._secretGitHubToken)) {
+        _hadStoredGitHubSecret = false;
+      }
+    }
+    if (_hadStoredShareSecret) {
+      if (await _safeCredentialDelete(
+        MindMapController._secretShareDeleteTokens,
+      )) {
+        _hadStoredShareSecret = false;
+      }
     }
   }
 
@@ -125,8 +613,55 @@ extension MindMapControllerAppearance on MindMapController {
 
   Future<void> _saveAppearancePrefs() async {
     if (!persistAppearance) return;
+    SharedPreferences? prefs;
     try {
-      final prefs = await SharedPreferences.getInstance();
+      prefs = await SharedPreferences.getInstance();
+    } catch (_) {
+      // 忽略偏好读取异常，不影响导图主流程。
+    }
+
+    final useCredentialStore = _useCredentialStoreForPersistence;
+    final existingAiHasPlaintext = prefs != null &&
+        (prefs.containsKey(MindMapController._prefAiApiKey) ||
+            _rawAiConfigContainsApiKey(
+              prefs.getString(MindMapController._prefAiConfigV2),
+            ));
+    final existingGitHubHasPlaintext = prefs != null &&
+        _rawGitHubConfigContainsToken(
+          prefs.getString(MindMapController._prefGitHubSyncConfig),
+        );
+    final existingShareHasPlaintext = prefs != null &&
+        _rawShareHistoryContainsDeleteToken(
+          prefs.getString(MindMapController._prefShareLinkHistory),
+        );
+
+    // 关键顺序：先写入系统安全存储并逐项校验结果，只有对应凭证写入成功后，
+    // 才允许在 SharedPreferences 中移除或覆写原本含明文密钥的 JSON。
+    ({
+      bool aiSaved,
+      bool githubSaved,
+      bool shareSaved,
+      List<String> failedDomains,
+    })? secretSave;
+    if (useCredentialStore) {
+      secretSave = await _saveSecretsToCredentialStore(
+        existingAiHasPlaintext: existingAiHasPlaintext,
+        existingGitHubHasPlaintext: existingGitHubHasPlaintext,
+        existingShareHasPlaintext: existingShareHasPlaintext,
+      );
+      if (secretSave.failedDomains.isNotEmpty) {
+        _reportCredentialStorageFailure(
+          '系统安全存储写入失败（${secretSave.failedDomains.join('、')}），已保留原有本地凭证配置，请检查系统密钥库后重试。',
+        );
+      } else {
+        _clearCredentialStorageWarning();
+      }
+    } else {
+      _clearCredentialStorageWarning();
+    }
+
+    if (prefs == null) return;
+    try {
       await prefs.setInt(MindMapController._prefThemeMode, themeMode.index);
       await prefs.setBool(
         MindMapController._prefSurfaceLighting,
@@ -154,15 +689,14 @@ extension MindMapControllerAppearance on MindMapController {
         _accentSeed.toARGB32(),
       );
       await prefs.setDouble(MindMapController._prefUiScale, _uiScale);
-      await prefs.setString(
-        MindMapController._prefAiConfigV2,
-        jsonEncode(_aiConfig.toJson()),
+      await prefs.setBool(
+        MindMapController._prefWebEphemeralCredentials,
+        _webEphemeralCredentials,
       );
       await prefs.setString(
         MindMapController._prefAiBaseUrl,
         _aiConfig.baseUrl,
       );
-      await prefs.setString(MindMapController._prefAiApiKey, _aiConfig.apiKey);
       await prefs.setString(MindMapController._prefAiModel, _aiConfig.model);
       await prefs.setDouble(
         MindMapController._prefAiTemperature,
@@ -174,10 +708,6 @@ extension MindMapControllerAppearance on MindMapController {
         MindMapController._prefCustomTemplates,
         NodeTemplate.encodeCustomList(_customTemplates),
       );
-      await prefs.setString(
-        MindMapController._prefGitHubSyncConfig,
-        _githubSyncConfig.encodeJson(),
-      );
       await prefs.setBool(
         MindMapController._prefOnboardingCompleted,
         _onboardingCompleted,
@@ -187,13 +717,59 @@ extension MindMapControllerAppearance on MindMapController {
         _inspectorNotePreview,
       );
       await prefs.setString(
-        MindMapController._prefShareLinkHistory,
-        ShareLinkRecord.encodeList(_shareLinkRecords),
-      );
-      await prefs.setString(
         MindMapController._prefGitHubSyncAudit,
         SyncAuditEntry.encodeList(_syncAuditLog),
       );
+
+      if (useCredentialStore) {
+        final res = secretSave!;
+        if (res.aiSaved) {
+          await prefs.setString(
+            MindMapController._prefAiConfigV2,
+            jsonEncode(_aiConfig.toJson()),
+          );
+          if (prefs.containsKey(MindMapController._prefAiApiKey)) {
+            await prefs.remove(MindMapController._prefAiApiKey);
+          }
+        } else if (!existingAiHasPlaintext) {
+          await prefs.setString(
+            MindMapController._prefAiConfigV2,
+            jsonEncode(_aiConfig.toJson()),
+          );
+        }
+
+        if (res.githubSaved || !existingGitHubHasPlaintext) {
+          await prefs.setString(
+            MindMapController._prefGitHubSyncConfig,
+            _githubSyncConfig.encodeJson(),
+          );
+        }
+
+        if (res.shareSaved || !existingShareHasPlaintext) {
+          await prefs.setString(
+            MindMapController._prefShareLinkHistory,
+            ShareLinkRecord.encodeList(_shareLinkRecords),
+          );
+        }
+      } else {
+        // Web 默认保留现有 localStorage 跨标签页持久化行为，不无感删旧导致关标签即登出。
+        await prefs.setString(
+          MindMapController._prefAiConfigV2,
+          jsonEncode(_aiConfig.toJson(includeSecrets: true)),
+        );
+        if (prefs.containsKey(MindMapController._prefAiApiKey)) {
+          await prefs.remove(MindMapController._prefAiApiKey);
+        }
+        await prefs.setString(
+          MindMapController._prefGitHubSyncConfig,
+          _githubSyncConfig.encodeJson(includeSecrets: true),
+        );
+        await prefs.setString(
+          MindMapController._prefShareLinkHistory,
+          ShareLinkRecord.encodeList(_shareLinkRecords, includeSecrets: true),
+        );
+        await _clearEphemeralCredentialStore();
+      }
     } catch (_) {
       // 忽略偏好写入异常，不影响导图主流程。
     }
