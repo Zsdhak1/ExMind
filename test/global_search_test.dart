@@ -2,16 +2,20 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:aether_ui/aether_ui.dart';
+import 'package:exmind/models/github_sync_config.dart';
 import 'package:exmind/models/mind_map_project.dart';
 import 'package:exmind/models/mind_node.dart';
 import 'package:exmind/models/project_index.dart';
 
+import 'package:exmind/services/github_sync_service.dart';
 import 'package:exmind/services/global_search_service.dart';
 import 'package:exmind/state/mind_map_controller.dart';
 import 'package:exmind/theme/app_theme.dart';
 import 'package:exmind/ui/global_search_dialog.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'models_and_controller_test.dart' show InMemoryStorageRepository;
@@ -535,5 +539,115 @@ void main() {
     // 对话框已销毁，不应继续发起剩余项目的读取，也不应抛出异常。
     expect(storage.loadCount, loadsBeforeClose);
     expect(tester.takeException(), isNull);
+  });
+
+  test('活动项目索引按引用复用，renameProject 与 pullProjectsFromGitHub 失效非活动缓存且 LRU 上限生效',
+      () async {
+    final storage = _CountingStorageRepository();
+    final remoteUpdated = MindMapProject.createEmpty(
+      id: 'proj_01',
+      name: 'PulledProject',
+    );
+    final now = DateTime.utc(2026, 12, 29, 10, 0);
+    final remoteWithMarker = remoteUpdated.copyWith(
+      updatedAt: now,
+      nodes: <String, MindNode>{
+        remoteUpdated.rootNodeId: remoteUpdated
+            .nodes[remoteUpdated.rootNodeId]!
+            .copyWith(title: 'PulledMarker', updatedAt: now),
+      },
+    );
+    final mockClient = MockClient((req) async {
+      if (req.method == 'GET' &&
+          req.url.path.endsWith('/contents/exmind-data/projects')) {
+        return http.Response(
+          jsonEncode([
+            {
+              'name': 'proj_01.json',
+              'path': 'exmind-data/projects/proj_01.json',
+              'sha': 'sha_pulled_1',
+            },
+          ]),
+          200,
+        );
+      }
+      return http.Response(
+        jsonEncode({
+          'sha': 'sha_pulled_1',
+          'content': base64Encode(
+            utf8.encode(jsonEncode(remoteWithMarker.toJson())),
+          ),
+        }),
+        200,
+      );
+    });
+
+    final base = await _createWorkspaceWithNonActiveProjects(
+      storage,
+      nonActiveCount: 52,
+    );
+    addTearDown(base.dispose);
+
+    // 用带 mock GitHub 的控制器复用同一存储验证 pull 失效缓存
+    final controller = MindMapController(
+      storage: storage,
+      githubSyncService: GitHubSyncService(client: mockClient),
+      persistAppearance: false,
+      enableLocalBridge: false,
+    );
+    await controller.initialize();
+    addTearDown(controller.dispose);
+    controller.updateGitHubSyncConfig(
+      const GitHubSyncConfig(
+        enabled: true,
+        owner: 'alice',
+        repo: 'exmind-vault',
+        token: 'ghp_tok',
+      ),
+    );
+
+    // 1. 活动项目连续搜索复用索引，修改后才重建
+    GlobalSearchService.debugActiveBuildCount = 0;
+    await GlobalSearchService.searchAllProjects(
+      controller: controller,
+      query: 'Orbit',
+    );
+    expect(GlobalSearchService.debugActiveBuildCount, 1);
+    await GlobalSearchService.searchAllProjects(
+      controller: controller,
+      query: 'Topic',
+    );
+    expect(GlobalSearchService.debugActiveBuildCount, 1);
+
+    // 2. 非活动项目缓存受 48 上限约束，且活动项目条目独立保留
+    expect(GlobalSearchService.debugCachedEntryCount(controller), 48);
+    expect(GlobalSearchService.debugHasActiveEntry(controller), isTrue);
+
+    controller.renameNode(controller.activeProject!.rootNodeId, 'ActiveChanged');
+    await GlobalSearchService.searchAllProjects(
+      controller: controller,
+      query: 'ActiveChanged',
+    );
+    expect(GlobalSearchService.debugActiveBuildCount, 2);
+
+    // 3. renameProject（非活动）失效搜索缓存并立即搜到新标题
+    await controller.renameProject('proj_02', 'RenamedMarker');
+    final renameHits = await GlobalSearchService.searchAllProjects(
+      controller: controller,
+      query: 'RenamedMarker',
+    );
+    expect(renameHits.any((h) => h.projectId == 'proj_02'), isTrue);
+
+    // 4. pullProjectsFromGitHub（非活动）失效搜索缓存并立即搜到云端新标题
+    await controller.pullProjectsFromGitHub();
+    final pullHits = await GlobalSearchService.searchAllProjects(
+      controller: controller,
+      query: 'PulledMarker',
+    );
+    expect(pullHits.any((h) => h.projectId == 'proj_01'), isTrue);
+    expect(
+      GlobalSearchService.debugCachedEntryCount(controller),
+      lessThanOrEqualTo(48),
+    );
   });
 }

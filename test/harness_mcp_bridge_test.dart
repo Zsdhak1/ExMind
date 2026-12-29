@@ -779,5 +779,49 @@ void main() {
         expect(rejectedRes.headers['access-control-allow-origin'], isNull);
       }
     });
+
+    test('拒绝重复 Host 与重复 Origin 请求头（返回 403 而非 500）', () async {
+      final storage = _MemStorage();
+      final controller = MindMapController(
+        storage: storage,
+        persistAppearance: false,
+        enableLocalBridge: false,
+      );
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      await controller.startLocalMcpServer(port: 0);
+      addTearDown(controller.stopLocalMcpServer);
+      final port = controller.mcpActivePort;
+
+      Future<String> sendRaw(String payload) async {
+        final socket = await Socket.connect('127.0.0.1', port);
+        addTearDown(socket.destroy);
+        socket.write(payload);
+        await socket.flush();
+        return utf8.decoder
+            .bind(socket)
+            .join()
+            .timeout(const Duration(seconds: 3));
+      }
+
+      final dupHostReply = await sendRaw(
+        'GET /health HTTP/1.1\r\n'
+        'Host: 127.0.0.1:$port\r\n'
+        'Host: evil.example:$port\r\n'
+        'Connection: close\r\n\r\n',
+      );
+      expect(dupHostReply, startsWith('HTTP/1.1 403'));
+      expect(dupHostReply, contains('Forbidden non-local host'));
+
+      final dupOriginReply = await sendRaw(
+        'GET /health HTTP/1.1\r\n'
+        'Host: 127.0.0.1:$port\r\n'
+        'Origin: http://localhost:3000\r\n'
+        'Origin: https://evil.example\r\n'
+        'Connection: close\r\n\r\n',
+      );
+      expect(dupOriginReply, startsWith('HTTP/1.1 403'));
+      expect(dupOriginReply, contains('Forbidden origin'));
+    });
   });
 }

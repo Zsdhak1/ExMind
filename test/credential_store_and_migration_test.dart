@@ -756,6 +756,133 @@ void main() {
       );
       expect(ephemeralStore.snapshot, isEmpty);
     });
+
+    test(
+        'calling setThemeMode and flushSave before initialize completes waits for load and does not wipe legacy plaintext secrets',
+        () async {
+      final now = DateTime.utc(2026, 12, 28, 12, 0);
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'exmind.appearance.themeMode': ThemeMode.light.index,
+        'exmind.ai.apiKey': 'sk-race-standalone',
+        'exmind.ai.config_v2': jsonEncode(<String, dynamic>{
+          'baseUrl': 'https://api.openai.com/v1',
+          'apiKey': 'sk-race-openai-v2',
+          'model': 'gpt-4o-mini',
+          'temperature': 0.5,
+          'activeProviderId': 'p_openai',
+          'activeModelId': 'gpt-4o-mini',
+          'providers': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'id': 'p_openai',
+              'name': 'OpenAI',
+              'baseUrl': 'https://api.openai.com/v1',
+              'apiKey': 'sk-race-openai-v2',
+              'models': <Map<String, dynamic>>[
+                <String, dynamic>{'id': 'gpt-4o-mini'},
+              ],
+            },
+          ],
+        }),
+        'exmind.github.syncConfig': jsonEncode(<String, dynamic>{
+          'enabled': true,
+          'owner': 'octocat',
+          'repo': 'vault',
+          'branch': 'main',
+          'basePath': 'exmind-data',
+          'token': 'ghp_race_token',
+          'authMethod': 'pat',
+        }),
+        'exmind.share.linkHistory.v1': jsonEncode(<Map<String, dynamic>>[
+          <String, dynamic>{
+            'id': 'share_race_1',
+            'kind': 'mindMap',
+            'url': 'https://exmind.hljup.cn/?share=share_race_1',
+            'title': 'Race Share',
+            'createdAt': now.toIso8601String(),
+            'expiresAt': now.add(const Duration(hours: 72)).toIso8601String(),
+            'sizeBytes': 512,
+            'deleteToken': 'race_share_del_tok',
+          },
+        ]),
+      });
+
+      final storage = _MemStorage();
+      final credStore = InMemoryCredentialStore();
+      final ctrl = MindMapController(
+        storage: storage,
+        credentialStore: credStore,
+        persistAppearance: true,
+      );
+      addTearDown(ctrl.dispose);
+
+      // Kick off initialize() without awaiting, then immediately mutate appearance & flushSave.
+      final initFuture = ctrl.initialize();
+      ctrl.setThemeMode(ThemeMode.dark);
+      await ctrl.flushSave();
+      await initFuture;
+
+      expect(ctrl.aiConfig.apiKey, 'sk-race-openai-v2');
+      expect(ctrl.githubSyncConfig.token, 'ghp_race_token');
+      expect(ctrl.shareLinkRecords.first.deleteToken, 'race_share_del_tok');
+
+      final credDump = jsonEncode(credStore.snapshot);
+      expect(credDump, contains('sk-race-openai-v2'));
+      expect(credDump, contains('ghp_race_token'));
+      expect(credDump, contains('race_share_del_tok'));
+    });
+
+    test(
+        'CredentialStore read throwing on startup prevents unrelated saves from deleting or overwriting stored secrets and surfaces warning',
+        () async {
+      final credStore = _ThrowingCredentialStore(
+        failRead: true,
+        failWrite: false,
+        failDelete: false,
+      );
+      credStore.values['exmind.secret.ai.apiKeys'] = jsonEncode(
+        <String, String>{'deepseek': 'sk-existing-keystore-secret'},
+      );
+      credStore.values['exmind.secret.github.token'] =
+          'ghp_existing_keystore_token';
+      credStore.values['exmind.secret.share.deleteTokens'] = jsonEncode(
+        <String, dynamic>{
+          'shares': <String, String>{'s1': 'del_existing_share'},
+          'files': <String, String>{},
+        },
+      );
+
+      final ctrl = MindMapController(
+        storage: _MemStorage(),
+        credentialStore: credStore,
+        persistAppearance: true,
+      );
+      addTearDown(ctrl.dispose);
+
+      await ctrl.initialize();
+      expect(ctrl.credentialStorageWarning, isNotNull);
+      expect(ctrl.credentialStorageWarning, contains('读取失败'));
+
+      // Unrelated appearance change while write/delete DO NOT throw must NOT wipe keystore.
+      ctrl.setUiScale(1.25);
+      await ctrl.flushSave();
+
+      expect(
+        credStore.values['exmind.secret.ai.apiKeys'],
+        contains('sk-existing-keystore-secret'),
+      );
+      expect(
+        credStore.values['exmind.secret.github.token'],
+        'ghp_existing_keystore_token',
+      );
+      expect(
+        credStore.values['exmind.secret.share.deleteTokens'],
+        contains('del_existing_share'),
+      );
+      expect(ctrl.credentialStorageWarning, isNotNull);
+
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getDouble('exmind.appearance.uiScale'), closeTo(1.25, 0.001));
+    });
   });
 
   group('Android backup hardening', () {
