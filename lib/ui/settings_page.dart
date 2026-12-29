@@ -2570,6 +2570,18 @@ class _SettingsPageState extends State<SettingsPage> {
       ],
     );
 
+    final editConfirmationControl =
+        AetherSegmentedControl<AiEditConfirmationMode>(
+      key: const ValueKey('settings_ai_edit_confirmation_mode'),
+      size: AetherControlSize.small,
+      value: ai.editConfirmationMode,
+      onChanged: ctrl.setAiEditConfirmationMode,
+      segments: [
+        for (final mode in AiEditConfirmationMode.values)
+          AetherSegment(value: mode, label: mode.label),
+      ],
+    );
+
     final nameFieldBlock = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       spacing: 5,
@@ -3145,10 +3157,11 @@ class _SettingsPageState extends State<SettingsPage> {
                     const SizedBox(width: 14),
                     Expanded(
                       child: AetherSlider(
-                        value: ai.temperature,
+                        key: const ValueKey('settings_ai_temperature_slider'),
+                        value: ai.temperature.clamp(0.0, 1.5),
                         min: 0.0,
-                        max: 1.0,
-                        divisions: 10,
+                        max: 1.5,
+                        divisions: 15,
                         defaultValue: 0.4,
                         onChanged: (v) => ctrl.updateAiConfig(
                           ctrl.aiConfig.copyWith(temperature: v),
@@ -3207,6 +3220,66 @@ class _SettingsPageState extends State<SettingsPage> {
                     ),
                   ],
                 ),
+                const AetherDivider(),
+                if (compact)
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: 8,
+                    children: [
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: 2,
+                        children: [
+                          Text(
+                            'AI 修改写入方式',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                              color: colors.onSurface,
+                            ),
+                          ),
+                          Text(
+                            '控制 AI 拆解、转子节点与文档提炼是否先进入待审阅，直接写入仍支持 Ctrl+Z 一步撤销',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: colors.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                      editConfirmationControl,
+                    ],
+                  )
+                else
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          spacing: 2,
+                          children: [
+                            Text(
+                              'AI 修改写入方式',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                                color: colors.onSurface,
+                              ),
+                            ),
+                            Text(
+                              '控制 AI 拆解、转子节点与文档提炼是否先进入待审阅，直接写入仍支持 Ctrl+Z 一步撤销',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: colors.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      SizedBox(width: 224, child: editConfirmationControl),
+                    ],
+                  ),
                 const AetherDivider(),
                 if (compact)
                   Column(
