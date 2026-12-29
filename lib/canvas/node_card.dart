@@ -115,6 +115,7 @@ class NodeCard extends StatefulWidget {
     this.onOpenMediaLightbox,
     this.onRelocateMedia,
     this.onResolveOnlineFileBytes,
+    this.allowOfficeAutomation = true,
     this.onToggleChecklistItem,
     this.onEditRichContent,
     this.onOpenLinkExternal,
@@ -149,6 +150,7 @@ class NodeCard extends StatefulWidget {
   final VoidCallback? onTogglePendingAiKeep;
   final bool hasCopiedStyle;
   final bool expandLeft;
+  final bool allowOfficeAutomation;
   final double? minEditHeight;
 
   final VoidCallback onTap;
@@ -671,6 +673,7 @@ class _NodeCardState extends State<NodeCard> {
         onTapPreview: () => _handleTap(preferLightboxOnDoubleTap: true),
         onRelocateMedia: widget.onRelocateMedia ?? () {},
         onResolveOnlineFileBytes: widget.onResolveOnlineFileBytes,
+        allowOfficeAutomation: widget.allowOfficeAutomation,
       );
     } else if (isRichNonEditing && widget.node.kind == NodeKind.checklist) {
       primaryBody = ChecklistNodeBody(

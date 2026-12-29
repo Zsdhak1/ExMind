@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:pdfrx/pdfrx.dart';
 
 import 'ai_document_reader_service.dart';
+import 'file_path_security.dart';
 import 'media_preview_service.dart';
 import 'ssrf_guard.dart';
 import 'ssrf_guard_io.dart';
@@ -49,6 +50,9 @@ class IoAiDocumentReaderService implements AiDocumentReaderService {
       if (localPath != null && localPath.trim().isNotEmpty) localPath.trim(),
     ];
     for (final path in candidates) {
+      if (!FilePathSecurity.validateLocalPathForRead(path).isAllowed) {
+        continue;
+      }
       try {
         if (File(path).existsSync()) return path;
       } catch (_) {
@@ -56,6 +60,15 @@ class IoAiDocumentReaderService implements AiDocumentReaderService {
       }
     }
     return null;
+  }
+
+  bool _hasBlockedLocalPath(String? managedPath, String? localPath) {
+    final candidates = <String>[
+      if (managedPath != null && managedPath.trim().isNotEmpty)
+        managedPath.trim(),
+      if (localPath != null && localPath.trim().isNotEmpty) localPath.trim(),
+    ];
+    return candidates.any(FilePathSecurity.isBlockedUncOrDevicePath);
   }
 
   @override
@@ -70,6 +83,16 @@ class IoAiDocumentReaderService implements AiDocumentReaderService {
   }) async {
     final existingPath = _pickExistingLocalPath(managedPath, localPath);
     if (existingPath == null) {
+      if (_hasBlockedLocalPath(managedPath, localPath)) {
+        return AiExtractedSource(
+          id: sourceId,
+          nodeId: nodeId,
+          label: displayName,
+          kind: 'file',
+          status: AiReadSourceStatus.error,
+          note: '出于安全策略，已阻止读取网络共享或设备路径',
+        );
+      }
       final url = (webUrl ?? '').trim();
       if (url.startsWith('http://') || url.startsWith('https://')) {
         return readWebLinkText(

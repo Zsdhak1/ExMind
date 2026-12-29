@@ -3062,6 +3062,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                   opacity: _freeDragSubtreeIds.contains(entry.key) ? 0.0 : 1.0,
                   child: NodeCard(
                   node: project.nodes[entry.key]!,
+                  allowOfficeAutomation: !widget.controller.isViewingSharedProject,
                   stylusController: widget.stylusController,
                   onOpenPdfPip: widget.onOpenPdfPip == null
                       ? null : () => widget.onOpenPdfPip!(entry.key),
@@ -3238,6 +3239,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                 width: editRect.width,
                 child: NodeCard(
                   node: project.nodes[editId]!,
+                  allowOfficeAutomation: !widget.controller.isViewingSharedProject,
                   depth: layout.depths[editId] ?? 0,
                   accentColor: NodePalette.resolveBranchColor(
                     project,
@@ -4284,6 +4286,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                                       height: layout.nodeRects[id]!.height,
                                       child: NodeCard(
                                         node: project.nodes[id]!,
+                                        allowOfficeAutomation: !widget.controller
+                                            .isViewingSharedProject,
                                         depth: layout.depths[id] ?? 0,
                                         accentColor:
                                             NodePalette.resolveBranchColor(

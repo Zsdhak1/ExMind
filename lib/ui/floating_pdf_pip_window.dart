@@ -29,6 +29,7 @@ class FloatingPdfPipWindow extends StatefulWidget {
     required this.onExpandLightbox,
     required this.onClose,
     this.onResolveOnlineFileBytes,
+    this.allowOfficeAutomation = true,
     this.topSafeInset = 56,
     this.bottomSafeInset = 68,
   });
@@ -43,6 +44,7 @@ class FloatingPdfPipWindow extends StatefulWidget {
   final ValueChanged<int> onCreateNodeFromPage;
   final VoidCallback onExpandLightbox, onClose;
   final Future<Uint8List?> Function(MindNode node)? onResolveOnlineFileBytes;
+  final bool allowOfficeAutomation;
   final double topSafeInset, bottomSafeInset;
   @override
   State<FloatingPdfPipWindow> createState() => _FloatingPdfPipWindowState();
@@ -109,6 +111,7 @@ class _FloatingPdfPipWindowState extends State<FloatingPdfPipWindow> {
         mimeType: ref?.mimeType,
         page: page,
         targetWidth: 1280,
+        allowOfficeAutomation: widget.allowOfficeAutomation,
       );
     }
     if (p?.onlineViewable == true &&

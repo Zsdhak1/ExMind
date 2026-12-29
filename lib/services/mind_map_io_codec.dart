@@ -8,6 +8,7 @@ import 'package:uuid/uuid.dart';
 import '../models/mind_map_project.dart';
 import '../models/mind_node.dart';
 import 'bounded_zip_reader.dart';
+import 'file_path_security.dart';
 
 /// ExMind 通用导图导入/导出编解码器：
 /// - 导出：标准 Markdown 大纲（保留任务复选框、核心交付物、备注、链接）与 ExMind 完整 JSON 备份；
@@ -104,7 +105,9 @@ class MindMapIoCodec {
     if (decoded is! Map<String, dynamic>) {
       throw const FormatException('JSON 格式不正确，根节点应为对象');
     }
-    final parsed = MindMapProject.fromJson(decoded);
+    final sanitized =
+        FilePathSecurity.sanitizeProjectJsonForLocalBackup(decoded);
+    final parsed = MindMapProject.fromJson(sanitized);
     if (parsed.nodes.isEmpty || !parsed.nodes.containsKey(parsed.rootNodeId)) {
       throw const FormatException('JSON 缺少有效的 nodes 或 rootNodeId');
     }
