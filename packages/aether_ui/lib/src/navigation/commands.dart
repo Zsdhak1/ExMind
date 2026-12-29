@@ -87,7 +87,21 @@ class _IndexedCommandItem {
 /// Stable group order, then field relevance and usage within each group.
 class AetherCommandModel {
   AetherCommandModel(Iterable<AetherCommandItem> commands)
-    : items = List.unmodifiable(commands) {
+    : items = List.unmodifiable(commands);
+
+  final List<AetherCommandItem> items;
+  List<_IndexedField>? _groups;
+  List<_IndexedCommandItem>? _indexed;
+  final _usage = <AetherCommandItem, ({int count, int sequence})>{};
+  int _sequence = 0;
+  static final _boundary = RegExp(r'[\s/\\_.:\-]');
+
+  /// Whether the pre-normalized search index has been lazily initialized.
+  @visibleForTesting
+  bool get debugHasSearchIndex => _indexed != null;
+
+  void _ensureIndex() {
+    if (_indexed != null) return;
     final groupIndexByName = <String, int>{};
     final groups = <_IndexedField>[];
     final indexed = <_IndexedCommandItem>[];
@@ -109,13 +123,6 @@ class AetherCommandModel {
     _groups = groups;
     _indexed = indexed;
   }
-
-  final List<AetherCommandItem> items;
-  late final List<_IndexedField> _groups;
-  late final List<_IndexedCommandItem> _indexed;
-  final _usage = <AetherCommandItem, ({int count, int sequence})>{};
-  int _sequence = 0;
-  static final _boundary = RegExp(r'[\s/\\_.:\-]');
 
   static double _score(String q, List<int> qUnits, _IndexedField field) {
     final lower = field.lower;
@@ -152,15 +159,40 @@ class AetherCommandModel {
   }
 
   Map<String, List<AetherCommandItem>> search([String query = '']) {
+    if (items.isEmpty) return <String, List<AetherCommandItem>>{};
     final q = query.trim().toLowerCase();
-    final groupCount = _groups.length;
+    if (q.isEmpty && _indexed == null) {
+      final groups = <String, List<(int, double)>>{};
+      for (var i = 0; i < items.length; i++) {
+        final item = items[i];
+        final usage = _usage[item];
+        final total = usage == null
+            ? 0.0
+            : (usage.count * 25 + math.min(50, usage.sequence * 2)).toDouble();
+        (groups[item.group] ??= <(int, double)>[]).add((i, total));
+      }
+      final results = <String, List<AetherCommandItem>>{};
+      for (final group in groups.entries) {
+        final entries = group.value;
+        entries.sort(
+          (a, b) => a.$2 == b.$2 ? a.$1.compareTo(b.$1) : b.$2.compareTo(a.$2),
+        );
+        results[group.key] = [for (final entry in entries) items[entry.$1]];
+      }
+      return results;
+    }
+
+    _ensureIndex();
+    final groups = _groups!;
+    final indexedItems = _indexed!;
+    final groupCount = groups.length;
     if (groupCount == 0) return <String, List<AetherCommandItem>>{};
     final buckets = List<List<(int, double)>?>.filled(groupCount, null);
 
     if (q.isEmpty) {
       for (var i = 0; i < items.length; i++) {
         final item = items[i];
-        final g = _indexed[i].groupIndex;
+        final g = indexedItems[i].groupIndex;
         final usage = _usage[item];
         final total = usage == null
             ? 0.0
@@ -171,13 +203,13 @@ class AetherCommandModel {
       final qUnits = q.codeUnits;
       final groupScores = List<double>.filled(groupCount, 0.0);
       for (var g = 0; g < groupCount; g++) {
-        final gf = _groups[g];
+        final gf = groups[g];
         if (gf.lower.isNotEmpty) {
           groupScores[g] = .35 * _score(q, qUnits, gf);
         }
       }
       for (var i = 0; i < items.length; i++) {
-        final indexed = _indexed[i];
+        final indexed = indexedItems[i];
         double score = groupScores[indexed.groupIndex];
         if (indexed.title.lower.isNotEmpty) {
           final s = _score(q, qUnits, indexed.title);
@@ -209,7 +241,7 @@ class AetherCommandModel {
       entries.sort(
         (a, b) => a.$2 == b.$2 ? a.$1.compareTo(b.$1) : b.$2.compareTo(a.$2),
       );
-      results[_groups[g].raw] = [for (final entry in entries) items[entry.$1]];
+      results[groups[g].raw] = [for (final entry in entries) items[entry.$1]];
     }
     return results;
   }
@@ -374,6 +406,14 @@ class _ResultsState extends State<_Results> {
       if (mounted) input.requestFocus();
     });
     FocusManager.instance.addEarlyKeyEventHandler(navigate);
+  }
+
+  @override
+  void didUpdateWidget(covariant _Results oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.model, widget.model)) {
+      hover.pointerExit();
+    }
   }
 
   @override
@@ -634,14 +674,20 @@ class _ResultsState extends State<_Results> {
                       child: ListenableBuilder(
                         listenable: scroll,
                         builder: (_, _) {
-                          final scrollOffset = scroll.hasClients
-                              ? scroll.offset
-                              : 0.0;
                           final viewportHeight =
                               scroll.hasClients &&
                                   scroll.position.hasViewportDimension
                               ? scroll.position.viewportDimension
                               : box.maxHeight;
+                          final maxScrollOffset = math.max(
+                            0.0,
+                            _totalHeight - viewportHeight,
+                          );
+                          final scrollOffset =
+                              (scroll.hasClients ? scroll.offset : 0.0).clamp(
+                                0.0,
+                                maxScrollOffset,
+                              );
                           final minY = scrollOffset - _overscanExtent;
                           final maxY =
                               scrollOffset + viewportHeight + _overscanExtent;
