@@ -890,6 +890,39 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     }
   }
 
+  Future<void> _focusAndRevealTarget({
+    String? projectId,
+    String? sheetId,
+    required String nodeId,
+  }) async {
+    if (_showHomePage) {
+      _setHomePageVisible(false);
+    }
+    var switchedContext = false;
+    if (projectId != null &&
+        projectId.isNotEmpty &&
+        widget.controller.activeProject?.id != projectId) {
+      await widget.controller.switchProject(projectId);
+      switchedContext = true;
+    }
+    if (!mounted) return;
+    if (sheetId != null &&
+        sheetId.isNotEmpty &&
+        widget.controller.activeProject?.activeSheetId != sheetId) {
+      widget.controller.switchSheet(sheetId);
+      switchedContext = true;
+    }
+    if (!mounted) return;
+    final expandedAncestors = widget.controller.revealNode(nodeId);
+    if (switchedContext || expandedAncestors) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _viewportController.centerOnNode(nodeId);
+      });
+    } else {
+      _viewportController.centerOnNode(nodeId);
+    }
+  }
+
   void _maybeAutoStartFirstRunOnboarding() {
     if (!mounted ||
         !_allowAutoOnboarding ||
@@ -1195,18 +1228,11 @@ class _WorkbenchPageState extends State<WorkbenchPage>
 
   Future<void> _handleDeliverableJump(DeliverableJumpTarget jump) async {
     _closeCenterOverlay(forceDismissAll: true);
-    if (_showHomePage) {
-      _setHomePageVisible(false);
-    }
-    if (widget.controller.activeProject?.id != jump.projectId) {
-      await widget.controller.switchProject(jump.projectId);
-    }
-    if (!mounted) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        _viewportController.centerOnNode(jump.nodeId);
-      }
-    });
+    await _focusAndRevealTarget(
+      projectId: jump.projectId,
+      sheetId: jump.sheetId,
+      nodeId: jump.nodeId,
+    );
   }
 
   Future<void> _copyNodeIdToClipboard(String nodeId) async {
@@ -3293,6 +3319,13 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                               !_showFloatingTodoSidebar,
                                             ),
                                             onFocusNode: _focusAndRevealNode,
+                                            onFocusTarget: (target) => unawaited(
+                                              _focusAndRevealTarget(
+                                                projectId: target.projectId,
+                                                sheetId: target.sheetId,
+                                                nodeId: target.nodeId,
+                                              ),
+                                            ),
                                           ),
                                         ),
                                       ),
@@ -3595,6 +3628,16 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                     onFocusNode: (nodeId) {
                                       _setFloatingTodoVisible(false);
                                       _focusAndRevealNode(nodeId);
+                                    },
+                                    onFocusTarget: (target) {
+                                      _setFloatingTodoVisible(false);
+                                      unawaited(
+                                        _focusAndRevealTarget(
+                                          projectId: target.projectId,
+                                          sheetId: target.sheetId,
+                                          nodeId: target.nodeId,
+                                        ),
+                                      );
                                     },
                                   ),
                                 ),

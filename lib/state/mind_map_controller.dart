@@ -20,6 +20,7 @@ import '../models/node_chat.dart';
 import '../models/node_template.dart';
 import '../models/project_index.dart';
 import '../models/project_snapshot.dart';
+import '../models/saved_deliverable_report.dart';
 import '../services/project_snapshot_service.dart';
 import '../models/share_link_record.dart';
 import '../models/sync_audit_entry.dart';
@@ -345,6 +346,7 @@ class MindMapController extends ChangeNotifier {
       await _storage.saveProject(next);
       _projectPreviewCache.remove(id);
       _nonActiveDeliverablesCache.remove(id);
+      _nonActiveTodosCache.remove(id);
       GlobalSearchService.invalidateProjectCache(this, id);
       _index = _index.copyWith(
         projects: [
@@ -389,6 +391,7 @@ class MindMapController extends ChangeNotifier {
     _index = loaded;
     _projectPreviewCache.clear();
     _nonActiveDeliverablesCache.clear();
+    _nonActiveTodosCache.clear();
     GlobalSearchService.clearCache(this);
     _activeProject = project;
     editingNodeId = null;
@@ -491,6 +494,9 @@ class MindMapController extends ChangeNotifier {
   final Map<String, ({DateTime updatedAt, List<DeliverableSummaryItem> items})>
       _nonActiveDeliverablesCache =
       <String, ({DateTime updatedAt, List<DeliverableSummaryItem> items})>{};
+  final Map<String, ({DateTime updatedAt, List<CrossProjectTodoItem> items})>
+      _nonActiveTodosCache =
+      <String, ({DateTime updatedAt, List<CrossProjectTodoItem> items})>{};
   final BoundedLruCache<String, ({DateTime updatedAt, MindMapProject project})>
       _projectPreviewCache =
       BoundedLruCache<String, ({DateTime updatedAt, MindMapProject project})>(
@@ -1358,6 +1364,7 @@ class MindMapController extends ChangeNotifier {
       await _storage.saveProject(renamed);
       _projectPreviewCache.put(projectId, (updatedAt: now, project: renamed));
       _nonActiveDeliverablesCache.remove(projectId);
+      _nonActiveTodosCache.remove(projectId);
       GlobalSearchService.invalidateProjectCache(this, projectId);
       _bumpProjectRevision(projectId);
       final updatedList = _index.projects.map((p) {
@@ -1469,6 +1476,7 @@ class MindMapController extends ChangeNotifier {
       _loadedChatKeys.removeWhere((key) => key.startsWith('${projectId}__'));
       _projectPreviewCache.remove(projectId);
       _nonActiveDeliverablesCache.remove(projectId);
+      _nonActiveTodosCache.remove(projectId);
       GlobalSearchService.invalidateProjectCache(this, projectId);
 
       final remaining =

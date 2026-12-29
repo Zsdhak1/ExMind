@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../canvas/markdown_node_content.dart';
 import '../models/mind_map_project.dart';
+import '../models/saved_deliverable_report.dart';
 import '../state/mind_map_controller.dart';
 import 'app_update_dialog.dart';
 import 'exmind_tooltip.dart';
@@ -14,11 +15,21 @@ import 'exmind_tooltip.dart';
 class DeliverableJumpTarget {
   const DeliverableJumpTarget({
     required this.projectId,
+    this.sheetId,
     required this.nodeId,
   });
 
   final String projectId;
+  final String? sheetId;
   final String nodeId;
+}
+
+enum _DateRangePreset {
+  all,
+  thisWeek,
+  lastWeek,
+  thisMonth,
+  custom,
 }
 
 /// 跨项目核心交付物（★）汇总与 AI STAR 总结工作室。
@@ -53,11 +64,20 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
   bool _loading = true;
   bool _generating = false;
   bool _previewMarkdown = true;
+  bool _showHistory = false;
   int _styleIndex = 0;
   String _query = '';
   String? _projectFilterId;
   String _statusFilter = 'all'; // all / done / active
+  _DateRangePreset _datePreset = _DateRangePreset.all;
+  DateTime? _customStartDate;
+  DateTime? _customEndDate;
+  bool _showDeliverables = true;
+  bool _showCompletedTasks = false;
+  bool _showAgentOutcomes = false;
   List<DeliverableSummaryItem> _items = const <DeliverableSummaryItem>[];
+  List<SavedDeliverableReport> _savedReports = const <SavedDeliverableReport>[];
+  String? _activeReportId;
   final Set<String> _selectedKeys = <String>{};
   String _outputMarkdown = '';
 
@@ -77,10 +97,20 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
   Future<void> _reload() async {
     setState(() => _loading = true);
     try {
-      final loaded = await widget.controller.loadAllProjectsDeliverables();
+      final results = await Future.wait<Object>(<Future<Object>>[
+        widget.controller.loadAllProjectsDeliverables(
+          includeDeliverables: true,
+          includeCompletedTasks: true,
+          includeAgentOutcomes: true,
+        ),
+        widget.controller.loadReportHistory(),
+      ]);
       if (!mounted) return;
+      final loaded = results[0] as List<DeliverableSummaryItem>;
+      final history = results[1] as List<SavedDeliverableReport>;
       setState(() {
         _items = loaded;
+        _savedReports = history;
         _selectedKeys
           ..clear()
           ..addAll(loaded.map((e) => e.selectionKey));
@@ -90,18 +120,124 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
     }
   }
 
+  String _formatDate(DateTime dt) {
+    final y = dt.year.toString().padLeft(4, '0');
+    final m = dt.month.toString().padLeft(2, '0');
+    final d = dt.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
+  }
+
+  String _formatDateTime(DateTime dt) {
+    final local = dt.toLocal();
+    final hh = local.hour.toString().padLeft(2, '0');
+    final mm = local.minute.toString().padLeft(2, '0');
+    return '${_formatDate(local)} $hh:$mm';
+  }
+
+  (DateTime?, DateTime?) _resolveDateBounds() {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    return switch (_datePreset) {
+      _DateRangePreset.all => (null, null),
+      _DateRangePreset.thisWeek => (
+        today.subtract(Duration(days: today.weekday - 1)),
+        today.subtract(Duration(days: today.weekday - 1)).add(
+          const Duration(days: 6),
+        ),
+      ),
+      _DateRangePreset.lastWeek => () {
+        final thisMon = today.subtract(Duration(days: today.weekday - 1));
+        return (
+          thisMon.subtract(const Duration(days: 7)),
+          thisMon.subtract(const Duration(days: 1)),
+        );
+      }(),
+      _DateRangePreset.thisMonth => (
+        DateTime(now.year, now.month, 1),
+        DateTime(now.year, now.month + 1, 0),
+      ),
+      _DateRangePreset.custom => (_customStartDate, _customEndDate),
+    };
+  }
+
+  String get _dateRangeLabel {
+    return switch (_datePreset) {
+      _DateRangePreset.all => '全部时间',
+      _DateRangePreset.thisWeek => '本周',
+      _DateRangePreset.lastWeek => '上周',
+      _DateRangePreset.thisMonth => '本月',
+      _DateRangePreset.custom => () {
+        final start = _customStartDate;
+        final end = _customEndDate;
+        if (start != null && end != null) {
+          return '${_formatDate(start)} ~ ${_formatDate(end)}';
+        }
+        if (start != null) return '${_formatDate(start)} 起';
+        if (end != null) return '截至 ${_formatDate(end)}';
+        return '自定义范围';
+      }(),
+    };
+  }
+
+  Future<void> _pickCustomDate({required bool isStart}) async {
+    final initial = isStart
+        ? (_customStartDate ?? DateTime.now().subtract(const Duration(days: 6)))
+        : (_customEndDate ?? DateTime.now());
+    final picked = await showAetherDatePicker(
+      context: context,
+      initialValue: initial,
+      mode: AetherDateTimeMode.date,
+      title: isStart ? '选择开始日期' : '选择结束日期',
+      confirmText: '确定',
+      cancelText: '取消',
+      dateTabLabel: '日期',
+      timeTabLabel: '时间',
+      minYear: 2020,
+      maxYear: 2035,
+      adaptToBottomSheet: true,
+    );
+    if (picked == null || !mounted) return;
+    final day = DateTime(picked.year, picked.month, picked.day);
+    setState(() {
+      _datePreset = _DateRangePreset.custom;
+      if (isStart) {
+        _customStartDate = day;
+        if (_customEndDate != null && _customEndDate!.isBefore(day)) {
+          _customEndDate = day;
+        }
+      } else {
+        _customEndDate = day;
+        if (_customStartDate != null && _customStartDate!.isAfter(day)) {
+          _customStartDate = day;
+        }
+      }
+    });
+  }
+
   List<DeliverableSummaryItem> get _filteredItems {
     final q = _query.trim().toLowerCase();
+    final (startDate, endDate) = _resolveDateBounds();
     return _items.where((item) {
+      final matchesCategory = (_showDeliverables && item.isDeliverable) ||
+          (_showCompletedTasks && item.isCompletedTask) ||
+          (_showAgentOutcomes && item.isAgentOutcome);
+      if (!matchesCategory) return false;
       if (_projectFilterId != null && item.projectId != _projectFilterId) {
         return false;
       }
       if (_statusFilter == 'done' && !item.isDone) return false;
       if (_statusFilter == 'active' && item.isDone) return false;
+      if (startDate != null || endDate != null) {
+        final local = item.updatedAt.toLocal();
+        final day = DateTime(local.year, local.month, local.day);
+        if (startDate != null && day.isBefore(startDate)) return false;
+        if (endDate != null && day.isAfter(endDate)) return false;
+      }
       if (q.isEmpty) return true;
       if (item.nodeTitle.toLowerCase().contains(q)) return true;
       if (item.projectName.toLowerCase().contains(q)) return true;
       if (item.note.toLowerCase().contains(q)) return true;
+      if ((item.harnessSummary ?? '').toLowerCase().contains(q)) return true;
       for (final entry in item.customProps.entries) {
         if (entry.key.toLowerCase().contains(q) ||
             entry.value.toLowerCase().contains(q)) {
@@ -113,7 +249,76 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
   }
 
   List<DeliverableSummaryItem> get _selectedItems =>
-      _items.where((e) => _selectedKeys.contains(e.selectionKey)).toList();
+      _filteredItems.where((e) => _selectedKeys.contains(e.selectionKey)).toList();
+
+  Future<void> _persistReport({
+    required String styleLabel,
+    required String markdown,
+    required int sourceCount,
+  }) async {
+    final trimmed = markdown.trim();
+    if (trimmed.isEmpty) return;
+    final now = DateTime.now().toUtc();
+    final report = SavedDeliverableReport(
+      id: 'rep_${now.microsecondsSinceEpoch}',
+      title: '$styleLabel · $_dateRangeLabel',
+      styleLabel: styleLabel,
+      dateRangeLabel: _dateRangeLabel,
+      sourceCount: sourceCount,
+      markdown: trimmed,
+      createdAt: now,
+    );
+    await widget.controller.saveReportHistory(report);
+    if (!mounted) return;
+    setState(() {
+      _activeReportId = report.id;
+      _savedReports = <SavedDeliverableReport>[
+        report,
+        ..._savedReports.where((r) => r.id != report.id),
+      ];
+    });
+  }
+
+  Future<void> _deleteSavedReport(
+    BuildContext toastCtx,
+    SavedDeliverableReport report,
+  ) async {
+    await widget.controller.deleteReportHistory(report.id);
+    if (!mounted) return;
+    setState(() {
+      _savedReports = _savedReports.where((r) => r.id != report.id).toList();
+      if (_activeReportId == report.id) {
+        _activeReportId = null;
+      }
+    });
+    if (toastCtx.mounted) {
+      AetherToastManager.of(toastCtx).show(
+        '已删除历史报告',
+        tone: AetherFeedbackTone.info,
+      );
+    }
+  }
+
+  Future<void> _copySavedReport(
+    BuildContext toastCtx,
+    SavedDeliverableReport report,
+  ) async {
+    await Clipboard.setData(ClipboardData(text: report.markdown));
+    if (!toastCtx.mounted) return;
+    AetherToastManager.of(toastCtx).show(
+      '已复制历史报告 Markdown 到剪贴板',
+      tone: AetherFeedbackTone.success,
+    );
+  }
+
+  void _openSavedReport(SavedDeliverableReport report) {
+    setState(() {
+      _outputMarkdown = report.markdown;
+      _activeReportId = report.id;
+      _previewMarkdown = true;
+      _showHistory = false;
+    });
+  }
 
   Future<void> _generateOfflineDigest(BuildContext toastCtx) async {
     final chosen = _selectedItems;
@@ -128,11 +333,17 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
     setState(() {
       _outputMarkdown = md;
       _previewMarkdown = true;
+      _showHistory = false;
     });
+    await _persistReport(
+      styleLabel: '离线 Markdown',
+      markdown: md,
+      sourceCount: chosen.length,
+    );
     await Clipboard.setData(ClipboardData(text: md));
     if (!toastCtx.mounted) return;
     AetherToastManager.of(toastCtx).show(
-      '已整理 ${chosen.length} 项交付物为 Markdown 并复制到剪贴板',
+      '已整理 ${chosen.length} 项成果为 Markdown、保存至历史并复制到剪贴板',
       tone: AetherFeedbackTone.success,
     );
   }
@@ -157,19 +368,26 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
     }
     setState(() => _generating = true);
     try {
+      final styleLabel = _starStyles[_styleIndex];
       final result = await widget.controller.generateDeliverablesStarSummary(
         items: chosen,
-        styleLabel: _starStyles[_styleIndex],
+        styleLabel: styleLabel,
         customFocus: _focusController.text,
       );
       if (!mounted) return;
       setState(() {
         _outputMarkdown = result;
         _previewMarkdown = true;
+        _showHistory = false;
       });
+      await _persistReport(
+        styleLabel: styleLabel,
+        markdown: result,
+        sourceCount: chosen.length,
+      );
       if (toastCtx.mounted) {
         AetherToastManager.of(toastCtx).show(
-          'AI STAR 总结已生成（覆盖 ${chosen.length} 项核心交付物）',
+          'AI STAR 总结已生成并保存至历史（覆盖 ${chosen.length} 项成果）',
           tone: AetherFeedbackTone.success,
         );
       }
@@ -475,7 +693,135 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
                   scrollPadding: const EdgeInsets.only(bottom: 96),
                   onChanged: (v) => setState(() => _query = v),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
+                // 成果来源分类开关
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    AetherTag(
+                      key: const ValueKey('deliverables_cat_starred'),
+                      label: '核心交付物 ★',
+                      checked: _showDeliverables,
+                      onChanged: (_) => setState(
+                        () => _showDeliverables = !_showDeliverables,
+                      ),
+                      showCheckmark: false,
+                      size: AetherControlSize.small,
+                    ),
+                    AetherTag(
+                      key: const ValueKey('deliverables_cat_completed'),
+                      label: '已完成任务',
+                      checked: _showCompletedTasks,
+                      onChanged: (_) => setState(
+                        () => _showCompletedTasks = !_showCompletedTasks,
+                      ),
+                      showCheckmark: false,
+                      size: AetherControlSize.small,
+                    ),
+                    AetherTag(
+                      key: const ValueKey('deliverables_cat_agent'),
+                      label: 'Agent 成果',
+                      checked: _showAgentOutcomes,
+                      onChanged: (_) => setState(
+                        () => _showAgentOutcomes = !_showAgentOutcomes,
+                      ),
+                      showCheckmark: false,
+                      size: AetherControlSize.small,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                // 时间范围预设筛选
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    AetherTag(
+                      key: const ValueKey('deliverables_range_all'),
+                      label: '全部时间',
+                      checked: _datePreset == _DateRangePreset.all,
+                      onChanged: (_) =>
+                          setState(() => _datePreset = _DateRangePreset.all),
+                      showCheckmark: false,
+                      size: AetherControlSize.small,
+                    ),
+                    AetherTag(
+                      key: const ValueKey('deliverables_range_this_week'),
+                      label: '本周',
+                      checked: _datePreset == _DateRangePreset.thisWeek,
+                      onChanged: (_) => setState(
+                        () => _datePreset = _DateRangePreset.thisWeek,
+                      ),
+                      showCheckmark: false,
+                      size: AetherControlSize.small,
+                    ),
+                    AetherTag(
+                      key: const ValueKey('deliverables_range_last_week'),
+                      label: '上周',
+                      checked: _datePreset == _DateRangePreset.lastWeek,
+                      onChanged: (_) => setState(
+                        () => _datePreset = _DateRangePreset.lastWeek,
+                      ),
+                      showCheckmark: false,
+                      size: AetherControlSize.small,
+                    ),
+                    AetherTag(
+                      key: const ValueKey('deliverables_range_this_month'),
+                      label: '本月',
+                      checked: _datePreset == _DateRangePreset.thisMonth,
+                      onChanged: (_) => setState(
+                        () => _datePreset = _DateRangePreset.thisMonth,
+                      ),
+                      showCheckmark: false,
+                      size: AetherControlSize.small,
+                    ),
+                    AetherTag(
+                      key: const ValueKey('deliverables_range_custom'),
+                      label: '自定义范围',
+                      checked: _datePreset == _DateRangePreset.custom,
+                      onChanged: (_) {
+                        final now = DateTime.now();
+                        final today = DateTime(now.year, now.month, now.day);
+                        setState(() {
+                          _datePreset = _DateRangePreset.custom;
+                          _customStartDate ??=
+                              today.subtract(const Duration(days: 6));
+                          _customEndDate ??= today;
+                        });
+                      },
+                      showCheckmark: false,
+                      size: AetherControlSize.small,
+                    ),
+                    if (_datePreset == _DateRangePreset.custom) ...[
+                      AetherButton(
+                        key: const ValueKey('deliverables_custom_start_btn'),
+                        label: _customStartDate == null
+                            ? '开始日期'
+                            : _formatDate(_customStartDate!),
+                        variant: AetherButtonVariant.outlined,
+                        tone: AetherTone.neutral,
+                        size: AetherControlSize.small,
+                        onPressed: () =>
+                            unawaited(_pickCustomDate(isStart: true)),
+                      ),
+                      const Text('~', style: TextStyle(fontSize: 12)),
+                      AetherButton(
+                        key: const ValueKey('deliverables_custom_end_btn'),
+                        label: _customEndDate == null
+                            ? '结束日期'
+                            : _formatDate(_customEndDate!),
+                        variant: AetherButtonVariant.outlined,
+                        tone: AetherTone.neutral,
+                        size: AetherControlSize.small,
+                        onPressed: () =>
+                            unawaited(_pickCustomDate(isStart: false)),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 8),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
@@ -614,6 +960,7 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
                         onJump: () => _handleJump(
                           DeliverableJumpTarget(
                             projectId: item.projectId,
+                            sheetId: item.sheetId,
                             nodeId: item.nodeId,
                           ),
                         ),
@@ -651,152 +998,328 @@ class _DeliverablesHubPageState extends State<DeliverablesHubPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    AetherIcon(
-                      AetherIcons.description,
-                      size: 16,
-                      color: colors.onSurfaceVariant,
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        AetherIcon(
+                          AetherIcons.description,
+                          size: 16,
+                          color: colors.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 8),
+                        const Text(
+                          'STAR 总结',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 8),
-                    const Expanded(
-                      child: Text(
-                        'STAR 总结',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
+                    SizedBox(
+                      width: isTouch ? 204 : 192,
+                      child: AetherSegmentedControl<bool>(
+                        key: const ValueKey('deliverables_studio_mode_switcher'),
+                        size: AetherControlSize.small,
+                        value: _showHistory,
+                        onChanged: (v) => setState(() => _showHistory = v),
+                        segments: [
+                          const AetherSegment<bool>(
+                            value: false,
+                            label: '当前报告',
+                          ),
+                          AetherSegment<bool>(
+                            value: true,
+                            label: '历史 (${_savedReports.length})',
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                if (!_showHistory) ...[
+                  const SizedBox(height: 12),
+                  AetherSegmentedControl<int>(
+                    size: AetherControlSize.small,
+                    value: _styleIndex,
+                    onChanged: (idx) => setState(() => _styleIndex = idx),
+                    segments: const [
+                      AetherSegment<int>(value: 0, label: '简历 STAR'),
+                      AetherSegment<int>(value: 1, label: '周/月报'),
+                      AetherSegment<int>(value: 2, label: '结项汇报'),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  AetherTextField(
+                    controller: _focusController,
+                    size: AetherControlSize.small,
+                    hintText: '可选侧重点（如：性能优化、跨端架构与量化结果）',
+                    clearable: true,
+                    textInputAction: TextInputAction.done,
+                    scrollPadding: const EdgeInsets.only(bottom: 96),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: AetherButton(
+                          key: const ValueKey('generate_star_summary_btn'),
+                          label: _generating
+                              ? '正在生成 STAR 总结...'
+                              : '生成 STAR 总结 (${_selectedItems.length} 项)',
+                          leadingIcon: AetherIcons.autoAwesome,
+                          variant: AetherButtonVariant.filled,
+                          size: AetherControlSize.small,
+                          loading: _generating,
+                          onPressed: _generating
+                              ? null
+                              : () =>
+                                  unawaited(_generateAiStarSummary(toastCtx)),
                         ),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                AetherSegmentedControl<int>(
-                  size: AetherControlSize.small,
-                  value: _styleIndex,
-                  onChanged: (idx) => setState(() => _styleIndex = idx),
-                  segments: const [
-                    AetherSegment<int>(value: 0, label: '简历 STAR'),
-                    AetherSegment<int>(value: 1, label: '周/月报'),
-                    AetherSegment<int>(value: 2, label: '结项汇报'),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                AetherTextField(
-                  controller: _focusController,
-                  size: AetherControlSize.small,
-                  hintText: '可选侧重点（如：性能优化、跨端架构与量化结果）',
-                  clearable: true,
-                  textInputAction: TextInputAction.done,
-                  scrollPadding: const EdgeInsets.only(bottom: 96),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: AetherButton(
-                        key: const ValueKey('generate_star_summary_btn'),
-                        label: _generating
-                            ? '正在生成 STAR 总结...'
-                            : '生成 STAR 总结 (${_selectedItems.length} 项)',
-                        leadingIcon: AetherIcons.autoAwesome,
-                        variant: AetherButtonVariant.filled,
-                        size: AetherControlSize.small,
-                        loading: _generating,
-                        onPressed: _generating
-                            ? null
-                            : () => unawaited(_generateAiStarSummary(toastCtx)),
-                      ),
-                    ),
-                  ],
-                ),
+                    ],
+                  ),
+                ],
               ],
             ),
           ),
           const AetherDivider(),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-            child: SizedBox(
-              width: double.infinity,
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  SizedBox(
-                    width: isTouch ? 196 : 184,
-                    child: AetherSegmentedControl<bool>(
-                      size: AetherControlSize.small,
-                      value: _previewMarkdown,
-                      onChanged: (v) => setState(() => _previewMarkdown = v),
-                      segments: const [
-                        AetherSegment<bool>(value: true, label: '渲染预览'),
-                        AetherSegment<bool>(value: false, label: 'Markdown'),
-                      ],
-                    ),
-                  ),
-                  AetherButton(
-                    label: '复制结果',
-                    leadingIcon: AetherIcons.contentCopy,
-                    variant: AetherButtonVariant.text,
-                    tone: AetherTone.neutral,
-                    size: AetherControlSize.small,
-                    onPressed: _outputMarkdown.trim().isEmpty
-                        ? null
-                        : () => unawaited(_copyOutput(toastCtx)),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          Expanded(
-            child: _outputMarkdown.trim().isEmpty
-                ? Center(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(24),
-                      child: AetherEmptyState(
-                        illustration: AetherIcon(
-                          AetherIcons.autoAwesome,
-                          size: 32,
-                          color:
-                              scheme.onSurfaceVariant.withValues(alpha: 0.45),
+          if (_showHistory)
+            Expanded(
+              child: _savedReports.isEmpty
+                  ? Center(
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.all(24),
+                        child: AetherEmptyState(
+                          illustration: AetherIcon(
+                            AetherIcons.history,
+                            size: 32,
+                            color:
+                                scheme.onSurfaceVariant.withValues(alpha: 0.45),
+                          ),
+                          title: '暂无历史报告',
+                          description:
+                              '生成离线 Markdown 或 AI STAR 总结后，将自动持久化保存到本地历史记录。',
                         ),
-                        title: '尚未生成总结',
-                        description:
-                            '勾选左侧交付物后点击「生成 STAR 总结」，或点击右上角「离线导出 Markdown」导出归档。',
+                      ),
+                    )
+                  : ListView.separated(
+                      key: const ValueKey('saved_reports_history_list'),
+                      padding: const EdgeInsets.all(12),
+                      itemCount: _savedReports.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 8),
+                      itemBuilder: (context, index) {
+                        final report = _savedReports[index];
+                        final isCurrent = _activeReportId == report.id;
+                        return AetherCard(
+                          key: ValueKey('saved_report_card_${report.id}'),
+                          variant: AetherCardVariant.outlined,
+                          selected: isCurrent,
+                          magneticHover: false,
+                          elevateOnHover: false,
+                          padding: const EdgeInsets.all(12),
+                          onPressed: () => _openSavedReport(report),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      report.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  AetherIconButton(
+                                    key: ValueKey(
+                                      'copy_saved_report_${report.id}',
+                                    ),
+                                    icon: AetherIcons.contentCopy,
+                                    semanticLabel: '复制历史报告',
+                                    size: AetherControlSize.small,
+                                    onPressed: () => unawaited(
+                                      _copySavedReport(toastCtx, report),
+                                    ),
+                                  ),
+                                  AetherIconButton(
+                                    key: ValueKey(
+                                      'delete_saved_report_${report.id}',
+                                    ),
+                                    icon: AetherIcons.delete,
+                                    semanticLabel: '删除历史报告',
+                                    size: AetherControlSize.small,
+                                    onPressed: () => unawaited(
+                                      _deleteSavedReport(toastCtx, report),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 6),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  AetherTag(
+                                    label: report.styleLabel,
+                                    size: AetherControlSize.small,
+                                    tone: AetherTone.primary,
+                                  ),
+                                  AetherTag(
+                                    label: report.dateRangeLabel,
+                                    size: AetherControlSize.small,
+                                    tone: AetherTone.neutral,
+                                  ),
+                                  AetherTag(
+                                    label: '${report.sourceCount} 项',
+                                    size: AetherControlSize.small,
+                                    tone: AetherTone.neutral,
+                                  ),
+                                  Text(
+                                    _formatDateTime(report.createdAt),
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: scheme.onSurfaceVariant,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+            )
+          else ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+              child: SizedBox(
+                width: double.infinity,
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    SizedBox(
+                      width: isTouch ? 196 : 184,
+                      child: AetherSegmentedControl<bool>(
+                        size: AetherControlSize.small,
+                        value: _previewMarkdown,
+                        onChanged: (v) => setState(() => _previewMarkdown = v),
+                        segments: const [
+                          AetherSegment<bool>(value: true, label: '渲染预览'),
+                          AetherSegment<bool>(value: false, label: 'Markdown'),
+                        ],
                       ),
                     ),
-                  )
-                : SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-                    child: _previewMarkdown
-                        ? MarkdownNodeContent(
-                            source: _outputMarkdown,
-                            baseStyle: TextStyle(
-                              fontSize: 13,
-                              height: 1.55,
-                              color: scheme.onSurface,
-                            ),
-                            accentColor: scheme.primary,
-                            selectable: true,
-                            onTapLink: (url) => unawaited(
-                              openMarkdownExternalLink(context, url),
-                            ),
-                          )
-                        : SelectableText(
-                            _outputMarkdown,
-                            style: TextStyle(
-                              fontSize: 12.2,
-                              fontFamily: 'monospace',
-                              height: 1.5,
-                              color: scheme.onSurface,
-                            ),
+                    Wrap(
+                      spacing: 4,
+                      runSpacing: 4,
+                      children: [
+                        AetherButton(
+                          key: const ValueKey('save_current_report_btn'),
+                          label: '保存副本',
+                          leadingIcon: AetherIcons.save,
+                          variant: AetherButtonVariant.text,
+                          tone: AetherTone.neutral,
+                          size: AetherControlSize.small,
+                          onPressed: _outputMarkdown.trim().isEmpty
+                              ? null
+                              : () async {
+                                  await _persistReport(
+                                    styleLabel: _starStyles[_styleIndex],
+                                    markdown: _outputMarkdown,
+                                    sourceCount: _selectedItems.length,
+                                  );
+                                  if (toastCtx.mounted) {
+                                    AetherToastManager.of(toastCtx).show(
+                                      '已保存到历史报告',
+                                      tone: AetherFeedbackTone.success,
+                                    );
+                                  }
+                                },
+                        ),
+                        AetherButton(
+                          label: '复制结果',
+                          leadingIcon: AetherIcons.contentCopy,
+                          variant: AetherButtonVariant.text,
+                          tone: AetherTone.neutral,
+                          size: AetherControlSize.small,
+                          onPressed: _outputMarkdown.trim().isEmpty
+                              ? null
+                              : () => unawaited(_copyOutput(toastCtx)),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            Expanded(
+              child: _outputMarkdown.trim().isEmpty
+                  ? Center(
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.all(24),
+                        child: AetherEmptyState(
+                          illustration: AetherIcon(
+                            AetherIcons.autoAwesome,
+                            size: 32,
+                            color:
+                                scheme.onSurfaceVariant.withValues(alpha: 0.45),
                           ),
-                  ),
-          ),
+                          title: '尚未生成总结',
+                          description:
+                              '勾选左侧交付物后点击「生成 STAR 总结」，或点击右上角「离线导出 Markdown」导出归档。',
+                        ),
+                      ),
+                    )
+                  : SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                      child: _previewMarkdown
+                          ? MarkdownNodeContent(
+                              source: _outputMarkdown,
+                              baseStyle: TextStyle(
+                                fontSize: 13,
+                                height: 1.55,
+                                color: scheme.onSurface,
+                              ),
+                              accentColor: scheme.primary,
+                              selectable: true,
+                              onTapLink: (url) => unawaited(
+                                openMarkdownExternalLink(context, url),
+                              ),
+                            )
+                          : SelectableText(
+                              _outputMarkdown,
+                              style: TextStyle(
+                                fontSize: 12.2,
+                                fontFamily: 'monospace',
+                                height: 1.5,
+                                color: scheme.onSurface,
+                              ),
+                            ),
+                    ),
+            ),
+          ],
         ],
       ),
     );
@@ -900,7 +1423,11 @@ class _DeliverableCard extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(top: 2),
                 child: AetherIcon(
-                  AetherIcons.workspacePremium,
+                  item.isDeliverable
+                      ? AetherIcons.workspacePremium
+                      : (item.isAgentOutcome
+                          ? AetherIcons.smartToy
+                          : AetherIcons.taskAlt),
                   size: 14,
                   color: scheme.primary,
                 ),
@@ -943,6 +1470,7 @@ class _DeliverableCard extends StatelessWidget {
           ),
           if (item.customProps.isNotEmpty ||
               item.isTask ||
+              item.isAgentOutcome ||
               item.dueDate != null ||
               item.attachments.isNotEmpty) ...[
             const SizedBox(height: 8),
@@ -950,6 +1478,15 @@ class _DeliverableCard extends StatelessWidget {
               spacing: 6,
               runSpacing: 6,
               children: [
+                if (item.isAgentOutcome)
+                  AetherTag(
+                    label: item.harnessName != null &&
+                            item.harnessName!.trim().isNotEmpty
+                        ? 'Agent · ${item.harnessName}'
+                        : 'Agent 成果',
+                    size: AetherControlSize.small,
+                    tone: AetherTone.secondary,
+                  ),
                 if (item.isTask)
                   AetherTag(
                     label: item.isDone ? '已完成' : '进行中',
@@ -977,10 +1514,16 @@ class _DeliverableCard extends StatelessWidget {
               ],
             ),
           ],
-          if (item.note.trim().isNotEmpty) ...[
+          if (item.note.trim().isNotEmpty ||
+              (item.harnessSummary != null &&
+                  item.harnessSummary!.trim().isNotEmpty)) ...[
             const SizedBox(height: 8),
             Text(
-              stripMarkdownToPlainText(item.note),
+              stripMarkdownToPlainText(
+                item.note.trim().isNotEmpty
+                    ? item.note
+                    : item.harnessSummary!,
+              ),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(

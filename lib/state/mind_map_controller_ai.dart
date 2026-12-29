@@ -1769,16 +1769,219 @@ extension MindMapControllerAi on MindMapController {
     }
   }
 
-  /// 汇总所有本地项目中标记了「核心交付物 ★」的节点（当前活动项目直接读取内存最新状态）。
-  Future<List<DeliverableSummaryItem>> loadAllProjectsDeliverables() async {
-    final result = <DeliverableSummaryItem>[];
+  /// 读取持久化保存的历史复盘/汇总报告列表（按创建时间倒序）。
+  Future<List<SavedDeliverableReport>> loadReportHistory() async {
+    return _storage.loadReportHistory();
+  }
+
+  /// 保存一条复盘/汇总报告到持久化历史记录。
+  Future<void> saveReportHistory(SavedDeliverableReport report) async {
+    await _storage.saveReportHistory(report);
+  }
+
+  /// 删除指定 ID 的历史复盘/汇总报告。
+  Future<void> deleteReportHistory(String reportId) async {
+    await _storage.deleteReportHistory(reportId);
+  }
+
+  /// 跨项目汇总所有活跃本地项目的待办与等待中 Agent 条目（非活动项目按 `updatedAt` 复用缓存）。
+  Future<List<CrossProjectTodoItem>> loadAllProjectsTodos({
+    bool includeHarnessTodos = false,
+  }) async {
+    final collected = <CrossProjectTodoItem>[];
     final seenProjectIds = <String>{};
+
+    List<CrossProjectTodoItem> collectProjectTodos(MindMapProject project) {
+      final out = <CrossProjectTodoItem>[];
+      final sheets = project.resolvedSheets;
+      final multiSheet = sheets.length > 1;
+      for (final sheet in sheets) {
+        final visited = <String>{};
+
+        void walk(String nodeId, String? parentTitle) {
+          if (!visited.add(nodeId)) return;
+          final node = sheet.nodes[nodeId];
+          if (node == null) return;
+          final plainTitle = extractPlainFirstLine(node.title);
+          final baseContext = parentTitle ?? project.name;
+          final contextLabel = multiSheet
+              ? '${sheet.title} · $baseContext'
+              : baseContext;
+
+          if (node.isTask) {
+            out.add(
+              CrossProjectTodoItem(
+                key: 'task_${project.id}_${sheet.id}_${node.id}',
+                kind: CrossProjectTodoKind.taskNode,
+                projectId: project.id,
+                projectName: project.name,
+                sheetId: sheet.id,
+                sheetTitle: sheet.title,
+                projectHasMultipleSheets: multiSheet,
+                nodeId: node.id,
+                title: plainTitle,
+                contextLabel: contextLabel,
+                isDone: node.isDone,
+                dueDate: node.dueDate,
+                harnessStatus: node.harness?.status,
+                updatedAt: node.updatedAt,
+              ),
+            );
+          }
+
+          if (node.kind == NodeKind.checklist) {
+            final items =
+                node.payload?.checklistItems ?? const <NodeChecklistItem>[];
+            for (final item in items) {
+              out.add(
+                CrossProjectTodoItem(
+                  key: 'chk_${project.id}_${sheet.id}_${node.id}_${item.id}',
+                  kind: CrossProjectTodoKind.checklistItem,
+                  projectId: project.id,
+                  projectName: project.name,
+                  sheetId: sheet.id,
+                  sheetTitle: sheet.title,
+                  projectHasMultipleSheets: multiSheet,
+                  nodeId: node.id,
+                  itemId: item.id,
+                  title: item.text,
+                  contextLabel: multiSheet
+                      ? '${sheet.title} · $plainTitle'
+                      : plainTitle,
+                  isDone: item.isDone,
+                  dueDate: node.dueDate,
+                  badge: '清单',
+                  harnessStatus: node.harness?.status,
+                  updatedAt: node.updatedAt,
+                ),
+              );
+            }
+          }
+
+          final h = node.harness;
+          if (h != null) {
+            if (h.isActive) {
+              out.add(
+                CrossProjectTodoItem(
+                  key: 'agent_${project.id}_${sheet.id}_${node.id}',
+                  kind: CrossProjectTodoKind.agentWaiting,
+                  projectId: project.id,
+                  projectName: project.name,
+                  sheetId: sheet.id,
+                  sheetTitle: sheet.title,
+                  projectHasMultipleSheets: multiSheet,
+                  nodeId: node.id,
+                  title: plainTitle,
+                  contextLabel: multiSheet
+                      ? '${sheet.title} · ${h.displaySessionLabel.isNotEmpty ? h.displaySessionLabel : baseContext}'
+                      : (h.displaySessionLabel.isNotEmpty
+                          ? h.displaySessionLabel
+                          : baseContext),
+                  isDone: false,
+                  dueDate: node.dueDate,
+                  badge: h.harnessName,
+                  harnessStatus: h.status,
+                  updatedAt: h.updatedAt,
+                ),
+              );
+            }
+            for (var i = 0; i < h.todos.length; i++) {
+              final t = h.todos[i];
+              out.add(
+                CrossProjectTodoItem(
+                  key: 'harness_${project.id}_${sheet.id}_${node.id}_${t.id}_$i',
+                  kind: CrossProjectTodoKind.harnessTodo,
+                  projectId: project.id,
+                  projectName: project.name,
+                  sheetId: sheet.id,
+                  sheetTitle: sheet.title,
+                  projectHasMultipleSheets: multiSheet,
+                  nodeId: node.id,
+                  title: t.title,
+                  contextLabel: multiSheet
+                      ? '${sheet.title} · $plainTitle'
+                      : plainTitle,
+                  isDone: t.isDone || t.status == 'done',
+                  dueDate: node.dueDate,
+                  badge: h.harnessName,
+                  harnessStatus: h.status,
+                  updatedAt: h.updatedAt,
+                ),
+              );
+            }
+          }
+
+          for (final cid in node.childrenIds) {
+            walk(cid, plainTitle);
+          }
+        }
+
+        walk(sheet.rootNodeId, null);
+      }
+      return out;
+    }
+
+    if (_activeProject != null &&
+        projects.any((p) => p.id == _activeProject!.id)) {
+      seenProjectIds.add(_activeProject!.id);
+      collected.addAll(collectProjectTodos(_activeProject!));
+    }
+
+    for (final summary in projects) {
+      if (seenProjectIds.contains(summary.id)) continue;
+      final cached = _nonActiveTodosCache[summary.id];
+      if (cached != null && cached.updatedAt == summary.updatedAt) {
+        seenProjectIds.add(summary.id);
+        collected.addAll(cached.items);
+        continue;
+      }
+      final loaded = await _storage.loadProject(summary.id);
+      if (loaded != null) {
+        seenProjectIds.add(summary.id);
+        final items = List<CrossProjectTodoItem>.unmodifiable(
+          collectProjectTodos(loaded),
+        );
+        _nonActiveTodosCache[summary.id] = (
+          updatedAt: summary.updatedAt,
+          items: items,
+        );
+        collected.addAll(items);
+      }
+    }
+
+    if (includeHarnessTodos) {
+      return collected;
+    }
+    return collected
+        .where((item) => item.kind != CrossProjectTodoKind.harnessTodo)
+        .toList();
+  }
+
+  /// 汇总所有本地项目中的成果条目（默认仅含「核心交付物 ★」，可按需包含已完成任务与已完成 Agent 成果）。
+  Future<List<DeliverableSummaryItem>> loadAllProjectsDeliverables({
+    bool includeDeliverables = true,
+    bool includeCompletedTasks = false,
+    bool includeAgentOutcomes = false,
+  }) async {
+    final allCollected = <DeliverableSummaryItem>[];
+    final seenProjectIds = <String>{};
+
+    bool matchesAnyCategory(MindNode node) {
+      if (node.isDeliverable) return true;
+      if (node.isTask && node.isDone) return true;
+      final h = node.harness;
+      if (h != null &&
+          (h.status == 'done' || (h.summary?.trim().isNotEmpty ?? false))) {
+        return true;
+      }
+      return false;
+    }
 
     void collectFromProject(MindMapProject project) {
       if (!seenProjectIds.add(project.id)) return;
       for (final sheet in project.resolvedSheets) {
         for (final node in sheet.nodes.values) {
-          if (!node.isDeliverable) continue;
+          if (!matchesAnyCategory(node)) continue;
           final pathTitles = <String>[];
           var cursor = node;
           var guard = 0;
@@ -1790,11 +1993,18 @@ extension MindMapControllerAi on MindMapController {
             if (parent == null) break;
             cursor = parent;
           }
-          result.add(
+          final h = node.harness;
+          final effectiveUpdatedAt =
+              h != null && h.updatedAt.isAfter(node.updatedAt)
+                  ? h.updatedAt
+                  : node.updatedAt;
+          allCollected.add(
             DeliverableSummaryItem(
               projectId: project.id,
               projectName: project.name,
               projectProps: project.customProps,
+              sheetId: sheet.id,
+              sheetTitle: sheet.title,
               nodeId: node.id,
               nodeTitle: extractPlainFirstLine(node.title),
               pathTitles: pathTitles,
@@ -1804,7 +2014,12 @@ extension MindMapControllerAi on MindMapController {
               dueDate: node.dueDate,
               customProps: node.customProps,
               attachments: node.attachments,
-              updatedAt: node.updatedAt,
+              updatedAt: effectiveUpdatedAt,
+              isDeliverable: node.isDeliverable,
+              harnessStatus: h?.status,
+              harnessName: h?.harnessName,
+              harnessSummary: h?.summary,
+              harnessUpdatedAt: h?.updatedAt,
             ),
           );
         }
@@ -1819,21 +2034,28 @@ extension MindMapControllerAi on MindMapController {
       final cached = _nonActiveDeliverablesCache[summary.id];
       if (cached != null && cached.updatedAt == summary.updatedAt) {
         seenProjectIds.add(summary.id);
-        result.addAll(cached.items);
+        allCollected.addAll(cached.items);
         continue;
       }
       final loaded = await _storage.loadProject(summary.id);
       if (loaded != null) {
-        final beforeLen = result.length;
+        final beforeLen = allCollected.length;
         collectFromProject(loaded);
         _nonActiveDeliverablesCache[summary.id] = (
           updatedAt: summary.updatedAt,
           items: List<DeliverableSummaryItem>.unmodifiable(
-            result.sublist(beforeLen),
+            allCollected.sublist(beforeLen),
           ),
         );
       }
     }
+
+    final result = allCollected.where((item) {
+      if (includeDeliverables && item.isDeliverable) return true;
+      if (includeCompletedTasks && item.isCompletedTask) return true;
+      if (includeAgentOutcomes && item.isAgentOutcome) return true;
+      return false;
+    }).toList();
 
     result.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
     return result;
@@ -1864,15 +2086,23 @@ extension MindMapControllerAi on MindMapController {
       }
       buffer.writeln();
       for (final item in entry.value) {
+        final prefix = item.isDeliverable
+            ? '★ '
+            : (item.isAgentOutcome ? '[Agent] ' : '');
         final statusTag = item.isTask
             ? (item.isDone ? '[已完成] ' : '[进行中] ')
             : '';
-        buffer.writeln('- ★ $statusTag**${item.nodeTitle}**');
+        buffer.writeln('- $prefix$statusTag**${item.nodeTitle}**');
         if (item.pathTitles.length > 1) {
           buffer.writeln('  - 路径：${item.pathTitles.join(' > ')}');
         }
         if (item.dueDate != null && item.dueDate!.trim().isNotEmpty) {
           buffer.writeln('  - 节点日期：${item.dueDate!.trim()}');
+        }
+        if (item.harnessSummary != null &&
+            item.harnessSummary!.trim().isNotEmpty) {
+          final clipped = item.harnessSummary!.trim().replaceAll('\n', ' ');
+          buffer.writeln('  - Agent 总结：$clipped');
         }
         if (item.customProps.isNotEmpty) {
           final kv = item.customProps.entries

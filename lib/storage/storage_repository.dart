@@ -1,6 +1,7 @@
 import '../models/mind_map_project.dart';
 import '../models/node_chat.dart';
 import '../models/project_index.dart';
+import '../models/saved_deliverable_report.dart';
 
 /// 档案室抽象接口：画布和控制器只面对它，不关心底层是桌面文件还是网页存储。
 abstract class ProjectStorageRepository {
@@ -21,6 +22,12 @@ abstract class ProjectStorageRepository {
   Future<void> deleteNodeChat(String chatKey);
 
   Future<void> deleteProjectChats(String projectId, Iterable<String> nodeIds);
+
+  Future<List<SavedDeliverableReport>> loadReportHistory();
+
+  Future<void> saveReportHistory(SavedDeliverableReport report);
+
+  Future<void> deleteReportHistory(String reportId);
 
   /// 给界面提示用的人话说明（例如本机保存路径或浏览器本地存储）。
   Future<String> getStorageDescription();

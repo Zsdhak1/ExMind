@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import '../models/mind_map_project.dart';
 import '../models/node_chat.dart';
 import '../models/project_index.dart';
+import '../models/saved_deliverable_report.dart';
 import 'storage_repository.dart';
 
 ProjectStorageRepository createPlatformStorageRepository() =>
@@ -379,6 +380,49 @@ class IoProjectStorageRepository
           await entity.delete();
         } catch (_) {}
       }
+    }
+  }
+
+  @override
+  Future<List<SavedDeliverableReport>> loadReportHistory() async {
+    final dir = await _ensureSubDir('reports');
+    final reports = <SavedDeliverableReport>[];
+    await for (final entity in dir.list()) {
+      if (entity is! File) continue;
+      final name = _fileName(entity.path);
+      if (!name.endsWith('.json')) continue;
+      final json = await _readJsonFile(entity);
+      if (json == null) continue;
+      try {
+        final parsed = SavedDeliverableReport.fromJson(json);
+        if (parsed.id.trim().isNotEmpty) {
+          reports.add(parsed);
+        }
+      } catch (_) {
+        // 跳过损坏的历史报告文件
+      }
+    }
+    reports.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return reports;
+  }
+
+  @override
+  Future<void> saveReportHistory(SavedDeliverableReport report) async {
+    final dir = await _ensureSubDir('reports');
+    final file = File(
+      '${dir.path}${Platform.pathSeparator}${_safeFileName(report.id)}.json',
+    );
+    await _writeJsonFile(file, report.toJson());
+  }
+
+  @override
+  Future<void> deleteReportHistory(String reportId) async {
+    final dir = await _ensureSubDir('reports');
+    final file = File(
+      '${dir.path}${Platform.pathSeparator}${_safeFileName(reportId)}.json',
+    );
+    if (await file.exists()) {
+      await file.delete();
     }
   }
 

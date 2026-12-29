@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/mind_map_project.dart';
 import '../models/node_chat.dart';
 import '../models/project_index.dart';
+import '../models/saved_deliverable_report.dart';
 import 'storage_repository.dart';
 
 ProjectStorageRepository createPlatformStorageRepository() =>
@@ -16,6 +17,7 @@ class WebProjectStorageRepository
   static const String _indexKey = 'exmind:index';
   static const String _projectPrefix = 'exmind:project:';
   static const String _chatPrefix = 'exmind:chat:';
+  static const String _reportPrefix = 'exmind:report:';
 
   Future<SharedPreferences> _prefs() => SharedPreferences.getInstance();
 
@@ -115,6 +117,42 @@ class WebProjectStorageRepository
     for (final key in keysToRemove) {
       await prefs.remove(key);
     }
+  }
+
+  @override
+  Future<List<SavedDeliverableReport>> loadReportHistory() async {
+    final prefs = await _prefs();
+    final reports = <SavedDeliverableReport>[];
+    for (final key in prefs.getKeys()) {
+      if (!key.startsWith(_reportPrefix)) continue;
+      final json = _decodeMap(prefs.getString(key));
+      if (json == null) continue;
+      try {
+        final parsed = SavedDeliverableReport.fromJson(json);
+        if (parsed.id.trim().isNotEmpty) {
+          reports.add(parsed);
+        }
+      } catch (_) {
+        // 跳过损坏的历史报告条目
+      }
+    }
+    reports.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return reports;
+  }
+
+  @override
+  Future<void> saveReportHistory(SavedDeliverableReport report) async {
+    final prefs = await _prefs();
+    await prefs.setString(
+      '$_reportPrefix${report.id}',
+      jsonEncode(report.toJson()),
+    );
+  }
+
+  @override
+  Future<void> deleteReportHistory(String reportId) async {
+    final prefs = await _prefs();
+    await prefs.remove('$_reportPrefix$reportId');
   }
 
   @override

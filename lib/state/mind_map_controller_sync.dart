@@ -406,6 +406,7 @@ extension MindMapControllerGitHubSync on MindMapController {
             project: remoteProject,
           ));
           _nonActiveDeliverablesCache.remove(projectId);
+          _nonActiveTodosCache.remove(projectId);
           GlobalSearchService.invalidateProjectCache(this, projectId);
           _bumpProjectRevision(projectId);
           _setSingleSelectionInternal(
@@ -853,6 +854,7 @@ extension MindMapControllerGitHubSync on MindMapController {
         project: remoteProject,
       ));
       _nonActiveDeliverablesCache.remove(remoteProject.id);
+      _nonActiveTodosCache.remove(remoteProject.id);
       GlobalSearchService.invalidateProjectCache(this, remoteProject.id);
       _bumpProjectRevision(remoteProject.id);
       _setSingleSelectionInternal(remoteProject.rootNodeId);
@@ -949,6 +951,7 @@ extension MindMapControllerGitHubSync on MindMapController {
         project: remoteProject,
       ));
       _nonActiveDeliverablesCache.remove(remoteProject.id);
+      _nonActiveTodosCache.remove(remoteProject.id);
       GlobalSearchService.invalidateProjectCache(this, remoteProject.id);
       _bumpProjectRevision(remoteProject.id);
       _setSingleSelectionInternal(remoteProject.rootNodeId);
@@ -1123,6 +1126,7 @@ extension MindMapControllerGitHubSync on MindMapController {
           );
           _projectPreviewCache.put(p.id, (updatedAt: p.updatedAt, project: p));
           _nonActiveDeliverablesCache.remove(p.id);
+          _nonActiveTodosCache.remove(p.id);
           GlobalSearchService.invalidateProjectCache(this, p.id);
           _bumpProjectRevision(p.id);
           if (_activeProject?.id == p.id) {

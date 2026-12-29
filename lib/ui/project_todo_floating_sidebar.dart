@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -11,6 +12,31 @@ import '../models/mind_node.dart';
 import '../state/mind_map_controller.dart';
 import 'exmind_tooltip.dart';
 
+/// 点击待办/日程条目时返回给工作台的跨项目跨画布定位目标。
+class TodoFocusTarget {
+  const TodoFocusTarget({
+    required this.projectId,
+    required this.sheetId,
+    required this.nodeId,
+  });
+
+  final String projectId;
+  final String sheetId;
+  final String nodeId;
+}
+
+enum _TodoScope {
+  currentProject,
+  allProjectsAgenda,
+}
+
+enum _AgendaBucket {
+  overdue,
+  today,
+  thisWeek,
+  waitingOnAgent,
+}
+
 enum _TodoFilter {
   all,
   undone,
@@ -22,12 +48,17 @@ enum _TodoEntryKind {
   taskNode,
   checklistItem,
   harnessTodo,
+  agentWaiting,
 }
 
 class _ProjectTodoEntry {
   const _ProjectTodoEntry({
     required this.key,
     required this.kind,
+    required this.projectId,
+    required this.projectName,
+    required this.sheetId,
+    required this.sheetTitle,
     required this.nodeId,
     this.itemId,
     required this.title,
@@ -35,10 +66,15 @@ class _ProjectTodoEntry {
     required this.isDone,
     this.dueDate,
     this.badge,
+    this.harnessStatus,
   });
 
   final String key;
   final _TodoEntryKind kind;
+  final String projectId;
+  final String projectName;
+  final String sheetId;
+  final String sheetTitle;
   final String nodeId;
   final String? itemId;
   final String title;
@@ -46,12 +82,18 @@ class _ProjectTodoEntry {
   final bool isDone;
   final String? dueDate;
   final String? badge;
+  final String? harnessStatus;
+
+  bool get isWaitingOnAgent =>
+      kind == _TodoEntryKind.agentWaiting ||
+      harnessStatus == 'waiting' ||
+      harnessStatus == 'running';
 }
 
 /// 左侧独立悬浮项目级 Todo 侧栏：
 /// - 独立悬浮于画布左缘（不替代左侧大纲导航栏，展开左侧全局栏时自动向右让位不重叠）；
-/// - 实时汇总当前项目内的全部任务节点、微型清单子项与可选 AI Harness 待办；
-/// - 支持勾选同步、快速新增、搜索筛选，以及点击自动展开折叠分支并定位画布节点；
+/// - 实时汇总当前项目所有画布内的任务节点、微型清单子项与可选 AI Harness 待办，并支持切换至跨项目日程模式；
+/// - 支持勾选同步、快速新增、搜索筛选，以及点击自动切换项目/画布、展开折叠分支并定位节点；
 /// - 点击收起态胶囊时，由单一持久化 [AetherSurfaceBox] 连续形变（Shared-Container Morph）展开为待办面板，收起时平滑回弹为胶囊。
 class ProjectTodoFloatingSidebar extends StatefulWidget {
   const ProjectTodoFloatingSidebar({
@@ -60,6 +102,7 @@ class ProjectTodoFloatingSidebar extends StatefulWidget {
     required this.expanded,
     required this.onToggleExpanded,
     required this.onFocusNode,
+    this.onFocusTarget,
     this.maxExpandedHeight,
     this.maxExpandedWidth,
     this.isMobileSheet = false,
@@ -69,6 +112,9 @@ class ProjectTodoFloatingSidebar extends StatefulWidget {
   final bool expanded;
   final VoidCallback onToggleExpanded;
   final ValueChanged<String> onFocusNode;
+
+  /// 跨项目/跨画布跳转回调；未提供时对同项目自动切画布并回退调用 [onFocusNode]。
+  final ValueChanged<TodoFocusTarget>? onFocusTarget;
 
   /// 展开态面板可用最大高度；未传入时自动适配父级有界高度约束或回退到窗口高度推算值。
   final double? maxExpandedHeight;
@@ -100,10 +146,17 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
   final TextEditingController _quickAddCtrl = TextEditingController();
   late final AnimationController _morphCtrl;
   String _query = '';
+  _TodoScope _scope = _TodoScope.currentProject;
   _TodoFilter _filter = _TodoFilter.all;
   bool _includeHarness = false;
   bool _reduceMotion = false;
   double? _lastBoundedExpandedHeight;
+
+  bool _agendaLoading = false;
+  int _agendaLoadSeq = 0;
+  String? _loadedAgendaSignature;
+  String? _scheduledAgendaSignature;
+  List<_ProjectTodoEntry> _agendaEntries = const <_ProjectTodoEntry>[];
 
   MindMapProject? _cachedTodosProject;
   bool? _cachedTodosIncludeHarness;
@@ -278,77 +331,281 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
       return _cachedTodos;
     }
     final out = <_ProjectTodoEntry>[];
-    final visited = <String>{};
+    final sheets = project.resolvedSheets;
+    final multiSheet = sheets.length > 1;
 
-    void walk(String nodeId, String? parentTitle) {
-      if (!visited.add(nodeId)) return;
-      final node = project.nodes[nodeId];
-      if (node == null) return;
-      final plainTitle = extractPlainFirstLine(node.title);
+    for (final sheet in sheets) {
+      final visited = <String>{};
+      final isActiveSheet = sheet.id == project.activeSheetId;
+      final sheetKeyPrefix = isActiveSheet ? '' : '${sheet.id}_';
 
-      if (node.isTask) {
-        out.add(
-          _ProjectTodoEntry(
-            key: 'task_${node.id}',
-            kind: _TodoEntryKind.taskNode,
-            nodeId: node.id,
-            title: plainTitle,
-            contextLabel: parentTitle ?? project.name,
-            isDone: node.isDone,
-            dueDate: node.dueDate,
-          ),
-        );
-      }
+      void walk(String nodeId, String? parentTitle) {
+        if (!visited.add(nodeId)) return;
+        final node = sheet.nodes[nodeId];
+        if (node == null) return;
+        final plainTitle = extractPlainFirstLine(node.title);
+        final baseContext = parentTitle ?? project.name;
+        final contextLabel = multiSheet
+            ? '${sheet.title} · $baseContext'
+            : baseContext;
 
-      if (node.kind == NodeKind.checklist) {
-        final items =
-            node.payload?.checklistItems ?? const <NodeChecklistItem>[];
-        for (final item in items) {
+        if (node.isTask) {
           out.add(
             _ProjectTodoEntry(
-              key: 'chk_${node.id}_${item.id}',
-              kind: _TodoEntryKind.checklistItem,
+              key: 'task_$sheetKeyPrefix${node.id}',
+              kind: _TodoEntryKind.taskNode,
+              projectId: project.id,
+              projectName: project.name,
+              sheetId: sheet.id,
+              sheetTitle: sheet.title,
               nodeId: node.id,
-              itemId: item.id,
-              title: item.text,
-              contextLabel: plainTitle,
-              isDone: item.isDone,
+              title: plainTitle,
+              contextLabel: contextLabel,
+              isDone: node.isDone,
               dueDate: node.dueDate,
-              badge: '清单',
+              harnessStatus: node.harness?.status,
             ),
           );
         }
-      }
 
-      if (_includeHarness && node.harness != null) {
-        final h = node.harness!;
-        for (var i = 0; i < h.todos.length; i++) {
-          final t = h.todos[i];
-          out.add(
-            _ProjectTodoEntry(
-              key: 'harness_${node.id}_${t.id}_$i',
-              kind: _TodoEntryKind.harnessTodo,
-              nodeId: node.id,
-              title: t.title,
-              contextLabel: plainTitle,
-              isDone: t.isDone || t.status == 'done',
-              badge: h.harnessName,
-            ),
-          );
+        if (node.kind == NodeKind.checklist) {
+          final items =
+              node.payload?.checklistItems ?? const <NodeChecklistItem>[];
+          for (final item in items) {
+            out.add(
+              _ProjectTodoEntry(
+                key: 'chk_$sheetKeyPrefix${node.id}_${item.id}',
+                kind: _TodoEntryKind.checklistItem,
+                projectId: project.id,
+                projectName: project.name,
+                sheetId: sheet.id,
+                sheetTitle: sheet.title,
+                nodeId: node.id,
+                itemId: item.id,
+                title: item.text,
+                contextLabel: multiSheet
+                    ? '${sheet.title} · $plainTitle'
+                    : plainTitle,
+                isDone: item.isDone,
+                dueDate: node.dueDate,
+                badge: '清单',
+                harnessStatus: node.harness?.status,
+              ),
+            );
+          }
+        }
+
+        if (_includeHarness && node.harness != null) {
+          final h = node.harness!;
+          for (var i = 0; i < h.todos.length; i++) {
+            final t = h.todos[i];
+            out.add(
+              _ProjectTodoEntry(
+                key: 'harness_$sheetKeyPrefix${node.id}_${t.id}_$i',
+                kind: _TodoEntryKind.harnessTodo,
+                projectId: project.id,
+                projectName: project.name,
+                sheetId: sheet.id,
+                sheetTitle: sheet.title,
+                nodeId: node.id,
+                title: t.title,
+                contextLabel: multiSheet
+                    ? '${sheet.title} · $plainTitle'
+                    : plainTitle,
+                isDone: t.isDone || t.status == 'done',
+                dueDate: node.dueDate,
+                badge: h.harnessName,
+                harnessStatus: h.status,
+              ),
+            );
+          }
+        }
+
+        for (final cid in node.childrenIds) {
+          walk(cid, plainTitle);
         }
       }
 
-      for (final cid in node.childrenIds) {
-        walk(cid, plainTitle);
-      }
+      walk(sheet.rootNodeId, null);
     }
 
-    walk(project.rootNodeId, null);
     _cachedTodosProject = project;
     _cachedTodosIncludeHarness = _includeHarness;
     _cachedTodos = out;
     _cachedDoneCount = out.where((e) => e.isDone).length;
     return out;
+  }
+
+  String _computeAgendaSignature(MindMapProject activeProject) {
+    final buffer = StringBuffer()
+      ..write(activeProject.id)
+      ..write(':')
+      ..write(activeProject.updatedAt.microsecondsSinceEpoch)
+      ..write(':')
+      ..write(identityHashCode(activeProject))
+      ..write(':')
+      ..write(_includeHarness);
+    for (final summary in widget.controller.projects) {
+      buffer
+        ..write('|')
+        ..write(summary.id)
+        ..write('@')
+        ..write(summary.updatedAt.microsecondsSinceEpoch);
+    }
+    return buffer.toString();
+  }
+
+  Future<void> _refreshAgendaEntries(String signature) async {
+    final seq = ++_agendaLoadSeq;
+    if (mounted) {
+      setState(() => _agendaLoading = true);
+    }
+    try {
+      final loaded = await widget.controller.loadAllProjectsTodos(
+        includeHarnessTodos: _includeHarness,
+      );
+      if (!mounted || seq != _agendaLoadSeq) return;
+      final converted = loaded.map((item) {
+        final kind = switch (item.kind) {
+          CrossProjectTodoKind.taskNode => _TodoEntryKind.taskNode,
+          CrossProjectTodoKind.checklistItem => _TodoEntryKind.checklistItem,
+          CrossProjectTodoKind.harnessTodo => _TodoEntryKind.harnessTodo,
+          CrossProjectTodoKind.agentWaiting => _TodoEntryKind.agentWaiting,
+        };
+        final contextParts = <String>[
+          item.projectName,
+          if (item.projectHasMultipleSheets && item.sheetTitle.isNotEmpty)
+            item.sheetTitle,
+          if (item.contextLabel.isNotEmpty &&
+              item.contextLabel != item.projectName &&
+              !item.contextLabel.startsWith('${item.sheetTitle} ·'))
+            item.contextLabel,
+        ];
+        return _ProjectTodoEntry(
+          key: 'agenda_${item.key}',
+          kind: kind,
+          projectId: item.projectId,
+          projectName: item.projectName,
+          sheetId: item.sheetId,
+          sheetTitle: item.sheetTitle,
+          nodeId: item.nodeId,
+          itemId: item.itemId,
+          title: item.title,
+          contextLabel: contextParts.join(' · '),
+          isDone: item.isDone,
+          dueDate: item.dueDate,
+          badge: item.badge,
+          harnessStatus: item.harnessStatus,
+        );
+      }).toList();
+      setState(() {
+        _agendaEntries = converted;
+        _loadedAgendaSignature = signature;
+        _scheduledAgendaSignature = null;
+        _agendaLoading = false;
+      });
+    } catch (_) {
+      if (mounted && seq == _agendaLoadSeq) {
+        setState(() {
+          _agendaLoading = false;
+          _scheduledAgendaSignature = null;
+        });
+      }
+    }
+  }
+
+  DateTime? _parseIsoDate(String? raw) {
+    final trimmed = raw?.trim();
+    if (trimmed == null || trimmed.isEmpty) return null;
+    final parsed = DateTime.tryParse(trimmed);
+    if (parsed == null) return null;
+    return DateTime(parsed.year, parsed.month, parsed.day);
+  }
+
+  Map<_AgendaBucket, List<_ProjectTodoEntry>> _groupAgendaEntries(
+    List<_ProjectTodoEntry> entries,
+  ) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final weekEnd = today.add(const Duration(days: 7));
+    final q = _query.trim().toLowerCase();
+
+    final grouped = <_AgendaBucket, List<_ProjectTodoEntry>>{
+      _AgendaBucket.overdue: <_ProjectTodoEntry>[],
+      _AgendaBucket.today: <_ProjectTodoEntry>[],
+      _AgendaBucket.thisWeek: <_ProjectTodoEntry>[],
+      _AgendaBucket.waitingOnAgent: <_ProjectTodoEntry>[],
+    };
+
+    for (final item in entries) {
+      if (q.isNotEmpty &&
+          !item.title.toLowerCase().contains(q) &&
+          !item.contextLabel.toLowerCase().contains(q) &&
+          !item.projectName.toLowerCase().contains(q)) {
+        continue;
+      }
+      if (item.kind == _TodoEntryKind.agentWaiting) {
+        grouped[_AgendaBucket.waitingOnAgent]!.add(item);
+        continue;
+      }
+      if (item.isDone) continue;
+      final due = _parseIsoDate(item.dueDate);
+      if (due == null) continue;
+      if (due.isBefore(today)) {
+        grouped[_AgendaBucket.overdue]!.add(item);
+      } else if (due.isAtSameMomentAs(today)) {
+        grouped[_AgendaBucket.today]!.add(item);
+      } else if (!due.isAfter(weekEnd)) {
+        grouped[_AgendaBucket.thisWeek]!.add(item);
+      }
+    }
+
+    for (final bucket in const [
+      _AgendaBucket.overdue,
+      _AgendaBucket.today,
+      _AgendaBucket.thisWeek,
+    ]) {
+      grouped[bucket]!.sort((a, b) {
+        final da = a.dueDate ?? '';
+        final db = b.dueDate ?? '';
+        return da.compareTo(db);
+      });
+    }
+    return grouped;
+  }
+
+  void _handleFocusItem(_ProjectTodoEntry item) {
+    if (widget.onFocusTarget != null) {
+      widget.onFocusTarget!(
+        TodoFocusTarget(
+          projectId: item.projectId,
+          sheetId: item.sheetId,
+          nodeId: item.nodeId,
+        ),
+      );
+      return;
+    }
+    final active = widget.controller.activeProject;
+    if (active != null &&
+        active.id == item.projectId &&
+        active.activeSheetId != item.sheetId) {
+      widget.controller.switchSheet(item.sheetId);
+    }
+    widget.onFocusNode(item.nodeId);
+  }
+
+  void _handleToggleChecked(_ProjectTodoEntry item) {
+    final active = widget.controller.activeProject;
+    if (active == null || active.id != item.projectId) return;
+    if (active.activeSheetId != item.sheetId) {
+      widget.controller.switchSheet(item.sheetId);
+    }
+    if (item.kind == _TodoEntryKind.taskNode) {
+      widget.controller.toggleDone(item.nodeId);
+    } else if (item.kind == _TodoEntryKind.checklistItem &&
+        item.itemId != null) {
+      widget.controller.toggleChecklistItem(item.nodeId, item.itemId!);
+    }
   }
 
   void _handleQuickAdd() {
@@ -366,15 +623,153 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
     }
   }
 
+  Widget _buildAgendaList(
+    BuildContext context, {
+    required AetherColorPalette colors,
+    required ColorScheme scheme,
+    required Map<_AgendaBucket, List<_ProjectTodoEntry>> grouped,
+  }) {
+    final totalAgenda = grouped.values.fold<int>(0, (sum, list) => sum + list.length);
+    if (_agendaLoading && _agendaEntries.isEmpty) {
+      return const Center(child: AetherBusyIndicator(size: 22));
+    }
+    if (totalAgenda == 0) {
+      return Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(20),
+          child: AetherEmptyState(
+            illustration: AetherIcon(
+              AetherIcons.calendarToday,
+              size: 30,
+              color: scheme.onSurfaceVariant.withValues(alpha: 0.55),
+            ),
+            title: _query.trim().isEmpty ? '暂无跨项目日程' : '没有符合条件的日程',
+            description: _query.trim().isEmpty
+                ? '为任务设置截止日期或绑定等待中的 Agent 会话后，将自动汇总至此。'
+                : '尝试调整搜索关键词。',
+          ),
+        ),
+      );
+    }
+
+    final sections = <({
+      _AgendaBucket bucket,
+      String title,
+      AetherTone tone,
+      AetherIcons icon,
+      List<_ProjectTodoEntry> items,
+    })>[
+      (
+        bucket: _AgendaBucket.overdue,
+        title: '已逾期',
+        tone: AetherTone.danger,
+        icon: AetherIcons.warning,
+        items: grouped[_AgendaBucket.overdue]!,
+      ),
+      (
+        bucket: _AgendaBucket.today,
+        title: '今天',
+        tone: AetherTone.warning,
+        icon: AetherIcons.calendarToday,
+        items: grouped[_AgendaBucket.today]!,
+      ),
+      (
+        bucket: _AgendaBucket.thisWeek,
+        title: '本周',
+        tone: AetherTone.primary,
+        icon: AetherIcons.calendarToday,
+        items: grouped[_AgendaBucket.thisWeek]!,
+      ),
+      (
+        bucket: _AgendaBucket.waitingOnAgent,
+        title: '等待 Agent',
+        tone: AetherTone.secondary,
+        icon: AetherIcons.smartToy,
+        items: grouped[_AgendaBucket.waitingOnAgent]!,
+      ),
+    ];
+
+    final activeProjectId = widget.controller.activeProject?.id;
+    final activeSheetId = widget.controller.activeProject?.activeSheetId;
+
+    return ListView(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      children: [
+        for (final section in sections)
+          if (section.items.isNotEmpty) ...[
+            Padding(
+              key: ValueKey('agenda_section_${section.bucket.name}'),
+              padding: const EdgeInsets.fromLTRB(4, 6, 4, 4),
+              child: Row(
+                children: [
+                  AetherIcon(
+                    section.icon,
+                    size: 13,
+                    color: section.tone.resolve(colors).base,
+                  ),
+                  const SizedBox(width: 5),
+                  Expanded(
+                    child: Text(
+                      section.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  AetherBadge(
+                    label: '${section.items.length}',
+                    tone: section.tone,
+                    bordered: false,
+                  ),
+                ],
+              ),
+            ),
+            for (final item in section.items)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 2),
+                child: _TodoItemRow(
+                  key: ValueKey('todo_row_${item.key}'),
+                  item: item,
+                  isSelected: activeProjectId == item.projectId &&
+                      activeSheetId == item.sheetId &&
+                      widget.controller.selectedNodeId == item.nodeId,
+                  onTap: () => _handleFocusItem(item),
+                  onToggleChecked: activeProjectId == item.projectId &&
+                          (item.kind == _TodoEntryKind.taskNode ||
+                              (item.kind == _TodoEntryKind.checklistItem &&
+                                  item.itemId != null))
+                      ? () => _handleToggleChecked(item)
+                      : null,
+                ),
+              ),
+            const SizedBox(height: 6),
+          ],
+      ],
+    );
+  }
+
   Widget _buildExpandedPanelContent(
     BuildContext context, {
     required AetherColorPalette colors,
     required ColorScheme scheme,
+    required MindMapProject activeProject,
     required List<_ProjectTodoEntry> filtered,
     required int doneCount,
     required int totalCount,
     required double ratio,
   }) {
+    final isAgenda = _scope == _TodoScope.allProjectsAgenda;
+    final groupedAgenda = isAgenda
+        ? _groupAgendaEntries(_agendaEntries)
+        : const <_AgendaBucket, List<_ProjectTodoEntry>>{};
+    final agendaTotal = isAgenda
+        ? groupedAgenda.values.fold<int>(0, (sum, list) => sum + list.length)
+        : 0;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -384,14 +779,14 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
           child: Row(
             children: [
               AetherIcon(
-                AetherIcons.taskAlt,
+                isAgenda ? AetherIcons.calendarToday : AetherIcons.taskAlt,
                 size: 15,
                 color: scheme.primary,
               ),
               const SizedBox(width: 6),
               Flexible(
                 child: Text(
-                  '项目待办',
+                  isAgenda ? '全部日程' : '项目待办',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -403,11 +798,16 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
               ),
               const SizedBox(width: 6),
               AetherBadge(
-                label: '$doneCount/$totalCount',
+                label: isAgenda ? '$agendaTotal' : '$doneCount/$totalCount',
                 tone: AetherTone.neutral,
                 bordered: false,
               ),
               const Spacer(),
+              if (isAgenda && _agendaLoading)
+                const Padding(
+                  padding: EdgeInsets.only(right: 4),
+                  child: AetherBusyIndicator(size: 14),
+                ),
               ExMindTooltip(
                 message: '收起待办侧栏 (Ctrl+Shift+T)',
                 child: AetherIconButton(
@@ -421,17 +821,45 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
             ],
           ),
         ),
+        if (!isAgenda)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: AetherProgressBar(
+              value: ratio,
+              color: scheme.primary,
+              trackColor: scheme.onSurface.withValues(alpha: 0.08),
+              height: 3,
+              showStopIndicator: false,
+            ),
+          ),
+        // 范围切换：当前项目 / 全部日程
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: AetherProgressBar(
-            value: ratio,
-            color: scheme.primary,
-            trackColor: scheme.onSurface.withValues(alpha: 0.08),
-            height: 3,
-            showStopIndicator: false,
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+          child: AetherSegmentedControl<_TodoScope>(
+            key: const ValueKey('todo_scope_switcher'),
+            size: AetherControlSize.small,
+            value: _scope,
+            onChanged: (next) {
+              setState(() => _scope = next);
+              if (next == _TodoScope.allProjectsAgenda) {
+                final sig = _computeAgendaSignature(activeProject);
+                if (_loadedAgendaSignature != sig) {
+                  unawaited(_refreshAgendaEntries(sig));
+                }
+              }
+            },
+            segments: const [
+              AetherSegment<_TodoScope>(
+                value: _TodoScope.currentProject,
+                label: '当前项目',
+              ),
+              AetherSegment<_TodoScope>(
+                value: _TodoScope.allProjectsAgenda,
+                label: '全部日程',
+              ),
+            ],
           ),
         ),
-        const SizedBox(height: 8),
         // 搜索 + 筛选条
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -439,141 +867,146 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
             key: const ValueKey('todo_floating_search_field'),
             controller: _searchCtrl,
             size: AetherControlSize.small,
-            hintText: '搜索待办或所属分支...',
+            hintText: isAgenda ? '搜索日程、项目或分支...' : '搜索待办或所属分支...',
             leadingIcon: AetherIcons.search,
             textInputAction: TextInputAction.search,
             onChanged: (v) => setState(() => _query = v),
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-          child: Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: [
-              AetherTag(
-                label: '全部',
-                checked: _filter == _TodoFilter.all,
-                onChanged: (_) => setState(() => _filter = _TodoFilter.all),
-                showCheckmark: false,
-                size: AetherControlSize.small,
-              ),
-              AetherTag(
-                label: '未完成',
-                checked: _filter == _TodoFilter.undone,
-                onChanged: (_) => setState(() => _filter = _TodoFilter.undone),
-                showCheckmark: false,
-                size: AetherControlSize.small,
-              ),
-              AetherTag(
-                label: '已完成',
-                checked: _filter == _TodoFilter.done,
-                onChanged: (_) => setState(() => _filter = _TodoFilter.done),
-                showCheckmark: false,
-                size: AetherControlSize.small,
-              ),
-              AetherTag(
-                label: '截止日',
-                checked: _filter == _TodoFilter.withDue,
-                onChanged: (_) => setState(() => _filter = _TodoFilter.withDue),
-                showCheckmark: false,
-                size: AetherControlSize.small,
-              ),
-              AetherTag(
-                label: '含 AI',
-                checked: _includeHarness,
-                onChanged: (_) =>
-                    setState(() => _includeHarness = !_includeHarness),
-                showCheckmark: false,
-                size: AetherControlSize.small,
-              ),
-            ],
-          ),
-        ),
-        const AetherDivider(),
-        // 待办列表
-        Expanded(
-          child: filtered.isEmpty
-              ? Center(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(20),
-                    child: AetherEmptyState(
-                      illustration: AetherIcon(
-                        AetherIcons.taskAlt,
-                        size: 30,
-                        color: scheme.onSurfaceVariant.withValues(alpha: 0.55),
-                      ),
-                      title: totalCount == 0 ? '当前项目暂无待办' : '没有符合条件的待办',
-                      description: totalCount == 0
-                          ? '在下方输入框回车，即可快速创建可勾选的任务节点。'
-                          : '尝试切换筛选状态或清空搜索关键词。',
-                    ),
-                  ),
-                )
-              : ListView.separated(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 8,
-                  ),
-                  itemCount: filtered.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 2),
-                  itemBuilder: (ctx, idx) {
-                    final item = filtered[idx];
-                    final isSelected =
-                        widget.controller.selectedNodeId == item.nodeId;
-                    final canToggle = item.kind == _TodoEntryKind.taskNode ||
-                        (item.kind == _TodoEntryKind.checklistItem &&
-                            item.itemId != null);
-                    return _TodoItemRow(
-                      key: ValueKey('todo_row_${item.key}'),
-                      item: item,
-                      isSelected: isSelected,
-                      onTap: () => widget.onFocusNode(item.nodeId),
-                      onToggleChecked: canToggle
-                          ? () {
-                              if (item.kind == _TodoEntryKind.taskNode) {
-                                widget.controller.toggleDone(item.nodeId);
-                              } else if (item.kind ==
-                                      _TodoEntryKind.checklistItem &&
-                                  item.itemId != null) {
-                                widget.controller.toggleChecklistItem(
-                                  item.nodeId,
-                                  item.itemId!,
-                                );
-                              }
-                            }
-                          : null,
-                    );
-                  },
-                ),
-        ),
-        const AetherDivider(),
-        // 底部快速新增待办
-        Padding(
-          padding: const EdgeInsets.all(8),
-          child: Row(
-            children: [
-              Expanded(
-                child: AetherTextField(
-                  key: const ValueKey('todo_floating_quick_add'),
-                  controller: _quickAddCtrl,
+        if (!isAgenda)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                AetherTag(
+                  label: '全部',
+                  checked: _filter == _TodoFilter.all,
+                  onChanged: (_) => setState(() => _filter = _TodoFilter.all),
+                  showCheckmark: false,
                   size: AetherControlSize.small,
-                  hintText: '快速添加待办，回车提交...',
-                  textInputAction: TextInputAction.done,
-                  scrollPadding: const EdgeInsets.only(bottom: 96),
-                  onSubmitted: (_) => _handleQuickAdd(),
                 ),
-              ),
-              const SizedBox(width: 6),
-              AetherIconButton(
-                icon: AetherIcons.add,
-                semanticLabel: '添加待办',
-                size: AetherControlSize.small,
-                onPressed: _handleQuickAdd,
-              ),
-            ],
-          ),
+                AetherTag(
+                  label: '未完成',
+                  checked: _filter == _TodoFilter.undone,
+                  onChanged: (_) =>
+                      setState(() => _filter = _TodoFilter.undone),
+                  showCheckmark: false,
+                  size: AetherControlSize.small,
+                ),
+                AetherTag(
+                  label: '已完成',
+                  checked: _filter == _TodoFilter.done,
+                  onChanged: (_) => setState(() => _filter = _TodoFilter.done),
+                  showCheckmark: false,
+                  size: AetherControlSize.small,
+                ),
+                AetherTag(
+                  label: '截止日',
+                  checked: _filter == _TodoFilter.withDue,
+                  onChanged: (_) =>
+                      setState(() => _filter = _TodoFilter.withDue),
+                  showCheckmark: false,
+                  size: AetherControlSize.small,
+                ),
+                AetherTag(
+                  label: '含 AI',
+                  checked: _includeHarness,
+                  onChanged: (_) =>
+                      setState(() => _includeHarness = !_includeHarness),
+                  showCheckmark: false,
+                  size: AetherControlSize.small,
+                ),
+              ],
+            ),
+          )
+        else
+          const SizedBox(height: 8),
+        const AetherDivider(),
+        // 待办 / 日程列表
+        Expanded(
+          child: isAgenda
+              ? _buildAgendaList(
+                  context,
+                  colors: colors,
+                  scheme: scheme,
+                  grouped: groupedAgenda,
+                )
+              : filtered.isEmpty
+                  ? Center(
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.all(20),
+                        child: AetherEmptyState(
+                          illustration: AetherIcon(
+                            AetherIcons.taskAlt,
+                            size: 30,
+                            color: scheme.onSurfaceVariant
+                                .withValues(alpha: 0.55),
+                          ),
+                          title: totalCount == 0 ? '当前项目暂无待办' : '没有符合条件的待办',
+                          description: totalCount == 0
+                              ? '在下方输入框回车，即可快速创建可勾选的任务节点。'
+                              : '尝试切换筛选状态或清空搜索关键词。',
+                        ),
+                      ),
+                    )
+                  : ListView.separated(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 8,
+                      ),
+                      itemCount: filtered.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 2),
+                      itemBuilder: (ctx, idx) {
+                        final item = filtered[idx];
+                        final isSelected =
+                            activeProject.activeSheetId == item.sheetId &&
+                                widget.controller.selectedNodeId == item.nodeId;
+                        final canToggle = item.kind == _TodoEntryKind.taskNode ||
+                            (item.kind == _TodoEntryKind.checklistItem &&
+                                item.itemId != null);
+                        return _TodoItemRow(
+                          key: ValueKey('todo_row_${item.key}'),
+                          item: item,
+                          isSelected: isSelected,
+                          onTap: () => _handleFocusItem(item),
+                          onToggleChecked: canToggle
+                              ? () => _handleToggleChecked(item)
+                              : null,
+                        );
+                      },
+                    ),
         ),
+        if (!isAgenda) ...[
+          const AetherDivider(),
+          // 底部快速新增待办
+          Padding(
+            padding: const EdgeInsets.all(8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: AetherTextField(
+                    key: const ValueKey('todo_floating_quick_add'),
+                    controller: _quickAddCtrl,
+                    size: AetherControlSize.small,
+                    hintText: '快速添加待办，回车提交...',
+                    textInputAction: TextInputAction.done,
+                    scrollPadding: const EdgeInsets.only(bottom: 96),
+                    onSubmitted: (_) => _handleQuickAdd(),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                AetherIconButton(
+                  icon: AetherIcons.add,
+                  semanticLabel: '添加待办',
+                  size: AetherControlSize.small,
+                  onPressed: _handleQuickAdd,
+                ),
+              ],
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -620,6 +1053,20 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
         : null;
 
     final needPanel = widget.expanded || _morphCtrl.value > 0.0;
+    if (needPanel && _scope == _TodoScope.allProjectsAgenda) {
+      final sig = _computeAgendaSignature(project);
+      if (_loadedAgendaSignature != sig && _scheduledAgendaSignature != sig) {
+        _scheduledAgendaSignature = sig;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted &&
+              _scope == _TodoScope.allProjectsAgenda &&
+              _loadedAgendaSignature != sig) {
+            unawaited(_refreshAgendaEntries(sig));
+          }
+        });
+      }
+    }
+
     Widget? panelContent;
     if (needPanel) {
       final q = _query.trim().toLowerCase();
@@ -640,6 +1087,7 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
         context,
         colors: colors,
         scheme: scheme,
+        activeProject: project,
         filtered: filtered,
         doneCount: doneCount,
         totalCount: totalCount,

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:exmind/models/mind_map_project.dart';
+import 'package:exmind/models/saved_deliverable_report.dart';
 import 'package:exmind/models/mind_node.dart';
 import 'package:exmind/models/node_chat.dart';
 import 'package:exmind/models/project_index.dart';
@@ -67,6 +68,27 @@ class InMemoryStorageRepository implements ProjectStorageRepository {
           key.startsWith(prefix) ||
           (key != 'root' && nodeIds.contains(key)),
     );
+  }
+
+
+  final Map<String, SavedDeliverableReport> _reports =
+      <String, SavedDeliverableReport>{};
+
+  @override
+  Future<List<SavedDeliverableReport>> loadReportHistory() async {
+    final list = _reports.values.toList()
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return list;
+  }
+
+  @override
+  Future<void> saveReportHistory(SavedDeliverableReport report) async {
+    _reports[report.id] = report;
+  }
+
+  @override
+  Future<void> deleteReportHistory(String reportId) async {
+    _reports.remove(reportId);
   }
 
   @override

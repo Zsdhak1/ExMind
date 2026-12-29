@@ -215,6 +215,7 @@ extension MindMapControllerHarness on MindMapController {
       project: nextProject,
     ));
     _nonActiveDeliverablesCache.remove(nextProject.id);
+    _nonActiveTodosCache.remove(nextProject.id);
     GlobalSearchService.invalidateProjectCache(this, nextProject.id);
     final updatedList = _index.projects.map((summary) {
       if (summary.id != nextProject.id) return summary;

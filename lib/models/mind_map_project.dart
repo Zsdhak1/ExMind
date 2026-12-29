@@ -774,12 +774,14 @@ class MindMapProject {
   }
 }
 
-/// 跨项目核心交付物汇总条目（用于成果归档页与 AI STAR 总结输入）。
+/// 跨项目核心交付物 / 成果汇总条目（用于成果归档页、周期复盘与 AI STAR 总结输入）。
 class DeliverableSummaryItem {
   const DeliverableSummaryItem({
     required this.projectId,
     required this.projectName,
     required this.projectProps,
+    this.sheetId = '',
+    this.sheetTitle = '',
     required this.nodeId,
     required this.nodeTitle,
     required this.pathTitles,
@@ -790,11 +792,18 @@ class DeliverableSummaryItem {
     required this.customProps,
     required this.attachments,
     required this.updatedAt,
+    this.isDeliverable = true,
+    this.harnessStatus,
+    this.harnessName,
+    this.harnessSummary,
+    this.harnessUpdatedAt,
   });
 
   final String projectId;
   final String projectName;
   final Map<String, String> projectProps;
+  final String sheetId;
+  final String sheetTitle;
   final String nodeId;
   final String nodeTitle;
   final List<String> pathTitles;
@@ -805,6 +814,71 @@ class DeliverableSummaryItem {
   final Map<String, String> customProps;
   final List<AttachmentRef> attachments;
   final DateTime updatedAt;
+  final bool isDeliverable;
+  final String? harnessStatus;
+  final String? harnessName;
+  final String? harnessSummary;
+  final DateTime? harnessUpdatedAt;
 
-  String get selectionKey => '${projectId}__$nodeId';
+  bool get isCompletedTask => isTask && isDone;
+
+  bool get isAgentOutcome =>
+      harnessStatus == 'done' ||
+      (harnessSummary != null && harnessSummary!.trim().isNotEmpty);
+
+  String get selectionKey => sheetId.isEmpty
+      ? '${projectId}__$nodeId'
+      : '${projectId}__${sheetId}__$nodeId';
+}
+
+/// 跨项目待办条目类型。
+enum CrossProjectTodoKind {
+  taskNode,
+  checklistItem,
+  harnessTodo,
+  agentWaiting,
+}
+
+/// 跨项目日程 / 待办缓存条目（按项目 `updatedAt` 缓存，支持多画布与 Agent 等待状态）。
+class CrossProjectTodoItem {
+  const CrossProjectTodoItem({
+    required this.key,
+    required this.kind,
+    required this.projectId,
+    required this.projectName,
+    required this.sheetId,
+    required this.sheetTitle,
+    required this.projectHasMultipleSheets,
+    required this.nodeId,
+    this.itemId,
+    required this.title,
+    required this.contextLabel,
+    required this.isDone,
+    this.dueDate,
+    this.badge,
+    this.harnessStatus,
+    required this.updatedAt,
+  });
+
+  final String key;
+  final CrossProjectTodoKind kind;
+  final String projectId;
+  final String projectName;
+  final String sheetId;
+  final String sheetTitle;
+  final bool projectHasMultipleSheets;
+  final String nodeId;
+  final String? itemId;
+  final String title;
+  final String contextLabel;
+  final bool isDone;
+  final String? dueDate;
+  final String? badge;
+  final String? harnessStatus;
+  final DateTime updatedAt;
+
+  bool get isWaitingOnAgent =>
+      kind == CrossProjectTodoKind.agentWaiting ||
+      harnessStatus == 'waiting' ||
+      harnessStatus == 'running';
 }

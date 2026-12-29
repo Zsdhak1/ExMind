@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:exmind/models/ai_config.dart';
+import 'package:exmind/models/saved_deliverable_report.dart';
 import 'package:exmind/models/mind_map_project.dart';
 import 'package:exmind/models/mind_node.dart';
 import 'package:exmind/models/node_chat.dart';
@@ -25,6 +26,27 @@ class _MemoryStorage implements ProjectStorageRepository {
   @override
   Future<void> deleteProject(String projectId) async =>
       projects.remove(projectId);
+
+
+  final Map<String, SavedDeliverableReport> _reports =
+      <String, SavedDeliverableReport>{};
+
+  @override
+  Future<List<SavedDeliverableReport>> loadReportHistory() async {
+    final list = _reports.values.toList()
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return list;
+  }
+
+  @override
+  Future<void> saveReportHistory(SavedDeliverableReport report) async {
+    _reports[report.id] = report;
+  }
+
+  @override
+  Future<void> deleteReportHistory(String reportId) async {
+    _reports.remove(reportId);
+  }
 
   @override
   Future<String> getStorageDescription() async => '内存测试';
