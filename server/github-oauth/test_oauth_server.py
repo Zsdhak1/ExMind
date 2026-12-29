@@ -22,6 +22,7 @@ from oauth_server import (
     _VerifyFailureTracker,
     build_handler_class,
 )
+from telemetry_store import TelemetryStore
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -77,6 +78,7 @@ class OAuthServerTest(unittest.TestCase):
             kw["release_cache"] = release_cache
         if verify_failure_tracker is not None:
             kw["verify_failure_tracker"] = verify_failure_tracker
+        kw["telemetry_store"] = TelemetryStore(":memory:")
         server = ThreadingHTTPServer(("127.0.0.1", 0), build_handler_class(cfg, **kw))
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()

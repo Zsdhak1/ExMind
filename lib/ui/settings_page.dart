@@ -7,9 +7,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/ai_config.dart';
 import '../services/app_release_update_service.dart';
+import '../services/desktop_tray_service.dart';
 import '../services/github_oauth_helper.dart';
 import '../services/github_sync_service.dart';
 import '../services/harness_bridge_service.dart';
+import '../services/telemetry_service.dart';
 import '../services/web_update_service.dart';
 import '../state/mind_map_controller.dart';
 import '../theme/app_theme.dart';
@@ -213,6 +215,10 @@ class _SettingsPageState extends State<SettingsPage> {
       (widget.appUpdateService ?? AppReleaseUpdateService.instance)
           .loadPreferences(),
     );
+    if (DesktopTrayService.instance.isSupported) {
+      unawaited(DesktopTrayService.instance.refreshLaunchAtStartup());
+      unawaited(DesktopTrayService.instance.refreshMemoryUsage());
+    }
   }
 
   @override
@@ -1984,6 +1990,23 @@ class _SettingsPageState extends State<SettingsPage> {
                         ),
                       ),
                     ),
+                    _ResponsiveSettingItem(
+                      rowKey: const ValueKey('settings_telemetry_row'),
+                      title: '匿名版本统计与崩溃日志',
+                      subtitle:
+                          '仅上报版本号、系统平台与脱敏报错堆栈，不含任何导图内容与个人账号信息，可随时关闭',
+                      icon: AetherIcons.shield,
+                      stackOnMobile: false,
+                      trailing: ListenableBuilder(
+                        listenable: TelemetryService.instance,
+                        builder: (context, _) => AetherSwitch(
+                          key: const ValueKey('settings_telemetry_switch'),
+                          value: TelemetryService.instance.enabled,
+                          onChanged: (v) =>
+                              unawaited(TelemetryService.instance.setEnabled(v)),
+                        ),
+                      ),
+                    ),
                     if (kIsWeb || ctrl.usesEphemeralCredentialStore)
                       _ResponsiveSettingItem(
                         rowKey: const ValueKey(
@@ -3274,6 +3297,146 @@ class _SettingsPageState extends State<SettingsPage> {
                   ],
                 ),
               ),
+              if (DesktopTrayService.instance.isSupported) ...[
+                const SizedBox(height: 12),
+                ListenableBuilder(
+                  listenable: DesktopTrayService.instance,
+                  builder: (trayCtx, _) {
+                    final tray = DesktopTrayService.instance;
+                    final memBytes = tray.lastMemoryUsageBytes;
+                    final memLabel = memBytes != null && memBytes > 0
+                        ? '当前内存：${(memBytes / (1024 * 1024)).toStringAsFixed(1)} MB'
+                        : '当前内存：--';
+                    return _buildSectionCard(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: 12,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  spacing: 2,
+                                  children: [
+                                    Text(
+                                      '关闭窗口时最小化到托盘保活',
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w500,
+                                        color: colors.onSurface,
+                                      ),
+                                    ),
+                                    Text(
+                                      '关闭后卸载画布并释放缓存，本地 MCP 保持运行以便 AI 随时操作',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: colors.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 16),
+                              AetherSwitch(
+                                key: const ValueKey(
+                                  'settings_tray_keep_alive_switch',
+                                ),
+                                value: ctrl.trayKeepAliveEnabled,
+                                onChanged: ctrl.setTrayKeepAliveEnabled,
+                              ),
+                            ],
+                          ),
+                          const AetherDivider(),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  spacing: 2,
+                                  children: [
+                                    Text(
+                                      '开机静默自启到系统托盘',
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w500,
+                                        color: colors.onSurface,
+                                      ),
+                                    ),
+                                    Text(
+                                      '登录 Windows 后以 --background 静默启动，不弹出主窗口直接保活 MCP',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: colors.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 16),
+                              AetherSwitch(
+                                key: const ValueKey(
+                                  'settings_launch_at_startup_switch',
+                                ),
+                                value: tray.launchAtStartup,
+                                onChanged: (enabled) async {
+                                  final ok =
+                                      await tray.setLaunchAtStartup(enabled);
+                                  if (!toastCtx.mounted) return;
+                                  if (!ok) {
+                                    AetherToastManager.of(toastCtx).show(
+                                      '更新开机启动项失败，请检查系统权限',
+                                      tone: AetherFeedbackTone.danger,
+                                    );
+                                  }
+                                },
+                              ),
+                            ],
+                          ),
+                          const AetherDivider(),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              AetherBadge(
+                                label: memLabel,
+                                tone: AetherTone.neutral,
+                              ),
+                              AetherButton(
+                                key: const ValueKey(
+                                  'settings_minimize_to_tray_now_btn',
+                                ),
+                                label: '立即退入托盘保活',
+                                leadingIcon: AetherIcons.minimize,
+                                variant: AetherButtonVariant.outlined,
+                                tone: AetherTone.neutral,
+                                size: AetherControlSize.small,
+                                onPressed: () => unawaited(
+                                  tray.enterHeadlessTrayMode(
+                                    ctrl,
+                                    hideNativeWindow: true,
+                                  ),
+                                ),
+                              ),
+                              AetherButton(
+                                key: const ValueKey('settings_quit_app_btn'),
+                                label: '彻底退出应用',
+                                variant: AetherButtonVariant.text,
+                                tone: AetherTone.danger,
+                                size: AetherControlSize.small,
+                                onPressed: () =>
+                                    unawaited(tray.quitApplication(ctrl)),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ],
               const SizedBox(height: 12),
             ] else ...[
               const AetherInlineAlert(
