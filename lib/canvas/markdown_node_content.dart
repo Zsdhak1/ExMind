@@ -4,6 +4,8 @@ import 'package:aether_ui/aether_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../models/internal_node_link.dart';
+
 /// 双向联动 Markdown 格式开关（对应右侧面板 `B / I / S / U / Code` 按钮）。
 enum MdInlineFormat {
   bold,
@@ -25,6 +27,7 @@ class MdInlineSegment {
     this.highlight = false,
     this.linkUrl,
     this.isImage = false,
+    this.isInternalLink = false,
   });
 
   final String text;
@@ -36,6 +39,7 @@ class MdInlineSegment {
   final bool highlight;
   final String? linkUrl;
   final bool isImage;
+  final bool isInternalLink;
 }
 
 enum MdBlockType {
@@ -137,10 +141,14 @@ final RegExp _kHtmlTagPattern = RegExp(
   r'^<(br\s*/?|/?(?:u|b|strong|i|em|code|kbd|del|s|mark))>',
   caseSensitive: false,
 );
-final RegExp _kAutoLinkPattern =
-    RegExp(r'^<((?:https?://|mailto:)[^<>\s]+)>', caseSensitive: false);
-final RegExp _kBareUrlPattern =
-    RegExp(r'^https?://[^\s<>]+', caseSensitive: false);
+final RegExp _kAutoLinkPattern = RegExp(
+  r'^<((?:https?://|mailto:|exmind://node/)[^<>\s]+)>',
+  caseSensitive: false,
+);
+final RegExp _kBareUrlPattern = RegExp(
+  r'^(?:https?://|exmind://node/)[^\s<>]+',
+  caseSensitive: false,
+);
 const String _kEscapableChars = r'\`*_{}[]()#+-.!~|=<>';
 const String _kTrailingUrlPunct = '.,;:!?\'")）】。，、；：！？';
 
@@ -829,6 +837,12 @@ bool _isWordCharAt(String s, int index) {
   return _kWordCharPattern.hasMatch(s[index]);
 }
 
+bool _startsWithIgnoreCase(String s, int offset, String prefix) {
+  if (offset < 0 || offset + prefix.length > s.length) return false;
+  return s.substring(offset, offset + prefix.length).toLowerCase() ==
+      prefix.toLowerCase();
+}
+
 /// 在 [line] 中从 [start] 查找匹配的行内闭合分隔符，跳过反斜杠转义与反引号代码跨度，
 /// 并在 `**a *b***` 这类三连星闭合中优先匹配内层结束位置。
 int _findClosingDelimiter(String line, int start, String delim) {
@@ -982,6 +996,7 @@ List<MdInlineSegment> _parseInlineWithFlags(
   bool underline = false,
   bool highlight = false,
   String? linkUrl,
+  bool isInternalLink = false,
 }) {
   final segments = <MdInlineSegment>[];
   final buffer = StringBuffer();
@@ -997,6 +1012,7 @@ List<MdInlineSegment> _parseInlineWithFlags(
           underline: underline,
           highlight: highlight,
           linkUrl: linkUrl,
+          isInternalLink: isInternalLink,
         ),
       );
       buffer.clear();
@@ -1050,7 +1066,7 @@ List<MdInlineSegment> _parseInlineWithFlags(
       continue;
     }
 
-    // 自动链接 <https://...> / <mailto:...>
+    // 自动链接 <https://...> / <mailto:...> / <exmind://node/...>
     if (line[i] == '<') {
       final autoMatch = _kAutoLinkPattern.firstMatch(line.substring(i));
       if (autoMatch != null) {
@@ -1068,6 +1084,7 @@ List<MdInlineSegment> _parseInlineWithFlags(
             underline: underline,
             highlight: highlight,
             linkUrl: rawUrl,
+            isInternalLink: isInternalNodeLinkUrl(rawUrl),
           ),
         );
         i += autoMatch.end;
@@ -1151,6 +1168,42 @@ List<MdInlineSegment> _parseInlineWithFlags(
       }
     }
 
+    // 内部双链 [[目标节点]] 或 [[目标节点|显示别名]]
+    if (linkUrl == null && line.startsWith('[[', i)) {
+      final closeWiki = line.indexOf(']]', i + 2);
+      if (closeWiki > i + 2) {
+        final rawInner = line.substring(i + 2, closeWiki);
+        if (!rawInner.contains('[') &&
+            !rawInner.contains(']') &&
+            !rawInner.contains('\n')) {
+          final pipeIdx = rawInner.indexOf('|');
+          final target = (pipeIdx >= 0
+                  ? rawInner.substring(0, pipeIdx)
+                  : rawInner)
+              .trim();
+          final alias =
+              pipeIdx >= 0 ? rawInner.substring(pipeIdx + 1).trim() : '';
+          if (target.isNotEmpty) {
+            flushPlain();
+            segments.add(
+              MdInlineSegment(
+                text: alias.isNotEmpty ? alias : target,
+                bold: bold,
+                italic: italic,
+                strikethrough: strikethrough,
+                underline: underline,
+                highlight: highlight,
+                linkUrl: buildWikilinkHref(target),
+                isInternalLink: true,
+              ),
+            );
+            i = closeWiki + 2;
+            continue;
+          }
+        }
+      }
+    }
+
     // 链接 [label](url)（支持括号嵌套与标签内部富文本）
     if (line[i] == '[') {
       final closeBracket = line.indexOf(']', i + 1);
@@ -1171,6 +1224,7 @@ List<MdInlineSegment> _parseInlineWithFlags(
               underline: underline,
               highlight: highlight,
               linkUrl: url,
+              isInternalLink: isInternalNodeLinkUrl(url),
             ),
           );
           i = closeParen + 1;
@@ -1258,16 +1312,22 @@ List<MdInlineSegment> _parseInlineWithFlags(
       }
     }
 
-    // 裸 URL（https://... / http://...）
+    // 裸 URL（https://... / http://... / exmind://node/...）
     if (linkUrl == null &&
-        (line.startsWith('http://', i) || line.startsWith('https://', i))) {
+        (line.startsWith('http://', i) ||
+            line.startsWith('https://', i) ||
+            _startsWithIgnoreCase(line, i, kInternalNodeLinkPrefix))) {
       final prevIsWord = _isWordCharAt(line, i - 1);
       if (!prevIsWord) {
         final match = _kBareUrlPattern.firstMatch(line.substring(i));
         if (match != null) {
           final cleaned = _trimTrailingUrlPunctuation(match.group(0)!);
-          if (cleaned.length > 'https://'.length ||
-              (cleaned.startsWith('http://') && cleaned.length > 7)) {
+          final isNodeLink = isInternalNodeLinkUrl(cleaned);
+          final isValidLen = isNodeLink
+              ? cleaned.length > kInternalNodeLinkPrefix.length
+              : (cleaned.length > 'https://'.length ||
+                  (cleaned.startsWith('http://') && cleaned.length > 7));
+          if (isValidLen) {
             flushPlain();
             segments.add(
               MdInlineSegment(
@@ -1278,6 +1338,7 @@ List<MdInlineSegment> _parseInlineWithFlags(
                 underline: underline,
                 highlight: highlight,
                 linkUrl: cleaned,
+                isInternalLink: isNodeLink,
               ),
             );
             i += cleaned.length;
@@ -1412,6 +1473,7 @@ TextSpan _buildInlineSpan(
   ColorScheme? scheme,
   bool forceStrikethrough = false,
   GestureRecognizer? Function(String url)? linkRecognizerFactory,
+  bool Function(String url)? isLinkResolved,
 }) {
   final baseFontSize = baseStyle.fontSize ?? 13.5;
   final isDark = scheme?.brightness == Brightness.dark;
@@ -1436,41 +1498,69 @@ TextSpan _buildInlineSpan(
       : (isDark
           ? (Color.lerp(accentColor, Colors.white, 0.35) ?? accentColor)
           : accentColor);
+  final internalLinkBg = isInverted
+      ? Colors.white.withValues(alpha: 0.18)
+      : accentColor.withValues(alpha: isDark ? 0.18 : 0.10);
+  final brokenLinkColor = isInverted
+      ? const Color(0xFFFCA5A5)
+      : (scheme?.error ?? const Color(0xFFDC2626));
+  final brokenLinkBg = isInverted
+      ? const Color(0xFFEF4444).withValues(alpha: 0.24)
+      : brokenLinkColor.withValues(alpha: isDark ? 0.16 : 0.10);
 
   return TextSpan(
     style: baseStyle,
     children: [
       for (final seg in segments)
-        TextSpan(
-          text: seg.isImage ? '🖼 ${seg.text}' : seg.text,
-          recognizer: (seg.linkUrl != null && linkRecognizerFactory != null)
-              ? linkRecognizerFactory(seg.linkUrl!)
-              : null,
-          mouseCursor: (seg.linkUrl != null && linkRecognizerFactory != null)
-              ? SystemMouseCursors.click
-              : null,
-          style: baseStyle.copyWith(
-            fontWeight: seg.bold ? FontWeight.w700 : baseStyle.fontWeight,
-            fontStyle: seg.italic ? FontStyle.italic : baseStyle.fontStyle,
-            fontFamily: seg.code ? _kMonoFallback.first : baseStyle.fontFamily,
-            fontFamilyFallback:
-                seg.code ? _kMonoFallback : baseStyle.fontFamilyFallback,
-            fontSize: seg.code
-                ? math.max(10.5, baseFontSize - 1.2)
-                : baseStyle.fontSize,
-            color: seg.linkUrl != null
-                ? linkColor
-                : (seg.code ? codeFg : baseStyle.color),
-            backgroundColor:
-                seg.code ? codeBg : (seg.highlight ? highlightBg : null),
-            decoration: _combineDecorations(
-              strikethrough: seg.strikethrough ||
-                  forceStrikethrough ||
-                  baseStyle.decoration == TextDecoration.lineThrough,
-              underline: seg.underline || seg.linkUrl != null,
+        () {
+          final isBrokenInternal = seg.isInternalLink &&
+              seg.linkUrl != null &&
+              isLinkResolved != null &&
+              !isLinkResolved(seg.linkUrl!);
+          final resolvedColor = seg.linkUrl != null
+              ? (isBrokenInternal ? brokenLinkColor : linkColor)
+              : (seg.code ? codeFg : baseStyle.color);
+          final resolvedBg = seg.code
+              ? codeBg
+              : (seg.highlight
+                  ? highlightBg
+                  : (seg.isInternalLink
+                      ? (isBrokenInternal ? brokenLinkBg : internalLinkBg)
+                      : null));
+          return TextSpan(
+            text: seg.isImage ? '🖼 ${seg.text}' : seg.text,
+            recognizer: (seg.linkUrl != null && linkRecognizerFactory != null)
+                ? linkRecognizerFactory(seg.linkUrl!)
+                : null,
+            mouseCursor: (seg.linkUrl != null && linkRecognizerFactory != null)
+                ? SystemMouseCursors.click
+                : null,
+            style: baseStyle.copyWith(
+              fontWeight: seg.bold
+                  ? FontWeight.w700
+                  : (seg.isInternalLink ? FontWeight.w500 : baseStyle.fontWeight),
+              fontStyle: seg.italic ? FontStyle.italic : baseStyle.fontStyle,
+              fontFamily: seg.code ? _kMonoFallback.first : baseStyle.fontFamily,
+              fontFamilyFallback:
+                  seg.code ? _kMonoFallback : baseStyle.fontFamilyFallback,
+              fontSize: seg.code
+                  ? math.max(10.5, baseFontSize - 1.2)
+                  : baseStyle.fontSize,
+              color: resolvedColor,
+              backgroundColor: resolvedBg,
+              decoration: _combineDecorations(
+                strikethrough: seg.strikethrough ||
+                    forceStrikethrough ||
+                    baseStyle.decoration == TextDecoration.lineThrough,
+                underline: seg.underline || seg.linkUrl != null,
+              ),
+              decorationStyle: isBrokenInternal
+                  ? TextDecorationStyle.dashed
+                  : null,
+              decorationColor: isBrokenInternal ? brokenLinkColor : null,
             ),
-          ),
-        ),
+          );
+        }(),
     ],
   );
 }
@@ -1783,6 +1873,7 @@ class MarkdownNodeContent extends StatefulWidget {
     this.textAlign = TextAlign.left,
     this.selectable = false,
     this.onTapLink,
+    this.isLinkResolved,
   });
 
   final String source;
@@ -1792,6 +1883,7 @@ class MarkdownNodeContent extends StatefulWidget {
   final TextAlign textAlign;
   final bool selectable;
   final ValueChanged<String>? onTapLink;
+  final bool Function(String url)? isLinkResolved;
 
   @override
   State<MarkdownNodeContent> createState() => _MarkdownNodeContentState();
@@ -1947,6 +2039,7 @@ class _MarkdownNodeContentState extends State<MarkdownNodeContent> {
             isInverted: widget.isInverted,
             scheme: scheme,
             linkRecognizerFactory: linkFactory,
+            isLinkResolved: widget.isLinkResolved,
           ),
           textAlign: widget.textAlign,
         );
@@ -1960,6 +2053,7 @@ class _MarkdownNodeContentState extends State<MarkdownNodeContent> {
             isInverted: widget.isInverted,
             scheme: scheme,
             linkRecognizerFactory: linkFactory,
+            isLinkResolved: widget.isLinkResolved,
           ),
           textAlign: widget.textAlign,
         );
@@ -2007,6 +2101,7 @@ class _MarkdownNodeContentState extends State<MarkdownNodeContent> {
                     isInverted: widget.isInverted,
                     scheme: scheme,
                     linkRecognizerFactory: linkFactory,
+                    isLinkResolved: widget.isLinkResolved,
                   ),
                   textAlign: widget.textAlign,
                 ),
@@ -2049,6 +2144,7 @@ class _MarkdownNodeContentState extends State<MarkdownNodeContent> {
                     isInverted: widget.isInverted,
                     scheme: scheme,
                     linkRecognizerFactory: linkFactory,
+                    isLinkResolved: widget.isLinkResolved,
                   ),
                   textAlign: widget.textAlign,
                 ),
@@ -2089,6 +2185,7 @@ class _MarkdownNodeContentState extends State<MarkdownNodeContent> {
                     isInverted: widget.isInverted,
                     scheme: scheme,
                     linkRecognizerFactory: linkFactory,
+                    isLinkResolved: widget.isLinkResolved,
                   ),
                   textAlign: widget.textAlign,
                 ),
@@ -2131,6 +2228,7 @@ class _MarkdownNodeContentState extends State<MarkdownNodeContent> {
                     scheme: scheme,
                     forceStrikethrough: isChecked,
                     linkRecognizerFactory: linkFactory,
+                    isLinkResolved: widget.isLinkResolved,
                   ),
                   textAlign: widget.textAlign,
                 ),
@@ -2253,6 +2351,7 @@ class _MarkdownNodeContentState extends State<MarkdownNodeContent> {
                     isInverted: widget.isInverted,
                     scheme: scheme,
                     linkRecognizerFactory: linkFactory,
+                    isLinkResolved: widget.isLinkResolved,
                   ),
                   textAlign: ta,
                 ),

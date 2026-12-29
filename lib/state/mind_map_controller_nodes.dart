@@ -1867,6 +1867,87 @@ extension MindMapControllerNodes on MindMapController {
     _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
   }
 
+  /// 为节点添加标签（去重并忽略空白，一步可撤销）。
+  void addNodeTag(String nodeId, String rawTag) {
+    final project = _activeProject;
+    if (project == null) return;
+    final node = project.nodes[nodeId];
+    if (node == null) return;
+    final tag = rawTag.trim();
+    if (tag.isEmpty) return;
+    final lower = tag.toLowerCase();
+    if (node.tags.any((t) => t.toLowerCase() == lower)) return;
+
+    final nextTags = <String>[...node.tags, tag];
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    nodes[nodeId] = node.copyWith(tags: nextTags, updatedAt: now);
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+  }
+
+  /// 移除节点的指定标签（一步可撤销）。
+  void removeNodeTag(String nodeId, String tag) {
+    final project = _activeProject;
+    if (project == null) return;
+    final node = project.nodes[nodeId];
+    if (node == null) return;
+    final lower = tag.trim().toLowerCase();
+    final nextTags = node.tags
+        .where((t) => t.toLowerCase() != lower)
+        .toList(growable: false);
+    if (nextTags.length == node.tags.length) return;
+
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    nodes[nodeId] = node.copyWith(tags: nextTags, updatedAt: now);
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+  }
+
+  /// 批量替换节点的标签列表（一步可撤销）。
+  void setNodeTags(String nodeId, List<String> tags) {
+    final project = _activeProject;
+    if (project == null) return;
+    final node = project.nodes[nodeId];
+    if (node == null) return;
+    final nextNode = node.copyWith(tags: tags, updatedAt: DateTime.now().toUtc());
+    if (nextNode.tags.length == node.tags.length &&
+        List<int>.generate(node.tags.length, (i) => i)
+            .every((i) => nextNode.tags[i] == node.tags[i])) {
+      return;
+    }
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    nodes[nodeId] = nextNode;
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: nextNode.updatedAt));
+  }
+
+  /// 设置或清除节点优先级（一步可撤销）。
+  void setNodePriority(String nodeId, NodePriority? priority) {
+    final project = _activeProject;
+    if (project == null) return;
+    final node = project.nodes[nodeId];
+    if (node == null || node.priority == priority) return;
+
+    final now = DateTime.now().toUtc();
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    nodes[nodeId] = node.copyWith(priority: priority, updatedAt: now);
+    _commitMutation(project.copyWith(nodes: nodes, updatedAt: now));
+  }
+
+  /// 收集当前画布中已使用的全部唯一标签（按字母/拼音顺序排列）。
+  List<String> collectActiveSheetTags() {
+    final project = _activeProject;
+    if (project == null) return const <String>[];
+    final byLower = <String, String>{};
+    for (final node in project.nodes.values) {
+      for (final tag in node.tags) {
+        final key = tag.toLowerCase();
+        byLower.putIfAbsent(key, () => tag);
+      }
+    }
+    final list = byLower.values.toList()..sort();
+    return list;
+  }
+
   /// 新增或更新项目级自定义属性（如周期、角色、技术栈、核心目标，一步可撤销）。
   void setProjectCustomProp(
     String rawKey,
@@ -3593,14 +3674,99 @@ extension MindMapControllerNodes on MindMapController {
     _safeNotify();
   }
 
-  /// 按关键字（匹配标题或备注）与状态类型筛选当前画布可见子树中的所有命中节点（前序遍历）。
+  /// 设置画布聚光灯状态筛选条件（仅视口态，不产生撤销记录）。
+  void setSpotlightFilter(CanvasNodeFilter filter) {
+    if (_spotlightFilter == filter) return;
+    _spotlightFilter = filter;
+    _safeNotify();
+  }
+
+  /// 切换画布聚光灯标签筛选（仅视口态，不产生撤销记录）。
+  void toggleSpotlightTag(String tag) {
+    final trimmed = tag.trim();
+    if (trimmed.isEmpty) return;
+    final next = Set<String>.from(_spotlightTags);
+    if (!next.remove(trimmed)) {
+      next.add(trimmed);
+    }
+    _spotlightTags = Set<String>.unmodifiable(next);
+    _safeNotify();
+  }
+
+  /// 切换画布聚光灯优先级筛选（仅视口态，不产生撤销记录）。
+  void toggleSpotlightPriority(NodePriority priority) {
+    final next = Set<NodePriority>.from(_spotlightPriorities);
+    if (!next.remove(priority)) {
+      next.add(priority);
+    }
+    _spotlightPriorities = Set<NodePriority>.unmodifiable(next);
+    _safeNotify();
+  }
+
+  /// 切换画布聚光灯展示模式：淡化（dim）或隔离（isolate），不产生撤销记录。
+  void setSpotlightDisplayMode(SpotlightDisplayMode mode) {
+    if (_spotlightDisplayMode == mode) return;
+    _spotlightDisplayMode = mode;
+    _safeNotify();
+  }
+
+  /// 清空全部画布聚光灯筛选条件（不产生撤销记录）。
+  void clearSpotlightFilters() {
+    if (!hasActiveSpotlightFilter &&
+        _spotlightDisplayMode == SpotlightDisplayMode.dim) {
+      return;
+    }
+    _spotlightFilter = CanvasNodeFilter.all;
+    _spotlightTags = const <String>{};
+    _spotlightPriorities = const <NodePriority>{};
+    _spotlightDisplayMode = SpotlightDisplayMode.dim;
+    _safeNotify();
+  }
+
+  /// 计算当前激活的聚光灯筛选命中的节点 ID 集合。
+  Set<String> computeSpotlightMatchedNodeIds() {
+    if (!hasActiveSpotlightFilter) return const <String>{};
+    return findMatchingNodeIds(
+      '',
+      filter: _spotlightFilter,
+      tags: _spotlightTags,
+      priorities: _spotlightPriorities,
+    ).toSet();
+  }
+
+  /// 计算隔离模式（isolate）下需要保留渲染的节点 ID 集合（命中节点 + 到当前根节点的祖先路径）。
+  Set<String> computeSpotlightVisibleNodeIds() {
+    final project = _activeProject;
+    if (project == null || !hasActiveSpotlightFilter) {
+      return const <String>{};
+    }
+    final rootId = drillDownRootId ?? project.rootNodeId;
+    final matched = computeSpotlightMatchedNodeIds();
+    final visible = <String>{rootId};
+    for (final id in matched) {
+      var cursor = project.nodes[id];
+      final guard = <String>{};
+      while (cursor != null && guard.add(cursor.id)) {
+        visible.add(cursor.id);
+        if (cursor.id == rootId || cursor.parentId == null) break;
+        cursor = project.nodes[cursor.parentId!];
+      }
+    }
+    return visible;
+  }
+
+  /// 按关键字（匹配标题、备注或标签）与状态/标签/优先级筛选当前画布可见子树中的所有命中节点（前序遍历）。
   List<String> findMatchingNodeIds(
     String query, {
     CanvasNodeFilter filter = CanvasNodeFilter.all,
+    Set<String> tags = const <String>{},
+    Set<NodePriority> priorities = const <NodePriority>{},
   }) {
     final project = _activeProject;
     if (project == null) return const <String>[];
     final q = query.trim().toLowerCase();
+    final normalizedTags =
+        tags.map((t) => t.trim().toLowerCase()).where((t) => t.isNotEmpty).toSet();
     final rootId = drillDownRootId ?? project.rootNodeId;
 
     final out = <String>[];
@@ -3618,10 +3784,15 @@ extension MindMapControllerNodes on MindMapController {
           node.kind == NodeKind.image || node.kind == NodeKind.file,
         CanvasNodeFilter.floating => node.isFloating,
       };
+      final passesTags = normalizedTags.isEmpty ||
+          node.tags.any((t) => normalizedTags.contains(t.toLowerCase()));
+      final passesPriority = priorities.isEmpty ||
+          (node.priority != null && priorities.contains(node.priority));
       final passesQuery = q.isEmpty ||
           node.title.toLowerCase().contains(q) ||
-          node.note.toLowerCase().contains(q);
-      if (passesFilter && passesQuery) {
+          node.note.toLowerCase().contains(q) ||
+          node.tags.any((t) => t.toLowerCase().contains(q));
+      if (passesFilter && passesTags && passesPriority && passesQuery) {
         out.add(id);
       }
       for (final cid in node.childrenIds) {

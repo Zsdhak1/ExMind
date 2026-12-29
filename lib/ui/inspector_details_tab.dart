@@ -5,16 +5,19 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../canvas/markdown_node_content.dart';
+import '../canvas/node_card.dart' show resolveTagPillColor;
+import '../models/internal_node_link.dart';
 import '../models/mind_node.dart';
 import '../services/attachment_service.dart';
+import '../services/global_search_service.dart';
 import '../services/media_preview_service.dart';
 import '../services/online_file_service.dart';
 import '../state/mind_map_controller.dart';
 import '../theme/node_palette.dart';
-import 'app_update_dialog.dart';
 import 'exmind_tooltip.dart';
 import 'harness_widgets.dart';
 import 'inspector_shared.dart';
+import 'internal_link_navigator.dart';
 
 /// 详情标签页：任务开关、截止日期、AI Harness、附件、Markdown 正文与备注编辑/预览。
 class InspectorDetailsTab extends StatefulWidget {
@@ -24,12 +27,14 @@ class InspectorDetailsTab extends StatefulWidget {
     required this.node,
     required this.onOpenMcpSettings,
     this.focusNoteRequestToken = 0,
+    this.onNavigateToNodeTarget,
   });
 
   final MindMapController controller;
   final MindNode node;
   final VoidCallback onOpenMcpSettings;
   final int focusNoteRequestToken;
+  final NavigateToNodeTargetCallback? onNavigateToNodeTarget;
 
   @override
   State<InspectorDetailsTab> createState() => _InspectorDetailsTabState();
@@ -38,6 +43,7 @@ class InspectorDetailsTab extends StatefulWidget {
 class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
   late TextEditingController _titleController;
   late AetherTextFieldController _noteController;
+  final TextEditingController _tagInputCtrl = TextEditingController();
   final FocusNode _titleFocus = FocusNode();
   final FocusScopeNode _noteFocusScope =
       FocusScopeNode(debugLabel: 'inspector_note_scope');
@@ -48,6 +54,10 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
   late bool _previewNote;
   late bool _lastControllerPreviewNote;
   bool _pickingFile = false;
+  List<NodeBacklinkItem> _backlinks = const <NodeBacklinkItem>[];
+  bool _loadingBacklinks = false;
+  int _backlinkLoadSeq = 0;
+  String? _lastBacklinkKey;
 
   @override
   void initState() {
@@ -59,7 +69,9 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
     _titleFocus.addListener(() {
       if (!_titleFocus.hasFocus) _commitTitle();
     });
+    widget.controller.addListener(_onControllerChangedForBacklinks);
     _maybeFocusNoteField();
+    _scheduleBacklinksRefresh(force: true);
   }
 
   @override
@@ -91,8 +103,86 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
         _previewNote = controllerPreview;
       }
     }
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_onControllerChangedForBacklinks);
+      widget.controller.addListener(_onControllerChangedForBacklinks);
+    }
     if (widget.focusNoteRequestToken != oldWidget.focusNoteRequestToken) {
       _maybeFocusNoteField();
+    }
+    _scheduleBacklinksRefresh();
+  }
+
+  void _onControllerChangedForBacklinks() {
+    if (!mounted) return;
+    _scheduleBacklinksRefresh();
+  }
+
+  void _scheduleBacklinksRefresh({bool force = false}) {
+    final project = widget.controller.activeProject;
+    if (project == null) {
+      if (_backlinks.isNotEmpty || _loadingBacklinks) {
+        setState(() {
+          _backlinks = const <NodeBacklinkItem>[];
+          _loadingBacklinks = false;
+          _lastBacklinkKey = null;
+        });
+      }
+      return;
+    }
+    final rev = widget.controller.projectRevisionOf(project.id);
+    final key =
+        '${project.id}::${project.activeSheetId}::${widget.node.id}::$rev::${project.updatedAt.microsecondsSinceEpoch}';
+    if (!force && key == _lastBacklinkKey) return;
+    _lastBacklinkKey = key;
+    final seq = ++_backlinkLoadSeq;
+    _loadingBacklinks = true;
+    unawaited(
+      GlobalSearchService.findBacklinks(
+        controller: widget.controller,
+        projectId: project.id,
+        sheetId: project.activeSheetId,
+        nodeId: widget.node.id,
+        isCancelled: () => !mounted || seq != _backlinkLoadSeq,
+      ).then((items) {
+        if (!mounted || seq != _backlinkLoadSeq) return;
+        setState(() {
+          _backlinks = items;
+          _loadingBacklinks = false;
+        });
+      }),
+    );
+  }
+
+  void _submitTagInput() {
+    final raw = _tagInputCtrl.text.trim();
+    if (raw.isEmpty) return;
+    for (final part in raw.split(RegExp(r'[,，\s]+'))) {
+      final clean = part.trim().replaceFirst(RegExp(r'^#+'), '');
+      if (clean.isNotEmpty) {
+        widget.controller.addNodeTag(widget.node.id, clean);
+      }
+    }
+    _tagInputCtrl.clear();
+  }
+
+  Future<void> _copyInternalNodeLink() async {
+    final project = widget.controller.activeProject;
+    if (project == null) return;
+    final uri = buildInternalNodeUri(
+      projectId: project.id,
+      sheetId: project.activeSheetId,
+      nodeId: widget.node.id,
+    );
+    await Clipboard.setData(ClipboardData(text: uri));
+    if (!mounted) return;
+    try {
+      AetherToastManager.of(context).show(
+        '已复制节点内部链接',
+        tone: AetherFeedbackTone.success,
+      );
+    } catch (_) {
+      // 允许无 overlay host 的测试环境静默忽略
     }
   }
 
@@ -592,10 +682,13 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
       pendingTitle: _titleController.text,
       pendingNote: _noteController.text,
     );
+    widget.controller.removeListener(_onControllerChangedForBacklinks);
+    _backlinkLoadSeq++;
     _titleFocus.dispose();
     _noteFocusScope.dispose();
     _titleController.dispose();
     _noteController.dispose();
+    _tagInputCtrl.dispose();
     super.dispose();
   }
 
@@ -1064,28 +1157,45 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
 
         InspectorSectionHeader(
           title: '上下文备注',
-          trailing: SizedBox(
-            width: isTouch ? 136 : 124,
-            child: AetherSegmentedControl<bool>(
-              key: const ValueKey('inspector_note_mode_segmented'),
-              size: AetherControlSize.small,
-              value: _previewNote,
-              segments: const [
-                AetherSegment<bool>(value: false, label: '编辑'),
-                AetherSegment<bool>(value: true, label: '预览'),
-              ],
-              onChanged: (preview) {
-                if (preview) {
-                  _commitNote();
-                  _noteHasFocus = false;
-                }
-                widget.controller.setInspectorNotePreview(preview);
-                setState(() {
-                  _lastControllerPreviewNote = preview;
-                  _previewNote = preview;
-                });
-              },
-            ),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ExMindTooltip(
+                message: '复制节点内部链接 (exmind://node/...)',
+                child: AetherIconButton(
+                  key: const ValueKey('inspector_copy_node_link_btn'),
+                  icon: AetherIcons.link,
+                  semanticLabel: '复制节点内部链接',
+                  size: AetherControlSize.small,
+                  flat: true,
+                  onPressed: _copyInternalNodeLink,
+                ),
+              ),
+              const SizedBox(width: 2),
+              SizedBox(
+                width: isTouch ? 124 : 112,
+                child: AetherSegmentedControl<bool>(
+                  key: const ValueKey('inspector_note_mode_segmented'),
+                  size: AetherControlSize.small,
+                  value: _previewNote,
+                  segments: const [
+                    AetherSegment<bool>(value: false, label: '编辑'),
+                    AetherSegment<bool>(value: true, label: '预览'),
+                  ],
+                  onChanged: (preview) {
+                    if (preview) {
+                      _commitNote();
+                      _noteHasFocus = false;
+                    }
+                    widget.controller.setInspectorNotePreview(preview);
+                    setState(() {
+                      _lastControllerPreviewNote = preview;
+                      _previewNote = preview;
+                    });
+                  },
+                ),
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 8),
@@ -1110,8 +1220,20 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
                     ),
                     accentColor: accent,
                     selectable: true,
-                    onTapLink: (url) =>
-                        unawaited(openMarkdownExternalLink(context, url)),
+                    isLinkResolved: (url) =>
+                        GlobalSearchService.resolveInternalLinkSync(
+                          controller: widget.controller,
+                          url: url,
+                        ) !=
+                        null,
+                    onTapLink: (url) => unawaited(
+                      handleMarkdownLinkTap(
+                        context,
+                        url: url,
+                        controller: widget.controller,
+                        onNavigateToNodeTarget: widget.onNavigateToNodeTarget,
+                      ),
+                    ),
                   ),
           )
         else
@@ -1134,12 +1256,366 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
                   showCounter: false,
                   textInputAction: TextInputAction.newline,
                   scrollPadding: const EdgeInsets.only(bottom: 96),
-                  hintText: '写下想法、背景或参考要点...',
+                  hintText: '写下想法、背景，或用 [[节点标题]] 引用其他节点...',
                   onChanged: (_) => _commitNote(),
                 ),
               ),
             ),
           ),
+        const SizedBox(height: 16),
+        _buildTagsAndPrioritySection(context, colors, node),
+        const SizedBox(height: 16),
+        _buildBacklinksSection(context, colors),
+      ],
+    );
+  }
+
+  Widget _buildTagsAndPrioritySection(
+    BuildContext context,
+    AetherColorPalette colors,
+    MindNode node,
+  ) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final sheetTags = widget.controller.collectActiveSheetTags();
+    final existingLower = node.tags.map((t) => t.toLowerCase()).toSet();
+    final suggestions = sheetTags
+        .where((t) => !existingLower.contains(t.toLowerCase()))
+        .take(6)
+        .toList(growable: false);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const InspectorSectionHeader(title: '标签与优先级'),
+        const SizedBox(height: 8),
+        InspectorSurfaceCard(
+          key: const ValueKey('inspector_tags_priority_section'),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                '优先级',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  AetherTag(
+                    key: const ValueKey('inspector_priority_none'),
+                    label: '无',
+                    checked: node.priority == null,
+                    showCheckmark: false,
+                    pill: true,
+                    size: AetherControlSize.small,
+                    onChanged: (_) =>
+                        widget.controller.setNodePriority(node.id, null),
+                  ),
+                  for (final p in NodePriority.values)
+                    AetherTag(
+                      key: ValueKey('inspector_priority_${p.name}'),
+                      label: '${p.shortLabel} ${p.label}',
+                      checked: node.priority == p,
+                      showCheckmark: false,
+                      pill: true,
+                      dot: true,
+                      tone: switch (p) {
+                        NodePriority.urgent => AetherTone.danger,
+                        NodePriority.high => AetherTone.warning,
+                        NodePriority.medium => AetherTone.primary,
+                        NodePriority.low => AetherTone.secondary,
+                      },
+                      size: AetherControlSize.small,
+                      onChanged: (_) => widget.controller.setNodePriority(
+                        node.id,
+                        node.priority == p ? null : p,
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text(
+                '标签',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 6),
+              if (node.tags.isNotEmpty) ...[
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final tag in node.tags)
+                      () {
+                        final pillColor = resolveTagPillColor(tag);
+                        return Container(
+                          key: ValueKey('inspector_tag_chip_$tag'),
+                          padding: const EdgeInsets.fromLTRB(8, 3, 4, 3),
+                          decoration: BoxDecoration(
+                            color: pillColor.withValues(
+                              alpha: isDark ? 0.22 : 0.12,
+                            ),
+                            borderRadius: BorderRadius.circular(99),
+                            border: Border.all(
+                              color: pillColor.withValues(
+                                alpha: isDark ? 0.42 : 0.28,
+                              ),
+                              width: 0.8,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                '#$tag',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: isDark
+                                      ? Color.lerp(pillColor, Colors.white, 0.35)
+                                      : pillColor,
+                                ),
+                              ),
+                              const SizedBox(width: 2),
+                              InkWell(
+                                key: ValueKey('inspector_tag_remove_$tag'),
+                                borderRadius: BorderRadius.circular(99),
+                                onTap: () => widget.controller
+                                    .removeNodeTag(node.id, tag),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(2),
+                                  child: AetherIcon(
+                                    AetherIcons.close,
+                                    size: 11.5,
+                                    color: isDark
+                                        ? Color.lerp(
+                                            pillColor,
+                                            Colors.white,
+                                            0.35,
+                                          )
+                                        : pillColor,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      }(),
+                  ],
+                ),
+                const SizedBox(height: 8),
+              ],
+              Row(
+                children: [
+                  Expanded(
+                    child: AetherTextField(
+                      key: const ValueKey('inspector_tag_input'),
+                      controller: _tagInputCtrl,
+                      size: AetherControlSize.small,
+                      hintText: '输入标签名后回车添加...',
+                      onSubmitted: (_) => _submitTagInput(),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  AetherButton(
+                    key: const ValueKey('inspector_tag_add_btn'),
+                    label: '添加',
+                    variant: AetherButtonVariant.tonal,
+                    size: AetherControlSize.small,
+                    onPressed: _submitTagInput,
+                  ),
+                ],
+              ),
+              if (suggestions.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 5,
+                  runSpacing: 5,
+                  children: [
+                    for (final tag in suggestions)
+                      AetherTag(
+                        key: ValueKey('inspector_tag_suggest_$tag'),
+                        label: '+ $tag',
+                        pill: true,
+                        outlined: true,
+                        size: AetherControlSize.small,
+                        onPressed: () =>
+                            widget.controller.addNodeTag(node.id, tag),
+                      ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBacklinksSection(
+    BuildContext context,
+    AetherColorPalette colors,
+  ) {
+    final activeProjectId = widget.controller.activeProject?.id;
+    return Column(
+      key: const ValueKey('inspector_backlinks_section'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        InspectorSectionHeader(
+          title: _backlinks.isEmpty
+              ? '反向链接'
+              : '反向链接 (${_backlinks.length})',
+        ),
+        const SizedBox(height: 8),
+        InspectorSurfaceCard(
+          padding: EdgeInsets.zero,
+          child: _loadingBacklinks && _backlinks.isEmpty
+              ? Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 14,
+                  ),
+                  child: Row(
+                    children: [
+                      const AetherBusyIndicator(size: 14),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '正在检索引用当前节点的反向链接...',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              : _backlinks.isEmpty
+                  ? Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 14,
+                      ),
+                      child: Text(
+                        '暂无其他节点链接到此处。可在其他节点备注中输入 [[${extractPlainFirstLine(widget.node.title)}]] 或粘贴节点链接建立双向关联。',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          height: 1.45,
+                          color:
+                              colors.onSurfaceVariant.withValues(alpha: 0.78),
+                        ),
+                      ),
+                    )
+                  : Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (var i = 0; i < _backlinks.length; i++) ...[
+                          if (i > 0) const AetherDivider(),
+                          () {
+                            final item = _backlinks[i];
+                            final location =
+                                item.sourceProjectId == activeProjectId
+                                    ? item.sourceSheetTitle
+                                    : '${item.sourceProjectName} · ${item.sourceSheetTitle}';
+                            return InkWell(
+                              key: ValueKey(
+                                'inspector_backlink_item_${item.sourceNodeId}',
+                              ),
+                              onTap: () {
+                                final target = item.toNavigationTarget();
+                                if (widget.onNavigateToNodeTarget != null) {
+                                  unawaited(
+                                    widget.onNavigateToNodeTarget!(target),
+                                  );
+                                } else {
+                                  unawaited(
+                                    handleMarkdownLinkTap(
+                                      context,
+                                      url: buildInternalNodeUri(
+                                        projectId: target.projectId,
+                                        sheetId: target.sheetId,
+                                        nodeId: target.nodeId,
+                                      ),
+                                      controller: widget.controller,
+                                    ),
+                                  );
+                                }
+                              },
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 9,
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        AetherIcon(
+                                          AetherIcons.link,
+                                          size: 13,
+                                          color: colors.primary,
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Expanded(
+                                          child: Text(
+                                            extractPlainFirstLine(
+                                              item.sourceNodeTitle,
+                                            ),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: colors.onSurface,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          location,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 10.5,
+                                            color: colors.onSurfaceVariant,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    if (item.snippet.isNotEmpty) ...[
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        item.snippet,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          height: 1.4,
+                                          color: colors.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            );
+                          }(),
+                        ],
+                      ],
+                    ),
+        ),
       ],
     );
   }

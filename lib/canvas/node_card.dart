@@ -14,6 +14,31 @@ import 'functional_node_bodies.dart';
 import 'markdown_node_content.dart';
 import 'rich_node_body.dart';
 
+/// 节点卡片内标签与优先级胶囊行预留高度（与 `TreeLayoutEngine` 严格同源）。
+const double kNodeTagPillsRowHeight = 22.0;
+
+const List<Color> _kTagPillPalette = <Color>[
+  Color(0xFF2563EB), // 靛蓝
+  Color(0xFF0D9488), // 青绿
+  Color(0xFF7C3AED), // 紫罗兰
+  Color(0xFFDB2777), // 玫红
+  Color(0xFFD97706), // 琥珀
+  Color(0xFF059669), // 翡翠
+  Color(0xFF4F46E5), // 绀紫
+  Color(0xFF0284C7), // 天蓝
+];
+
+/// 按标签文本稳定映射到统一柔和色板，确保卡片与检查器/聚光灯胶囊颜色一致。
+Color resolveTagPillColor(String tag) {
+  final normalized = tag.trim().toLowerCase();
+  var hash = 2166136261;
+  for (final code in normalized.codeUnits) {
+    hash ^= code;
+    hash = (hash * 16777619) & 0x7fffffff;
+  }
+  return _kTagPillPalette[hash % _kTagPillPalette.length];
+}
+
 enum NodeContextAction {
   addChild,
   addSibling,
@@ -94,6 +119,8 @@ class NodeCard extends StatefulWidget {
     required this.onToggleDone,
     required this.onToggleCollapse,
     this.onToggleNoteExpanded,
+    this.onTapLink,
+    this.isLinkResolved,
     required this.onCommitEdit,
     required this.onCancelEdit,
     this.onCommitAndAddChild,
@@ -159,6 +186,8 @@ class NodeCard extends StatefulWidget {
   final VoidCallback onToggleDone;
   final VoidCallback onToggleCollapse;
   final VoidCallback? onToggleNoteExpanded;
+  final ValueChanged<String>? onTapLink;
+  final bool Function(String url)? isLinkResolved;
   final ValueChanged<String> onCommitEdit;
   final VoidCallback onCancelEdit;
   final ValueChanged<String>? onCommitAndAddChild;
@@ -811,9 +840,21 @@ class _NodeCardState extends State<NodeCard> {
                     accentColor: isSolid ? textColor : accent,
                     isInverted: isSolid,
                     textAlign: TextAlign.left,
+                    onTapLink: widget.onTapLink,
+                    isLinkResolved: widget.isLinkResolved,
                   ),
                 ),
               ),
+            ),
+          ],
+          if (widget.node.hasTagsOrPriority) ...[
+            const SizedBox(height: 4),
+            _NodeTagPriorityStrip(
+              nodeId: widget.node.id,
+              priority: widget.node.priority,
+              tags: widget.node.tags,
+              isInverted: isSolid,
+              invertedFg: textColor,
             ),
           ],
           if (hasFooterMeta) ...[
@@ -1470,6 +1511,114 @@ class _NodeMetaRow extends StatelessWidget {
           ),
         ],
       ],
+    );
+  }
+}
+
+/// 节点卡片内彩色优先级与标签胶囊行（紧贴正文/内嵌备注下方，最多展示 3 枚标签 + `+N` 溢出徽标，永不溢出）。
+class _NodeTagPriorityStrip extends StatelessWidget {
+  const _NodeTagPriorityStrip({
+    required this.nodeId,
+    required this.priority,
+    required this.tags,
+    required this.isInverted,
+    required this.invertedFg,
+  });
+
+  final String nodeId;
+  final NodePriority? priority;
+  final List<String> tags;
+  final bool isInverted;
+  final Color invertedFg;
+
+  static const int _maxVisibleTags = 3;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final visibleTags = tags.take(_maxVisibleTags).toList(growable: false);
+    final overflowCount = tags.length - visibleTags.length;
+
+    return SizedBox(
+      height: 18,
+      child: ClipRect(
+        child: Row(
+          key: ValueKey('node_tags_priority_strip_$nodeId'),
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (priority != null) ...[
+              _buildPill(
+                key: ValueKey('node_priority_pill_$nodeId'),
+                label: '${priority!.shortLabel} ${priority!.label}',
+                color: priority!.color,
+                isDark: isDark,
+                bold: true,
+              ),
+              if (visibleTags.isNotEmpty) const SizedBox(width: 4),
+            ],
+            for (var i = 0; i < visibleTags.length; i++) ...[
+              if (i > 0) const SizedBox(width: 4),
+              Flexible(
+                child: _buildPill(
+                  key: ValueKey('node_tag_pill_${nodeId}_${visibleTags[i]}'),
+                  label: '#${visibleTags[i]}',
+                  color: resolveTagPillColor(visibleTags[i]),
+                  isDark: isDark,
+                  bold: false,
+                ),
+              ),
+            ],
+            if (overflowCount > 0) ...[
+              const SizedBox(width: 4),
+              _buildPill(
+                label: '+$overflowCount',
+                color: const Color(0xFF64748B),
+                isDark: isDark,
+                bold: true,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPill({
+    Key? key,
+    required String label,
+    required Color color,
+    required bool isDark,
+    required bool bold,
+  }) {
+    final bg = isInverted
+        ? Colors.white.withValues(alpha: 0.22)
+        : color.withValues(alpha: isDark ? 0.24 : 0.12);
+    final border = isInverted
+        ? invertedFg.withValues(alpha: 0.32)
+        : color.withValues(alpha: isDark ? 0.42 : 0.28);
+    final fg = isInverted
+        ? invertedFg
+        : (isDark ? Color.lerp(color, Colors.white, 0.36)! : color);
+    return Container(
+      key: key,
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(99),
+        border: Border.all(color: border, width: 0.7),
+      ),
+      child: Text(
+        label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        softWrap: false,
+        style: TextStyle(
+          fontSize: 9.5,
+          height: 1.2,
+          fontWeight: bold ? FontWeight.w700 : FontWeight.w600,
+          color: fg,
+        ),
+      ),
     );
   }
 }

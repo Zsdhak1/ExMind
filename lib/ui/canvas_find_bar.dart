@@ -33,7 +33,6 @@ class _CanvasFindBarState extends State<CanvasFindBar> {
   final TextEditingController _replaceCtrl = TextEditingController();
   final FocusNode _queryFocus = FocusNode();
 
-  CanvasNodeFilter _filter = CanvasNodeFilter.all;
   bool _showReplace = false;
   List<String> _matches = const <String>[];
   int _activeIndex = -1;
@@ -42,13 +41,35 @@ class _CanvasFindBarState extends State<CanvasFindBar> {
   void initState() {
     super.initState();
     _queryCtrl.addListener(_recomputeMatches);
+    widget.controller.addListener(_onControllerChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _queryFocus.requestFocus();
+      if (mounted) {
+        _queryFocus.requestFocus();
+        if (widget.controller.hasActiveSpotlightFilter) {
+          _recomputeMatches(jumpToActive: false);
+        }
+      }
     });
   }
 
   @override
+  void didUpdateWidget(covariant CanvasFindBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_onControllerChanged);
+      widget.controller.addListener(_onControllerChanged);
+    }
+  }
+
+  void _onControllerChanged() {
+    if (!mounted) return;
+    _recomputeMatches(jumpToActive: false, notifySearchHighlights: false);
+  }
+
+  @override
   void dispose() {
+    widget.controller.removeListener(_onControllerChanged);
+    // 仅清除临时文本搜索高亮；聚光灯标签/优先级/状态筛选保留在控制器中，关闭查找条后持续生效。
     widget.controller.clearSearchHighlights();
     _queryCtrl.dispose();
     _replaceCtrl.dispose();
@@ -56,22 +77,34 @@ class _CanvasFindBarState extends State<CanvasFindBar> {
     super.dispose();
   }
 
-  bool get _hasActiveCriteria =>
-      _queryCtrl.text.trim().isNotEmpty || _filter != CanvasNodeFilter.all;
+  bool get _hasTextQuery => _queryCtrl.text.trim().isNotEmpty;
 
-  void _recomputeMatches({bool jumpToActive = true}) {
+  bool get _hasActiveCriteria =>
+      _hasTextQuery || widget.controller.hasActiveSpotlightFilter;
+
+  void _recomputeMatches({
+    bool jumpToActive = true,
+    bool notifySearchHighlights = true,
+  }) {
+    final ctrl = widget.controller;
     if (!_hasActiveCriteria) {
-      setState(() {
-        _matches = const <String>[];
-        _activeIndex = -1;
-      });
-      widget.controller.clearSearchHighlights();
+      if (_matches.isNotEmpty || _activeIndex != -1) {
+        setState(() {
+          _matches = const <String>[];
+          _activeIndex = -1;
+        });
+      }
+      if (notifySearchHighlights) {
+        ctrl.clearSearchHighlights();
+      }
       return;
     }
 
-    final found = widget.controller.findMatchingNodeIds(
+    final found = ctrl.findMatchingNodeIds(
       _queryCtrl.text,
-      filter: _filter,
+      filter: ctrl.spotlightFilter,
+      tags: ctrl.spotlightTags,
+      priorities: ctrl.spotlightPriorities,
     );
     var nextIdx = _activeIndex;
     if (found.isEmpty) {
@@ -84,10 +117,16 @@ class _CanvasFindBarState extends State<CanvasFindBar> {
       _activeIndex = nextIdx;
     });
     final activeId = nextIdx >= 0 ? found[nextIdx] : null;
-    widget.controller.setSearchHighlights(
-      found.toSet(),
-      activeId: activeId,
-    );
+    if (notifySearchHighlights) {
+      if (_hasTextQuery) {
+        ctrl.setSearchHighlights(
+          found.toSet(),
+          activeId: activeId,
+        );
+      } else {
+        ctrl.clearSearchHighlights();
+      }
+    }
     if (jumpToActive && activeId != null) {
       widget.onJumpToNode(activeId);
     }
@@ -99,10 +138,12 @@ class _CanvasFindBarState extends State<CanvasFindBar> {
     final normalized = nextIdx < 0 ? nextIdx + _matches.length : nextIdx;
     setState(() => _activeIndex = normalized);
     final activeId = _matches[normalized];
-    widget.controller.setSearchHighlights(
-      _matches.toSet(),
-      activeId: activeId,
-    );
+    if (_hasTextQuery) {
+      widget.controller.setSearchHighlights(
+        _matches.toSet(),
+        activeId: activeId,
+      );
+    }
     widget.onJumpToNode(activeId);
   }
 
@@ -124,7 +165,7 @@ class _CanvasFindBarState extends State<CanvasFindBar> {
     final count = widget.controller.replaceAllInTitles(
       q,
       _replaceCtrl.text,
-      filter: _filter,
+      filter: widget.controller.spotlightFilter,
     );
     if (count > 0) {
       widget.onReplacedToast('已批量替换 $count 个节点（Ctrl+Z 可一步撤销）');
@@ -313,17 +354,126 @@ class _CanvasFindBarState extends State<CanvasFindBar> {
                           AetherTag(
                             key: ValueKey('canvas_filter_${entry.$1.name}'),
                             label: entry.$2,
-                            checked: _filter == entry.$1,
+                            checked:
+                                widget.controller.spotlightFilter == entry.$1,
                             showCheckmark: false,
                             size: AetherControlSize.small,
                             onChanged: (_) {
-                              setState(() => _filter = entry.$1);
+                              widget.controller.setSpotlightFilter(entry.$1);
                               _recomputeMatches(jumpToActive: true);
                             },
                           ),
                       ],
                     ),
                   ),
+                  const SizedBox(height: 6),
+                  // 第三行：优先级聚光芯片 + 淡化/隔离模式切换 + 清除聚光
+                  Row(
+                    children: [
+                      Expanded(
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            spacing: 5,
+                            children: [
+                              for (final p in NodePriority.values)
+                                AetherTag(
+                                  key: ValueKey('canvas_priority_${p.name}'),
+                                  label: p.shortLabel,
+                                  checked: widget.controller.spotlightPriorities
+                                      .contains(p),
+                                  showCheckmark: false,
+                                  pill: true,
+                                  dot: true,
+                                  tone: switch (p) {
+                                    NodePriority.urgent => AetherTone.danger,
+                                    NodePriority.high => AetherTone.warning,
+                                    NodePriority.medium => AetherTone.primary,
+                                    NodePriority.low => AetherTone.secondary,
+                                  },
+                                  size: AetherControlSize.small,
+                                  onChanged: (_) {
+                                    widget.controller.toggleSpotlightPriority(p);
+                                    _recomputeMatches(jumpToActive: true);
+                                  },
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      SizedBox(
+                        width: 100,
+                        child: AetherSegmentedControl<SpotlightDisplayMode>(
+                          key: const ValueKey('canvas_spotlight_mode_segmented'),
+                          size: AetherControlSize.small,
+                          value: widget.controller.spotlightDisplayMode,
+                          segments: const [
+                            AetherSegment<SpotlightDisplayMode>(
+                              value: SpotlightDisplayMode.dim,
+                              label: '淡化',
+                            ),
+                            AetherSegment<SpotlightDisplayMode>(
+                              value: SpotlightDisplayMode.isolate,
+                              label: '隔离',
+                            ),
+                          ],
+                          onChanged: widget.controller.setSpotlightDisplayMode,
+                        ),
+                      ),
+                      if (widget.controller.hasActiveSpotlightFilter) ...[
+                        const SizedBox(width: 2),
+                        ExMindTooltip(
+                          message: '清除聚光筛选',
+                          child: AetherIconButton(
+                            key: const ValueKey('canvas_spotlight_clear_btn'),
+                            icon: AetherIcons.close,
+                            semanticLabel: '清除聚光筛选',
+                            size: AetherControlSize.small,
+                            flat: true,
+                            onPressed: () {
+                              widget.controller.clearSpotlightFilters();
+                              _recomputeMatches(jumpToActive: false);
+                            },
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  // 可选标签行：当前画布存在标签或已激活标签筛选时展示
+                  () {
+                    final allTags = <String>{
+                      ...widget.controller.collectActiveSheetTags(),
+                      ...widget.controller.spotlightTags,
+                    }.toList()
+                      ..sort();
+                    if (allTags.isEmpty) return const SizedBox.shrink();
+                    return Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          spacing: 5,
+                          children: [
+                            for (final tag in allTags)
+                              AetherTag(
+                                key: ValueKey('canvas_tag_filter_$tag'),
+                                label: '#$tag',
+                                checked: widget.controller.spotlightTags
+                                    .contains(tag),
+                                showCheckmark: false,
+                                pill: true,
+                                size: AetherControlSize.small,
+                                onChanged: (_) {
+                                  widget.controller.toggleSpotlightTag(tag);
+                                  _recomputeMatches(jumpToActive: true);
+                                },
+                              ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }(),
                   // 第三行（可选展开）：替换输入 + 单个替换 / 全部替换
                   if (_showReplace) ...[
                     const SizedBox(height: 6),
@@ -367,6 +517,130 @@ class _CanvasFindBarState extends State<CanvasFindBar> {
                 ],
               ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 关闭查找条后仍在画布右上角常驻的聚光灯状态胶囊（支持切换淡化/隔离、重开筛选或一键清除）。
+class CanvasSpotlightBanner extends StatelessWidget {
+  const CanvasSpotlightBanner({
+    super.key,
+    required this.controller,
+    required this.onOpenFindBar,
+  });
+
+  final MindMapController controller;
+  final VoidCallback onOpenFindBar;
+
+  String _describeFilters() {
+    final parts = <String>[];
+    switch (controller.spotlightFilter) {
+      case CanvasNodeFilter.all:
+        break;
+      case CanvasNodeFilter.undoneTasks:
+        parts.add('未完成');
+      case CanvasNodeFilter.deliverables:
+        parts.add('交付物');
+      case CanvasNodeFilter.media:
+        parts.add('图片/文件');
+      case CanvasNodeFilter.floating:
+        parts.add('自由节点');
+    }
+    for (final p in controller.spotlightPriorities) {
+      parts.add(p.shortLabel);
+    }
+    for (final t in controller.spotlightTags) {
+      parts.add('#$t');
+    }
+    return parts.join(' · ');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AetherTheme.colorsOf(context);
+    final scheme = colors.scheme;
+    final isDark = scheme.brightness == Brightness.dark;
+    final lab = AetherSurfaceLab.maybeOf(context);
+    final line = AetherTheme.layoutOf(context).hairline;
+    final matchCount = controller.computeSpotlightMatchedNodeIds().length;
+    final isIsolate =
+        controller.spotlightDisplayMode == SpotlightDisplayMode.isolate;
+
+    return AetherSurfaceBox(
+      key: const ValueKey('canvas_spotlight_banner'),
+      lab: lab,
+      borderRadius: BorderRadius.circular(99),
+      fill: isDark ? colors.surfaceContainerHigh : colors.surfaceContainerLowest,
+      borderColor: colors.primary.withValues(alpha: 0.42),
+      borderWidth: line,
+      elevation: 2,
+      child: Material(
+        type: MaterialType.transparency,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(10, 4, 6, 4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AetherIcon(
+                AetherIcons.filterList,
+                size: 14,
+                color: colors.primary,
+              ),
+              const SizedBox(width: 6),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 180),
+                child: Text(
+                  '${_describeFilters()} ($matchCount)',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: colors.onSurface,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              AetherTag(
+                key: const ValueKey('canvas_spotlight_banner_mode_btn'),
+                label: isIsolate ? '隔离' : '淡化',
+                checked: isIsolate,
+                showCheckmark: false,
+                pill: true,
+                size: AetherControlSize.small,
+                onChanged: (_) => controller.setSpotlightDisplayMode(
+                  isIsolate
+                      ? SpotlightDisplayMode.dim
+                      : SpotlightDisplayMode.isolate,
+                ),
+              ),
+              const SizedBox(width: 2),
+              ExMindTooltip(
+                message: '展开筛选条',
+                child: AetherIconButton(
+                  key: const ValueKey('canvas_spotlight_reopen_btn'),
+                  icon: AetherIcons.tune,
+                  semanticLabel: '展开筛选条',
+                  size: AetherControlSize.small,
+                  flat: true,
+                  onPressed: onOpenFindBar,
+                ),
+              ),
+              ExMindTooltip(
+                message: '清除聚光筛选',
+                child: AetherIconButton(
+                  key: const ValueKey('canvas_spotlight_banner_clear_btn'),
+                  icon: AetherIcons.close,
+                  semanticLabel: '清除聚光筛选',
+                  size: AetherControlSize.small,
+                  flat: true,
+                  onPressed: controller.clearSpotlightFilters,
+                ),
+              ),
+            ],
           ),
         ),
       ),

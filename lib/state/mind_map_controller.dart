@@ -63,6 +63,12 @@ enum CanvasNodeFilter {
   floating,
 }
 
+/// 画布聚光灯筛选显示模式（淡化非命中分支 / 隔离仅显示命中分支）。
+enum SpotlightDisplayMode {
+  dim,
+  isolate,
+}
+
 /// 多选节点对齐与等距分布方式。
 enum NodeAlignment {
   left,
@@ -430,6 +436,10 @@ class MindMapController extends ChangeNotifier {
   String? _drillDownRootId;
   Set<String> _searchHighlightedNodeIds = const <String>{};
   String? _searchActiveMatchId;
+  CanvasNodeFilter _spotlightFilter = CanvasNodeFilter.all;
+  Set<String> _spotlightTags = const <String>{};
+  Set<NodePriority> _spotlightPriorities = const <NodePriority>{};
+  SpotlightDisplayMode _spotlightDisplayMode = SpotlightDisplayMode.dim;
 
   String? get drillDownRootId {
     final id = _drillDownRootId;
@@ -446,6 +456,14 @@ class MindMapController extends ChangeNotifier {
   bool get isDrilledDown => drillDownRootId != null;
   Set<String> get searchHighlightedNodeIds => _searchHighlightedNodeIds;
   String? get searchActiveMatchId => _searchActiveMatchId;
+  CanvasNodeFilter get spotlightFilter => _spotlightFilter;
+  Set<String> get spotlightTags => _spotlightTags;
+  Set<NodePriority> get spotlightPriorities => _spotlightPriorities;
+  SpotlightDisplayMode get spotlightDisplayMode => _spotlightDisplayMode;
+  bool get hasActiveSpotlightFilter =>
+      _spotlightFilter != CanvasNodeFilter.all ||
+      _spotlightTags.isNotEmpty ||
+      _spotlightPriorities.isNotEmpty;
   ThemeMode themeMode = ThemeMode.light;
   bool _surfaceLightingEnabled = true;
   AetherFinish _surfaceFinish = AetherFinish.dynamic;

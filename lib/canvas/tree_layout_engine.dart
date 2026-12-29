@@ -8,6 +8,7 @@ import '../models/mind_node.dart';
 import '../services/media_preview_service.dart';
 import '../theme/node_palette.dart';
 import 'markdown_node_content.dart';
+import 'node_card.dart' show kNodeTagPillsRowHeight;
 
 /// 单条连接父子节点的世界坐标连线。
 class LayoutEdge {
@@ -1247,6 +1248,7 @@ class TreeLayoutEngine {
         node.dueDate != null ||
         node.attachments.isNotEmpty ||
         node.customProps.isNotEmpty;
+    final hasTagsOrPriority = node.hasTagsOrPriority;
     final showInlineNote =
         hasNote && (node.isNoteExpanded || canvasStyle.showAllNotes);
     final payload = node.payload;
@@ -1269,6 +1271,7 @@ class TreeLayoutEngine {
       showInlineNote: showInlineNote,
       hasHarness: hasHarness,
       hasFooterMeta: hasFooterMeta,
+      hasTagsOrPriority: hasTagsOrPriority,
       isRoot: isRoot,
       globalFontFamily: canvasStyle.globalFontFamily,
       showAllNotes: canvasStyle.showAllNotes,
@@ -1315,6 +1318,7 @@ class TreeLayoutEngine {
       node,
       hasHarness: hasHarness,
       hasFooterMeta: hasFooterMeta,
+      hasTagsOrPriority: hasTagsOrPriority,
       showInlineNote: showInlineNote,
       isRoot: isRoot,
       canvasStyle: canvasStyle,
@@ -1332,6 +1336,7 @@ class TreeLayoutEngine {
     MindNode node, {
     required bool hasHarness,
     required bool hasFooterMeta,
+    required bool hasTagsOrPriority,
     required bool showInlineNote,
     required bool isRoot,
     required CanvasStyle canvasStyle,
@@ -1339,19 +1344,22 @@ class TreeLayoutEngine {
     required int codeLineCount,
   }) {
     final harnessReserve = hasHarness ? harnessCapsuleReserve : 0.0;
+    final tagsReserve = hasTagsOrPriority ? kNodeTagPillsRowHeight : 0.0;
     final noteFontFamily =
         NodePalette.resolveFontFamily(canvasStyle.globalFontFamily);
     final noteFontFallback =
         NodePalette.resolveFontFallback(canvasStyle.globalFontFamily);
 
     double measureRichNoteExtraHeight(double cardWidth) {
-      if (!showInlineNote) return 0.0;
-      return measureNodeInlineNoteBox(
-        node.note,
-        maxContainerWidth: math.max(88.0, cardWidth - 20.0),
-        fontFamily: noteFontFamily,
-        fontFamilyFallback: noteFontFallback,
-      ).height;
+      final noteH = !showInlineNote
+          ? 0.0
+          : measureNodeInlineNoteBox(
+              node.note,
+              maxContainerWidth: math.max(88.0, cardWidth - 20.0),
+              fontFamily: noteFontFamily,
+              fontFamilyFallback: noteFontFallback,
+            ).height;
+      return noteH + tagsReserve;
     }
 
     // 富内容节点（图片 / 文件 / 清单 / 代码 / 书签 / 指标 / 标注）按形态精确计算尺寸：
@@ -1579,11 +1587,13 @@ class TreeLayoutEngine {
     final verticalChrome =
         (hasFooterMeta ? 12.0 + 4.4 + 26.0 : 16.0 + 4.4) +
             shapePadY +
-            noteExtraHeight;
+            noteExtraHeight +
+            tagsReserve;
     final minCardHeight = (isRoot ? 52.0 : 44.0) +
         (hasFooterMeta ? 24.0 : 0.0) +
         shapePadY +
-        noteExtraHeight;
+        noteExtraHeight +
+        tagsReserve;
     final cardHeight = math.max(minCardHeight, measured.height + verticalChrome);
     final totalHeight = cardHeight + harnessReserve;
 
@@ -1599,6 +1609,7 @@ class _NodeSizeCacheKey {
     required this.showInlineNote,
     required this.hasHarness,
     required this.hasFooterMeta,
+    required this.hasTagsOrPriority,
     required this.isRoot,
     required this.globalFontFamily,
     required this.showAllNotes,
@@ -1632,6 +1643,7 @@ class _NodeSizeCacheKey {
   final bool showInlineNote;
   final bool hasHarness;
   final bool hasFooterMeta;
+  final bool hasTagsOrPriority;
   final bool isRoot;
   final String globalFontFamily;
   final bool showAllNotes;
@@ -1668,6 +1680,7 @@ class _NodeSizeCacheKey {
           showInlineNote == other.showInlineNote &&
           hasHarness == other.hasHarness &&
           hasFooterMeta == other.hasFooterMeta &&
+          hasTagsOrPriority == other.hasTagsOrPriority &&
           isRoot == other.isRoot &&
           globalFontFamily == other.globalFontFamily &&
           showAllNotes == other.showAllNotes &&
@@ -1702,6 +1715,7 @@ class _NodeSizeCacheKey {
         showInlineNote,
         hasHarness,
         hasFooterMeta,
+        hasTagsOrPriority,
         isRoot,
         globalFontFamily,
         showAllNotes,

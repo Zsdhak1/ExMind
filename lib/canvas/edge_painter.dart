@@ -74,6 +74,7 @@ class MindMapEdgePainter extends CustomPainter {
     required this.focusedIds,
     this.dropTarget,
     this.hiddenEdgeChildIds = const <String>{},
+    this.isolatedVisibleNodeIds = const <String>{},
     this.selectedEdgeChildId,
     this.edgeSelectionProgress = 1.0,
   });
@@ -88,6 +89,7 @@ class MindMapEdgePainter extends CustomPainter {
   final Set<String> focusedIds;
   final DropPreviewTarget? dropTarget;
   final Set<String> hiddenEdgeChildIds;
+  final Set<String> isolatedVisibleNodeIds;
   final String? selectedEdgeChildId;
   final double edgeSelectionProgress;
 
@@ -142,8 +144,14 @@ class MindMapEdgePainter extends CustomPainter {
     final hasFocusFilter = focusedIds.isNotEmpty;
 
     // 1. 绘制普通结构连线
+    final hasIsolation = isolatedVisibleNodeIds.isNotEmpty;
     for (final edge in edges) {
       if (edge.style == EdgeStyle.none) continue;
+      if (hasIsolation &&
+          (!isolatedVisibleNodeIds.contains(edge.parentId) ||
+              !isolatedVisibleNodeIds.contains(edge.childId))) {
+        continue;
+      }
       if (hiddenEdgeChildIds.isNotEmpty &&
           (hiddenEdgeChildIds.contains(edge.childId) ||
               hiddenEdgeChildIds.contains(edge.parentId))) {
@@ -227,6 +235,9 @@ class MindMapEdgePainter extends CustomPainter {
 
     // 2. 绘制括号图花括号 `{`
     for (final group in braceGroups) {
+      if (hasIsolation && !isolatedVisibleNodeIds.contains(group.parentId)) {
+        continue;
+      }
       final isFocused = !hasFocusFilter || focusedIds.contains(group.parentId);
       final isSelected = selectedPathIds.contains(group.parentId);
       final paint = Paint()
@@ -526,6 +537,7 @@ class MindMapEdgePainter extends CustomPainter {
         !_sameEdges(oldDelegate.edges, edges) ||
         !_sameBraceGroups(oldDelegate.braceGroups, braceGroups) ||
         !setEquals(oldDelegate.hiddenEdgeChildIds, hiddenEdgeChildIds) ||
+        !setEquals(oldDelegate.isolatedVisibleNodeIds, isolatedVisibleNodeIds) ||
         !setEquals(oldDelegate.selectedPathIds, selectedPathIds) ||
         !setEquals(oldDelegate.focusedIds, focusedIds);
   }

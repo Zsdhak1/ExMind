@@ -25,6 +25,7 @@ import '../services/ai_service.dart';
 import '../services/app_release_update_service.dart';
 import '../services/attachment_service.dart';
 import '../services/export_file_service.dart';
+import '../services/global_search_service.dart';
 import '../services/workspace_backup_service.dart';
 import '../services/media_preview_service.dart';
 import '../services/mind_map_io_codec.dart';
@@ -48,6 +49,7 @@ import 'github_auth_dialog.dart';
 import 'global_search_dialog.dart';
 import 'harness_widgets.dart';
 import 'import_export_dialog.dart';
+import 'internal_link_navigator.dart';
 import 'project_history_dialog.dart';
 import 'left_global_sidebar.dart';
 import 'mobile_workbench_hud.dart';
@@ -372,6 +374,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
             onAiChat: (id) => _openInspectorFor(id, tabIndex: 3),
             onOpenHarness: (id) => _openInspectorFor(id, tabIndex: 2),
             onTapHarnessChip: (id) => unawaited(_handleTapHarnessChip(id)),
+            onTapInternalLink: _handleInternalLinkTap,
+            isInternalLinkResolved: _isInternalLinkResolved,
             onCopyNodeId: (id) => unawaited(_copyNodeIdToClipboard(id)),
             onCopyNodes: () => unawaited(_handleCopyNodes()),
             onCutNodes: () => unawaited(_handleCutNodes()),
@@ -887,6 +891,64 @@ class _WorkbenchPageState extends State<WorkbenchPage>
       });
     } else {
       _viewportController.centerOnNode(nodeId);
+    }
+  }
+
+  bool _isInternalLinkResolved(String url) {
+    return GlobalSearchService.resolveInternalLinkSync(
+          controller: widget.controller,
+          url: url,
+        ) !=
+        null;
+  }
+
+  void _handleInternalLinkTap(String url) {
+    unawaited(
+      handleMarkdownLinkTap(
+        context,
+        url: url,
+        controller: widget.controller,
+        onNavigateToNodeTarget: _navigateToNodeTarget,
+      ),
+    );
+  }
+
+  Future<void> _navigateToNodeTarget(ResolvedNodeLinkTarget target) async {
+    final ctrl = widget.controller;
+    try {
+      if (_activeCenterOverlay != null) {
+        _closeCenterOverlay();
+      }
+      if (ctrl.activeProject?.id != target.projectId) {
+        await ctrl.switchProject(target.projectId);
+      }
+      if (!mounted) return;
+      if (ctrl.activeProject?.id != target.projectId) {
+        throw StateError('目标项目不存在');
+      }
+      if (ctrl.activeProject?.activeSheetId != target.sheetId) {
+        _handleSelectSheet(target.sheetId);
+      }
+      if (ctrl.activeProject?.activeSheetId != target.sheetId ||
+          !ctrl.activeProject!.nodes.containsKey(target.nodeId)) {
+        throw StateError('目标节点不存在');
+      }
+      if (ctrl.isDrilledDown) ctrl.exitDrillDown();
+      if (_showHomePage) _setHomePageVisible(false);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted &&
+            ctrl.activeProject?.id == target.projectId &&
+            ctrl.activeProject?.activeSheetId == target.sheetId) {
+          _focusAndRevealNode(target.nodeId);
+        }
+      });
+    } catch (_) {
+      if (mounted) {
+        AetherToastManager.of(context).show(
+          '无法跳转到目标节点（链接可能已失效）',
+          tone: AetherFeedbackTone.warning,
+        );
+      }
     }
   }
 
@@ -2415,6 +2477,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                 onOpenMcpSettings: () =>
                                     _openSettings(focusMcpSection: true),
                                 onFocusNode: _focusAndRevealNode,
+                                onNavigateToNodeTarget: _navigateToNodeTarget,
                               );
                             },
                           )
@@ -2432,6 +2495,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                             onOpenMcpSettings: () =>
                                 _openSettings(focusMcpSection: true),
                             onFocusNode: _focusAndRevealNode,
+                            onNavigateToNodeTarget: _navigateToNodeTarget,
                           ),
                   ),
                 ],
@@ -3442,6 +3506,16 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                             tone: AetherFeedbackTone.success,
                                           ),
                                         ),
+                                      )
+                                    else if (ctrl.hasActiveSpotlightFilter)
+                                      Positioned(
+                                        top: topOverlaysY,
+                                        right: rightOffset + rightSafe + 16,
+                                        child: CanvasSpotlightBanner(
+                                          controller: ctrl,
+                                          onOpenFindBar: () =>
+                                              _setFindBarVisible(true),
+                                        ),
                                       ),
                                   ],
                                 );
@@ -3754,6 +3828,9 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                           ),
                                           onResolveOnlineFileBytes:
                                               ctrl.resolveOnlineFileBytesForNode,
+                                          onTapLink: _handleInternalLinkTap,
+                                          isLinkResolved:
+                                              _isInternalLinkResolved,
                                           onChangePage: (
                                             page, {
                                             int? pageCount,

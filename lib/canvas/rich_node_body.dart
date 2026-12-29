@@ -11,8 +11,8 @@ import 'ink_layer_painter.dart';
 import '../ui/exmind_glyphs.dart';
 import '../services/media_preview_service.dart';
 import '../services/thumbnail_service.dart';
-import '../ui/app_update_dialog.dart';
 import '../ui/exmind_tooltip.dart';
+import '../ui/internal_link_navigator.dart';
 import 'local_image_provider.dart';
 import 'markdown_node_content.dart';
 
@@ -1399,6 +1399,8 @@ class MediaLightboxSheet extends StatefulWidget {
     required this.onChangePage,
     this.onResolveOnlineFileBytes,
     this.allowOfficeAutomation = true,
+    this.onTapLink,
+    this.isLinkResolved,
   });
 
   final MindNode node;
@@ -1408,6 +1410,8 @@ class MediaLightboxSheet extends StatefulWidget {
       onChangePage;
   final Future<Uint8List?> Function(MindNode node)? onResolveOnlineFileBytes;
   final bool allowOfficeAutomation;
+  final ValueChanged<String>? onTapLink;
+  final bool Function(String url)? isLinkResolved;
 
   @override
   State<MediaLightboxSheet> createState() => _MediaLightboxSheetState();
@@ -1792,8 +1796,14 @@ class _MediaLightboxSheetState extends State<MediaLightboxSheet> {
                 ),
                 accentColor: colors.primary,
                 selectable: true,
-                onTapLink: (url) =>
-                    unawaited(openMarkdownExternalLink(context, url)),
+                isLinkResolved: widget.isLinkResolved,
+                onTapLink: (url) {
+                  if (widget.onTapLink != null) {
+                    widget.onTapLink!(url);
+                  } else {
+                    unawaited(handleMarkdownLinkTap(context, url: url));
+                  }
+                },
               ),
             ),
           ),

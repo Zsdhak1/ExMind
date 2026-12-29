@@ -7,6 +7,7 @@ import 'exmind_tooltip.dart';
 import 'inspector_canvas_tab.dart';
 import 'inspector_details_tab.dart';
 import 'inspector_style_tab.dart';
+import 'internal_link_navigator.dart';
 
 /// 右侧可收起检查器面板：
 /// - `样式`：次级预设、可折叠形状/填充/边框/固定宽、文本（含 B/I/S/U 与 Markdown 双向联动）、结构、分支终点与粗细、自动编号、Emoji、同步子分支与重设；
@@ -23,6 +24,7 @@ class NodeInspector extends StatelessWidget {
     required this.onOpenMcpSettings,
     this.focusNoteRequestToken = 0,
     this.onFocusNode,
+    this.onNavigateToNodeTarget,
     this.isMobileSheet = false,
     this.isSheetFull = false,
     this.onToggleSheetDetent,
@@ -36,6 +38,7 @@ class NodeInspector extends StatelessWidget {
   final VoidCallback onOpenMcpSettings;
   final int focusNoteRequestToken;
   final ValueChanged<String>? onFocusNode;
+  final NavigateToNodeTargetCallback? onNavigateToNodeTarget;
   final bool isMobileSheet;
   final bool isSheetFull;
   final VoidCallback? onToggleSheetDetent;
@@ -110,6 +113,7 @@ class NodeInspector extends StatelessWidget {
                       node: node,
                       onOpenMcpSettings: onOpenMcpSettings,
                       focusNoteRequestToken: focusNoteRequestToken,
+                      onNavigateToNodeTarget: onNavigateToNodeTarget,
                     ),
               3 => node == null
                   ? _emptySelection(colors)

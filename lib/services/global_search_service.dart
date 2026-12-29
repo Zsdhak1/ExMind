@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
+import '../canvas/markdown_node_content.dart';
+import '../models/internal_node_link.dart';
 import '../models/mind_map_project.dart';
 import '../models/project_index.dart';
 import '../state/mind_map_controller.dart';
@@ -42,18 +44,79 @@ class GlobalSearchHit {
   final int score;
 }
 
+/// 内部链接解析结果（指向跨画布/跨项目的目标节点）。
+class ResolvedNodeLinkTarget {
+  const ResolvedNodeLinkTarget({
+    required this.projectId,
+    required this.projectName,
+    required this.sheetId,
+    required this.sheetTitle,
+    required this.nodeId,
+    required this.nodeTitle,
+    required this.isActiveProject,
+  });
+
+  final String projectId;
+  final String projectName;
+  final String sheetId;
+  final String sheetTitle;
+  final String nodeId;
+  final String nodeTitle;
+  final bool isActiveProject;
+}
+
+/// 指向当前选中节点的反向链接条目。
+class NodeBacklinkItem {
+  const NodeBacklinkItem({
+    required this.sourceProjectId,
+    required this.sourceProjectName,
+    required this.sourceSheetId,
+    required this.sourceSheetTitle,
+    required this.sourceNodeId,
+    required this.sourceNodeTitle,
+    required this.snippet,
+    required this.linkText,
+    required this.isActiveProject,
+  });
+
+  final String sourceProjectId;
+  final String sourceProjectName;
+  final String sourceSheetId;
+  final String sourceSheetTitle;
+  final String sourceNodeId;
+  final String sourceNodeTitle;
+  final String snippet;
+  final String linkText;
+  final bool isActiveProject;
+
+  ResolvedNodeLinkTarget toNavigationTarget() {
+    return ResolvedNodeLinkTarget(
+      projectId: sourceProjectId,
+      projectName: sourceProjectName,
+      sheetId: sourceSheetId,
+      sheetTitle: sourceSheetTitle,
+      nodeId: sourceNodeId,
+      nodeTitle: sourceNodeTitle,
+      isActiveProject: isActiveProject,
+    );
+  }
+}
+
 class _CachedSearchNode {
   const _CachedSearchNode({
     required this.sheetId,
     required this.sheetTitle,
     required this.nodeId,
     required this.nodeTitle,
+    required this.plainTitleLower,
     required this.isTask,
     required this.isDone,
     required this.normalizedTitle,
     required this.checklistTexts,
     required this.fileTexts,
     required this.normalizedNote,
+    required this.rawNote,
+    required this.outgoingLinks,
     required this.notePayloadFields,
   });
 
@@ -61,12 +124,15 @@ class _CachedSearchNode {
   final String sheetTitle;
   final String nodeId;
   final String nodeTitle;
+  final String plainTitleLower;
   final bool isTask;
   final bool isDone;
   final String normalizedTitle;
   final List<String> checklistTexts;
   final List<String> fileTexts;
   final String normalizedNote;
+  final String rawNote;
+  final List<ParsedInternalNodeLink> outgoingLinks;
   final List<({String label, String text})> notePayloadFields;
 }
 
@@ -226,7 +292,9 @@ class GlobalSearchService {
 
         List<({String label, String text})> notePayloadFields =
             const <({String label, String text})>[];
-        if (payload != null || node.customProps.isNotEmpty) {
+        if (payload != null ||
+            node.customProps.isNotEmpty ||
+            node.tags.isNotEmpty) {
           final list = <({String label, String text})>[];
           final code = _normalize(payload?.codeContent);
           if (code.isNotEmpty) list.add((label: '代码', text: code));
@@ -234,6 +302,10 @@ class GlobalSearchService {
           if (linkUrl.isNotEmpty) list.add((label: '链接', text: linkUrl));
           final linkDesc = _normalize(payload?.linkDescription);
           if (linkDesc.isNotEmpty) list.add((label: '链接', text: linkDesc));
+          for (final tag in node.tags) {
+            final cleanTag = _normalize(tag);
+            if (cleanTag.isNotEmpty) list.add((label: '标签', text: cleanTag));
+          }
           for (final entry in node.customProps.entries) {
             final k = _normalize(entry.key);
             if (k.isNotEmpty) list.add((label: '属性', text: k));
@@ -243,18 +315,26 @@ class GlobalSearchService {
           if (list.isNotEmpty) notePayloadFields = list;
         }
 
+        final plainTitle = _normalize(
+          stripMarkdownToPlainText(extractPlainFirstLine(node.title)),
+        ).toLowerCase();
+        final outgoingLinks = extractInternalNodeLinks(node.note);
+
         entries.add(
           _CachedSearchNode(
             sheetId: sheet.id,
             sheetTitle: sheet.title,
             nodeId: node.id,
             nodeTitle: node.title,
+            plainTitleLower: plainTitle,
             isTask: node.isTask,
             isDone: node.isDone,
             normalizedTitle: _normalize(node.title),
             checklistTexts: checklistTexts,
             fileTexts: fileTexts,
             normalizedNote: _normalize(node.note),
+            rawNote: node.note,
+            outgoingLinks: outgoingLinks,
             notePayloadFields: notePayloadFields,
           ),
         );
@@ -519,5 +599,375 @@ class GlobalSearchService {
       return order;
     });
     return hits.take(maxResults).toList(growable: false);
+  }
+
+  /// 收集当前已就绪（当前活动项目 + 缓存命中）的全部项目索引；同步无 I/O，用于实时断链样式判断。
+  static List<({_CachedProjectSearch index, bool isActiveProject})>
+      _collectLoadedProjectIndexes(MindMapController controller) {
+    final summaries = controller.projects.toList(growable: false);
+    final active = controller.activeProject;
+    final cache = _cacheFor(controller);
+    final result = <({_CachedProjectSearch index, bool isActiveProject})>[];
+
+    if (active != null) {
+      final summaryName =
+          controller.findProjectSummary(active.id)?.name ?? active.name;
+      final cachedActive = cache.activeEntry;
+      final _CachedProjectSearch liveIndex;
+      if (cachedActive != null &&
+          identical(cachedActive.sourceProject, active) &&
+          cachedActive.projectId == active.id &&
+          cachedActive.summaryName == summaryName) {
+        liveIndex = cachedActive;
+      } else {
+        liveIndex = _buildProjectIndex(
+          active,
+          updatedAt: active.updatedAt,
+          summaryName: summaryName,
+          revision: controller.projectRevisionOf(active.id),
+          sourceProject: active,
+        );
+        cache.activeEntry = liveIndex;
+      }
+      result.add((index: liveIndex, isActiveProject: true));
+    }
+
+    for (final summary in summaries) {
+      if (summary.id == active?.id) continue;
+      final currentRev = controller.projectRevisionOf(summary.id);
+      final cached = cache.entries[summary.id];
+      if (cached != null &&
+          cached.updatedAt == summary.updatedAt &&
+          cached.summaryName == summary.name &&
+          cached.revision == currentRev) {
+        result.add((index: cached, isActiveProject: false));
+      }
+    }
+    return result;
+  }
+
+  /// 加载工作区中所有项目的索引（复用 `_buildProjectIndex` 与控制器级缓存）。
+  static Future<List<({_CachedProjectSearch index, bool isActiveProject})>>
+      _ensureAllProjectIndexes(
+    MindMapController controller, {
+    bool Function()? isCancelled,
+  }) async {
+    bool cancelled() => isCancelled?.call() ?? false;
+    final summaries = controller.projects.toList(growable: false);
+    final active = controller.activeProject;
+    final cache = _cacheFor(controller);
+
+    final validIds = <String>{for (final s in summaries) s.id};
+    final staleKeys = cache.entries.keys
+        .where((projectId) => !validIds.contains(projectId))
+        .toList(growable: false);
+    for (final key in staleKeys) {
+      _removeEntry(cache, key);
+    }
+    if (active == null || !validIds.contains(active.id)) {
+      cache.activeEntry = null;
+    }
+
+    final result = <({_CachedProjectSearch index, bool isActiveProject})>[];
+    final coldMisses = <ProjectSummary>[];
+
+    if (active != null) {
+      final summaryName =
+          controller.findProjectSummary(active.id)?.name ?? active.name;
+      _removeEntry(cache, active.id);
+      final cachedActive = cache.activeEntry;
+      final _CachedProjectSearch liveIndex;
+      if (cachedActive != null &&
+          identical(cachedActive.sourceProject, active) &&
+          cachedActive.projectId == active.id &&
+          cachedActive.summaryName == summaryName) {
+        liveIndex = cachedActive;
+      } else {
+        liveIndex = _buildProjectIndex(
+          active,
+          updatedAt: active.updatedAt,
+          summaryName: summaryName,
+          revision: controller.projectRevisionOf(active.id),
+          sourceProject: active,
+        );
+        cache.activeEntry = liveIndex;
+      }
+      result.add((index: liveIndex, isActiveProject: true));
+    }
+
+    for (final summary in summaries) {
+      if (cancelled()) return const [];
+      if (summary.id == active?.id) continue;
+      final currentRev = controller.projectRevisionOf(summary.id);
+      final cached = cache.entries[summary.id];
+      if (cached != null &&
+          cached.updatedAt == summary.updatedAt &&
+          cached.summaryName == summary.name &&
+          cached.revision == currentRev) {
+        _touchEntry(cache, summary.id, cached);
+        result.add((index: cached, isActiveProject: false));
+      } else {
+        coldMisses.add(summary);
+      }
+    }
+
+    if (coldMisses.isNotEmpty && !cancelled()) {
+      final loadedIndexes = List<_CachedProjectSearch?>.filled(
+        coldMisses.length,
+        null,
+      );
+      var nextIndex = 0;
+      final workerCount = math.min(_maxConcurrentLoads, coldMisses.length);
+      await Future.wait<void>(
+        List<Future<void>>.generate(workerCount, (_) async {
+          while (!cancelled()) {
+            final i = nextIndex++;
+            if (i >= coldMisses.length) break;
+            final summary = coldMisses[i];
+            final revisionBefore = controller.projectRevisionOf(summary.id);
+            final project = await controller.loadProjectSnapshot(
+              summary.id,
+              cachePreview: false,
+            );
+            if (cancelled() || project == null) continue;
+            final index = _buildProjectIndex(
+              project,
+              updatedAt: summary.updatedAt,
+              summaryName: summary.name,
+              revision: revisionBefore,
+            );
+            final latestSummary = controller.findProjectSummary(summary.id);
+            final revisionAfter = controller.projectRevisionOf(summary.id);
+            final stillCurrentNonActive =
+                controller.activeProject?.id != summary.id &&
+                latestSummary != null &&
+                latestSummary.isActive &&
+                latestSummary.updatedAt == summary.updatedAt &&
+                latestSummary.name == summary.name &&
+                revisionAfter == revisionBefore;
+            if (stillCurrentNonActive) {
+              _putEntry(cache, summary.id, index);
+            }
+            loadedIndexes[i] = index;
+          }
+        }),
+      );
+      if (cancelled()) return const [];
+      for (final index in loadedIndexes) {
+        if (index != null) {
+          result.add((index: index, isActiveProject: false));
+        }
+      }
+    }
+
+    return result;
+  }
+
+  static ResolvedNodeLinkTarget? _resolveParsedLinkInIndexes(
+    ParsedInternalNodeLink parsed,
+    List<({_CachedProjectSearch index, bool isActiveProject})> indexes, {
+    String? preferredSheetId,
+  }) {
+    if (parsed.hasExplicitTarget) {
+      for (final entry in indexes) {
+        if (entry.index.projectId != parsed.projectId) continue;
+        for (final node in entry.index.nodes) {
+          if (node.sheetId == parsed.sheetId && node.nodeId == parsed.nodeId) {
+            return ResolvedNodeLinkTarget(
+              projectId: entry.index.projectId,
+              projectName: entry.index.projectName,
+              sheetId: node.sheetId,
+              sheetTitle: node.sheetTitle,
+              nodeId: node.nodeId,
+              nodeTitle: node.nodeTitle,
+              isActiveProject: entry.isActiveProject,
+            );
+          }
+        }
+      }
+      return null;
+    }
+
+    final rawQuery = parsed.targetQuery?.trim() ?? '';
+    if (rawQuery.isEmpty) return null;
+
+    String? sheetFilterLower;
+    var titleQueryLower = _normalize(rawQuery).toLowerCase();
+    final slashIdx = rawQuery.indexOf('/');
+    if (slashIdx > 0 && slashIdx < rawQuery.length - 1) {
+      final candidateSheet = _normalize(rawQuery.substring(0, slashIdx)).toLowerCase();
+      final candidateNode = _normalize(rawQuery.substring(slashIdx + 1)).toLowerCase();
+      if (candidateSheet.isNotEmpty && candidateNode.isNotEmpty) {
+        sheetFilterLower = candidateSheet;
+        titleQueryLower = candidateNode;
+      }
+    }
+
+    ResolvedNodeLinkTarget? best;
+    var bestScore = -1;
+
+    for (final entry in indexes) {
+      for (final node in entry.index.nodes) {
+        if (sheetFilterLower != null &&
+            _normalize(node.sheetTitle).toLowerCase() != sheetFilterLower &&
+            node.sheetId.toLowerCase() != sheetFilterLower) {
+          continue;
+        }
+        final exactMatch =
+            node.plainTitleLower == titleQueryLower ||
+            node.normalizedTitle.toLowerCase() == titleQueryLower ||
+            node.nodeId == rawQuery;
+        if (!exactMatch) continue;
+
+        var score = entry.isActiveProject ? 10 : 0;
+        if (entry.isActiveProject &&
+            preferredSheetId != null &&
+            node.sheetId == preferredSheetId) {
+          score += 5;
+        }
+        if (sheetFilterLower != null) score += 2;
+        if (score > bestScore) {
+          bestScore = score;
+          best = ResolvedNodeLinkTarget(
+            projectId: entry.index.projectId,
+            projectName: entry.index.projectName,
+            sheetId: node.sheetId,
+            sheetTitle: node.sheetTitle,
+            nodeId: node.nodeId,
+            nodeTitle: node.nodeTitle,
+            isActiveProject: entry.isActiveProject,
+          );
+        }
+      }
+    }
+
+    return best;
+  }
+
+  /// 同步解析内部节点链接（基于当前活动项目与已缓存项目索引），用于 Markdown 断链样式即时渲染。
+  static ResolvedNodeLinkTarget? resolveInternalLinkSync({
+    required MindMapController controller,
+    required String url,
+  }) {
+    final parsed = parseInternalNodeLinkUrl(url);
+    if (parsed == null) return null;
+    final indexes = _collectLoadedProjectIndexes(controller);
+    return _resolveParsedLinkInIndexes(
+      parsed,
+      indexes,
+      preferredSheetId: controller.activeProject?.activeSheetId,
+    );
+  }
+
+  /// 异步解析内部节点链接（跨所有项目、画布与节点）。
+  static Future<ResolvedNodeLinkTarget?> resolveInternalLink({
+    required MindMapController controller,
+    required String url,
+    bool Function()? isCancelled,
+  }) async {
+    final parsed = parseInternalNodeLinkUrl(url);
+    if (parsed == null) return null;
+    final indexes = await _ensureAllProjectIndexes(
+      controller,
+      isCancelled: isCancelled,
+    );
+    if (isCancelled?.call() ?? false) return null;
+    return _resolveParsedLinkInIndexes(
+      parsed,
+      indexes,
+      preferredSheetId: controller.activeProject?.activeSheetId,
+    );
+  }
+
+  static String _buildLinkSnippet(String rawNote, ParsedInternalNodeLink link) {
+    if (rawNote.isEmpty) return link.displayText;
+    final safeStart = link.startOffset.clamp(0, rawNote.length);
+    final safeEnd = link.endOffset.clamp(safeStart, rawNote.length);
+    var start = (safeStart - 28).clamp(0, rawNote.length);
+    var end = (safeEnd + 36).clamp(0, rawNote.length);
+    if (start > 0 && (rawNote.codeUnitAt(start) & 0xfc00) == 0xdc00) {
+      start--;
+    }
+    if (end < rawNote.length && (rawNote.codeUnitAt(end) & 0xfc00) == 0xdc00) {
+      end++;
+    }
+    final prefix = start > 0 ? '…' : '';
+    final suffix = end < rawNote.length ? '…' : '';
+    final slice = _normalize(rawNote.substring(start, end));
+    return '$prefix$slice$suffix';
+  }
+
+  /// 检索工作区中所有在备注内链接到目标节点的反向链接列表（复用全局项目索引）。
+  static Future<List<NodeBacklinkItem>> findBacklinks({
+    required MindMapController controller,
+    required String projectId,
+    required String sheetId,
+    required String nodeId,
+    bool Function()? isCancelled,
+  }) async {
+    final indexes = await _ensureAllProjectIndexes(
+      controller,
+      isCancelled: isCancelled,
+    );
+    if (isCancelled?.call() ?? false) return const <NodeBacklinkItem>[];
+
+    final activeSheetId = controller.activeProject?.activeSheetId;
+    final items = <NodeBacklinkItem>[];
+    final seenSources = <String>{};
+
+    for (final entry in indexes) {
+      for (final node in entry.index.nodes) {
+        if (node.outgoingLinks.isEmpty) continue;
+        // 跳过完全自引用，保留同画布其他节点、跨画布与跨项目引用
+        if (entry.index.projectId == projectId &&
+            node.sheetId == sheetId &&
+            node.nodeId == nodeId) {
+          continue;
+        }
+        for (final link in node.outgoingLinks) {
+          final target = _resolveParsedLinkInIndexes(
+            link,
+            indexes,
+            preferredSheetId: node.sheetId,
+          );
+          if (target == null) continue;
+          if (target.projectId == projectId &&
+              target.sheetId == sheetId &&
+              target.nodeId == nodeId) {
+            final sourceKey =
+                '${entry.index.projectId}::${node.sheetId}::${node.nodeId}';
+            if (!seenSources.add(sourceKey)) break;
+            items.add(
+              NodeBacklinkItem(
+                sourceProjectId: entry.index.projectId,
+                sourceProjectName: entry.index.projectName,
+                sourceSheetId: node.sheetId,
+                sourceSheetTitle: node.sheetTitle,
+                sourceNodeId: node.nodeId,
+                sourceNodeTitle: node.nodeTitle,
+                snippet: _buildLinkSnippet(node.rawNote, link),
+                linkText: link.displayText,
+                isActiveProject: entry.isActiveProject,
+              ),
+            );
+            break;
+          }
+        }
+      }
+    }
+
+    items.sort((a, b) {
+      if (a.isActiveProject != b.isActiveProject) {
+        return a.isActiveProject ? -1 : 1;
+      }
+      final aSameSheet = a.isActiveProject && a.sourceSheetId == activeSheetId;
+      final bSameSheet = b.isActiveProject && b.sourceSheetId == activeSheetId;
+      if (aSameSheet != bSameSheet) return aSameSheet ? -1 : 1;
+      var cmp = a.sourceProjectName.compareTo(b.sourceProjectName);
+      if (cmp == 0) cmp = a.sourceSheetTitle.compareTo(b.sourceSheetTitle);
+      if (cmp == 0) cmp = a.sourceNodeTitle.compareTo(b.sourceNodeTitle);
+      return cmp;
+    });
+    return items;
   }
 }

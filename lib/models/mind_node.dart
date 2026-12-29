@@ -109,6 +109,37 @@ enum NodeNumberingStyle {
   roman,
 }
 
+/// 节点优先级（支持四档语义分级，向后兼容旧版 JSON）。
+enum NodePriority {
+  urgent,
+  high,
+  medium,
+  low,
+}
+
+extension NodePriorityX on NodePriority {
+  String get label => switch (this) {
+        NodePriority.urgent => '紧急',
+        NodePriority.high => '高',
+        NodePriority.medium => '中',
+        NodePriority.low => '低',
+      };
+
+  String get shortLabel => switch (this) {
+        NodePriority.urgent => 'P0',
+        NodePriority.high => 'P1',
+        NodePriority.medium => 'P2',
+        NodePriority.low => 'P3',
+      };
+
+  Color get color => switch (this) {
+        NodePriority.urgent => const Color(0xFFDC2626),
+        NodePriority.high => const Color(0xFFEA580C),
+        NodePriority.medium => const Color(0xFFD97706),
+        NodePriority.low => const Color(0xFF2563EB),
+      };
+}
+
 /// 节点外观样式配置，所有字段均可选，保持 JSON 文件精简且向下兼容。
 class NodeStyle {
   const NodeStyle({
@@ -716,10 +747,13 @@ class MindNode {
     DateTime? updatedAt,
     this.style = const NodeStyle(),
     this.isDeliverable = false,
+    List<String> tags = const <String>[],
+    this.priority,
     Map<String, String> customProps = const <String, String>{},
     List<AttachmentRef> attachments = const <AttachmentRef>[],
     this.harness,
   })  : childrenIds = List<String>.unmodifiable(childrenIds),
+        tags = List<String>.unmodifiable(_normalizeTags(tags)),
         customProps = Map<String, String>.unmodifiable(customProps),
         attachments = List<AttachmentRef>.unmodifiable(attachments),
         createdAt = (createdAt ?? DateTime.now()).toUtc(),
@@ -765,6 +799,8 @@ class MindNode {
   // ── 为阶段二/三预留的扩展字段 ──
   final NodeStyle style;
   final bool isDeliverable;
+  final List<String> tags;
+  final NodePriority? priority;
   final Map<String, String> customProps;
   final List<AttachmentRef> attachments;
   final HarnessBinding? harness;
@@ -772,6 +808,8 @@ class MindNode {
   bool get isRoot => parentId == null;
   bool get hasChildren => childrenIds.isNotEmpty;
   bool get hasNote => note.trim().isNotEmpty;
+  bool get hasTags => tags.isNotEmpty;
+  bool get hasTagsOrPriority => tags.isNotEmpty || priority != null;
   bool get isFreePositioned => freePosition != null;
   /// 是否为画布上的独立自由主题（无线条，可独立生发分支，也支持随时连接到任意上一级节点）。
   bool get isFloating => !isRoot && style.edgeStyle == EdgeStyle.none;
@@ -797,6 +835,8 @@ class MindNode {
     DateTime? updatedAt,
     NodeStyle? style,
     bool? isDeliverable,
+    List<String>? tags,
+    Object? priority = _unset,
     Map<String, String>? customProps,
     List<AttachmentRef>? attachments,
     Object? harness = _unset,
@@ -828,6 +868,10 @@ class MindNode {
       updatedAt: updatedAt ?? this.updatedAt,
       style: style ?? this.style,
       isDeliverable: isDeliverable ?? this.isDeliverable,
+      tags: tags ?? this.tags,
+      priority: identical(priority, _unset)
+          ? this.priority
+          : priority as NodePriority?,
       customProps: customProps ?? this.customProps,
       attachments: attachments ?? this.attachments,
       harness: identical(harness, _unset)
@@ -859,6 +903,8 @@ class MindNode {
       'updatedAt': updatedAt.toUtc().toIso8601String(),
       'style': style.toJson(),
       'isDeliverable': isDeliverable,
+      if (tags.isNotEmpty) 'tags': tags,
+      if (priority != null) 'priority': priority!.name,
       'customProps': customProps,
       'attachments': attachments.map((e) => e.toJson()).toList(),
       'harness': harness?.toJson(),
@@ -870,6 +916,7 @@ class MindNode {
         json['childrenIds'] as List<dynamic>? ?? const <dynamic>[];
     final rawPos = (json['freePosition'] ?? json['freeOffset'])
         as Map<String, dynamic>?;
+    final rawTags = json['tags'] as List<dynamic>? ?? const <dynamic>[];
     final rawCustomProps =
         json['customProps'] as Map<String, dynamic>? ?? const <String, dynamic>{};
     final rawAttachments =
@@ -906,6 +953,8 @@ class MindNode {
       updatedAt: _parseDateTime(json['updatedAt']),
       style: NodeStyle.fromJson(json['style'] as Map<String, dynamic>?),
       isDeliverable: json['isDeliverable'] as bool? ?? false,
+      tags: rawTags.whereType<String>().toList(),
+      priority: _parseEnum(NodePriority.values, json['priority']),
       customProps: rawCustomProps.map(
         (key, value) => MapEntry(key, value?.toString() ?? ''),
       ),
@@ -916,6 +965,20 @@ class MindNode {
       harness: rawHarness == null ? null : HarnessBinding.fromJson(rawHarness),
     );
   }
+}
+
+List<String> _normalizeTags(Iterable<String> raw) {
+  final out = <String>[];
+  final seen = <String>{};
+  for (final item in raw) {
+    final trimmed = item.trim();
+    if (trimmed.isEmpty) continue;
+    final key = trimmed.toLowerCase();
+    if (seen.add(key)) {
+      out.add(trimmed);
+    }
+  }
+  return out;
 }
 
 T? _parseEnum<T extends Enum>(List<T> values, Object? raw) {

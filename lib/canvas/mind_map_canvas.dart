@@ -312,6 +312,8 @@ class MindMapCanvas extends StatefulWidget {
     this.bottomSafeClearance = 68.0,
     this.hideFloatingQuickBars = false,
     this.onContextMenuOpenChanged,
+    this.onTapInternalLink,
+    this.isInternalLinkResolved,
   });
 
   final MindMapController controller;
@@ -364,6 +366,12 @@ class MindMapCanvas extends StatefulWidget {
 
   /// 当空白画布右键菜单或节点共享右键菜单打开/全部关闭时回调外层。
   final ValueChanged<bool>? onContextMenuOpenChanged;
+
+  /// 点击节点内嵌备注中的链接（内部 `[[wikilink]]` / `exmind://node/...` 或外部 URL）。
+  final ValueChanged<String>? onTapInternalLink;
+
+  /// 同步判断内部链接是否可解析，用于区分正常链接与断链样式。
+  final bool Function(String url)? isInternalLinkResolved;
 
   @override
   State<MindMapCanvas> createState() => _MindMapCanvasState();
@@ -3326,10 +3334,20 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     final focusedIds = widget.controller.computeFocusedNodeIds();
     final searchHighlightIds = widget.controller.searchHighlightedNodeIds;
     final searchActiveId = widget.controller.searchActiveMatchId;
+    final spotlightActive = widget.controller.hasActiveSpotlightFilter;
+    final spotlightMatchedIds = spotlightActive
+        ? widget.controller.computeSpotlightMatchedNodeIds()
+        : const <String>{};
+    final spotlightIsolate = spotlightActive &&
+        widget.controller.spotlightDisplayMode == SpotlightDisplayMode.isolate;
+    final spotlightVisibleIds = spotlightIsolate
+        ? widget.controller.computeSpotlightVisibleNodeIds()
+        : const <String>{};
     final selectedPathIds = widget.controller.computeSelectedPathIds();
-    final effectiveFocusedIds =
-        searchHighlightIds.isNotEmpty ? searchHighlightIds : focusedIds;
-    final hasFocusFilter = effectiveFocusedIds.isNotEmpty;
+    final effectiveFocusedIds = searchHighlightIds.isNotEmpty
+        ? searchHighlightIds
+        : (spotlightActive ? spotlightMatchedIds : focusedIds);
+    final hasFocusFilter = effectiveFocusedIds.isNotEmpty || spotlightActive;
     final selectedId = widget.controller.selectedNodeId;
     final selectedNode = selectedId == null ? null : project.nodes[selectedId];
     final selectedRect =
@@ -3491,6 +3509,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                       focusedIds: effectiveFocusedIds,
                       dropTarget: null,
                       hiddenEdgeChildIds: _freeDragSubtreeIds,
+                      isolatedVisibleNodeIds: spotlightVisibleIds,
                       selectedEdgeChildId: _selectedEdgeChildId,
                       edgeSelectionProgress: selProgress,
                     ),
@@ -3503,7 +3522,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
           // 当前正在编辑的单节点置顶渲染并放开高度上限，允许 Ctrl+Enter 换行实时向下撑开而不裁切。
           for (final entry in layout.nodeRects.entries)
             if (project.nodes.containsKey(entry.key) &&
-                widget.controller.editingNodeId != entry.key)
+                widget.controller.editingNodeId != entry.key &&
+                (!spotlightIsolate ||
+                    spotlightVisibleIds.contains(entry.key)))
               Positioned(
                 key: ValueKey('node_${entry.key}'),
                 left: entry.value.left - worldOrigin.dx,
@@ -3541,6 +3562,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                   isEditing: false,
                   isDimmed:
                       hasFocusFilter && !effectiveFocusedIds.contains(entry.key),
+                  onTapLink: widget.onTapInternalLink,
+                  isLinkResolved: widget.isInternalLinkResolved,
                   isBeingDragged: project.layoutMode == LayoutMode.auto &&
                       _draggingNodeIds.contains(entry.key),
                   isPendingAi: widget.controller.isPendingAiNode(entry.key),
@@ -3801,7 +3824,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
             if (project.nodes.containsKey(entry.key) &&
                 project.nodes[entry.key]!.hasChildren &&
                 widget.controller.editingNodeId != entry.key &&
-                !_draggingNodeIds.contains(entry.key))
+                !_draggingNodeIds.contains(entry.key) &&
+                (!spotlightIsolate ||
+                    spotlightVisibleIds.contains(entry.key)))
               () {
                 final node = project.nodes[entry.key]!;
                 final rect = entry.value;
