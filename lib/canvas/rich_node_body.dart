@@ -343,6 +343,7 @@ class FileNodeBody extends StatelessWidget {
     this.onTapPreview,
     required this.onRelocateMedia,
     this.onResolveOnlineFileBytes,
+    this.allowOfficeAutomation = true,
   });
 
   final VoidCallback? onOpenPdfPip;
@@ -363,6 +364,7 @@ class FileNodeBody extends StatelessWidget {
   final VoidCallback? onTapPreview;
   final VoidCallback onRelocateMedia;
   final Future<Uint8List?> Function(MindNode node)? onResolveOnlineFileBytes;
+  final bool allowOfficeAutomation;
 
   @override
   Widget build(BuildContext context) {
@@ -400,6 +402,7 @@ class FileNodeBody extends StatelessWidget {
       onTapPreview: onTapPreview,
       onRelocateMedia: onRelocateMedia,
       onResolveOnlineFileBytes: onResolveOnlineFileBytes,
+      allowOfficeAutomation: allowOfficeAutomation,
     );
   }
 }
@@ -602,6 +605,7 @@ class _FileInlinePreviewView extends StatefulWidget {
     this.onTapPreview,
     required this.onRelocateMedia,
     this.onResolveOnlineFileBytes,
+    this.allowOfficeAutomation = true,
   });
 
   final VoidCallback? onOpenPdfPip;
@@ -622,6 +626,7 @@ class _FileInlinePreviewView extends StatefulWidget {
   final VoidCallback? onTapPreview;
   final VoidCallback onRelocateMedia;
   final Future<Uint8List?> Function(MindNode node)? onResolveOnlineFileBytes;
+  final bool allowOfficeAutomation;
 
   @override
   State<_FileInlinePreviewView> createState() => _FileInlinePreviewViewState();
@@ -799,6 +804,7 @@ class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
             mimeType: ref?.mimeType,
             page: page,
             targetWidth: targetW,
+            allowOfficeAutomation: widget.allowOfficeAutomation,
           )
           .then((res) {
         if (!mounted || _loadedKey != key) return;
@@ -1392,6 +1398,7 @@ class MediaLightboxSheet extends StatefulWidget {
     required this.onOpenExternal,
     required this.onChangePage,
     this.onResolveOnlineFileBytes,
+    this.allowOfficeAutomation = true,
   });
 
   final MindNode node;
@@ -1400,6 +1407,7 @@ class MediaLightboxSheet extends StatefulWidget {
   final void Function(int page, {int? pageCount, double? aspectRatio})
       onChangePage;
   final Future<Uint8List?> Function(MindNode node)? onResolveOnlineFileBytes;
+  final bool allowOfficeAutomation;
 
   @override
   State<MediaLightboxSheet> createState() => _MediaLightboxSheetState();
@@ -1539,6 +1547,7 @@ class _MediaLightboxSheetState extends State<MediaLightboxSheet> {
             mimeType: ref?.mimeType,
             page: page,
             targetWidth: 1280,
+            allowOfficeAutomation: widget.allowOfficeAutomation,
           )
           .then((res) {
         if (!mounted || _page != page) return;

@@ -24,6 +24,8 @@ extension MindMapControllerAppearance on MindMapController {
           prefs.getBool(MindMapController._prefTactileMotion) ?? true;
       _aiCanvasEffectsEnabled =
           prefs.getBool(MindMapController._prefAiCanvasEffects) ?? true;
+      _singleCharTypeToEditEnabled =
+          prefs.getBool(MindMapController._prefSingleCharTypeToEdit) ?? true;
       _surfaceTuning.value = SurfaceTuning.decode(prefs.get(SurfaceTuning.key));
       final densityIdx = prefs.getInt(MindMapController._prefDensity);
       if (densityIdx != null &&
@@ -677,6 +679,10 @@ extension MindMapControllerAppearance on MindMapController {
         MindMapController._prefAiCanvasEffects,
         _aiCanvasEffectsEnabled,
       );
+      await prefs.setBool(
+        MindMapController._prefSingleCharTypeToEdit,
+        _singleCharTypeToEditEnabled,
+      );
       await prefs.setInt(MindMapController._prefDensity, _density.index);
       await prefs.setInt(
         MindMapController._prefAccentSeed,
@@ -861,6 +867,14 @@ extension MindMapControllerAppearance on MindMapController {
     _scheduleAppearanceSave();
   }
 
+  void setSingleCharTypeToEditEnabled(bool enabled) {
+    if (_singleCharTypeToEditEnabled == enabled) return;
+    _singleCharTypeToEditEnabled = enabled;
+    _bumpAppearanceRevision();
+    _safeNotify();
+    _scheduleAppearanceSave();
+  }
+
   void setDensity(AetherDensity value) {
     if (_density == value) return;
     _density = value;
@@ -891,6 +905,7 @@ extension MindMapControllerAppearance on MindMapController {
     _surfaceFinish = AetherFinish.dynamic;
     _tactileMotionEnabled = true;
     _aiCanvasEffectsEnabled = true;
+    _singleCharTypeToEditEnabled = true;
     _density = AetherDensity.standard;
     _accentSeed = MindMapController._defaultAccentSeed;
     _uiScale = 1.0;

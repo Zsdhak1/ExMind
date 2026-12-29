@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import '../models/mind_map_project.dart';
 import '../models/mind_node.dart';
 import '../models/share_link_record.dart';
+import 'file_path_security.dart';
 
 /// 临时在线文件上传成功后的服务端返回值。
 class UploadedShareFileResult {
@@ -119,7 +120,6 @@ class ShareRelayService {
   static const int maxFileUploadBytes = 15 * 1024 * 1024;
   static const int defaultTtlHours = 72;
   static final RegExp shareIdPattern = RegExp(r'^[A-Za-z0-9_-]{6,32}$');
-  static final RegExp _windowsDrivePrefix = RegExp(r'^[A-Za-z]:[\\/]');
 
   final http.Client? _client;
   final String baseUrl;
@@ -166,96 +166,10 @@ class ShareRelayService {
 
   /// 生成适合公开临时分享的导图 JSON 副本，不修改原始 [MindMapProject] 实例。
   static Map<String, dynamic> sanitizeProjectForShare(MindMapProject project) {
-    final cloned =
-        jsonDecode(jsonEncode(project.toJson())) as Map<String, dynamic>;
-    _sanitizeNodesMap(cloned['nodes']);
-    final sheets = cloned['sheets'];
-    if (sheets is List) {
-      for (final sheet in sheets) {
-        if (sheet is Map<String, dynamic>) {
-          _sanitizeNodesMap(sheet['nodes']);
-        }
-      }
-    }
-    return cloned;
-  }
-
-  static void _sanitizeNodesMap(dynamic rawNodes) {
-    if (rawNodes is! Map<String, dynamic>) return;
-    for (final value in rawNodes.values) {
-      if (value is! Map<String, dynamic>) continue;
-
-      final payload = value['payload'];
-      if (payload is Map<String, dynamic>) {
-        payload.remove('imageLocalPath');
-        payload.remove('imageManagedPath');
-        payload.remove('remoteRepoPath');
-        payload.remove('remoteFileSha');
-        payload.remove('remoteContentHash');
-        final thumbKey = payload['thumbnailSourceKey'];
-        if (thumbKey is String && _looksLikeLocalPath(thumbKey)) {
-          payload.remove('thumbnailSourceKey');
-        }
-        final isOnlineViewable = payload['onlineViewable'] == true;
-        String? strippedOnlineUrl;
-        String? strippedDownloadUrl;
-        if (!isOnlineViewable) {
-          strippedOnlineUrl = payload['onlineViewUrl']?.toString().trim();
-          strippedDownloadUrl = payload['onlineDownloadUrl']?.toString().trim();
-          payload.remove('onlineViewUrl');
-          payload.remove('onlineDownloadUrl');
-          payload.remove('remoteFileId');
-          payload.remove('onlineUploadedAt');
-        }
-        final fileRef = payload['fileRef'];
-        if (fileRef is Map<String, dynamic>) {
-          final fallback = fileRef['webFallbackUrl']?.toString().trim();
-          final shouldStripFallback = !isOnlineViewable &&
-              fallback != null &&
-              fallback.isNotEmpty &&
-              ((strippedOnlineUrl != null && fallback == strippedOnlineUrl) ||
-                  (strippedDownloadUrl != null &&
-                      fallback == strippedDownloadUrl) ||
-                  fallback.contains('/api/share/files/'));
-          _sanitizeAttachmentMap(fileRef, keepWebUrl: !shouldStripFallback);
-        }
-      }
-
-      final attachments = value['attachments'];
-      if (attachments is List) {
-        for (final item in attachments) {
-          if (item is Map<String, dynamic>) {
-            _sanitizeAttachmentMap(item);
-          }
-        }
-      }
-
-      final harness = value['harness'];
-      if (harness is Map<String, dynamic>) {
-        harness.remove('workspacePath');
-        harness.remove('resumeCommand');
-      }
-    }
-  }
-
-  static void _sanitizeAttachmentMap(
-    Map<String, dynamic> map, {
-    bool keepWebUrl = true,
-  }) {
-    map.remove('localPath');
-    if (!keepWebUrl) {
-      map.remove('webFallbackUrl');
-    }
-    final isUrl = map['isUrl'] == true;
-    if (!isUrl && map.containsKey('target')) {
-      map['target'] = '';
-    }
-  }
-
-  static bool _looksLikeLocalPath(String value) {
-    return value.contains('/') ||
-        value.contains('\\') ||
-        _windowsDrivePrefix.hasMatch(value);
+    return FilePathSecurity.sanitizeProjectJsonForUntrustedInput(
+      project.toJson(),
+      stripSharePrivateFields: true,
+    );
   }
 
   /// 上传单个标记为「可在线查看」的文件到中转服务 `/api/share/files`。
@@ -603,7 +517,12 @@ class ShareRelayService {
           rawProject['nodes'] is! Map<String, dynamic>) {
         throw const ShareRelayException('分享数据格式异常，无法打开该导图');
       }
-      final project = MindMapProject.fromJson(rawProject);
+      final sanitizedProjectJson =
+          FilePathSecurity.sanitizeProjectJsonForUntrustedInput(
+        rawProject,
+        stripSharePrivateFields: true,
+      );
+      final project = MindMapProject.fromJson(sanitizedProjectJson);
       return FetchedShareResult(
         shareId: data['shareId']?.toString() ?? shareId,
         title: data['title']?.toString() ?? project.name,

@@ -393,14 +393,17 @@ class DrillDownBreadcrumbBar extends StatelessWidget {
   ) {
     final style = Theme.of(context).textTheme.labelLarge!;
     final dir = Directionality.of(context);
+    final textScaler = MediaQuery.textScalerOf(context);
     var total = 0.0;
     for (var i = 0; i < labels.length; i++) {
       final tp = TextPainter(
         text: TextSpan(text: labels[i], style: style),
         textDirection: dir,
+        textScaler: textScaler,
         maxLines: 1,
       )..layout();
       total += tp.width + 20;
+      tp.dispose();
       if (i > 0) total += 20;
     }
     return total.ceilToDouble();
@@ -417,45 +420,67 @@ class DrillDownBreadcrumbBar extends StatelessWidget {
             : node.title.replaceAll('\n', ' ').trim(),
     ];
     final screenW = MediaQuery.sizeOf(context).width;
-    final compact = screenW < 480.0;
-    final maxAllowed =
-        (screenW * (compact ? 0.44 : 0.45)).clamp(110.0, 480.0);
-    final breadcrumbWidth =
-        _measureBreadcrumbsWidth(context, labels).clamp(64.0, maxAllowed);
+    final baseBarHeight = metrics.controlHeight + 6;
+    final labelStyle = Theme.of(context).textTheme.labelLarge;
+    final scaledLineHeight =
+        MediaQuery.textScalerOf(context).scale(labelStyle?.fontSize ?? 14.0) *
+        (labelStyle?.height ?? 1.4);
+    final barHeight = scaledLineHeight + 12.0 > baseBarHeight
+        ? (scaledLineHeight + 12.0).ceilToDouble()
+        : baseBarHeight;
 
-    return AetherFloatingBar(
-      key: const ValueKey('drill_down_banner'),
-      pill: true,
-      height: metrics.controlHeight + 6,
-      elevation: 2,
-      spacing: 6,
-      padding: const EdgeInsets.symmetric(horizontal: 10),
-      children: [
-        AetherIcon(
-          AetherIcons.fullscreen,
-          size: 14,
-          color: colors.primary,
-        ),
-        SizedBox(
-          width: breadcrumbWidth,
-          child: AetherBreadcrumbBar(
-            items: labels,
-            onChanged: (idx) {
-              if (idx >= 0 && idx < breadcrumb.length - 1) {
-                onSelectAncestor(breadcrumb[idx].id);
-              }
-            },
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final availW =
+            constraints.hasBoundedWidth && constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : screenW;
+        final compact = availW < 480.0;
+        final maxAllowed =
+            (availW * (compact ? 0.44 : 0.45)).clamp(110.0, 480.0);
+        final breadcrumbWidth =
+            _measureBreadcrumbsWidth(context, labels).clamp(64.0, maxAllowed);
+
+        return ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: availW),
+          child: AetherFloatingBar(
+            key: const ValueKey('drill_down_banner'),
+            pill: true,
+            height: barHeight,
+            elevation: 2,
+            spacing: 6,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            children: [
+              AetherIcon(
+                AetherIcons.fullscreen,
+                size: 14,
+                color: colors.primary,
+              ),
+              Flexible(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: breadcrumbWidth),
+                  child: AetherBreadcrumbBar(
+                    items: labels,
+                    onChanged: (idx) {
+                      if (idx >= 0 && idx < breadcrumb.length - 1) {
+                        onSelectAncestor(breadcrumb[idx].id);
+                      }
+                    },
+                  ),
+                ),
+              ),
+              AetherButton(
+                key: const ValueKey('exit_drill_down_btn'),
+                label: compact ? '返回全图' : '返回全图 (Esc)',
+                variant: AetherButtonVariant.tonal,
+                tone: AetherTone.neutral,
+                size: AetherControlSize.small,
+                onPressed: onExit,
+              ),
+            ],
           ),
-        ),
-        AetherButton(
-          key: const ValueKey('exit_drill_down_btn'),
-          label: compact ? '返回全图' : '返回全图 (Esc)',
-          variant: AetherButtonVariant.tonal,
-          tone: AetherTone.neutral,
-          size: AetherControlSize.small,
-          onPressed: onExit,
-        ),
-      ],
+        );
+      },
     );
   }
 }

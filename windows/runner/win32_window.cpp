@@ -121,25 +121,19 @@ Win32Window::~Win32Window() {
   Destroy();
 }
 
-bool Win32Window::Create(const std::wstring& title,
-                         const Point& origin,
-                         const Size& size) {
+bool Win32Window::CreateAtPhysicalBounds(const std::wstring& title,
+                                         int x,
+                                         int y,
+                                         int width,
+                                         int height) {
   Destroy();
 
   const wchar_t* window_class =
       WindowClassRegistrar::GetInstance()->GetWindowClass();
 
-  const POINT target_point = {static_cast<LONG>(origin.x),
-                              static_cast<LONG>(origin.y)};
-  HMONITOR monitor = MonitorFromPoint(target_point, MONITOR_DEFAULTTONEAREST);
-  UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
-  double scale_factor = dpi / 96.0;
-
   HWND window = CreateWindow(
-      window_class, title.c_str(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-      Scale(origin.x, scale_factor), Scale(origin.y, scale_factor),
-      Scale(size.width, scale_factor), Scale(size.height, scale_factor),
-      nullptr, nullptr, GetModuleHandle(nullptr), this);
+      window_class, title.c_str(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, x, y,
+      width, height, nullptr, nullptr, GetModuleHandle(nullptr), this);
 
   if (!window) {
     return false;
@@ -148,6 +142,52 @@ bool Win32Window::Create(const std::wstring& title,
   UpdateTheme(window);
 
   return OnCreate();
+}
+
+bool Win32Window::Create(const std::wstring& title,
+                         const Point& origin,
+                         const Size& size) {
+  const POINT target_point = {static_cast<LONG>(origin.x),
+                              static_cast<LONG>(origin.y)};
+  HMONITOR monitor = MonitorFromPoint(target_point, MONITOR_DEFAULTTONEAREST);
+  UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
+  double scale_factor = dpi / 96.0;
+
+  return CreateAtPhysicalBounds(
+      title, Scale(origin.x, scale_factor), Scale(origin.y, scale_factor),
+      Scale(size.width, scale_factor), Scale(size.height, scale_factor));
+}
+
+bool Win32Window::CreateCentered(const std::wstring& title,
+                                 const Size& size) {
+  POINT cursor_pos{};
+  HMONITOR monitor = GetCursorPos(&cursor_pos)
+                         ? MonitorFromPoint(cursor_pos, MONITOR_DEFAULTTONEAREST)
+                         : MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+  UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
+  double scale_factor = dpi / 96.0;
+
+  int window_width = Scale(size.width, scale_factor);
+  int window_height = Scale(size.height, scale_factor);
+
+  MONITORINFO monitor_info{};
+  monitor_info.cbSize = sizeof(monitor_info);
+  if (GetMonitorInfo(monitor, &monitor_info)) {
+    int work_width = monitor_info.rcWork.right - monitor_info.rcWork.left;
+    int work_height = monitor_info.rcWork.bottom - monitor_info.rcWork.top;
+    if (work_width > 0 && window_width > work_width) {
+      window_width = work_width;
+    }
+    if (work_height > 0 && window_height > work_height) {
+      window_height = work_height;
+    }
+    int pos_x = monitor_info.rcWork.left + (work_width - window_width) / 2;
+    int pos_y = monitor_info.rcWork.top + (work_height - window_height) / 2;
+    return CreateAtPhysicalBounds(title, pos_x, pos_y, window_width,
+                                  window_height);
+  }
+
+  return Create(title, Point(10, 10), size);
 }
 
 bool Win32Window::Show() {

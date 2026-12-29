@@ -30,6 +30,7 @@ import '../services/ai_service.dart';
 import '../services/attachment_service.dart';
 import '../services/credential_store.dart';
 import '../services/github_sync_service.dart';
+import '../services/global_search_service.dart';
 import '../services/harness_bridge_service.dart';
 import '../services/media_preview_service.dart';
 import '../services/online_file_service.dart';
@@ -212,6 +213,8 @@ class MindMapController extends ChangeNotifier {
   static const String _prefSurfaceFinish = 'exmind.appearance.surfaceFinish';
   static const String _prefTactileMotion = 'exmind.appearance.tactileMotion';
   static const String _prefAiCanvasEffects = 'exmind.appearance.aiCanvasEffects';
+  static const String _prefSingleCharTypeToEdit =
+      'exmind.appearance.singleCharTypeToEdit';
   static const String _prefDensity = 'exmind.appearance.density';
   static const String _prefAccentSeed = 'exmind.appearance.accentSeed';
   static const String _prefUiScale = 'exmind.appearance.uiScale';
@@ -342,6 +345,7 @@ class MindMapController extends ChangeNotifier {
       await _storage.saveProject(next);
       _projectPreviewCache.remove(id);
       _nonActiveDeliverablesCache.remove(id);
+      GlobalSearchService.invalidateProjectCache(this, id);
       _index = _index.copyWith(
         projects: [
           for (final item in _index.projects)
@@ -385,6 +389,7 @@ class MindMapController extends ChangeNotifier {
     _index = loaded;
     _projectPreviewCache.clear();
     _nonActiveDeliverablesCache.clear();
+    GlobalSearchService.clearCache(this);
     _activeProject = project;
     editingNodeId = null;
     editingReplaceInitialText = null;
@@ -446,6 +451,7 @@ class MindMapController extends ChangeNotifier {
   AetherFinish _surfaceFinish = AetherFinish.dynamic;
   bool _tactileMotionEnabled = true;
   bool _aiCanvasEffectsEnabled = true;
+  bool _singleCharTypeToEditEnabled = true;
   int _aiCanvasEffectSeq = 0;
   final ValueNotifier<AiCanvasEffectEvent?> _aiCanvasEffect =
       ValueNotifier<AiCanvasEffectEvent?>(null);
@@ -501,7 +507,6 @@ class MindMapController extends ChangeNotifier {
   bool _inspectorNotePreview = false;
   List<NodeTemplate> _customTemplates = const <NodeTemplate>[];
   GitHubSyncConfig _githubSyncConfig = const GitHubSyncConfig();
-  bool _isSyncingGitHub = false;
   GitHubPushResult? _pendingSyncConflict;
   Timer? _autoSyncTimer;
   final Set<String> _uploadingOnlineFileNodeIds = <String>{};
@@ -542,7 +547,8 @@ class MindMapController extends ChangeNotifier {
           .toList(growable: false);
 
   GitHubSyncConfig get githubSyncConfig => _githubSyncConfig;
-  bool get isSyncingGitHub => _isSyncingGitHub;
+  bool get _isSyncingGitHub => _isSyncingGitHubNotifier.value;
+  bool get isSyncingGitHub => _isSyncingGitHubNotifier.value;
   GitHubPushResult? get pendingSyncConflict => _pendingSyncConflict;
   bool get _hasPendingSyncConflict => _pendingSyncConflict != null;
   bool get hasPendingSyncConflict => _pendingSyncConflict != null;
@@ -559,7 +565,7 @@ class MindMapController extends ChangeNotifier {
       List<NodeTemplate>.unmodifiable(_customTemplates);
 
   bool isLoading = true;
-  bool isSaving = false;
+  bool get isSaving => _isSavingNotifier.value;
   bool _hasDirtyChanges = false;
   bool _disposed = false;
   Future<void>? _inFlightSave;
@@ -586,6 +592,19 @@ class MindMapController extends ChangeNotifier {
 
   /// 仅供整体界面缩放监听，拖动缩放滑块时只做轻量矩阵变换，零主题重建。
   final ValueNotifier<double> uiScaleListenable = ValueNotifier<double>(1.0);
+
+  /// 仅供 AI 流式草稿、本地保存状态与 GitHub 同步状态监听，避免触发画布整树重建。
+  final ValueNotifier<int> _aiStreamingDraftsRevision = ValueNotifier<int>(0);
+  ValueListenable<int> get aiStreamingDraftsRevision =>
+      _aiStreamingDraftsRevision;
+
+  final ValueNotifier<bool> _isSavingNotifier = ValueNotifier<bool>(false);
+  ValueListenable<bool> get isSavingListenable => _isSavingNotifier;
+
+  final ValueNotifier<bool> _isSyncingGitHubNotifier =
+      ValueNotifier<bool>(false);
+  ValueListenable<bool> get isSyncingGitHubListenable =>
+      _isSyncingGitHubNotifier;
 
   Timer? _appearanceSaveTimer;
   Timer? _surfaceSaveTimer;
@@ -615,6 +634,7 @@ class MindMapController extends ChangeNotifier {
   AetherFinish get surfaceFinish => _surfaceFinish;
   bool get tactileMotionEnabled => _tactileMotionEnabled;
   bool get aiCanvasEffectsEnabled => _aiCanvasEffectsEnabled;
+  bool get singleCharTypeToEditEnabled => _singleCharTypeToEditEnabled;
   ValueListenable<AiCanvasEffectEvent?> get aiCanvasEffectListenable =>
       _aiCanvasEffect;
   ValueListenable<Set<String>> get aiThinkingNodeIdsListenable =>
@@ -1048,13 +1068,18 @@ class MindMapController extends ChangeNotifier {
   }
 
   /// 按需读取项目完整快照（供主页卡片实时绘制微缩矢量导图），基于 updatedAt 自动缓存。
-  Future<MindMapProject?> loadProjectSnapshot(String projectId) async {
+  Future<MindMapProject?> loadProjectSnapshot(
+    String projectId, {
+    bool cachePreview = true,
+  }) async {
     final active = _activeProject;
     if (active != null && active.id == projectId) {
-      _projectPreviewCache.put(projectId, (
-        updatedAt: active.updatedAt,
-        project: active,
-      ));
+      if (cachePreview) {
+        _projectPreviewCache.put(projectId, (
+          updatedAt: active.updatedAt,
+          project: active,
+        ));
+      }
       return active;
     }
     ProjectSummary? summary;
@@ -1070,7 +1095,7 @@ class MindMapController extends ChangeNotifier {
       return cached.project;
     }
     final loaded = await _storage.loadProject(projectId);
-    if (loaded != null) {
+    if (loaded != null && cachePreview) {
       _projectPreviewCache.put(projectId, (
         updatedAt: summary?.updatedAt ?? loaded.updatedAt,
         project: loaded,
@@ -1409,6 +1434,7 @@ class MindMapController extends ChangeNotifier {
       _loadedChatKeys.removeWhere((key) => key.startsWith('${projectId}__'));
       _projectPreviewCache.remove(projectId);
       _nonActiveDeliverablesCache.remove(projectId);
+      GlobalSearchService.invalidateProjectCache(this, projectId);
 
       final remaining =
           _index.projects.where((p) => p.id != projectId).toList();
@@ -2067,8 +2093,8 @@ class MindMapController extends ChangeNotifier {
   }
 
   Future<void> _runFlushLoop({bool scheduleAutoSync = true}) async {
-    isSaving = true;
-    _safeNotify();
+    final prevSaveError = lastSaveError;
+    _setSaving(true);
     try {
       while (_hasDirtyChanges &&
           _activeProject != null &&
@@ -2099,9 +2125,27 @@ class MindMapController extends ChangeNotifier {
         }
       }
     } finally {
-      isSaving = false;
-      _safeNotify();
+      _setSaving(false);
+      if (lastSaveError != prevSaveError) {
+        _safeNotify();
+      }
     }
+  }
+
+  void _bumpAiStreamingDraftsRevision() {
+    if (!_disposed) {
+      _aiStreamingDraftsRevision.value = _aiStreamingDraftsRevision.value + 1;
+    }
+  }
+
+  void _setSaving(bool value) {
+    if (_disposed || _isSavingNotifier.value == value) return;
+    _isSavingNotifier.value = value;
+  }
+
+  void _setSyncingGitHub(bool value) {
+    if (_disposed || _isSyncingGitHubNotifier.value == value) return;
+    _isSyncingGitHubNotifier.value = value;
   }
 
   void _safeNotify() {
@@ -2137,6 +2181,7 @@ class MindMapController extends ChangeNotifier {
     _aiCancelTokens.clear();
     _aiStreamingDrafts.clear();
     _aiContextPreviewCache.clear();
+    GlobalSearchService.clearCache(this);
     _aiService.close();
     _githubSyncService.close();
     unawaited(_harnessBridge.stop());
@@ -2145,6 +2190,9 @@ class MindMapController extends ChangeNotifier {
     uiScaleListenable.dispose();
     _aiCanvasEffect.dispose();
     _aiThinkingNodeIds.dispose();
+    _aiStreamingDraftsRevision.dispose();
+    _isSavingNotifier.dispose();
+    _isSyncingGitHubNotifier.dispose();
     super.dispose();
   }
 }

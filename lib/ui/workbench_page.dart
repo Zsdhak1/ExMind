@@ -170,6 +170,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     return FloatingPdfPipWindow(
       key: ValueKey(node.id),
       node: node,
+      allowOfficeAutomation: !ctrl.isViewingSharedProject,
       viewportSize: size,
       topSafeInset: top,
       bottomSafeInset: bottom,
@@ -3743,6 +3744,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                             'center_overlay_lightbox_${target.id}',
                                           ),
                                           node: target,
+                                          allowOfficeAutomation:
+                                              !ctrl.isViewingSharedProject,
                                           onClose: _closeCenterOverlay,
                                           onOpenExternal: () => unawaited(
                                             _handleOpenFileNodeExternal(
