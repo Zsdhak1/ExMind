@@ -40,13 +40,30 @@ from urllib.request import Request, urlopen
 GITHUB_AUTHORIZE_URL = "https://github.com/login/oauth/authorize"
 GITHUB_TOKEN_URL = "https://github.com/login/oauth/access_token"
 STATE_COOKIE_NAME = "exmind_oauth_state"
+NATIVE_VERIFY_CSRF_COOKIE_NAME = "exmind_native_verify_csrf"
 STATE_TTL_SECONDS = 600
 NATIVE_SESSION_TTL_SECONDS = 300
 NATIVE_COMPLETED_TTL_SECONDS = 120
 NATIVE_MAX_SESSIONS = 2000
 NATIVE_POLL_INTERVAL_MS = 1200
+NATIVE_USER_CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+NATIVE_USER_CODE_LENGTH = 8
+NATIVE_VERIFY_MAX_FAILURES_PER_CSRF_SESSION = 5
+NATIVE_VERIFY_FAILURE_WINDOW_SECONDS = 300.0
+NATIVE_VERIFY_MAX_BACKOFF_SECONDS = 60.0
 NONCE_PATTERN = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
 NATIVE_SESSION_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{16,96}$")
+
+
+def _generate_native_user_code() -> str:
+    raw = "".join(
+        secrets.choice(NATIVE_USER_CODE_ALPHABET) for _ in range(NATIVE_USER_CODE_LENGTH)
+    )
+    return f"{raw[:4]}-{raw[4:]}"
+
+
+def _normalize_native_user_code(raw: str) -> str:
+    return re.sub(r"[\s-]+", "", (raw or "").strip().upper())
 SHARE_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{6,32}$")
 SHARE_PRUNE_INTERVAL_SECONDS = 60.0
 SAFE_INLINE_FILE_MIMES = frozenset(
@@ -429,6 +446,8 @@ class OAuthConfig:
         share_max_total_bytes: int = 256 * 1024 * 1024,
         share_rate_limit_per_min: int = 20,
         native_start_rate_limit_per_min: int = 30,
+        native_verify_rate_limit_per_min: int = 15,
+        allow_legacy_native_oauth: bool = True,
         share_default_ttl_hours: int = 72,
         share_max_ttl_hours: int = 168,
         share_file_store_dir: str | None = None,
@@ -458,6 +477,8 @@ class OAuthConfig:
         self.share_max_total_bytes = max(1, int(share_max_total_bytes))
         self.share_rate_limit_per_min = max(1, int(share_rate_limit_per_min))
         self.native_start_rate_limit_per_min = max(1, int(native_start_rate_limit_per_min))
+        self.native_verify_rate_limit_per_min = max(1, int(native_verify_rate_limit_per_min))
+        self.allow_legacy_native_oauth = bool(allow_legacy_native_oauth)
         self.share_default_ttl_hours = max(1, int(share_default_ttl_hours))
         self.share_max_ttl_hours = max(
             self.share_default_ttl_hours, int(share_max_ttl_hours)
@@ -551,6 +572,10 @@ class OAuthConfig:
             if secure_flag
             else public_base.startswith("https://")
         )
+        legacy_native_flag = (
+            os.environ.get("ALLOW_LEGACY_NATIVE_OAUTH", "true").strip().lower()
+        )
+        allow_legacy_native_oauth = legacy_native_flag not in ("0", "false", "no")
         return cls(
             client_id=os.environ.get("GITHUB_CLIENT_ID", ""),
             client_secret=os.environ.get("GITHUB_CLIENT_SECRET", ""),
@@ -571,6 +596,10 @@ class OAuthConfig:
             native_start_rate_limit_per_min=int(
                 os.environ.get("NATIVE_START_RATE_LIMIT_PER_MIN", "30")
             ),
+            native_verify_rate_limit_per_min=int(
+                os.environ.get("NATIVE_VERIFY_RATE_LIMIT_PER_MIN", "15")
+            ),
+            allow_legacy_native_oauth=allow_legacy_native_oauth,
             share_default_ttl_hours=int(os.environ.get("SHARE_DEFAULT_TTL_HOURS", "72")),
             share_max_ttl_hours=int(os.environ.get("SHARE_MAX_TTL_HOURS", "168")),
             share_file_store_dir=os.environ.get("SHARE_FILE_STORE_DIR", "").strip() or None,
@@ -638,7 +667,12 @@ class NativeOAuthSessionStore:
             for sid, _ in ordered[:drop_count]:
                 self._sessions.pop(sid, None)
 
-    def create_session(self, *, platform: str = "android") -> dict[str, Any]:
+    def create_session(
+        self,
+        *,
+        platform: str = "android",
+        require_user_code: bool = True,
+    ) -> dict[str, Any]:
         norm_platform = platform.strip().lower()
         if norm_platform not in ("android", "desktop", "ios"):
             norm_platform = "android"
@@ -646,11 +680,31 @@ class NativeOAuthSessionStore:
         session_id = secrets.token_urlsafe(24)
         poll_secret = secrets.token_urlsafe(32)
         poll_secret_hash = hashlib.sha256(poll_secret.encode("utf-8")).hexdigest()
+        user_code: str | None = None
+        user_code_hash = ""
         with self._lock:
             self._prune_locked(now)
+            if require_user_code:
+                active_code_hashes = {
+                    str(item.get("userCodeHash", ""))
+                    for item in self._sessions.values()
+                    if item.get("userCodeHash")
+                }
+                user_code = _generate_native_user_code()
+                user_code_hash = hashlib.sha256(
+                    _normalize_native_user_code(user_code).encode("utf-8")
+                ).hexdigest()
+                while user_code_hash in active_code_hashes:
+                    user_code = _generate_native_user_code()
+                    user_code_hash = hashlib.sha256(
+                        _normalize_native_user_code(user_code).encode("utf-8")
+                    ).hexdigest()
             self._sessions[session_id] = {
                 "sessionId": session_id,
                 "pollSecretHash": poll_secret_hash,
+                "requireUserCode": bool(require_user_code),
+                "userCodeHash": user_code_hash,
+                "codeConsumed": False,
                 "platform": norm_platform,
                 "status": "pending",
                 "accessToken": None,
@@ -658,13 +712,56 @@ class NativeOAuthSessionStore:
                 "createdAt": now,
                 "expiresAt": now + self._pending_ttl,
             }
-        return {
+        result: dict[str, Any] = {
             "sessionId": session_id,
             "pollSecret": poll_secret,
             "platform": norm_platform,
             "expiresIn": self._pending_ttl,
             "pollIntervalMs": NATIVE_POLL_INTERVAL_MS,
         }
+        if user_code is not None:
+            result["userCode"] = user_code
+        return result
+
+    def verify_and_consume_user_code(
+        self,
+        raw_user_code: str,
+    ) -> tuple[str, dict[str, Any] | None]:
+        normalized = _normalize_native_user_code(raw_user_code)
+        if not normalized:
+            return ("empty", None)
+        submitted_hash = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+        now = time.time()
+        with self._lock:
+            self._prune_locked(now)
+            matched_sid: str | None = None
+            for sid, item in self._sessions.items():
+                if (
+                    item.get("status") != "pending"
+                    or not item.get("requireUserCode")
+                    or item.get("codeConsumed")
+                ):
+                    continue
+                expected_hash = str(item.get("userCodeHash") or "")
+                if not expected_hash:
+                    continue
+                if hmac.compare_digest(expected_hash, submitted_hash):
+                    matched_sid = sid
+
+            if matched_sid is not None:
+                matched = self._sessions[matched_sid]
+                matched["codeConsumed"] = True
+                matched["userCodeHash"] = ""
+                return (
+                    "ok",
+                    {
+                        "sessionId": matched["sessionId"],
+                        "platform": matched["platform"],
+                    },
+                )
+
+            # Never mutate or invalidate other users' pending sessions on mismatch.
+            return ("invalid", None)
 
     def get_pending(self, session_id: str) -> dict[str, Any] | None:
         if not NATIVE_SESSION_ID_PATTERN.match(session_id):
@@ -675,10 +772,26 @@ class NativeOAuthSessionStore:
             item = self._sessions.get(session_id)
             if item is None or item.get("status") != "pending":
                 return None
+            # Never allow v2 userCode-protected sessions to downgrade onto legacy login.
+            if item.get("requireUserCode"):
+                return None
             return {
                 "sessionId": item["sessionId"],
                 "platform": item["platform"],
             }
+
+    def is_v2_pending(self, session_id: str) -> bool:
+        if not NATIVE_SESSION_ID_PATTERN.match(session_id):
+            return False
+        now = time.time()
+        with self._lock:
+            self._prune_locked(now)
+            item = self._sessions.get(session_id)
+            return bool(
+                item is not None
+                and item.get("status") == "pending"
+                and item.get("requireUserCode")
+            )
 
     def complete_session(
         self,
@@ -694,6 +807,8 @@ class NativeOAuthSessionStore:
             self._prune_locked(now)
             item = self._sessions.get(session_id)
             if item is None or item.get("status") != "pending":
+                return False
+            if item.get("requireUserCode") and not item.get("codeConsumed"):
                 return False
             if access_token:
                 item["status"] = "authorized"
@@ -805,6 +920,114 @@ class _RateLimiter:
                 return False
             dq.append(ts)
             return True
+
+
+class _VerifyFailureTracker:
+    """Thread-safe per-IP progressive backoff and per-CSRF-session failure limiter.
+
+    Protects /auth/github/native/verify against brute-force guessing without
+    ever mutating or locking unrelated users' pending OAuth sessions.
+    """
+
+    def __init__(
+        self,
+        *,
+        max_csrf_failures: int = NATIVE_VERIFY_MAX_FAILURES_PER_CSRF_SESSION,
+        window_seconds: float = NATIVE_VERIFY_FAILURE_WINDOW_SECONDS,
+        max_backoff_seconds: float = NATIVE_VERIFY_MAX_BACKOFF_SECONDS,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._max_csrf_failures = max(1, int(max_csrf_failures))
+        self._window_seconds = max(10.0, float(window_seconds))
+        self._max_backoff_seconds = max(1.0, float(max_backoff_seconds))
+        self._clock = clock
+        self._lock = threading.Lock()
+        # ip -> (failure_count, last_failure_at, blocked_until)
+        self._ip_state: dict[str, tuple[int, float, float]] = {}
+        # csrf_sid -> (failure_count, last_failure_at)
+        self._csrf_state: dict[str, tuple[int, float]] = {}
+        self._last_prune_at = 0.0
+
+    def _prune_locked(self, now: float) -> None:
+        if now - self._last_prune_at < 60.0 and len(self._ip_state) < 4096 and len(self._csrf_state) < 4096:
+            return
+        self._last_prune_at = now
+        cutoff = now - self._window_seconds
+        for ip in [k for k, (_, last_at, blocked_until) in self._ip_state.items() if last_at < cutoff and blocked_until <= now]:
+            self._ip_state.pop(ip, None)
+        for sid in [k for k, (_, last_at) in self._csrf_state.items() if last_at < cutoff]:
+            self._csrf_state.pop(sid, None)
+        while len(self._ip_state) >= 4096:
+            self._ip_state.pop(next(iter(self._ip_state)))
+        while len(self._csrf_state) >= 4096:
+            self._csrf_state.pop(next(iter(self._csrf_state)))
+
+    def ip_retry_after(self, ip: str) -> int:
+        now = self._clock()
+        with self._lock:
+            self._prune_locked(now)
+            entry = self._ip_state.get(ip)
+            if entry is None:
+                return 0
+            _, _, blocked_until = entry
+            remaining = blocked_until - now
+            if remaining <= 0:
+                return 0
+            return max(1, int(remaining + 0.999))
+
+    def is_csrf_locked(self, csrf_sid: str) -> bool:
+        if not csrf_sid:
+            return False
+        now = self._clock()
+        with self._lock:
+            self._prune_locked(now)
+            entry = self._csrf_state.get(csrf_sid)
+            if entry is None:
+                return False
+            count, last_at = entry
+            if now - last_at > self._window_seconds:
+                self._csrf_state.pop(csrf_sid, None)
+                return False
+            return count >= self._max_csrf_failures
+
+    def record_failure(self, ip: str, csrf_sid: str) -> tuple[bool, int]:
+        """Records a failed userCode attempt.
+
+        Returns (csrf_locked, ip_retry_after_seconds).
+        """
+        now = self._clock()
+        with self._lock:
+            self._prune_locked(now)
+
+            prev_ip = self._ip_state.get(ip)
+            if prev_ip is None or (now - prev_ip[1]) > self._window_seconds:
+                ip_count = 1
+            else:
+                ip_count = prev_ip[0] + 1
+            backoff = 0.0
+            if ip_count >= 3:
+                backoff = min(self._max_backoff_seconds, float(2 ** (ip_count - 2)))
+            blocked_until = now + backoff
+            self._ip_state[ip] = (ip_count, now, blocked_until)
+
+            csrf_locked = False
+            if csrf_sid:
+                prev_csrf = self._csrf_state.get(csrf_sid)
+                if prev_csrf is None or (now - prev_csrf[1]) > self._window_seconds:
+                    csrf_count = 1
+                else:
+                    csrf_count = prev_csrf[0] + 1
+                self._csrf_state[csrf_sid] = (csrf_count, now)
+                csrf_locked = csrf_count >= self._max_csrf_failures
+
+            retry_after = max(1, int(backoff + 0.999)) if backoff > 0 else 0
+            return (csrf_locked, retry_after)
+
+    def record_success(self, ip: str, csrf_sid: str) -> None:
+        with self._lock:
+            self._ip_state.pop(ip, None)
+            if csrf_sid:
+                self._csrf_state.pop(csrf_sid, None)
 
 
 class ShareStore:
@@ -1865,6 +2088,82 @@ def _render_native_result_html(
     return page.encode("utf-8")
 
 
+def _render_native_verify_html(
+    *,
+    csrf_token: str,
+    error_message: str | None = None,
+) -> bytes:
+    escaped_csrf = html.escape(csrf_token, quote=True)
+    error_html = ""
+    if error_message:
+        error_html = f'<div class="alert" role="alert">{html.escape(error_message)}</div>'
+
+    page = f"""<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>验证 ExMind 登录授权码 - ExMind</title>
+<style>
+  body {{
+    margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+    background: #0f1117; color: #e5e7eb; padding: 24px; box-sizing: border-box;
+  }}
+  .card {{
+    max-width: 420px; width: 100%; padding: 28px 24px; border-radius: 16px;
+    background: #171b24; border: 1px solid rgba(255,255,255,0.08); text-align: center;
+  }}
+  h1 {{ margin: 0 0 10px; font-size: 19px; color: #f8fafc; }}
+  p {{ margin: 0; font-size: 14px; line-height: 1.6; color: #cbd5e1; }}
+  .alert {{
+    margin-top: 14px; padding: 10px 12px; border-radius: 10px;
+    background: rgba(220, 38, 38, 0.14); border: 1px solid rgba(248, 113, 113, 0.35);
+    color: #fca5a5; font-size: 13px; line-height: 1.5; text-align: left;
+  }}
+  form {{ margin-top: 18px; display: flex; flex-direction: column; gap: 12px; }}
+  label {{
+    text-align: left; font-size: 12.5px; color: #94a3b8; font-weight: 500;
+  }}
+  input[type="text"] {{
+    width: 100%; box-sizing: border-box; padding: 12px 14px; border-radius: 10px;
+    border: 1px solid rgba(255,255,255,0.16); background: #0f131c; color: #f8fafc;
+    font-size: 20px; font-weight: 700; letter-spacing: 3px; text-align: center;
+    text-transform: uppercase; font-family: "Cascadia Mono", Consolas, monospace;
+    outline: none;
+  }}
+  input[type="text"]:focus {{
+    border-color: #3b82f6; box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.25);
+  }}
+  .btn {{
+    display: inline-block; width: 100%; padding: 11px 22px; border-radius: 10px;
+    border: none; font-size: 14px; font-weight: 600; cursor: pointer;
+  }}
+  .btn.primary {{ background: #2563eb; color: #ffffff; }}
+  .btn.primary:hover {{ background: #1d4ed8; }}
+  .hint {{ margin-top: 14px; font-size: 12px; color: #94a3b8; line-height: 1.5; }}
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>验证 ExMind 登录授权码</h1>
+    <p>请输入 ExMind 应用中显示的 8 位一次性授权码，以确认本次登录由本人设备发起。</p>
+    {error_html}
+    <form method="post" action="/auth/github/native/verify" autocomplete="off">
+      <input type="hidden" name="csrf_token" value="{escaped_csrf}">
+      <label for="user_code">一次性授权码</label>
+      <input id="user_code" name="user_code" type="text" inputmode="text"
+             autocomplete="one-time-code" autocapitalize="characters"
+             spellcheck="false" maxlength="16" placeholder="ABCD-EFGH" required autofocus>
+      <button type="submit" class="btn primary">验证并前往 GitHub 授权</button>
+    </form>
+    <p class="hint">若您未在 ExMind 中发起登录，请直接关闭此页面。</p>
+  </div>
+</body>
+</html>"""
+    return page.encode("utf-8")
+
+
 def build_handler_class(
     config: OAuthConfig,
     exchanger: TokenExchanger = default_exchange_code,
@@ -1873,6 +2172,7 @@ def build_handler_class(
     native_store: NativeOAuthSessionStore | None = None,
     release_fetcher: ReleaseFetcher | None = None,
     release_cache: ReleaseCacheStore | None = None,
+    verify_failure_tracker: _VerifyFailureTracker | None = None,
 ) -> type[BaseHTTPRequestHandler]:
     store = share_store or ShareStore(
         config.share_store_dir,
@@ -1902,6 +2202,10 @@ def build_handler_class(
     native_start_limiter = _RateLimiter(
         config.native_start_rate_limit_per_min, window_seconds=60.0
     )
+    native_verify_limiter = _RateLimiter(
+        config.native_verify_rate_limit_per_min, window_seconds=60.0
+    )
+    failure_tracker = verify_failure_tracker or _VerifyFailureTracker()
 
     class ExMindOAuthHandler(BaseHTTPRequestHandler):
         # Never log query strings (which contain temporary OAuth codes) or tokens.
@@ -1973,14 +2277,22 @@ def build_handler_class(
             *,
             clear_cookie: bool = False,
             set_cookie: str | None = None,
+            csp: str | None = None,
+            frame_deny: bool = False,
+            retry_after: int | None = None,
         ) -> None:
             self.send_response(status)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.send_header(
                 "Content-Security-Policy",
-                "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
+                csp
+                or "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
             )
+            if frame_deny:
+                self.send_header("X-Frame-Options", "DENY")
+            if retry_after is not None and retry_after > 0:
+                self.send_header("Retry-After", str(int(retry_after)))
             self._send_common_security_headers()
             if set_cookie:
                 self.send_header("Set-Cookie", set_cookie)
@@ -1993,6 +2305,18 @@ def build_handler_class(
             parts = [
                 f"{STATE_COOKIE_NAME}={value}",
                 "Path=/auth/github",
+                f"Max-Age={max_age}",
+                "HttpOnly",
+                "SameSite=Lax",
+            ]
+            if config.secure_cookie:
+                parts.append("Secure")
+            return "; ".join(parts)
+
+        def _format_verify_csrf_cookie(self, value: str, *, max_age: int) -> str:
+            parts = [
+                f"{NATIVE_VERIFY_CSRF_COOKIE_NAME}={value}",
+                "Path=/auth/github/native/verify",
                 f"Max-Age={max_age}",
                 "HttpOnly",
                 "SameSite=Lax",
@@ -2036,7 +2360,13 @@ def build_handler_class(
                 self._handle_share_create()
                 return
             if parsed.path == "/auth/github/native/start":
-                self._handle_native_start()
+                self._handle_native_start(v2=False)
+                return
+            if parsed.path == "/auth/github/native/v2/start":
+                self._handle_native_start(v2=True)
+                return
+            if parsed.path == "/auth/github/native/verify":
+                self._handle_native_verify_post()
                 return
             if parsed.path == "/auth/github/native/poll":
                 self._handle_native_poll()
@@ -2118,8 +2448,12 @@ def build_handler_class(
                         "ok": True,
                         "configured": config.is_configured,
                         "nativeSupported": True,
+                        "nativeV2Supported": True,
+                        "legacyNativeSupported": config.allow_legacy_native_oauth,
                         "loginUrl": f"{config.public_base_url}/auth/github/login",
                         "nativeStartUrl": f"{config.public_base_url}/auth/github/native/start",
+                        "nativeV2StartUrl": f"{config.public_base_url}/auth/github/native/v2/start",
+                        "nativeVerifyUrl": f"{config.public_base_url}/auth/github/native/verify",
                         "callbackUrl": config.callback_url,
                         "scope": config.scope,
                     },
@@ -2129,6 +2463,10 @@ def build_handler_class(
 
             if path == "/auth/github/login":
                 self._handle_login(query)
+                return
+
+            if path == "/auth/github/native/verify":
+                self._handle_native_verify_get()
                 return
 
             if path == "/auth/github/callback":
@@ -2515,7 +2853,7 @@ def build_handler_class(
                 return None
             return parsed if isinstance(parsed, dict) else None
 
-        def _handle_native_start(self) -> None:
+        def _handle_native_start(self, *, v2: bool = True) -> None:
             if not native_start_limiter.allow(self._client_ip()):
                 self._send_json(
                     HTTPStatus.TOO_MANY_REQUESTS,
@@ -2536,6 +2874,16 @@ def build_handler_class(
                     },
                 )
                 return
+            if not v2 and not config.allow_legacy_native_oauth:
+                self._send_json(
+                    HTTPStatus.GONE,
+                    {
+                        "ok": False,
+                        "error": "legacy_native_disabled",
+                        "message": "旧版原生 OAuth 登录协议已下线，请更新至最新版 ExMind 客户端",
+                    },
+                )
+                return
             body = self._read_small_json_body()
             if body is None:
                 self._send_json(
@@ -2544,7 +2892,26 @@ def build_handler_class(
                 )
                 return
             platform = str(body.get("platform") or "android")
-            created = native_sessions.create_session(platform=platform)
+            created = native_sessions.create_session(
+                platform=platform,
+                require_user_code=v2,
+            )
+            if v2:
+                verification_url = f"{config.public_base_url}/auth/github/native/verify"
+                self._send_json(
+                    HTTPStatus.CREATED,
+                    {
+                        "ok": True,
+                        "sessionId": created["sessionId"],
+                        "pollSecret": created["pollSecret"],
+                        "userCode": created["userCode"],
+                        "verificationUrl": verification_url,
+                        "expiresIn": created["expiresIn"],
+                        "pollIntervalMs": created["pollIntervalMs"],
+                    },
+                )
+                return
+
             login_url = (
                 f"{config.public_base_url}/auth/github/login?"
                 + urlencode({"mode": "native", "session": created["sessionId"]})
@@ -2560,6 +2927,219 @@ def build_handler_class(
                     "pollIntervalMs": created["pollIntervalMs"],
                 },
             )
+
+        def _send_verify_form(
+            self,
+            status: int,
+            *,
+            error_message: str | None = None,
+            csrf_sid: str | None = None,
+            retry_after: int | None = None,
+        ) -> None:
+            sid = csrf_sid or secrets.token_urlsafe(16)
+            csrf_token = secrets.token_urlsafe(32)
+            csrf_cookie_val = config.sign_state_cookie(
+                {
+                    "sid": sid,
+                    "csrf": csrf_token,
+                    "exp": int(time.time()) + STATE_TTL_SECONDS,
+                }
+            )
+            body = _render_native_verify_html(
+                csrf_token=csrf_token,
+                error_message=error_message,
+            )
+            self._send_html(
+                status,
+                body,
+                set_cookie=self._format_verify_csrf_cookie(
+                    csrf_cookie_val, max_age=STATE_TTL_SECONDS
+                ),
+                csp=(
+                    "default-src 'none'; style-src 'unsafe-inline'; "
+                    "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+                ),
+                frame_deny=True,
+                retry_after=retry_after,
+            )
+
+        def _read_small_form_body(self, max_bytes: int = 4096) -> dict[str, list[str]] | None:
+            raw_len = self.headers.get("Content-Length")
+            if raw_len is None:
+                return {}
+            try:
+                content_length = int(raw_len.strip())
+            except ValueError:
+                return None
+            if content_length < 0 or content_length > max_bytes:
+                return None
+            if content_length == 0:
+                return {}
+            raw = self.rfile.read(content_length)
+            try:
+                text = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                return None
+            return parse_qs(text, keep_blank_values=True)
+
+        def _handle_native_verify_get(self) -> None:
+            if not config.is_configured:
+                body = _render_result_html(
+                    title="OAuth 尚未配置完成",
+                    message=(
+                        "服务端尚未填写 GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET。"
+                        "请在服务器 /etc/exmind-oauth.env 中补齐并重启 exmind-oauth 服务。"
+                    ),
+                    is_error=True,
+                )
+                self._send_html(HTTPStatus.SERVICE_UNAVAILABLE, body, frame_deny=True)
+                return
+            self._send_verify_form(HTTPStatus.OK)
+
+        def _handle_native_verify_post(self) -> None:
+            client_ip = self._client_ip()
+            if not native_verify_limiter.allow(client_ip):
+                self._send_verify_form(
+                    HTTPStatus.TOO_MANY_REQUESTS,
+                    error_message="验证请求过于频繁，请稍后再试。",
+                )
+                return
+            if not config.is_configured:
+                body = _render_result_html(
+                    title="OAuth 尚未配置完成",
+                    message=(
+                        "服务端尚未填写 GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET。"
+                        "请在服务器 /etc/exmind-oauth.env 中补齐并重启 exmind-oauth 服务。"
+                    ),
+                    is_error=True,
+                )
+                self._send_html(HTTPStatus.SERVICE_UNAVAILABLE, body, frame_deny=True)
+                return
+
+            form = self._read_small_form_body()
+            if form is None:
+                self._send_verify_form(
+                    HTTPStatus.BAD_REQUEST,
+                    error_message="提交的数据格式无效，请重试。",
+                )
+                return
+
+            raw_cookie_header = self.headers.get("Cookie", "")
+            cookie_jar = SimpleCookie()
+            try:
+                cookie_jar.load(raw_cookie_header)
+            except Exception:
+                cookie_jar = SimpleCookie()
+            csrf_morsel = cookie_jar.get(NATIVE_VERIFY_CSRF_COOKIE_NAME)
+            csrf_payload = (
+                config.verify_state_cookie(csrf_morsel.value)
+                if csrf_morsel is not None
+                else None
+            )
+            form_csrf = (form.get("csrf_token") or [""])[0].strip()
+            cookie_csrf = (
+                str(csrf_payload.get("csrf", ""))
+                if isinstance(csrf_payload, dict)
+                else ""
+            )
+            csrf_sid = (
+                str(csrf_payload.get("sid", ""))
+                if isinstance(csrf_payload, dict)
+                else ""
+            )
+            if (
+                not cookie_csrf
+                or not csrf_sid
+                or not form_csrf
+                or not hmac.compare_digest(cookie_csrf, form_csrf)
+            ):
+                self._send_verify_form(
+                    HTTPStatus.FORBIDDEN,
+                    error_message="安全校验失败或页面已过期，请重新输入授权码。",
+                )
+                return
+
+            ip_wait = failure_tracker.ip_retry_after(client_ip)
+            if ip_wait > 0:
+                self._send_verify_form(
+                    HTTPStatus.TOO_MANY_REQUESTS,
+                    error_message=f"验证错误次数过多，请在 {ip_wait} 秒后重试。",
+                    csrf_sid=csrf_sid,
+                    retry_after=ip_wait,
+                )
+                return
+
+            if failure_tracker.is_csrf_locked(csrf_sid):
+                self._send_verify_form(
+                    HTTPStatus.TOO_MANY_REQUESTS,
+                    error_message="当前验证页面错误次数过多，请刷新页面后重新输入授权码。",
+                    csrf_sid=csrf_sid,
+                )
+                return
+
+            raw_user_code = (form.get("user_code") or [""])[0]
+            outcome, pending = native_sessions.verify_and_consume_user_code(raw_user_code)
+            if outcome == "empty":
+                self._send_verify_form(
+                    HTTPStatus.BAD_REQUEST,
+                    error_message="请输入 ExMind 中显示的 8 位授权码。",
+                    csrf_sid=csrf_sid,
+                )
+                return
+            if outcome != "ok" or pending is None:
+                csrf_locked, retry_after = failure_tracker.record_failure(
+                    client_ip, csrf_sid
+                )
+                if csrf_locked:
+                    self._send_verify_form(
+                        HTTPStatus.TOO_MANY_REQUESTS,
+                        error_message="当前验证页面错误次数过多，请刷新页面后重新输入授权码。",
+                        csrf_sid=csrf_sid,
+                        retry_after=retry_after or None,
+                    )
+                    return
+                self._send_verify_form(
+                    HTTPStatus.BAD_REQUEST,
+                    error_message="授权码无效或已过期，请核对 ExMind 中显示的授权码后重试。",
+                    csrf_sid=csrf_sid,
+                    retry_after=retry_after or None,
+                )
+                return
+
+            failure_tracker.record_success(client_ip, csrf_sid)
+
+            state = secrets.token_urlsafe(32)
+            cookie_token = config.sign_state_cookie(
+                {
+                    "state": state,
+                    "mode": "native",
+                    "sessionId": pending["sessionId"],
+                    "platform": pending["platform"],
+                    "exp": int(time.time()) + STATE_TTL_SECONDS,
+                }
+            )
+            authorize_params = urlencode(
+                {
+                    "client_id": config.client_id,
+                    "redirect_uri": config.callback_url,
+                    "scope": config.scope,
+                    "state": state,
+                }
+            )
+            location = f"{GITHUB_AUTHORIZE_URL}?{authorize_params}"
+            self.send_response(HTTPStatus.FOUND)
+            self.send_header("Location", location)
+            self.send_header(
+                "Set-Cookie",
+                self._format_state_cookie(cookie_token, max_age=STATE_TTL_SECONDS),
+            )
+            self.send_header(
+                "Set-Cookie",
+                self._format_verify_csrf_cookie("", max_age=0),
+            )
+            self.send_header("X-Frame-Options", "DENY")
+            self._send_common_security_headers()
+            self.end_headers()
 
         def _handle_native_poll(self) -> None:
             body = self._read_small_json_body()
@@ -2589,7 +3169,31 @@ def build_handler_class(
 
             mode = (query.get("mode") or ["web"])[0].strip().lower()
             if mode == "native":
+                if not config.allow_legacy_native_oauth:
+                    body = _render_native_result_html(
+                        title="请更新 ExMind 客户端",
+                        message=(
+                            "旧版直跳授权链接已停用。请更新至最新版 ExMind，并通过授权码验证页面"
+                            "（/auth/github/native/verify）输入应用内显示的一次性授权码完成登录。"
+                        ),
+                        is_error=True,
+                    )
+                    self._send_html(HTTPStatus.BAD_REQUEST, body, frame_deny=True)
+                    return
+
                 session_id = (query.get("session") or [""])[0].strip()
+                if native_sessions.is_v2_pending(session_id):
+                    body = _render_native_result_html(
+                        title="请通过授权码页面验证",
+                        message=(
+                            "当前登录会话需在授权码验证页面（/auth/github/native/verify）"
+                            "输入 ExMind 中显示的 8 位一次性授权码后继续。"
+                        ),
+                        is_error=True,
+                    )
+                    self._send_html(HTTPStatus.BAD_REQUEST, body, frame_deny=True)
+                    return
+
                 pending = native_sessions.get_pending(session_id)
                 if pending is None:
                     body = _render_native_result_html(
@@ -2597,8 +3201,9 @@ def build_handler_class(
                         message="此次授权链接已过期或已完成，请返回 ExMind 重新点击登录。",
                         is_error=True,
                     )
-                    self._send_html(HTTPStatus.BAD_REQUEST, body)
+                    self._send_html(HTTPStatus.BAD_REQUEST, body, frame_deny=True)
                     return
+
                 state = secrets.token_urlsafe(32)
                 cookie_token = config.sign_state_cookie(
                     {
