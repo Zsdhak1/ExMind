@@ -72,8 +72,9 @@ class RichNodeCollapsedRow extends StatelessWidget {
     }
 
     final fg = isInverted ? textColor : scheme.onSurface;
-    final mutedFg =
-        isInverted ? textColor.withValues(alpha: 0.78) : scheme.onSurfaceVariant;
+    final mutedFg = isInverted
+        ? textColor.withValues(alpha: 0.78)
+        : scheme.onSurfaceVariant;
 
     return Row(
       children: [
@@ -180,22 +181,25 @@ class ImageNodeBody extends StatelessWidget {
     final webUrl = payload?.imageWebUrl?.trim();
     final hasLocal = localPath != null && localFileExistsSync(localPath);
     final hasWebUrl = webUrl != null && webUrl.isNotEmpty;
-    final cachedThumb = ThumbnailService.instance.resolveFromPayloadSync(payload);
+    final cachedThumb = ThumbnailService.instance.resolveFromPayloadSync(
+      payload,
+    );
     final isShowingThumbOnly = !hasLocal && !hasWebUrl && cachedThumb != null;
 
     final ImageProvider<Object>? provider = hasLocal
         ? createLocalFileImageProvider(localPath, cacheWidth: cacheW)
         : (hasWebUrl
-            ? ResizeImage(
-                NetworkImage(webUrl),
-                width: cacheW,
-                allowUpscaling: false,
-              )
-            : cachedThumb?.memoryImage);
+              ? ResizeImage(
+                  NetworkImage(webUrl),
+                  width: cacheW,
+                  allowUpscaling: false,
+                )
+              : cachedThumb?.memoryImage);
 
     final fg = isInverted ? textColor : scheme.onSurface;
-    final mutedFg =
-        isInverted ? textColor.withValues(alpha: 0.78) : scheme.onSurfaceVariant;
+    final mutedFg = isInverted
+        ? textColor.withValues(alpha: 0.78)
+        : scheme.onSurfaceVariant;
     final stageBg = isDark
         ? Colors.black.withValues(alpha: 0.24)
         : scheme.onSurface.withValues(alpha: 0.04);
@@ -253,8 +257,8 @@ class ImageNodeBody extends StatelessWidget {
                       label: localPath == null
                           ? '未绑定图片路径'
                           : (MediaPreviewService.instance.supportsLocalMedia
-                              ? '图片已移动或不存在'
-                              : '暂无云端缩略图（点右侧重选或桌面端同步）'),
+                                ? '图片已移动或不存在'
+                                : '暂无云端缩略图（点右侧重选或桌面端同步）'),
                       fg: mutedFg,
                       accentColor: accentColor,
                       onRelocate: onRelocateMedia,
@@ -357,7 +361,7 @@ class FileNodeBody extends StatelessWidget {
   final VoidCallback onToggleContentCollapsed;
   final ValueChanged<FileNodeDisplayMode> onToggleDisplayMode;
   final void Function(int page, {int? pageCount, double? aspectRatio})
-      onChangePage;
+  onChangePage;
   final VoidCallback onOpenFile;
   final VoidCallback onOpenLightbox;
   final VoidCallback? onTapPreview;
@@ -392,8 +396,7 @@ class FileNodeBody extends StatelessWidget {
       textColor: textColor,
       isInverted: isInverted,
       onToggleContentCollapsed: onToggleContentCollapsed,
-      onSwitchToBadge: () =>
-          onToggleDisplayMode(FileNodeDisplayMode.badgeCard),
+      onSwitchToBadge: () => onToggleDisplayMode(FileNodeDisplayMode.badgeCard),
       onChangePage: onChangePage,
       onOpenFile: onOpenFile,
       onOpenLightbox: onOpenLightbox,
@@ -437,15 +440,17 @@ class _FileBadgeCardView extends StatelessWidget {
     final localPath = fileRef?.localPath?.trim();
     final hasOnlineSource =
         payload?.onlineViewable == true && payload?.hasOnlineSource == true;
-    final isMissingLocal = !hasOnlineSource &&
+    final isMissingLocal =
+        !hasOnlineSource &&
         localPath != null &&
         localPath.isNotEmpty &&
         MediaPreviewService.instance.supportsLocalMedia &&
         !localFileExistsSync(localPath);
 
     final fg = isInverted ? textColor : scheme.onSurface;
-    final mutedFg =
-        isInverted ? textColor.withValues(alpha: 0.78) : scheme.onSurfaceVariant;
+    final mutedFg = isInverted
+        ? textColor.withValues(alpha: 0.78)
+        : scheme.onSurfaceVariant;
 
     return Row(
       crossAxisAlignment: CrossAxisAlignment.center,
@@ -455,7 +460,9 @@ class _FileBadgeCardView extends StatelessWidget {
           height: 38,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: (isInverted ? textColor : badgeColor).withValues(alpha: 0.14),
+            color: (isInverted ? textColor : badgeColor).withValues(
+              alpha: 0.14,
+            ),
             borderRadius: BorderRadius.circular(8),
           ),
           child: Text(
@@ -511,21 +518,20 @@ class _FileBadgeCardView extends StatelessWidget {
                   if (payload?.onlineViewable == true) ...[
                     const SizedBox(width: 5),
                     ExMindTooltip(
-                      message: hasOnlineSource
-                          ? '已允许在线查看并同步'
-                          : '已标记可在线查看（待上传）',
+                      message: hasOnlineSource ? '已允许在线查看并同步' : '已标记可在线查看（待上传）',
                       child: Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 4.5,
                           vertical: 1,
                         ),
                         decoration: BoxDecoration(
-                          color: (isInverted
-                                  ? textColor
-                                  : (hasOnlineSource
-                                      ? accentColor
-                                      : scheme.onSurfaceVariant))
-                              .withValues(alpha: 0.14),
+                          color:
+                              (isInverted
+                                      ? textColor
+                                      : (hasOnlineSource
+                                            ? accentColor
+                                            : scheme.onSurfaceVariant))
+                                  .withValues(alpha: 0.14),
                           borderRadius: BorderRadius.circular(4),
                         ),
                         child: Text(
@@ -536,8 +542,8 @@ class _FileBadgeCardView extends StatelessWidget {
                             color: isInverted
                                 ? textColor
                                 : (hasOnlineSource
-                                    ? accentColor
-                                    : scheme.onSurfaceVariant),
+                                      ? accentColor
+                                      : scheme.onSurfaceVariant),
                           ),
                         ),
                       ),
@@ -616,7 +622,7 @@ class _FileInlinePreviewView extends StatefulWidget {
   final VoidCallback onToggleContentCollapsed;
   final VoidCallback onSwitchToBadge;
   final void Function(int page, {int? pageCount, double? aspectRatio})
-      onChangePage;
+  onChangePage;
   final VoidCallback onOpenFile;
   final VoidCallback onOpenLightbox;
   final VoidCallback? onTapPreview;
@@ -660,7 +666,8 @@ class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
     final p = widget.node.payload;
     final ref = p?.fileRef;
     final w = ((p?.displayWidth ?? 280.0) * 1.6).round().clamp(320, 720);
-    final thumbSig = p?.thumbnailSourceKey ?? (p?.hasThumbnail == true ? '1' : '');
+    final thumbSig =
+        p?.thumbnailSourceKey ?? (p?.hasThumbnail == true ? '1' : '');
     final onlineSig = p?.onlineViewable == true
         ? '${p?.remoteContentHash ?? ''}|${p?.remoteFileSha ?? ''}|${p?.onlineViewUrl ?? ''}|${p?.remoteRepoPath ?? ''}'
         : '';
@@ -717,22 +724,24 @@ class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
     }
 
     final localPath = ref?.localPath?.trim();
-    final localAvailable = MediaPreviewService.instance.supportsLocalMedia &&
+    final localAvailable =
+        MediaPreviewService.instance.supportsLocalMedia &&
         localPath != null &&
         localPath.isNotEmpty &&
         localFileExistsSync(localPath);
-    final canFetchOnline = p?.onlineViewable == true &&
+    final canFetchOnline =
+        p?.onlineViewable == true &&
         p?.hasOnlineSource == true &&
         widget.onResolveOnlineFileBytes != null;
 
     if (!localAvailable && canFetchOnline) {
       final onlineKey = _onlineCacheKey(p, ref);
-      final bytesSyncHit =
-          MediaPreviewService.instance.getCachedBytesPreviewSync(
-        cacheKey: onlineKey,
-        page: page,
-        targetWidth: targetW,
-      );
+      final bytesSyncHit = MediaPreviewService.instance
+          .getCachedBytesPreviewSync(
+            cacheKey: onlineKey,
+            page: page,
+            targetWidth: targetW,
+          );
       if (bytesSyncHit != null) {
         _result = bytesSyncHit;
         _loading = false;
@@ -744,15 +753,15 @@ class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
         try {
           final bytes = await widget.onResolveOnlineFileBytes!(widget.node);
           if (bytes != null && bytes.isNotEmpty) {
-            resolved =
-                await MediaPreviewService.instance.loadFilePreviewFromBytes(
-              cacheKey: onlineKey,
-              bytes: bytes,
-              fileName: ref?.name ?? widget.node.title,
-              mimeType: ref?.mimeType,
-              page: page,
-              targetWidth: targetW,
-            );
+            resolved = await MediaPreviewService.instance
+                .loadFilePreviewFromBytes(
+                  cacheKey: onlineKey,
+                  bytes: bytes,
+                  fileName: ref?.name ?? widget.node.title,
+                  mimeType: ref?.mimeType,
+                  page: page,
+                  targetWidth: targetW,
+                );
           }
         } catch (_) {
           resolved = null;
@@ -761,8 +770,9 @@ class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
         if (resolved == null ||
             resolved.status == FilePreviewStatus.unsupported ||
             resolved.status == FilePreviewStatus.missing) {
-          final cachedThumb =
-              ThumbnailService.instance.resolveFromPayloadSync(p);
+          final cachedThumb = ThumbnailService.instance.resolveFromPayloadSync(
+            p,
+          );
           if (cachedThumb != null) {
             resolved = _thumbnailResultFrom(cachedThumb, p);
           }
@@ -801,21 +811,22 @@ class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
             targetWidth: targetW,
           )
           .then((res) {
-        if (!mounted || _loadedKey != key) return;
-        var resolved = res;
-        if (res.status == FilePreviewStatus.unsupported ||
-            res.status == FilePreviewStatus.missing) {
-          final cachedThumb = ThumbnailService.instance.resolveFromPayloadSync(p);
-          if (cachedThumb != null) {
-            resolved = _thumbnailResultFrom(cachedThumb, p);
-          }
-        }
-        setState(() {
-          _result = resolved;
-          _loading = false;
-        });
-        _notifyMetaUpdate(resolved, p);
-      }),
+            if (!mounted || _loadedKey != key) return;
+            var resolved = res;
+            if (res.status == FilePreviewStatus.unsupported ||
+                res.status == FilePreviewStatus.missing) {
+              final cachedThumb = ThumbnailService.instance
+                  .resolveFromPayloadSync(p);
+              if (cachedThumb != null) {
+                resolved = _thumbnailResultFrom(cachedThumb, p);
+              }
+            }
+            setState(() {
+              _result = resolved;
+              _loading = false;
+            });
+            _notifyMetaUpdate(resolved, p);
+          }),
     );
   }
 
@@ -875,8 +886,9 @@ class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
                     fontSize: 12.5,
                     fontWeight: FontWeight.w500,
                     color: fg,
-                    decoration:
-                        widget.node.isDone ? TextDecoration.lineThrough : null,
+                    decoration: widget.node.isDone
+                        ? TextDecoration.lineThrough
+                        : null,
                   ),
                 ),
               ),
@@ -888,10 +900,11 @@ class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
                     vertical: 1,
                   ),
                   decoration: BoxDecoration(
-                    color: (widget.isInverted
-                            ? widget.textColor
-                            : widget.accentColor)
-                        .withValues(alpha: 0.14),
+                    color:
+                        (widget.isInverted
+                                ? widget.textColor
+                                : widget.accentColor)
+                            .withValues(alpha: 0.14),
                     borderRadius: BorderRadius.circular(4),
                   ),
                   child: Text(
@@ -914,16 +927,29 @@ class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
                 onTap: widget.onSwitchToBadge,
               ),
               if (badge.category == 'pdf' && widget.onOpenPdfPip != null)
-                ExMindTooltip(
-                  message: '悬浮小窗',
-                  child: InkWell(
-                    key: ValueKey('open_pdf_pip_${widget.node.id}'),
-                    onTap: widget.onOpenPdfPip,
-                    borderRadius: BorderRadius.circular(5),
-                    child: Padding(
-                      padding: const EdgeInsets.all(3),
-                      child: ExMindGlyphIcon(ExMindGlyph.pdfPipWindow,
-                          size: 15, color: mutedFg),
+                AetherTouchHitArea(
+                  key: ValueKey('open_pdf_pip_${widget.node.id}'),
+                  minHitSize: 24,
+                  onTap: widget.onOpenPdfPip,
+                  child: ExMindTooltip(
+                    message: '悬浮小窗',
+                    child: Semantics(
+                      button: true,
+                      label: '悬浮小窗',
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minWidth: 24),
+                        child: Padding(
+                          padding: const EdgeInsets.all(3),
+                          child: Center(
+                            widthFactor: 1.0,
+                            child: ExMindGlyphIcon(
+                              ExMindGlyph.pdfPipWindow,
+                              size: 15,
+                              color: mutedFg,
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -975,19 +1001,14 @@ class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
                       : (_result?.modeLabel ?? badge.shortLabel),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    color: mutedFg,
-                  ),
+                  style: TextStyle(fontSize: 10.5, color: mutedFg),
                 ),
               ),
               if (totalPages > 1) ...[
                 _MiniNodeActionBtn(
                   tooltip: '上一页',
                   icon: AetherIcons.chevronLeft,
-                  color: currentPage > 1
-                      ? fg
-                      : mutedFg.withValues(alpha: 0.35),
+                  color: currentPage > 1 ? fg : mutedFg.withValues(alpha: 0.35),
                   onTap: currentPage > 1
                       ? () => widget.onChangePage(currentPage - 1)
                       : null,
@@ -1066,11 +1087,16 @@ class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
         final bytes = res.imageBytes;
         if (bytes == null || bytes.isEmpty) {
           return Center(
-            child: Text('无预览图像', style: TextStyle(fontSize: 11, color: mutedFg)),
+            child: Text(
+              '无预览图像',
+              style: TextStyle(fontSize: 11, color: mutedFg),
+            ),
           );
         }
-        final interactivePdf = badge.category == 'pdf' &&
-            (totalPages > 1 || widget.onAddPdfStroke != null ||
+        final interactivePdf =
+            badge.category == 'pdf' &&
+            (totalPages > 1 ||
+                widget.onAddPdfStroke != null ||
                 widget.pdfPageStrokes.isNotEmpty);
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
@@ -1095,8 +1121,8 @@ class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
                   isDark: isDark,
                   onFlipPage: totalPages > 1
                       ? (delta) => widget.onChangePage(
-                            (currentPage + delta).clamp(1, totalPages),
-                          )
+                          (currentPage + delta).clamp(1, totalPages),
+                        )
                       : null,
                   onAddStroke: widget.onAddPdfStroke,
                   onEraseStrokes: widget.onErasePdfStrokes,
@@ -1276,10 +1302,7 @@ class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
 }
 
 class _ThumbnailBadgePill extends StatelessWidget {
-  const _ThumbnailBadgePill({
-    required this.isDark,
-    this.label = '缩略图',
-  });
+  const _ThumbnailBadgePill({required this.isDark, this.label = '缩略图'});
 
   final bool isDark;
   final String label;
@@ -1369,14 +1392,25 @@ class _MiniNodeActionBtn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ExMindTooltip(
-      message: tooltip,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(5),
-        child: Padding(
-          padding: const EdgeInsets.all(3),
-          child: AetherIcon(icon, size: 14, color: color),
+    return AetherTouchHitArea(
+      minHitSize: 24,
+      onTap: onTap,
+      child: ExMindTooltip(
+        message: tooltip,
+        child: Semantics(
+          button: true,
+          enabled: onTap != null,
+          label: tooltip,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 24),
+            child: Padding(
+              padding: const EdgeInsets.all(3),
+              child: Center(
+                widthFactor: 1.0,
+                child: AetherIcon(icon, size: 14, color: color),
+              ),
+            ),
+          ),
         ),
       ),
     );
@@ -1398,7 +1432,7 @@ class MediaLightboxSheet extends StatefulWidget {
   final VoidCallback onClose;
   final VoidCallback onOpenExternal;
   final void Function(int page, {int? pageCount, double? aspectRatio})
-      onChangePage;
+  onChangePage;
   final Future<Uint8List?> Function(MindNode node)? onResolveOnlineFileBytes;
 
   @override
@@ -1433,11 +1467,13 @@ class _MediaLightboxSheetState extends State<MediaLightboxSheet> {
     final payload = widget.node.payload;
     final ref = payload?.fileRef;
     final localPath = ref?.localPath?.trim();
-    final localAvailable = MediaPreviewService.instance.supportsLocalMedia &&
+    final localAvailable =
+        MediaPreviewService.instance.supportsLocalMedia &&
         localPath != null &&
         localPath.isNotEmpty &&
         localFileExistsSync(localPath);
-    final canFetchOnline = payload?.onlineViewable == true &&
+    final canFetchOnline =
+        payload?.onlineViewable == true &&
         payload?.hasOnlineSource == true &&
         widget.onResolveOnlineFileBytes != null;
 
@@ -1460,15 +1496,15 @@ class _MediaLightboxSheetState extends State<MediaLightboxSheet> {
         try {
           final bytes = await widget.onResolveOnlineFileBytes!(widget.node);
           if (bytes != null && bytes.isNotEmpty) {
-            resolved =
-                await MediaPreviewService.instance.loadFilePreviewFromBytes(
-              cacheKey: onlineKey,
-              bytes: bytes,
-              fileName: ref?.name ?? widget.node.title,
-              mimeType: ref?.mimeType,
-              page: page,
-              targetWidth: 1280,
-            );
+            resolved = await MediaPreviewService.instance
+                .loadFilePreviewFromBytes(
+                  cacheKey: onlineKey,
+                  bytes: bytes,
+                  fileName: ref?.name ?? widget.node.title,
+                  mimeType: ref?.mimeType,
+                  page: page,
+                  targetWidth: 1280,
+                );
           }
         } catch (_) {
           resolved = null;
@@ -1477,8 +1513,9 @@ class _MediaLightboxSheetState extends State<MediaLightboxSheet> {
         if (resolved == null ||
             resolved.status == FilePreviewStatus.unsupported ||
             resolved.status == FilePreviewStatus.missing) {
-          final cachedThumb =
-              ThumbnailService.instance.resolveFromPayloadSync(payload);
+          final cachedThumb = ThumbnailService.instance.resolveFromPayloadSync(
+            payload,
+          );
           if (cachedThumb != null) {
             resolved = FilePreviewResult(
               status: FilePreviewStatus.readyImage,
@@ -1508,8 +1545,9 @@ class _MediaLightboxSheetState extends State<MediaLightboxSheet> {
     }
 
     if (!localAvailable) {
-      final cachedThumb =
-          ThumbnailService.instance.resolveFromPayloadSync(payload);
+      final cachedThumb = ThumbnailService.instance.resolveFromPayloadSync(
+        payload,
+      );
       if (cachedThumb != null) {
         setState(() {
           _page = 1;
@@ -1541,33 +1579,33 @@ class _MediaLightboxSheetState extends State<MediaLightboxSheet> {
             targetWidth: 1280,
           )
           .then((res) {
-        if (!mounted || _page != page) return;
-        var resolved = res;
-        if (res.status == FilePreviewStatus.unsupported ||
-            res.status == FilePreviewStatus.missing) {
-          final cachedThumb =
-              ThumbnailService.instance.resolveFromPayloadSync(payload);
-          if (cachedThumb != null) {
-            resolved = FilePreviewResult(
-              status: FilePreviewStatus.readyImage,
-              imageBytes: cachedThumb.bytes,
-              pageIndex: 1,
-              pageCount: payload?.pageCount ?? 1,
-              aspectRatio: cachedThumb.aspectRatio,
-              modeLabel: '缩略图预览',
+            if (!mounted || _page != page) return;
+            var resolved = res;
+            if (res.status == FilePreviewStatus.unsupported ||
+                res.status == FilePreviewStatus.missing) {
+              final cachedThumb = ThumbnailService.instance
+                  .resolveFromPayloadSync(payload);
+              if (cachedThumb != null) {
+                resolved = FilePreviewResult(
+                  status: FilePreviewStatus.readyImage,
+                  imageBytes: cachedThumb.bytes,
+                  pageIndex: 1,
+                  pageCount: payload?.pageCount ?? 1,
+                  aspectRatio: cachedThumb.aspectRatio,
+                  modeLabel: '缩略图预览',
+                );
+              }
+            }
+            setState(() {
+              _fileResult = resolved;
+              _loading = false;
+            });
+            widget.onChangePage(
+              resolved.pageIndex,
+              pageCount: resolved.pageCount,
+              aspectRatio: resolved.aspectRatio,
             );
-          }
-        }
-        setState(() {
-          _fileResult = resolved;
-          _loading = false;
-        });
-        widget.onChangePage(
-          resolved.pageIndex,
-          pageCount: resolved.pageCount,
-          aspectRatio: resolved.aspectRatio,
-        );
-      }),
+          }),
     );
   }
 
@@ -1637,8 +1675,9 @@ class _MediaLightboxSheetState extends State<MediaLightboxSheet> {
                       icon: AetherIcons.chevronLeft,
                       semanticLabel: '上一页',
                       size: AetherControlSize.small,
-                      onPressed:
-                          _page > 1 ? () => _loadFilePage(_page - 1) : null,
+                      onPressed: _page > 1
+                          ? () => _loadFilePage(_page - 1)
+                          : null,
                     ),
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -1663,7 +1702,8 @@ class _MediaLightboxSheetState extends State<MediaLightboxSheet> {
                     const SizedBox(width: 8),
                   ],
                   AetherButton(
-                    label: widget.node.payload?.onlineViewable == true &&
+                    label:
+                        widget.node.payload?.onlineViewable == true &&
                             widget.node.payload?.hasOnlineSource == true &&
                             (!MediaPreviewService.instance.supportsLocalMedia ||
                                 !(widget.node.payload?.fileRef?.localPath
@@ -1694,7 +1734,9 @@ class _MediaLightboxSheetState extends State<MediaLightboxSheet> {
             ),
             Expanded(
               child: Container(
-                color: isDark ? const Color(0xFF0F1012) : const Color(0xFFF3F4F6),
+                color: isDark
+                    ? const Color(0xFF0F1012)
+                    : const Color(0xFFF3F4F6),
                 child: widget.node.kind == NodeKind.image
                     ? _buildImageViewer(payload)
                     : _buildFileViewer(colors),
@@ -1711,7 +1753,9 @@ class _MediaLightboxSheetState extends State<MediaLightboxSheet> {
     final webUrl = payload?.imageWebUrl?.trim();
     final hasLocal = localPath != null && localFileExistsSync(localPath);
     final hasWebUrl = webUrl != null && webUrl.isNotEmpty;
-    final cachedThumb = ThumbnailService.instance.resolveFromPayloadSync(payload);
+    final cachedThumb = ThumbnailService.instance.resolveFromPayloadSync(
+      payload,
+    );
     final isThumbOnly = !hasLocal && !hasWebUrl && cachedThumb != null;
 
     final ImageProvider<Object>? provider = hasLocal

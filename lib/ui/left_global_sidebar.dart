@@ -109,24 +109,24 @@ class LeftGlobalSidebar extends StatelessWidget {
                 ? const Center(child: AetherBusyIndicator(size: 24))
                 : switch (tabIndex) {
                     1 => _AiMonitorTab(
-                        controller: controller,
-                        project: project,
-                        onFocusNode: onFocusNode,
-                        onOpenNodeDetails: onOpenNodeDetails,
-                        onJumpBackHarness: onJumpBackHarness,
-                        onOpenMcpSettings: onOpenMcpSettings,
-                      ),
+                      controller: controller,
+                      project: project,
+                      onFocusNode: onFocusNode,
+                      onOpenNodeDetails: onOpenNodeDetails,
+                      onJumpBackHarness: onJumpBackHarness,
+                      onOpenMcpSettings: onOpenMcpSettings,
+                    ),
                     2 => _MaterialsTab(
-                        controller: controller,
-                        project: project,
-                        onFocusNode: onFocusNode,
-                      ),
+                      controller: controller,
+                      project: project,
+                      onFocusNode: onFocusNode,
+                    ),
                     _ => _OutlineTab(
-                        controller: controller,
-                        project: project,
-                        onFocusNode: onFocusNode,
-                        onStartEditNode: onStartEditNode,
-                      ),
+                      controller: controller,
+                      project: project,
+                      onFocusNode: onFocusNode,
+                      onStartEditNode: onStartEditNode,
+                    ),
                   },
           ),
           const AetherDivider(),
@@ -328,11 +328,7 @@ class _MobileSheetChip extends StatelessWidget {
       items: [
         AetherMenuSectionHeader(sheet.title),
         if (onRename != null)
-          AetherMenuItem(
-            '重命名画布',
-            icon: AetherIcons.edit,
-            onPressed: onRename,
-          ),
+          AetherMenuItem('重命名画布', icon: AetherIcons.edit, onPressed: onRename),
         if (onDelete != null)
           AetherMenuItem(
             '删除画布',
@@ -348,12 +344,7 @@ class _MobileSheetChip extends StatelessWidget {
 
 // ── 标签一：项目大纲（交互式树形视图 + 任务过滤 + 单击定位 / 双击编辑） ──
 
-enum _OutlineFilter {
-  all,
-  tasks,
-  undone,
-  deliverables,
-}
+enum _OutlineFilter { all, tasks, undone, deliverables }
 
 class _OutlineRowData {
   const _OutlineRowData({
@@ -416,7 +407,8 @@ class _OutlineTabState extends State<_OutlineTab> {
         _OutlineFilter.undone => node.isTask && !node.isDone,
         _OutlineFilter.deliverables => node.isDeliverable,
       };
-      final matchesQuery = q.isEmpty ||
+      final matchesQuery =
+          q.isEmpty ||
           node.title.toLowerCase().contains(q) ||
           node.note.toLowerCase().contains(q);
 
@@ -676,19 +668,24 @@ class _OutlineNodeTileState extends State<_OutlineNodeTile> {
             child: Padding(
               padding: EdgeInsets.fromLTRB(
                 6 + widget.indent,
-                isTouch ? 9.5 : 5.5,
+                isTouch ? 9.5 : 2.5,
                 6,
-                isTouch ? 9.5 : 5.5,
+                isTouch ? 9.5 : 2.5,
               ),
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: isTouch ? 26 : 18,
-                    height: isTouch ? 26 : 18,
-                    child: widget.showChevron
-                        ? GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: widget.onToggleCollapse,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: isTouch ? 26 : 24),
+                child: Row(
+                  children: [
+                    if (widget.showChevron)
+                      AetherTouchHitArea(
+                        minHitSize: 24,
+                        onTap: widget.onToggleCollapse,
+                        child: Semantics(
+                          button: true,
+                          label: node.isCollapsed ? '展开子节点' : '折叠子节点',
+                          child: SizedBox(
+                            width: isTouch ? 26 : 18,
+                            height: isTouch ? 26 : 18,
                             child: Center(
                               child: AetherIcon(
                                 node.isCollapsed
@@ -698,134 +695,150 @@ class _OutlineNodeTileState extends State<_OutlineNodeTile> {
                                 color: scheme.onSurfaceVariant,
                               ),
                             ),
-                          )
-                        : null,
-                  ),
-                  if (node.isTask)
-                    GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: widget.onToggleDone,
-                      child: Padding(
-                        padding: const EdgeInsets.only(right: 5),
-                        child: AetherIcon(
-                          node.isDone
-                              ? AetherIcons.checkBox
-                              : AetherIcons.checkBoxOutlineBlank,
-                          size: 14,
-                          color: node.isDone
-                              ? widget.accent
-                              : scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    )
-                  else
-                    Container(
-                      width: 6.5,
-                      height: 6.5,
-                      margin: const EdgeInsets.only(left: 2, right: 7),
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: widget.isFloating
-                            ? scheme.onSurfaceVariant.withValues(alpha: 0.45)
-                            : widget.accent,
-                      ),
-                    ),
-                  if (node.isDeliverable)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 4),
-                      child: AetherIcon(
-                        AetherIcons.workspacePremium,
-                        size: 12.5,
-                        color: scheme.primary,
-                      ),
-                    ),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          widget.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12.2,
-                            fontWeight: node.isRoot || widget.isSelected
-                                ? FontWeight.w600
-                                : FontWeight.w400,
-                            color: node.isDone
-                                ? scheme.onSurfaceVariant
-                                : (widget.isSelected
-                                    ? scheme.primary
-                                    : scheme.onSurface),
-                            decoration: node.isDone
-                                ? TextDecoration.lineThrough
-                                : null,
                           ),
                         ),
-                        if (widget.parentBreadcrumb != null &&
-                            widget.parentBreadcrumb!.isNotEmpty)
+                      )
+                    else
+                      SizedBox(
+                        width: isTouch ? 26 : 18,
+                        height: isTouch ? 26 : 18,
+                      ),
+                    if (node.isTask) ...[
+                      if (!isTouch) const SizedBox(width: 6),
+                      AetherTouchHitArea(
+                        minHitSize: 24,
+                        onTap: widget.onToggleDone,
+                        child: Semantics(
+                          button: true,
+                          checked: node.isDone,
+                          label: '切换任务完成状态',
+                          child: SizedBox(
+                            width: isTouch ? 24 : 18,
+                            height: isTouch ? 24 : 18,
+                            child: Center(
+                              child: AetherIcon(
+                                node.isDone
+                                    ? AetherIcons.checkBox
+                                    : AetherIcons.checkBoxOutlineBlank,
+                                size: 14,
+                                color: node.isDone
+                                    ? widget.accent
+                                    : scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 3),
+                    ] else
+                      Container(
+                        width: 6.5,
+                        height: 6.5,
+                        margin: const EdgeInsets.only(left: 2, right: 7),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: widget.isFloating
+                              ? scheme.onSurfaceVariant.withValues(alpha: 0.45)
+                              : widget.accent,
+                        ),
+                      ),
+                    if (node.isDeliverable)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 4),
+                        child: AetherIcon(
+                          AetherIcons.workspacePremium,
+                          size: 12.5,
+                          color: scheme.primary,
+                        ),
+                      ),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
                           Text(
-                            widget.parentBreadcrumb!,
+                            widget.title,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              fontSize: 10,
-                              color: scheme.onSurfaceVariant,
+                              fontSize: 12.2,
+                              fontWeight: node.isRoot || widget.isSelected
+                                  ? FontWeight.w600
+                                  : FontWeight.w400,
+                              color: node.isDone
+                                  ? scheme.onSurfaceVariant
+                                  : (widget.isSelected
+                                        ? scheme.primary
+                                        : scheme.onSurface),
+                              decoration: node.isDone
+                                  ? TextDecoration.lineThrough
+                                  : null,
                             ),
                           ),
-                      ],
+                          if (widget.parentBreadcrumb != null &&
+                              widget.parentBreadcrumb!.isNotEmpty)
+                            Text(
+                              widget.parentBreadcrumb!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 10,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
-                  ),
-                  if (widget.isFloating)
-                    Container(
-                      margin: const EdgeInsets.only(left: 4),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 4,
-                        vertical: 1,
-                      ),
-                      decoration: BoxDecoration(
-                        color: scheme.surfaceContainerHighest,
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Text(
-                        '自由',
-                        style: TextStyle(
-                          fontSize: 9.5,
-                          color: scheme.onSurfaceVariant,
+                    if (widget.isFloating)
+                      Container(
+                        margin: const EdgeInsets.only(left: 4),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: scheme.surfaceContainerHighest,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          '自由',
+                          style: TextStyle(
+                            fontSize: 9.5,
+                            color: scheme.onSurfaceVariant,
+                          ),
                         ),
                       ),
-                    ),
-                  if (harness != null)
-                    Container(
-                      width: 7,
-                      height: 7,
-                      margin: const EdgeInsets.only(left: 5),
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: _harnessStatusColor(harness.status),
+                    if (harness != null)
+                      Container(
+                        width: 7,
+                        height: 7,
+                        margin: const EdgeInsets.only(left: 5),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: _harnessStatusColor(harness.status),
+                        ),
                       ),
-                    ),
-                  if (node.attachments.isNotEmpty) ...[
-                    const SizedBox(width: 4),
-                    AetherIcon(
-                      AetherIcons.attachFile,
-                      size: 11.5,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ],
-                  if (widget.progress.hasTasks) ...[
-                    const SizedBox(width: 4),
-                    Text(
-                      '${widget.progress.done}/${widget.progress.total}',
-                      style: TextStyle(
-                        fontSize: 10,
+                    if (node.attachments.isNotEmpty) ...[
+                      const SizedBox(width: 4),
+                      AetherIcon(
+                        AetherIcons.attachFile,
+                        size: 11.5,
                         color: scheme.onSurfaceVariant,
-                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
-                    ),
+                    ],
+                    if (widget.progress.hasTasks) ...[
+                      const SizedBox(width: 4),
+                      Text(
+                        '${widget.progress.done}/${widget.progress.total}',
+                        style: TextStyle(
+                          fontSize: 10,
+                          color: scheme.onSurfaceVariant,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           ),
@@ -862,31 +875,32 @@ class _AiMonitorTabState extends State<_AiMonitorTab> {
   String _statusFilter = 'all';
 
   int _statusOrder(String status) => switch (status.toLowerCase()) {
-        'running' => 0,
-        'waiting' => 1,
-        'error' => 2,
-        'done' => 3,
-        _ => 4,
-      };
+    'running' => 0,
+    'waiting' => 1,
+    'error' => 2,
+    'done' => 3,
+    _ => 4,
+  };
 
   @override
   Widget build(BuildContext context) {
     final ctrl = widget.controller;
     final scheme = Theme.of(context).colorScheme;
-    final allBound = widget.project.nodes.values
-        .where((n) => n.harness != null)
-        .toList()
-      ..sort((a, b) {
-        final sa = _statusOrder(a.harness!.status);
-        final sb = _statusOrder(b.harness!.status);
-        if (sa != sb) return sa.compareTo(sb);
-        return b.harness!.updatedAt.compareTo(a.harness!.updatedAt);
-      });
+    final allBound =
+        widget.project.nodes.values.where((n) => n.harness != null).toList()
+          ..sort((a, b) {
+            final sa = _statusOrder(a.harness!.status);
+            final sb = _statusOrder(b.harness!.status);
+            if (sa != sb) return sa.compareTo(sb);
+            return b.harness!.updatedAt.compareTo(a.harness!.updatedAt);
+          });
 
-    final runningCount =
-        allBound.where((n) => n.harness!.status == 'running').length;
-    final waitingCount =
-        allBound.where((n) => n.harness!.status == 'waiting').length;
+    final runningCount = allBound
+        .where((n) => n.harness!.status == 'running')
+        .length;
+    final waitingCount = allBound
+        .where((n) => n.harness!.status == 'waiting')
+        .length;
     final doneCount = allBound.where((n) => n.harness!.status == 'done').length;
 
     final filtered = _statusFilter == 'all'
@@ -918,8 +932,8 @@ class _AiMonitorTabState extends State<_AiMonitorTab> {
                   color: mcpRunning
                       ? const Color(0xFF10B981)
                       : (ctrl.mcpServerState == HarnessServerState.error
-                          ? scheme.error
-                          : scheme.outline),
+                            ? scheme.error
+                            : scheme.outline),
                 ),
               ),
               const SizedBox(width: 7),
@@ -931,8 +945,8 @@ class _AiMonitorTabState extends State<_AiMonitorTab> {
                       mcpRunning
                           ? '本地 MCP · 127.0.0.1:${ctrl.mcpActivePort}'
                           : (ctrl.supportsLocalMcpServer
-                              ? '本地 MCP 服务未运行'
-                              : '网页端只读展示模式'),
+                                ? '本地 MCP 服务未运行'
+                                : '网页端只读展示模式'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -1027,8 +1041,7 @@ class _AiMonitorTabState extends State<_AiMonitorTab> {
                       title: allBound.isEmpty
                           ? '当前项目暂无正在联动的外部 AI 会话'
                           : '该状态下暂无外部 AI 会话',
-                      description:
-                          '接入 Antigravity / Codex / DeepSeek Harness 后，节点执行进度会实时汇总在此处。',
+                      description: '接入 Antigravity / Codex / DeepSeek Harness 后，节点执行进度会实时汇总在此处。',
                       primaryAction: allBound.isEmpty
                           ? AetherButton(
                               label: '查看 MCP 接入配置',
@@ -1169,10 +1182,7 @@ class _HarnessMonitorCard extends StatelessWidget {
                       nodeTitle.isEmpty ? node.id : nodeTitle,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: scheme.primary,
-                      ),
+                      style: TextStyle(fontSize: 11, color: scheme.primary),
                     ),
                   ),
                 ],
@@ -1223,14 +1233,14 @@ class _HarnessMonitorCard extends StatelessWidget {
                       todo.isDone || todo.status == 'done'
                           ? AetherIcons.checkCircle
                           : (todo.status == 'in_progress'
-                              ? AetherIcons.playArrow
-                              : AetherIcons.radioButtonUnchecked),
+                                ? AetherIcons.playArrow
+                                : AetherIcons.radioButtonUnchecked),
                       size: 11.5,
                       color: todo.isDone || todo.status == 'done'
                           ? _harnessStatusColor('done')
                           : (todo.status == 'in_progress'
-                              ? scheme.primary
-                              : scheme.onSurfaceVariant),
+                                ? scheme.primary
+                                : scheme.onSurfaceVariant),
                     ),
                     const SizedBox(width: 5),
                     Expanded(
@@ -1315,17 +1325,10 @@ class _HarnessMonitorCard extends StatelessWidget {
 
 // ── 标签三：资料库（聚合全项目节点附件与参考链接，支持直开、定位与跳转来源节点） ──
 
-enum _MaterialFilter {
-  all,
-  local,
-  web,
-}
+enum _MaterialFilter { all, local, web }
 
 class _MaterialItem {
-  const _MaterialItem({
-    required this.node,
-    required this.attachment,
-  });
+  const _MaterialItem({required this.node, required this.attachment});
 
   final MindNode node;
   final AttachmentRef attachment;
@@ -1402,10 +1405,8 @@ class _MaterialsTabState extends State<_MaterialsTab> {
     final res = await _attachmentService.revealInFolder(localPath);
     if (!mounted) return;
     if (!res.ok && res.message != null) {
-      AetherToastManager.of(context).show(
-        res.message!,
-        tone: AetherFeedbackTone.warning,
-      );
+      AetherToastManager.of(context)
+          .show(res.message!, tone: AetherFeedbackTone.warning);
     }
   }
 
@@ -1433,7 +1434,8 @@ class _MaterialsTabState extends State<_MaterialsTab> {
       final typeOk = switch (_filter) {
         _MaterialFilter.all => true,
         _MaterialFilter.local => isLocal,
-        _MaterialFilter.web => !isLocal && (att.webFallbackUrl ?? '').isNotEmpty,
+        _MaterialFilter.web =>
+          !isLocal && (att.webFallbackUrl ?? '').isNotEmpty,
       };
       if (!typeOk) return false;
       if (q.isEmpty) return true;
@@ -1528,8 +1530,7 @@ class _MaterialsTabState extends State<_MaterialsTab> {
                         color: scheme.onSurfaceVariant.withValues(alpha: 0.6),
                       ),
                       title: allItems.isEmpty ? '当前项目还没有挂载资料' : '没有匹配的资料附件',
-                      description:
-                          '在任意节点的右侧「详情 → 文件附件」中添加本地文件或网址后，会自动汇总到这里。',
+                      description: '在任意节点的右侧「详情 → 文件附件」中添加本地文件或网址后，会自动汇总到这里。',
                     ),
                   ),
                 )
@@ -1542,8 +1543,9 @@ class _MaterialsTabState extends State<_MaterialsTab> {
                     final item = filtered[index];
                     final att = item.attachment;
                     final nodeTitle = extractPlainFirstLine(item.node.title);
-                    final sourceLabel =
-                        nodeTitle.isEmpty ? item.node.id : nodeTitle;
+                    final sourceLabel = nodeTitle.isEmpty
+                        ? item.node.id
+                        : nodeTitle;
                     final targetText =
                         att.localPath ?? att.webFallbackUrl ?? '';
                     final subtitle = targetText.isNotEmpty
@@ -1551,7 +1553,7 @@ class _MaterialsTabState extends State<_MaterialsTab> {
                         : sourceLabel;
                     final hasLocalFile =
                         _attachmentService.supportsLocalFiles &&
-                            (att.localPath ?? '').isNotEmpty;
+                        (att.localPath ?? '').isNotEmpty;
 
                     return AetherListItem(
                       title: att.name,
@@ -1571,8 +1573,7 @@ class _MaterialsTabState extends State<_MaterialsTab> {
                               icon: AetherIcons.myLocation,
                               semanticLabel: '定位所属节点',
                               size: AetherControlSize.small,
-                              onPressed: () =>
-                                  widget.onFocusNode(item.node.id),
+                              onPressed: () => widget.onFocusNode(item.node.id),
                             ),
                           ),
                           if (hasLocalFile)
@@ -1617,10 +1618,7 @@ class _MaterialsTabState extends State<_MaterialsTab> {
 }
 
 class _StateLayerLink extends StatefulWidget {
-  const _StateLayerLink({
-    required this.onTap,
-    required this.child,
-  });
+  const _StateLayerLink({required this.onTap, required this.child});
 
   final VoidCallback onTap;
   final Widget child;
@@ -1662,17 +1660,17 @@ class _StateLayerLinkState extends State<_StateLayerLink> {
 }
 
 Color _harnessStatusColor(String status) => switch (status.toLowerCase()) {
-      'running' => const Color(0xFF10B981),
-      'waiting' => const Color(0xFFD97706),
-      'error' => const Color(0xFFDC2626),
-      'done' => const Color(0xFF2563EB),
-      _ => const Color(0xFF64748B),
-    };
+  'running' => const Color(0xFF10B981),
+  'waiting' => const Color(0xFFD97706),
+  'error' => const Color(0xFFDC2626),
+  'done' => const Color(0xFF2563EB),
+  _ => const Color(0xFF64748B),
+};
 
 String _harnessStatusLabel(String status) => switch (status.toLowerCase()) {
-      'running' => '运行中',
-      'waiting' => '待确认',
-      'error' => '异常',
-      'done' => '已完成',
-      _ => '空闲',
-    };
+  'running' => '运行中',
+  'waiting' => '待确认',
+  'error' => '异常',
+  'done' => '已完成',
+  _ => '空闲',
+};

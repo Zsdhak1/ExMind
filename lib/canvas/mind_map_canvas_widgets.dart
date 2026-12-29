@@ -19,12 +19,12 @@ class _ResizeGhostPreviewPainter extends CustomPainter {
     required this.labelListenable,
     required this.color,
   }) : super(
-          repaint: Listenable.merge(<Listenable>[
-            camera,
-            rectListenable,
-            labelListenable,
-          ]),
-        );
+         repaint: Listenable.merge(<Listenable>[
+           camera,
+           rectListenable,
+           labelListenable,
+         ]),
+       );
 
   final CanvasCameraNotifier camera;
   final ValueNotifier<Rect?> rectListenable;
@@ -117,10 +117,7 @@ class _ResizeGhostPreviewPainter extends CustomPainter {
         pillRect,
         Paint()..color = const Color(0xFF18181B).withValues(alpha: 0.88),
       );
-      tp.paint(
-        canvas,
-        Offset(pillRect.left + 7, pillRect.top + 3),
-      );
+      tp.paint(canvas, Offset(pillRect.left + 7, pillRect.top + 3));
       tp.dispose();
     }
   }
@@ -267,12 +264,12 @@ class _ExternalDropTargetPainter extends CustomPainter {
     required this.nodeRects,
     required this.color,
   }) : super(
-          repaint: Listenable.merge(<Listenable>[
-            camera,
-            pointerListenable,
-            hoverNodeListenable,
-          ]),
-        );
+         repaint: Listenable.merge(<Listenable>[
+           camera,
+           pointerListenable,
+           hoverNodeListenable,
+         ]),
+       );
 
   final CanvasCameraNotifier camera;
   final ValueNotifier<Offset?> pointerListenable;
@@ -284,7 +281,12 @@ class _ExternalDropTargetPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     // 1. 画布四边柔和提示框
     final borderRect = RRect.fromRectAndRadius(
-      Rect.fromLTWH(6, 6, math.max(0, size.width - 12), math.max(0, size.height - 12)),
+      Rect.fromLTWH(
+        6,
+        6,
+        math.max(0, size.width - 12),
+        math.max(0, size.height - 12),
+      ),
       const Radius.circular(12),
     );
     canvas.drawRRect(
@@ -480,8 +482,9 @@ class _MinimapPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final nodePaint = Paint()
-      ..color = (isDark ? Colors.white : const Color(0xFF334155))
-          .withValues(alpha: 0.36)
+      ..color = (isDark ? Colors.white : const Color(0xFF334155)).withValues(
+        alpha: 0.36,
+      )
       ..style = PaintingStyle.fill;
     final rootPaint = Paint()
       ..color = accentColor.withValues(alpha: 0.92)
@@ -497,10 +500,14 @@ class _MinimapPainter extends CustomPainter {
     for (final edge in layout.edges) {
       if (edge.style == EdgeStyle.none) continue;
       canvas.drawLine(
-        Offset(edge.start.dx * mapScale + mapOrigin.dx,
-            edge.start.dy * mapScale + mapOrigin.dy),
-        Offset(edge.end.dx * mapScale + mapOrigin.dx,
-            edge.end.dy * mapScale + mapOrigin.dy),
+        Offset(
+          edge.start.dx * mapScale + mapOrigin.dx,
+          edge.start.dy * mapScale + mapOrigin.dy,
+        ),
+        Offset(
+          edge.end.dx * mapScale + mapOrigin.dx,
+          edge.end.dy * mapScale + mapOrigin.dy,
+        ),
         edgePaint,
       );
     }
@@ -510,10 +517,14 @@ class _MinimapPainter extends CustomPainter {
       final mr = Rect.fromLTRB(
         r.left * mapScale + mapOrigin.dx,
         r.top * mapScale + mapOrigin.dy,
-        math.max(r.left * mapScale + mapOrigin.dx + 2.5,
-            r.right * mapScale + mapOrigin.dx),
-        math.max(r.top * mapScale + mapOrigin.dy + 1.8,
-            r.bottom * mapScale + mapOrigin.dy),
+        math.max(
+          r.left * mapScale + mapOrigin.dx + 2.5,
+          r.right * mapScale + mapOrigin.dx,
+        ),
+        math.max(
+          r.top * mapScale + mapOrigin.dy + 1.8,
+          r.bottom * mapScale + mapOrigin.dy,
+        ),
       );
       final paint = entry.key == rootNodeId
           ? rootPaint
@@ -538,7 +549,10 @@ class _MinimapPainter extends CustomPainter {
       vpWorldRight * mapScale + mapOrigin.dx,
       vpWorldBottom * mapScale + mapOrigin.dy,
     );
-    final vpRRect = RRect.fromRectAndRadius(vpMiniRect, const Radius.circular(3));
+    final vpRRect = RRect.fromRectAndRadius(
+      vpMiniRect,
+      const Radius.circular(3),
+    );
     canvas.drawRRect(
       vpRRect,
       Paint()
@@ -587,15 +601,15 @@ class _QuickAddDotButtonState extends State<_QuickAddDotButton> {
 
   @override
   Widget build(BuildContext context) {
-    return ExMindTooltip(
-      message: widget.tooltip,
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: widget.onTap,
+    return AetherTouchHitArea(
+      minHitSize: 24,
+      onTap: widget.onTap,
+      onHover: (hovered) => setState(() => _hovered = hovered),
+      child: ExMindTooltip(
+        message: widget.tooltip,
+        child: Semantics(
+          button: true,
+          label: widget.tooltip,
           child: AnimatedScale(
             scale: _hovered ? 1.15 : 1.0,
             duration: const Duration(milliseconds: 110),
@@ -629,10 +643,8 @@ class _QuickAddDotButtonState extends State<_QuickAddDotButton> {
 
 /// 左键空白画布拖出的半透明框选矩形，直接订阅 ValueNotifier 独立重绘，不触发节点树重建。
 class _MarqueeSelectionPainter extends CustomPainter {
-  _MarqueeSelectionPainter({
-    required this.rectListenable,
-    required this.color,
-  }) : super(repaint: rectListenable);
+  _MarqueeSelectionPainter({required this.rectListenable, required this.color})
+    : super(repaint: rectListenable);
 
   final ValueNotifier<Rect?> rectListenable;
   final Color color;
@@ -752,12 +764,12 @@ class _ConnectParentPreviewPainter extends CustomPainter {
     required this.color,
     this.isRelationshipMode = false,
   }) : super(
-          repaint: Listenable.merge(<Listenable>[
-            camera,
-            pointerListenable,
-            hoverTargetListenable,
-          ]),
-        );
+         repaint: Listenable.merge(<Listenable>[
+           camera,
+           pointerListenable,
+           hoverTargetListenable,
+         ]),
+       );
 
   final CanvasCameraNotifier camera;
   final ValueNotifier<Offset?> pointerListenable;
@@ -778,9 +790,10 @@ class _ConnectParentPreviewPainter extends CustomPainter {
     );
   }
 
-  Offset _worldPointToViewport(Offset worldPoint) =>
-      Offset(worldPoint.dx * camera.scale + camera.pan.dx,
-          worldPoint.dy * camera.scale + camera.pan.dy);
+  Offset _worldPointToViewport(Offset worldPoint) => Offset(
+    worldPoint.dx * camera.scale + camera.pan.dx,
+    worldPoint.dy * camera.scale + camera.pan.dy,
+  );
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -839,10 +852,14 @@ class _ConnectParentPreviewPainter extends CustomPainter {
         final Offset endWorld = (hoverWorld != null && dstAnchor != null)
             ? MindRelationship.resolveAnchorPoint(hoverWorld, dstAnchor)
             : pointerWorld;
-        final srcAnchor =
-            MindRelationship.normalizeAnchorOnRect(srcWorld, endWorld);
-        final startWorld =
-            MindRelationship.resolveAnchorPoint(srcWorld, srcAnchor);
+        final srcAnchor = MindRelationship.normalizeAnchorOnRect(
+          srcWorld,
+          endWorld,
+        );
+        final startWorld = MindRelationship.resolveAnchorPoint(
+          srcWorld,
+          srcAnchor,
+        );
 
         final start = _worldPointToViewport(startWorld);
         final end = _worldPointToViewport(endWorld);
@@ -973,8 +990,8 @@ class _AutoDragDropOverlayPainter extends CustomPainter {
     required this.dragStateListenable,
     required this.accentColor,
   }) : super(
-          repaint: Listenable.merge(<Listenable>[camera, dragStateListenable]),
-        );
+         repaint: Listenable.merge(<Listenable>[camera, dragStateListenable]),
+       );
 
   final CanvasCameraNotifier camera;
   final ValueListenable<_AutoDragOverlayState?> dragStateListenable;
@@ -1010,9 +1027,7 @@ class _FreeDragLiveEdgesPainter extends CustomPainter {
     required this.activeEdgeColor,
     required this.selectedPathIds,
     required this.focusedIds,
-  }) : super(
-          repaint: Listenable.merge(<Listenable>[camera, deltaListenable]),
-        );
+  }) : super(repaint: Listenable.merge(<Listenable>[camera, deltaListenable]));
 
   final CanvasCameraNotifier camera;
   final ValueListenable<Offset> deltaListenable;
@@ -1049,16 +1064,20 @@ class _FreeDragLiveEdgesPainter extends CustomPainter {
         isVertical: edge.isVertical,
         isLeftward: edge.isLeftward,
       );
-      final isOnSelectedPath = selectedPathIds.contains(edge.parentId) &&
+      final isOnSelectedPath =
+          selectedPathIds.contains(edge.parentId) &&
           selectedPathIds.contains(edge.childId);
-      final isFocused = !hasFocusFilter ||
+      final isFocused =
+          !hasFocusFilter ||
           (focusedIds.contains(edge.parentId) &&
               focusedIds.contains(edge.childId));
       final baseColor = edge.color ?? edgeColor;
-      final strokeColor =
-          isOnSelectedPath ? (edge.color ?? activeEdgeColor) : baseColor;
-      final effectiveWidth =
-          isOnSelectedPath ? edge.strokeWidth + 0.8 : edge.strokeWidth;
+      final strokeColor = isOnSelectedPath
+          ? (edge.color ?? activeEdgeColor)
+          : baseColor;
+      final effectiveWidth = isOnSelectedPath
+          ? edge.strokeWidth + 0.8
+          : edge.strokeWidth;
       final resolvedColor = strokeColor.withValues(
         alpha: isFocused ? (isOnSelectedPath ? 0.98 : 0.72) : 0.14,
       );

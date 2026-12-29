@@ -14,25 +14,25 @@ import 'rich_node_body.dart';
 ) {
   return switch (tone) {
     'risk' => (
-        label: '风险',
-        color: isDark ? const Color(0xFFFBBF24) : const Color(0xFFB45309),
-        icon: AetherIcons.warning,
-      ),
+      label: '风险',
+      color: isDark ? const Color(0xFFFBBF24) : const Color(0xFFB45309),
+      icon: AetherIcons.warning,
+    ),
     'blocked' => (
-        label: '阻塞',
-        color: isDark ? const Color(0xFFF87171) : const Color(0xFFBE123C),
-        icon: AetherIcons.block,
-      ),
+      label: '阻塞',
+      color: isDark ? const Color(0xFFF87171) : const Color(0xFFBE123C),
+      icon: AetherIcons.block,
+    ),
     'idea' => (
-        label: '灵感',
-        color: isDark ? const Color(0xFF34D399) : const Color(0xFF047857),
-        icon: AetherIcons.lightbulb,
-      ),
+      label: '灵感',
+      color: isDark ? const Color(0xFF34D399) : const Color(0xFF047857),
+      icon: AetherIcons.lightbulb,
+    ),
     _ => (
-        label: '决策',
-        color: isDark ? const Color(0xFF60A5FA) : const Color(0xFF1D4ED8),
-        icon: AetherIcons.checkCircle,
-      ),
+      label: '决策',
+      color: isDark ? const Color(0xFF60A5FA) : const Color(0xFF1D4ED8),
+      icon: AetherIcons.checkCircle,
+    ),
   };
 }
 
@@ -63,8 +63,9 @@ class ChecklistNodeBody extends StatelessWidget {
     final items = node.payload?.checklistItems ?? const <NodeChecklistItem>[];
     final doneCount = items.where((e) => e.isDone).length;
     final fg = isInverted ? textColor : scheme.onSurface;
-    final mutedFg =
-        isInverted ? textColor.withValues(alpha: 0.78) : scheme.onSurfaceVariant;
+    final mutedFg = isInverted
+        ? textColor.withValues(alpha: 0.78)
+        : scheme.onSurfaceVariant;
     final checkAccent = isInverted ? textColor : accentColor;
 
     return Column(
@@ -148,7 +149,9 @@ class ChecklistNodeBody extends StatelessWidget {
                           width: 14,
                           height: 14,
                           decoration: BoxDecoration(
-                            color: item.isDone ? checkAccent : Colors.transparent,
+                            color: item.isDone
+                                ? checkAccent
+                                : Colors.transparent,
                             borderRadius: BorderRadius.circular(3.5),
                             border: Border.all(
                               color: item.isDone
@@ -241,8 +244,9 @@ class CodeNodeBody extends StatelessWidget {
     final code = payload?.codeContent ?? '';
 
     final fg = isInverted ? textColor : scheme.onSurface;
-    final mutedFg =
-        isInverted ? textColor.withValues(alpha: 0.78) : scheme.onSurfaceVariant;
+    final mutedFg = isInverted
+        ? textColor.withValues(alpha: 0.78)
+        : scheme.onSurfaceVariant;
     final codeBg = isDark
         ? Colors.black.withValues(alpha: 0.30)
         : scheme.onSurface.withValues(alpha: 0.05);
@@ -255,10 +259,14 @@ class CodeNodeBody extends StatelessWidget {
           child: Row(
             children: [
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 5,
+                  vertical: 1.5,
+                ),
                 decoration: BoxDecoration(
-                  color: (isInverted ? textColor : accentColor)
-                      .withValues(alpha: 0.14),
+                  color: (isInverted ? textColor : accentColor).withValues(
+                    alpha: 0.14,
+                  ),
                   borderRadius: BorderRadius.circular(5),
                 ),
                 child: Text(
@@ -369,8 +377,9 @@ class LinkNodeBody extends StatelessWidget {
     final desc = payload?.linkDescription?.trim() ?? '';
 
     final fg = isInverted ? textColor : scheme.onSurface;
-    final mutedFg =
-        isInverted ? textColor.withValues(alpha: 0.78) : scheme.onSurfaceVariant;
+    final mutedFg = isInverted
+        ? textColor.withValues(alpha: 0.78)
+        : scheme.onSurfaceVariant;
     final linkColor = isInverted ? textColor : accentColor;
 
     return Column(
@@ -432,11 +441,7 @@ class LinkNodeBody extends StatelessWidget {
           desc.isNotEmpty ? desc : (url.isNotEmpty ? url : '点击编辑填写网址'),
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: 11,
-            height: 1.35,
-            color: mutedFg,
-          ),
+          style: TextStyle(fontSize: 11, height: 1.35, color: mutedFg),
         ),
       ],
     );
@@ -472,8 +477,9 @@ class MetricNodeBody extends StatelessWidget {
     final progress = payload?.metricProgress?.clamp(0.0, 1.0);
 
     final fg = isInverted ? textColor : scheme.onSurface;
-    final mutedFg =
-        isInverted ? textColor.withValues(alpha: 0.78) : scheme.onSurfaceVariant;
+    final mutedFg = isInverted
+        ? textColor.withValues(alpha: 0.78)
+        : scheme.onSurfaceVariant;
     final barAccent = isInverted ? textColor : accentColor;
 
     return Column(
@@ -562,8 +568,9 @@ class MetricNodeBody extends StatelessWidget {
           AetherProgressBar(
             value: progress,
             color: barAccent,
-            trackColor:
-                (isInverted ? textColor : scheme.onSurface).withValues(alpha: 0.10),
+            trackColor: (isInverted ? textColor : scheme.onSurface).withValues(
+              alpha: 0.10,
+            ),
             height: 4,
             showStopIndicator: false,
           ),
@@ -597,8 +604,9 @@ class CalloutNodeBody extends StatelessWidget {
     final isDark = theme.brightness == Brightness.dark;
     final toneInfo = describeCalloutTone(node.payload?.calloutTone, isDark);
     final fg = isInverted ? textColor : scheme.onSurface;
-    final mutedFg =
-        isInverted ? textColor.withValues(alpha: 0.78) : scheme.onSurfaceVariant;
+    final mutedFg = isInverted
+        ? textColor.withValues(alpha: 0.78)
+        : scheme.onSurfaceVariant;
     final badgeFg = isInverted ? textColor : toneInfo.color;
 
     return Column(
@@ -710,14 +718,24 @@ class _SmallActionIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ExMindTooltip(
-      message: tooltip,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(5),
-        child: Padding(
-          padding: const EdgeInsets.all(3),
-          child: AetherIcon(icon, size: 13.5, color: color),
+    return AetherTouchHitArea(
+      minHitSize: 24,
+      onTap: onTap,
+      child: ExMindTooltip(
+        message: tooltip,
+        child: Semantics(
+          button: true,
+          label: tooltip,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 24),
+            child: Padding(
+              padding: const EdgeInsets.all(3),
+              child: Center(
+                widthFactor: 1.0,
+                child: AetherIcon(icon, size: 13.5, color: color),
+              ),
+            ),
+          ),
         ),
       ),
     );

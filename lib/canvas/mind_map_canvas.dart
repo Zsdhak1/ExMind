@@ -59,7 +59,9 @@ class CanvasViewportController extends ChangeNotifier {
   bool Function()? _commitAndAddChildHandler;
 
   final ValueNotifier<int> _cameraMoveRevision = ValueNotifier<int>(0);
-  final ValueNotifier<String?> _selectedEdgeChildId = ValueNotifier<String?>(null);
+  final ValueNotifier<String?> _selectedEdgeChildId = ValueNotifier<String?>(
+    null,
+  );
 
   /// 供外部引导浮层监听画布平移/缩放变化，使锚点高亮与箭头提示实时紧贴目标节点。
   Listenable get cameraListenable => _cameraMoveRevision;
@@ -91,14 +93,13 @@ class CanvasViewportController extends ChangeNotifier {
     required bool Function() isConnectingToParent,
     required bool Function(String nodeId) onDetachFromParent,
     required void Function(List<String> paths, Offset localPos)
-        onSimulateExternalDrop,
+    onSimulateExternalDrop,
     required bool Function(String sourceNodeId) onStartAddRelationship,
     required bool Function() onCancelAddRelationship,
     required bool Function() isAddingRelationship,
     required bool Function() onClearEdgeSelection,
     required bool Function() onDetachSelectedEdge,
-    required Future<Uint8List?> Function({double pixelRatio})
-        onCaptureScenePng,
+    required Future<Uint8List?> Function({double pixelRatio}) onCaptureScenePng,
     required Rect? Function(String nodeId) onGetNodeGlobalRect,
     required Rect? Function() onGetQuickBarGlobalRect,
   }) {
@@ -307,13 +308,13 @@ class MindMapCanvas extends StatefulWidget {
   final VoidCallback? onCopyNodes;
   final VoidCallback? onCutNodes;
   final void Function(String? targetParentId, Offset? floatingRelativeToRoot)?
-      onPasteNodes;
+  onPasteNodes;
   final void Function(String? targetParentId, Offset? floatingRelativeToRoot)?
-      onInsertImageNode;
+  onInsertImageNode;
   final void Function(String? targetParentId, Offset? floatingRelativeToRoot)?
-      onInsertFileNode;
+  onInsertFileNode;
   final void Function(String? targetParentId, Offset? floatingRelativeToRoot)?
-      onInsertFromTemplate;
+  onInsertFromTemplate;
   final ValueChanged<String>? onConvertNodeKind;
   final ValueChanged<String>? onSaveNodeAsTemplate;
   final ValueChanged<String>? onEditRichNodeContent;
@@ -331,7 +332,8 @@ class MindMapCanvas extends StatefulWidget {
     List<String> filePaths,
     String? targetParentId,
     Offset? floatingRelativeToRoot,
-  )? onExternalFilesDropped;
+  )?
+  onExternalFilesDropped;
   final bool showMinimap;
   final double minimapRightInset;
   final double topSafeClearance;
@@ -495,8 +497,10 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     final startDist = _pinchStartDistance ?? math.max(8.0, dist);
     final safeDist = dist < 8.0 ? 8.0 : dist;
 
-    final nextScale =
-        (_pinchStartScale * (safeDist / startDist)).clamp(_minScale, _maxScale);
+    final nextScale = (_pinchStartScale * (safeDist / startDist)).clamp(
+      _minScale,
+      _maxScale,
+    );
     final worldAtPrevFocal = (prevFocal - _panOffset) / _scale;
     final nextPan = newFocal - worldAtPrevFocal * nextScale;
 
@@ -530,7 +534,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
   static const Duration _blankDoubleTapThreshold = Duration(milliseconds: 360);
   DateTime? _lastBlankTapAt;
   Offset? _lastBlankTapLocal;
-  final AetherOverlayController _blankMenuController = AetherOverlayController();
+  final AetherOverlayController _blankMenuController =
+      AetherOverlayController();
   final AetherOverlayController _nodeMenuController = AetherOverlayController();
   String? _contextMenuNodeId;
   List<AetherMenuEntry> _nodeMenuItems = const <AetherMenuEntry>[];
@@ -549,18 +554,21 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       ValueNotifier<_AutoDragOverlayState?>(null);
   Offset? _lastFreeGlobalPos;
   Set<String> _freeDragSubtreeIds = const <String>{};
-  final ValueNotifier<Offset> _freeDragLiveWorldDelta =
-      ValueNotifier<Offset>(Offset.zero);
+  final ValueNotifier<Offset> _freeDragLiveWorldDelta = ValueNotifier<Offset>(
+    Offset.zero,
+  );
   Offset _freeDragAccumulatedWorldDelta = Offset.zero;
   bool _freeDragActivated = false;
 
   // 自由节点「连接到上一级」交互模式状态（连线预览纯 ValueNotifier 驱动，60fps 零节点重建）
   List<String> _connectingNodeIds = const <String>[];
   bool _isConnectDragging = false;
-  final ValueNotifier<Offset?> _connectPointerLocal =
-      ValueNotifier<Offset?>(null);
-  final ValueNotifier<String?> _connectHoverTargetId =
-      ValueNotifier<String?>(null);
+  final ValueNotifier<Offset?> _connectPointerLocal = ValueNotifier<Offset?>(
+    null,
+  );
+  final ValueNotifier<String?> _connectHoverTargetId = ValueNotifier<String?>(
+    null,
+  );
 
   bool get _isConnectingToParent => _connectingNodeIds.isNotEmpty;
 
@@ -569,15 +577,20 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
   _ResizeHandleKind? _resizeHandle;
   Offset? _resizeStartLocal;
   Rect? _resizeStartWorldRect;
-  final ValueNotifier<Rect?> _resizePreviewWorldRect =
-      ValueNotifier<Rect?>(null);
-  final ValueNotifier<String?> _resizePreviewLabel =
-      ValueNotifier<String?>(null);
+  final ValueNotifier<Rect?> _resizePreviewWorldRect = ValueNotifier<Rect?>(
+    null,
+  );
+  final ValueNotifier<String?> _resizePreviewLabel = ValueNotifier<String?>(
+    null,
+  );
 
   // 桌面外部文件/图片原生拖入状态（纯 ValueNotifier 驱动，悬停拖动零重建）
-  final ValueNotifier<bool> _isExternalFileDragging = ValueNotifier<bool>(false);
-  final ValueNotifier<Offset?> _externalDropLocal =
-      ValueNotifier<Offset?>(null);
+  final ValueNotifier<bool> _isExternalFileDragging = ValueNotifier<bool>(
+    false,
+  );
+  final ValueNotifier<Offset?> _externalDropLocal = ValueNotifier<Offset?>(
+    null,
+  );
   final ValueNotifier<String?> _externalDropHoverNodeId =
       ValueNotifier<String?>(null);
 
@@ -657,10 +670,12 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     _cancelPen(defer: fromBuild);
     final hadSelectedEdge = _selectedEdgeChildId != null;
     final hadHoverRel = _hoveredRelId.value != null;
-    final hadConnecting = _connectingNodeIds.isNotEmpty ||
+    final hadConnecting =
+        _connectingNodeIds.isNotEmpty ||
         _connectPointerLocal.value != null ||
         _connectHoverTargetId.value != null;
-    final hadResizePreview = _resizePreviewWorldRect.value != null ||
+    final hadResizePreview =
+        _resizePreviewWorldRect.value != null ||
         _resizePreviewLabel.value != null;
 
     _selectedEdgeChildId = null;
@@ -886,8 +901,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     final cleaned = paths.where((p) => p.trim().isNotEmpty).toList();
     if (cleaned.isEmpty) return;
     final hitNodeId = _hitTestAnyNode(localPos);
-    final floatingPos =
-        hitNodeId == null ? _viewportToRelativeToRoot(localPos) : null;
+    final floatingPos = hitNodeId == null
+        ? _viewportToRelativeToRoot(localPos)
+        : null;
     widget.onExternalFilesDropped?.call(cleaned, hitNodeId, floatingPos);
   }
 
@@ -899,7 +915,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
 
     // 限制最大导出单边像素不超过 6000，防止超大导图爆显存
     final maxDim = math.max(size.width, size.height);
-    final safeRatio = math.min(pixelRatio, 6000.0 / math.max(1.0, maxDim)).clamp(0.75, 3.0);
+    final safeRatio = math
+        .min(pixelRatio, 6000.0 / math.max(1.0, maxDim))
+        .clamp(0.75, 3.0);
 
     final fgImage = await renderObj.toImage(pixelRatio: safeRatio);
     try {
@@ -915,16 +933,14 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       final picture = recorder.endRecording();
       final ui.Image composed;
       try {
-        composed = await picture.toImage(
-          fgImage.width,
-          fgImage.height,
-        );
+        composed = await picture.toImage(fgImage.width, fgImage.height);
       } finally {
         picture.dispose();
       }
       try {
-        final byteData =
-            await composed.toByteData(format: ui.ImageByteFormat.png);
+        final byteData = await composed.toByteData(
+          format: ui.ImageByteFormat.png,
+        );
         return byteData?.buffer.asUint8List();
       } finally {
         composed.dispose();
@@ -965,10 +981,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     return candidateId != src && project.nodes.containsKey(candidateId);
   }
 
-  String? _hitTestRelationshipTarget(
-    Offset localPos, {
-    String? excludeNodeId,
-  }) {
+  String? _hitTestRelationshipTarget(Offset localPos, {String? excludeNodeId}) {
     final project = widget.controller.activeProject;
     if (project == null) return null;
     final worldPos = (localPos - _panOffset) / _scale;
@@ -990,10 +1003,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     return bestId;
   }
 
-  void _completeAddRelationship(
-    String targetNodeId, {
-    Offset? pointerLocal,
-  }) {
+  void _completeAddRelationship(String targetNodeId, {Offset? pointerLocal}) {
     final src = _relationshipSourceId;
     if (src == null || !_isValidRelationshipTarget(targetNodeId)) return;
     final srcRect = _latestLayout.nodeRects[src];
@@ -1048,8 +1058,10 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     setState(() {
       if (hitId != null && _latestLayout.nodeRects.containsKey(hitId)) {
         final hitRect = _latestLayout.nodeRects[hitId]!;
-        final normAnchor =
-            MindRelationship.normalizeAnchorOnRect(hitRect, worldPos);
+        final normAnchor = MindRelationship.normalizeAnchorOnRect(
+          hitRect,
+          worldPos,
+        );
         _draggingRelCandidateNodeId = hitId;
         if (isStart) {
           _draggingRelSourceNodeId = hitId;
@@ -1090,8 +1102,10 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         // 拖至空白处松手：保留原起点卡片，但将起点吸附到朝向松手方向的自定义外缘位置
         final origRect = _latestLayout.nodeRects[rel.sourceNodeId];
         if (origRect != null) {
-          final fallbackAnchor =
-              MindRelationship.normalizeAnchorOnRect(origRect, freeStart);
+          final fallbackAnchor = MindRelationship.normalizeAnchorOnRect(
+            origRect,
+            freeStart,
+          );
           widget.controller.updateRelationship(
             rel.id,
             sourceAnchor: fallbackAnchor,
@@ -1110,8 +1124,10 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       if (freeEnd != null) {
         final origRect = _latestLayout.nodeRects[rel.targetNodeId];
         if (origRect != null) {
-          final fallbackAnchor =
-              MindRelationship.normalizeAnchorOnRect(origRect, freeEnd);
+          final fallbackAnchor = MindRelationship.normalizeAnchorOnRect(
+            origRect,
+            freeEnd,
+          );
           widget.controller.updateRelationship(
             rel.id,
             targetAnchor: fallbackAnchor,
@@ -1165,8 +1181,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     final fullRect = _latestLayout.nodeRects[nodeId];
     if (node == null || fullRect == null) return;
 
-    final capsuleReserve =
-        node.harness != null ? TreeLayoutEngine.harnessCapsuleReserve : 0.0;
+    final capsuleReserve = node.harness != null
+        ? TreeLayoutEngine.harnessCapsuleReserve
+        : 0.0;
     final cardRect = Rect.fromLTRB(
       fullRect.left,
       fullRect.top,
@@ -1182,7 +1199,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
   }
 
   String _formatResizeLabel(MindNode node, Rect rect) {
-    final isProportionalMedia = !node.isContentCollapsed &&
+    final isProportionalMedia =
+        !node.isContentCollapsed &&
         (node.kind == NodeKind.image ||
             (node.kind == NodeKind.file &&
                 (node.payload?.fileDisplayMode ??
@@ -1217,7 +1235,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     final worldDelta = (currentLocal - startLocal) / _scale;
 
     final isImage = node.kind == NodeKind.image && !node.isContentCollapsed;
-    final isFilePreview = node.kind == NodeKind.file &&
+    final isFilePreview =
+        node.kind == NodeKind.file &&
         !node.isContentCollapsed &&
         (node.payload?.fileDisplayMode ?? FileNodeDisplayMode.badgeCard) ==
             FileNodeDisplayMode.inlinePreview;
@@ -1234,16 +1253,20 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     double nextW = startRect.width;
     double nextH = startRect.height;
 
-    final affectsLeft = handle == _ResizeHandleKind.left ||
+    final affectsLeft =
+        handle == _ResizeHandleKind.left ||
         handle == _ResizeHandleKind.topLeft ||
         handle == _ResizeHandleKind.bottomLeft;
-    final affectsRight = handle == _ResizeHandleKind.right ||
+    final affectsRight =
+        handle == _ResizeHandleKind.right ||
         handle == _ResizeHandleKind.topRight ||
         handle == _ResizeHandleKind.bottomRight;
-    final affectsTop = handle == _ResizeHandleKind.top ||
+    final affectsTop =
+        handle == _ResizeHandleKind.top ||
         handle == _ResizeHandleKind.topLeft ||
         handle == _ResizeHandleKind.topRight;
-    final affectsBottom = handle == _ResizeHandleKind.bottom ||
+    final affectsBottom =
+        handle == _ResizeHandleKind.bottom ||
         handle == _ResizeHandleKind.bottomLeft ||
         handle == _ResizeHandleKind.bottomRight;
 
@@ -1261,8 +1284,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       final rawHFromY = affectsTop
           ? startRect.height - worldDelta.dy
           : (affectsBottom
-              ? startRect.height + worldDelta.dy
-              : startRect.height);
+                ? startRect.height + worldDelta.dy
+                : startRect.height);
       final widthFromY =
           ((rawHFromY - chromeH).clamp(minMediaH, maxMediaH) * aspect) + 20.0;
 
@@ -1273,9 +1296,11 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         nextW = widthFromX.clamp(minW, maxW);
       } else {
         // 四角同时拖动：取相对原尺寸变化幅度更大的轴作为主驱动，手感贴合鼠标/手指
-        final ratioX = (widthFromX - startRect.width).abs() /
+        final ratioX =
+            (widthFromX - startRect.width).abs() /
             math.max(1.0, startRect.width);
-        final ratioY = (widthFromY - startRect.width).abs() /
+        final ratioY =
+            (widthFromY - startRect.width).abs() /
             math.max(1.0, startRect.width);
         nextW = (ratioY > ratioX ? widthFromY : widthFromX).clamp(minW, maxW);
       }
@@ -1291,9 +1316,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
 
     final left = affectsLeft
         ? startRect.right - nextW
-        : (affectsRight
-            ? startRect.left
-            : startRect.center.dx - nextW / 2);
+        : (affectsRight ? startRect.left : startRect.center.dx - nextW / 2);
     final top = affectsTop ? startRect.bottom - nextH : startRect.top;
     final previewRect = Rect.fromLTWH(left, top, nextW, nextH);
     _resizePreviewWorldRect.value = previewRect;
@@ -1385,7 +1408,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
           .topLevelSelectedNodeIds(excludeRoot: true)
           .where((id) => project.nodes[id]?.isFloating ?? false)
           .toList();
-      targets = selectedFloating.isNotEmpty ? selectedFloating : <String>[nodeId];
+      targets = selectedFloating.isNotEmpty
+          ? selectedFloating
+          : <String>[nodeId];
     } else {
       targets = <String>[nodeId];
     }
@@ -1395,8 +1420,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       _connectingNodeIds = targets;
       _isConnectDragging = fromDrag;
     });
-    _connectHoverTargetId.value =
-        initialLocal == null ? null : _hitTestConnectTarget(initialLocal);
+    _connectHoverTargetId.value = initialLocal == null
+        ? null
+        : _hitTestConnectTarget(initialLocal);
     return true;
   }
 
@@ -1466,9 +1492,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     if (project == null) return false;
     final targets = (ctrl.selectedCount > 1 && ctrl.isNodeSelected(nodeId))
         ? ctrl
-            .topLevelSelectedNodeIds(excludeRoot: true)
-            .where((id) => !(project.nodes[id]?.isFloating ?? true))
-            .toList()
+              .topLevelSelectedNodeIds(excludeRoot: true)
+              .where((id) => !(project.nodes[id]?.isFloating ?? true))
+              .toList()
         : <String>[nodeId];
     if (targets.isEmpty) return false;
 
@@ -1499,10 +1525,14 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     final hw = HardwareKeyboard.instance;
     if (hw.isControlPressed || hw.isMetaPressed) {
       _marqueeMode = 2;
-      _marqueeBaseSelection = Set<String>.from(widget.controller.selectedNodeIds);
+      _marqueeBaseSelection = Set<String>.from(
+        widget.controller.selectedNodeIds,
+      );
     } else if (hw.isShiftPressed) {
       _marqueeMode = 1;
-      _marqueeBaseSelection = Set<String>.from(widget.controller.selectedNodeIds);
+      _marqueeBaseSelection = Set<String>.from(
+        widget.controller.selectedNodeIds,
+      );
     } else {
       _marqueeMode = 0;
       _marqueeBaseSelection = const <String>{};
@@ -1600,8 +1630,10 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     final scaleY = _viewportSize.height / bounds.height;
     final targetScale = math.min(scaleX, scaleY).clamp(_minScale, 1.15);
 
-    final viewportCenter =
-        Offset(_viewportSize.width / 2, _viewportSize.height / 2);
+    final viewportCenter = Offset(
+      _viewportSize.width / 2,
+      _viewportSize.height / 2,
+    );
     final nextPan = viewportCenter - bounds.center * targetScale;
     _camera.setTransformSilent(nextPan, targetScale);
   }
@@ -1615,8 +1647,10 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     final scaleY = _viewportSize.height / bounds.height;
     final targetScale = math.min(scaleX, scaleY).clamp(_minScale, 1.15);
 
-    final viewportCenter =
-        Offset(_viewportSize.width / 2, _viewportSize.height / 2);
+    final viewportCenter = Offset(
+      _viewportSize.width / 2,
+      _viewportSize.height / 2,
+    );
     final nextPan = viewportCenter - bounds.center * targetScale;
 
     _camera.setTransform(nextPan, targetScale);
@@ -1634,8 +1668,10 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     if (rect == null) return;
 
     final targetScale = _scale < 0.7 ? 1.0 : _scale;
-    final viewportCenter =
-        Offset(_viewportSize.width / 2, _viewportSize.height / 2);
+    final viewportCenter = Offset(
+      _viewportSize.width / 2,
+      _viewportSize.height / 2,
+    );
     _camera.setTransform(
       viewportCenter - rect.center * targetScale,
       targetScale,
@@ -1669,7 +1705,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     if (_viewportSize.isEmpty) return;
     final rect = _latestLayout.nodeRects[nodeId];
     if (rect == null) return;
-    final padX = horizontalPadding ?? math.min(56.0, _viewportSize.width * 0.12);
+    final padX =
+        horizontalPadding ?? math.min(56.0, _viewportSize.width * 0.12);
     final maxVertPad = math.max(12.0, _viewportSize.height * 0.35);
     final padTop = (topPadding ?? math.max(56.0, widget.topSafeClearance))
         .clamp(12.0, maxVertPad)
@@ -1774,16 +1811,21 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         }
       } else if (key == LogicalKeyboardKey.arrowLeft ||
           key == LogicalKeyboardKey.arrowRight) {
-        final parent =
-            current.parentId == null ? null : project.nodes[current.parentId!];
-        final siblings = parent == null
-            ? const <String>[]
-            : parent.childrenIds.where(rects.containsKey).toList()
-          ..sort((a, b) => rects[a]!.center.dx.compareTo(rects[b]!.center.dx));
+        final parent = current.parentId == null
+            ? null
+            : project.nodes[current.parentId!];
+        final siblings =
+            parent == null
+                  ? const <String>[]
+                  : parent.childrenIds.where(rects.containsKey).toList()
+              ..sort(
+                (a, b) => rects[a]!.center.dx.compareTo(rects[b]!.center.dx),
+              );
         final idx = siblings.indexOf(currentId);
         if (idx >= 0) {
-          final nextIdx =
-              key == LogicalKeyboardKey.arrowLeft ? idx - 1 : idx + 1;
+          final nextIdx = key == LogicalKeyboardKey.arrowLeft
+              ? idx - 1
+              : idx + 1;
           if (nextIdx >= 0 && nextIdx < siblings.length) {
             targetId = siblings[nextIdx];
           }
@@ -1795,8 +1837,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         );
       }
     } else {
-      final isLeftSide = !current.isRoot &&
-          ((_latestLayout.branchSides[currentId] ?? 1) < 0);
+      final isLeftSide =
+          !current.isRoot && ((_latestLayout.branchSides[currentId] ?? 1) < 0);
 
       if (current.isRoot &&
           structure == MapStructure.mindMap &&
@@ -1850,10 +1892,12 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
           var siblings = parent == null
               ? const <String>[]
               : parent.childrenIds
-                  .where((cid) =>
-                      rects.containsKey(cid) &&
-                      project.nodes[cid]?.style.edgeStyle != EdgeStyle.none)
-                  .toList();
+                    .where(
+                      (cid) =>
+                          rects.containsKey(cid) &&
+                          project.nodes[cid]?.style.edgeStyle != EdgeStyle.none,
+                    )
+                    .toList();
           if (parent != null &&
               parent.isRoot &&
               structure == MapStructure.mindMap &&
@@ -1862,8 +1906,10 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
               current.style.edgeStyle != EdgeStyle.none) {
             final curLeft = currentRect.center.dx < rootRect.center.dx;
             siblings = siblings
-                .where((cid) =>
-                    (rects[cid]!.center.dx < rootRect.center.dx) == curLeft)
+                .where(
+                  (cid) =>
+                      (rects[cid]!.center.dx < rootRect.center.dx) == curLeft,
+                )
                 .toList();
           }
           siblings.sort(
@@ -1871,8 +1917,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
           );
           final idx = siblings.indexOf(currentId);
           if (idx >= 0) {
-            final nextIdx =
-                key == LogicalKeyboardKey.arrowUp ? idx - 1 : idx + 1;
+            final nextIdx = key == LogicalKeyboardKey.arrowUp
+                ? idx - 1
+                : idx + 1;
             if (nextIdx >= 0 && nextIdx < siblings.length) {
               targetId = siblings[nextIdx];
             }
@@ -2028,16 +2075,17 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         if (_draggingExcludedDropIds.contains(candidateId)) continue;
       } else {
         if (draggedIds.contains(candidateId)) continue;
-        if (draggedIds
-            .any((id) => widget.controller.isDescendant(id, candidateId))) {
+        if (draggedIds.any(
+          (id) => widget.controller.isDescendant(id, candidateId),
+        )) {
           continue;
         }
       }
 
       final supportsManualSide =
           project.canvasStyle.structure == MapStructure.mindMap ||
-              project.canvasStyle.structure == MapStructure.logicRight ||
-              project.canvasStyle.structure == MapStructure.logicLeft;
+          project.canvasStyle.structure == MapStructure.logicRight ||
+          project.canvasStyle.structure == MapStructure.logicLeft;
       if (candidateId == project.rootNodeId) {
         final targetSide = supportsManualSide
             ? (worldPos.dx < rect.center.dx ? -1 : 1)
@@ -2050,13 +2098,16 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         );
       }
 
-      final relativeY =
-          ((worldPos.dy - rect.top) / rect.height).clamp(0.0, 1.0);
+      final relativeY = ((worldPos.dy - rect.top) / rect.height).clamp(
+        0.0,
+        1.0,
+      );
       final zone = relativeY < 0.25
           ? DropZone.above
           : (relativeY > 0.75 ? DropZone.below : DropZone.inside);
       final candidateNode = project.nodes[candidateId];
-      final targetSide = (zone != DropZone.inside &&
+      final targetSide =
+          (zone != DropZone.inside &&
               candidateNode?.parentId == project.rootNodeId &&
               supportsManualSide)
           ? (_latestLayout.branchSides[candidateId] ?? 1)
@@ -2083,7 +2134,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     final project = widget.controller.activeProject;
     if (project == null) return;
 
-    final isMultiDrag = widget.controller.selectedCount > 1 &&
+    final isMultiDrag =
+        widget.controller.selectedCount > 1 &&
         widget.controller.isNodeSelected(nodeId);
     if (!isMultiDrag) {
       widget.controller.selectNode(nodeId);
@@ -2161,7 +2213,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       _lastFreeGlobalPos = currentLocal;
       if (viewportDelta == Offset.zero) return;
       _freeDragAccumulatedWorldDelta += viewportDelta / _scale;
-      if (!_freeDragActivated && _freeDragAccumulatedWorldDelta.distance < 3.0) {
+      if (!_freeDragActivated &&
+          _freeDragAccumulatedWorldDelta.distance < 3.0) {
         return;
       }
       _freeDragActivated = true;
@@ -2174,11 +2227,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     int? blankBranchSide;
     final supportsManualSide =
         project.canvasStyle.structure == MapStructure.mindMap ||
-            project.canvasStyle.structure == MapStructure.logicRight ||
-            project.canvasStyle.structure == MapStructure.logicLeft;
-    if (hit == null &&
-        supportsManualSide &&
-        _draggingNodeIds.isNotEmpty) {
+        project.canvasStyle.structure == MapStructure.logicRight ||
+        project.canvasStyle.structure == MapStructure.logicLeft;
+    if (hit == null && supportsManualSide && _draggingNodeIds.isNotEmpty) {
       final rootRect = _latestLayout.nodeRects[project.rootNodeId];
       if (rootRect != null) {
         final worldPos = (localPos - _panOffset) / _scale;
@@ -2359,7 +2410,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                     FileNodeDisplayMode.inlinePreview
                 ? '切换为文件卡片形态'
                 : '切换为文件内容预览',
-            icon: (node.payload?.fileDisplayMode ??
+            icon:
+                (node.payload?.fileDisplayMode ??
                         FileNodeDisplayMode.badgeCard) ==
                     FileNodeDisplayMode.inlinePreview
                 ? AetherIcons.visibilityOff
@@ -2698,11 +2750,12 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       case NodeContextAction.connectToRoot:
         final project = ctrl.activeProject;
         if (project != null) {
-          final targets = (ctrl.selectedCount > 1 && ctrl.isNodeSelected(nodeId))
+          final targets =
+              (ctrl.selectedCount > 1 && ctrl.isNodeSelected(nodeId))
               ? ctrl
-                  .topLevelSelectedNodeIds(excludeRoot: true)
-                  .where((id) => project.nodes[id]?.isFloating ?? false)
-                  .toList()
+                    .topLevelSelectedNodeIds(excludeRoot: true)
+                    .where((id) => project.nodes[id]?.isFloating ?? false)
+                    .toList()
               : <String>[nodeId];
           _completeConnectToParentFor(
             targets.isEmpty ? <String>[nodeId] : targets,
@@ -2874,23 +2927,26 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     final searchHighlightIds = widget.controller.searchHighlightedNodeIds;
     final searchActiveId = widget.controller.searchActiveMatchId;
     final selectedPathIds = widget.controller.computeSelectedPathIds();
-    final effectiveFocusedIds =
-        searchHighlightIds.isNotEmpty ? searchHighlightIds : focusedIds;
+    final effectiveFocusedIds = searchHighlightIds.isNotEmpty
+        ? searchHighlightIds
+        : focusedIds;
     final hasFocusFilter = effectiveFocusedIds.isNotEmpty;
     final selectedId = widget.controller.selectedNodeId;
     final selectedNode = selectedId == null ? null : project.nodes[selectedId];
-    final selectedRect =
-        selectedId == null ? null : layout.nodeRects[selectedId];
+    final selectedRect = selectedId == null
+        ? null
+        : layout.nodeRects[selectedId];
     final rootRect = layout.nodeRects[project.rootNodeId];
 
-    final draggingAutoNode = project.layoutMode == LayoutMode.auto &&
-            _draggingNodeId != null
+    final draggingAutoNode =
+        project.layoutMode == LayoutMode.auto && _draggingNodeId != null
         ? project.nodes[_draggingNodeId!]
         : null;
 
     final cs = project.canvasStyle;
     final colorScheme = NodePalette.schemeById(cs.colorSchemeId);
-    final canvasBg = NodePalette.parseHex(cs.backgroundColorHex) ??
+    final canvasBg =
+        NodePalette.parseHex(cs.backgroundColorHex) ??
         (isDark ? colorScheme.canvasBgDark : colorScheme.canvasBgLight);
     _lastCanvasBg = canvasBg;
     final dpr = View.maybeOf(context)?.devicePixelRatio ?? 1.0;
@@ -2912,20 +2968,27 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       layout,
       scheme.primary,
       overrideRelId: _draggingRelId,
-      overrideControlOffset:
-          _draggingRelPart == 'control' ? _draggingRelLiveOffset : null,
-      overrideSourceNodeId:
-          _draggingRelPart == 'start' ? _draggingRelSourceNodeId : null,
-      overrideSourceAnchor:
-          _draggingRelPart == 'start' ? _draggingRelSourceAnchor : null,
-      overrideFreeStartWorld:
-          _draggingRelPart == 'start' ? _draggingRelFreeStartWorld : null,
-      overrideTargetNodeId:
-          _draggingRelPart == 'end' ? _draggingRelTargetNodeId : null,
-      overrideTargetAnchor:
-          _draggingRelPart == 'end' ? _draggingRelTargetAnchor : null,
-      overrideFreeEndWorld:
-          _draggingRelPart == 'end' ? _draggingRelFreeEndWorld : null,
+      overrideControlOffset: _draggingRelPart == 'control'
+          ? _draggingRelLiveOffset
+          : null,
+      overrideSourceNodeId: _draggingRelPart == 'start'
+          ? _draggingRelSourceNodeId
+          : null,
+      overrideSourceAnchor: _draggingRelPart == 'start'
+          ? _draggingRelSourceAnchor
+          : null,
+      overrideFreeStartWorld: _draggingRelPart == 'start'
+          ? _draggingRelFreeStartWorld
+          : null,
+      overrideTargetNodeId: _draggingRelPart == 'end'
+          ? _draggingRelTargetNodeId
+          : null,
+      overrideTargetAnchor: _draggingRelPart == 'end'
+          ? _draggingRelTargetAnchor
+          : null,
+      overrideFreeEndWorld: _draggingRelPart == 'end'
+          ? _draggingRelFreeEndWorld
+          : null,
       highlightedRelId: null,
     );
 
@@ -2942,7 +3005,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       // PDF 页内笔迹由预览区域裁剪，不参与画布导出范围计算。
       if (stroke.scope == InkStrokeScope.pdfPage) {
         if (id != null &&
-            stroke.pageIndex == (project.nodes[id]?.payload?.previewPage ?? 1)) {
+            stroke.pageIndex ==
+                (project.nodes[id]?.payload?.previewPage ?? 1)) {
           (pageInk[id] ??= []).add(stroke);
         }
         continue;
@@ -2997,876 +3061,897 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         width: math.max(1.0, contentBounds.width),
         height: math.max(1.0, contentBounds.height),
         child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          if (resolvedBoundaries.isNotEmpty || resolvedSummaries.isNotEmpty)
+          clipBehavior: Clip.none,
+          children: [
+            if (resolvedBoundaries.isNotEmpty || resolvedSummaries.isNotEmpty)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: RepaintBoundary(
+                    child: CustomPaint(
+                      painter: MindAnnotationsBackdropPainter(
+                        boundaries: resolvedBoundaries,
+                        summaries: resolvedSummaries,
+                        worldOrigin: worldOrigin,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             Positioned.fill(
               child: IgnorePointer(
                 child: RepaintBoundary(
-                  child: CustomPaint(
-                    painter: MindAnnotationsBackdropPainter(
-                      boundaries: resolvedBoundaries,
-                      summaries: resolvedSummaries,
-                      worldOrigin: worldOrigin,
+                  child: TweenAnimationBuilder<double>(
+                    key: ValueKey('edge_sel_${_selectedEdgeChildId ?? 'none'}'),
+                    tween: Tween<double>(
+                      begin: 0.0,
+                      end: _selectedEdgeChildId == null ? 0.0 : 1.0,
                     ),
-                  ),
-                ),
-              ),
-            ),
-          Positioned.fill(
-            child: IgnorePointer(
-              child: RepaintBoundary(
-                child: TweenAnimationBuilder<double>(
-                  key: ValueKey('edge_sel_${_selectedEdgeChildId ?? 'none'}'),
-                  tween: Tween<double>(
-                    begin: 0.0,
-                    end: _selectedEdgeChildId == null ? 0.0 : 1.0,
-                  ),
-                  duration: AetherTheme.motionOf(context).reduceMotion
-                      ? Duration.zero
-                      : const Duration(milliseconds: 150),
-                  curve: Curves.easeOutCubic,
-                  builder: (context, selProgress, _) => CustomPaint(
-                    painter: MindMapEdgePainter(
-                      edges: layout.edges,
-                      braceGroups: layout.braceGroups,
-                      worldOrigin: worldOrigin,
-                      edgeColor: scheme.outline,
-                      activeEdgeColor: scheme.primary,
-                      dropAccentColor: scheme.primary,
-                      selectedPathIds: selectedPathIds,
-                      focusedIds: effectiveFocusedIds,
-                      dropTarget: null,
-                      hiddenEdgeChildIds: _freeDragSubtreeIds,
-                      selectedEdgeChildId: _selectedEdgeChildId,
-                      edgeSelectionProgress: selProgress,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          // 非编辑态节点保持固定宽高 Positioned，零多余布局开销；
-          // 当前正在编辑的单节点置顶渲染并放开高度上限，允许 Ctrl+Enter 换行实时向下撑开而不裁切。
-          for (final entry in layout.nodeRects.entries)
-            if (project.nodes.containsKey(entry.key) &&
-                widget.controller.editingNodeId != entry.key)
-              Positioned(
-                key: ValueKey('node_${entry.key}'),
-                left: entry.value.left - worldOrigin.dx,
-                top: entry.value.top - worldOrigin.dy,
-                width: entry.value.width,
-                height: entry.value.height,
-                // 保持 Opacity 槽位常驻（1.0 时零离屏开销），自由拖动隐藏原位副本但不卸载 GestureDetector。
-                child: Opacity(
-                  opacity: _freeDragSubtreeIds.contains(entry.key) ? 0.0 : 1.0,
-                  child: NodeCard(
-                  node: project.nodes[entry.key]!,
-                  stylusController: widget.stylusController,
-                  onOpenPdfPip: widget.onOpenPdfPip == null
-                      ? null : () => widget.onOpenPdfPip!(entry.key),
-                  pdfPageStrokes: pageInk[entry.key] ?? const <MindInkStroke>[],
-                  onAddPdfStroke: widget.controller.addInkStroke,
-                  onErasePdfStrokes: widget.controller.removeInkStrokesByIds,
-                  depth: layout.depths[entry.key] ?? 0,
-                  accentColor: NodePalette.resolveBranchColor(
-                    project,
-                    entry.key,
-                    scheme.primary,
-                    topBranchIndexMap: topBranchIndexMap,
-                  ),
-                  canvasStyle: cs,
-                  numberLabel: layout.numberLabels[entry.key],
-                  progress:
-                      layout.taskProgressMap[entry.key] ?? TaskProgress.empty,
-                  hiddenDescendantCount: project.nodes[entry.key]!.isCollapsed
-                      ? widget.controller.countDescendants(entry.key)
-                      : 0,
-                  isSelected: widget.controller.isNodeSelected(entry.key),
-                  selectedCount: widget.controller.selectedCount,
-                  isEditing: false,
-                  isDimmed:
-                      hasFocusFilter && !effectiveFocusedIds.contains(entry.key),
-                  isBeingDragged: project.layoutMode == LayoutMode.auto &&
-                      _draggingNodeIds.contains(entry.key),
-                  isPendingAi: widget.controller.isPendingAiNode(entry.key),
-                  isPendingAiKept:
-                      widget.controller.isPendingAiNodeKept(entry.key),
-                  onTogglePendingAiKeep:
-                      widget.controller.isPendingAiNode(entry.key)
-                          ? () => widget.controller
-                              .togglePendingAiNodeKept(entry.key)
-                          : null,
-                  hasCopiedStyle: widget.controller.hasCopiedNodeStyle,
-                  expandLeft: !project.nodes[entry.key]!.isRoot &&
-                      (layout.branchSides[entry.key] ?? 1) < 0,
-                  onTap: () {
-                    if (_isMultiTouchActive || _suppressTouchAfterPinch) return;
-                    if (_selectedEdgeChildId != null) {
-                      _setSelectedEdgeChildId(null);
-                    }
-                    if (_isAddingRelationship) {
-                      if (_isValidRelationshipTarget(entry.key)) {
-                        _completeAddRelationship(entry.key);
-                      }
-                      return;
-                    }
-                    if (_isConnectingToParent) {
-                      if (_isValidConnectTarget(entry.key)) {
-                        _completeConnectToParent(entry.key);
-                      }
-                      return;
-                    }
-                    if (widget.controller.editingNodeId != null &&
-                        widget.controller.editingNodeId != entry.key) {
-                      FocusManager.instance.primaryFocus?.unfocus();
-                    }
-                    final hw = HardwareKeyboard.instance;
-                    if (hw.isShiftPressed) {
-                      widget.controller.selectRangeToNode(entry.key);
-                    } else if (hw.isControlPressed || hw.isMetaPressed) {
-                      widget.controller.toggleNodeSelection(entry.key);
-                    } else {
-                      widget.controller.selectNode(entry.key);
-                    }
-                  },
-                  onDoubleTap: () {
-                    if (_isMultiTouchActive ||
-                        _suppressTouchAfterPinch ||
-                        _isConnectingToParent ||
-                        _isAddingRelationship) {
-                      return;
-                    }
-                    widget.controller.startEditing(entry.key);
-                  },
-                  isMultiTouchActive: () =>
-                      _isMultiTouchActive || _suppressTouchAfterPinch,
-                  onToggleDone: () => widget.controller.toggleDone(entry.key),
-                  onToggleCollapse: () =>
-                      widget.controller.toggleCollapse(entry.key),
-                  onToggleNoteExpanded: () {
-                    if (cs.showAllNotes) {
-                      widget.onEditNote(entry.key);
-                    } else {
-                      widget.controller.toggleNodeNoteExpanded(entry.key);
-                    }
-                  },
-                  onCommitEdit: (value) =>
-                      widget.controller.renameNode(entry.key, value),
-                  onCancelEdit: widget.controller.stopEditing,
-                  onContextAction: (action) =>
-                      _handleContextAction(entry.key, action),
-                  onOpenContextMenu: (globalPos) =>
-                      _openNodeContextMenu(entry.key, globalPos),
-                  onTapHarness: widget.onTapHarnessChip == null
-                      ? null
-                      : () => widget.onTapHarnessChip!(entry.key),
-                  onToggleContentCollapsed: () =>
-                      widget.controller.toggleNodeContentCollapsed(entry.key),
-                  onSetFileDisplayMode: (mode) =>
-                      widget.controller.setFileNodeDisplayMode(entry.key, mode),
-                  onChangeFilePage: (
-                    page, {
-                    int? pageCount,
-                    double? aspectRatio,
-                  }) =>
-                      widget.controller.setFileNodePreviewPage(
-                    entry.key,
-                    page,
-                    pageCount: pageCount,
-                    aspectRatio: aspectRatio,
-                  ),
-                  onOpenFileExternal: widget.onOpenFileNodeExternal == null
-                      ? null
-                      : () => widget.onOpenFileNodeExternal!(entry.key),
-                  onOpenMediaLightbox: widget.onOpenMediaLightbox == null
-                      ? null
-                      : () => widget.onOpenMediaLightbox!(entry.key),
-                  onRelocateMedia: widget.onRelocateNodeMedia == null
-                      ? null
-                      : () => widget.onRelocateNodeMedia!(entry.key),
-                  onResolveOnlineFileBytes:
-                      widget.controller.resolveOnlineFileBytesForNode,
-                  onToggleChecklistItem: (itemId) => widget.controller
-                      .toggleChecklistItem(entry.key, itemId),
-                  onEditRichContent: widget.onEditRichNodeContent == null
-                      ? null
-                      : () => widget.onEditRichNodeContent!(entry.key),
-                  onOpenLinkExternal: widget.onOpenLinkNodeExternal == null
-                      ? null
-                      : () => widget.onOpenLinkNodeExternal!(entry.key),
-                  onCodeCopied: widget.onCodeCopied,
-                  onDragStart: (globalPos) =>
-                      _handleNodeDragStart(entry.key, globalPos),
-                  onDragUpdate: (details) =>
-                      _handleNodeDragUpdate(entry.key, details),
-                  onDragEnd: () => _handleNodeDragEnd(entry.key),
-                  onDragCancel: _handleNodeDragCancel,
-                ),
-                ),
-              ),
-          if (project.inkStrokes.isNotEmpty)
-            Positioned.fill(
-              child: RepaintBoundary(
-                child: IgnorePointer(
-                  child: ListenableBuilder(
-                    listenable: Listenable.merge([widget.stylusController]),
-                    builder: (context, _) => CustomPaint(
-                      painter: MindInkLayerPainter(
-                        strokes: project.inkStrokes,
-                        layout: layout,
+                    duration: AetherTheme.motionOf(context).reduceMotion
+                        ? Duration.zero
+                        : const Duration(milliseconds: 150),
+                    curve: Curves.easeOutCubic,
+                    builder: (context, selProgress, _) => CustomPaint(
+                      painter: MindMapEdgePainter(
+                        edges: layout.edges,
+                        braceGroups: layout.braceGroups,
                         worldOrigin: worldOrigin,
-                        rootNodeId: project.rootNodeId,
-                        isDark: isDark,
-                        visible: widget.stylusController?.inkVisible ?? true,
+                        edgeColor: scheme.outline,
+                        activeEdgeColor: scheme.primary,
+                        dropAccentColor: scheme.primary,
+                        selectedPathIds: selectedPathIds,
+                        focusedIds: effectiveFocusedIds,
+                        dropTarget: null,
+                        hiddenEdgeChildIds: _freeDragSubtreeIds,
+                        selectedEdgeChildId: _selectedEdgeChildId,
+                        edgeSelectionProgress: selProgress,
                       ),
                     ),
                   ),
                 ),
               ),
             ),
-          if (widget.controller.editingNodeId != null &&
-              layout.nodeRects.containsKey(widget.controller.editingNodeId!) &&
-              project.nodes.containsKey(widget.controller.editingNodeId!))
-            () {
-              final editId = widget.controller.editingNodeId!;
-              final editRect = layout.nodeRects[editId]!;
-              return Positioned(
-                key: ValueKey('node_$editId'),
-                left: editRect.left - worldOrigin.dx,
-                top: editRect.top - worldOrigin.dy,
-                width: editRect.width,
-                child: NodeCard(
-                  node: project.nodes[editId]!,
-                  depth: layout.depths[editId] ?? 0,
-                  accentColor: NodePalette.resolveBranchColor(
+            // 非编辑态节点保持固定宽高 Positioned，零多余布局开销；
+            // 当前正在编辑的单节点置顶渲染并放开高度上限，允许 Ctrl+Enter 换行实时向下撑开而不裁切。
+            for (final entry in layout.nodeRects.entries)
+              if (project.nodes.containsKey(entry.key) &&
+                  widget.controller.editingNodeId != entry.key)
+                Positioned(
+                  key: ValueKey('node_${entry.key}'),
+                  left: entry.value.left - worldOrigin.dx,
+                  top: entry.value.top - worldOrigin.dy,
+                  width: entry.value.width,
+                  height: entry.value.height,
+                  // 保持 Opacity 槽位常驻（1.0 时零离屏开销），自由拖动隐藏原位副本但不卸载 GestureDetector。
+                  child: Opacity(
+                    opacity: _freeDragSubtreeIds.contains(entry.key)
+                        ? 0.0
+                        : 1.0,
+                    child: NodeCard(
+                      node: project.nodes[entry.key]!,
+                      stylusController: widget.stylusController,
+                      onOpenPdfPip: widget.onOpenPdfPip == null
+                          ? null
+                          : () => widget.onOpenPdfPip!(entry.key),
+                      pdfPageStrokes:
+                          pageInk[entry.key] ?? const <MindInkStroke>[],
+                      onAddPdfStroke: widget.controller.addInkStroke,
+                      onErasePdfStrokes:
+                          widget.controller.removeInkStrokesByIds,
+                      depth: layout.depths[entry.key] ?? 0,
+                      accentColor: NodePalette.resolveBranchColor(
+                        project,
+                        entry.key,
+                        scheme.primary,
+                        topBranchIndexMap: topBranchIndexMap,
+                      ),
+                      canvasStyle: cs,
+                      numberLabel: layout.numberLabels[entry.key],
+                      progress:
+                          layout.taskProgressMap[entry.key] ??
+                          TaskProgress.empty,
+                      hiddenDescendantCount:
+                          project.nodes[entry.key]!.isCollapsed
+                          ? widget.controller.countDescendants(entry.key)
+                          : 0,
+                      isSelected: widget.controller.isNodeSelected(entry.key),
+                      selectedCount: widget.controller.selectedCount,
+                      isEditing: false,
+                      isDimmed:
+                          hasFocusFilter &&
+                          !effectiveFocusedIds.contains(entry.key),
+                      isBeingDragged:
+                          project.layoutMode == LayoutMode.auto &&
+                          _draggingNodeIds.contains(entry.key),
+                      isPendingAi: widget.controller.isPendingAiNode(entry.key),
+                      isPendingAiKept: widget.controller.isPendingAiNodeKept(
+                        entry.key,
+                      ),
+                      onTogglePendingAiKeep:
+                          widget.controller.isPendingAiNode(entry.key)
+                          ? () => widget.controller.togglePendingAiNodeKept(
+                              entry.key,
+                            )
+                          : null,
+                      hasCopiedStyle: widget.controller.hasCopiedNodeStyle,
+                      expandLeft:
+                          !project.nodes[entry.key]!.isRoot &&
+                          (layout.branchSides[entry.key] ?? 1) < 0,
+                      onTap: () {
+                        if (_isMultiTouchActive || _suppressTouchAfterPinch) {
+                          return;
+                        }
+                        if (_selectedEdgeChildId != null) {
+                          _setSelectedEdgeChildId(null);
+                        }
+                        if (_isAddingRelationship) {
+                          if (_isValidRelationshipTarget(entry.key)) {
+                            _completeAddRelationship(entry.key);
+                          }
+                          return;
+                        }
+                        if (_isConnectingToParent) {
+                          if (_isValidConnectTarget(entry.key)) {
+                            _completeConnectToParent(entry.key);
+                          }
+                          return;
+                        }
+                        if (widget.controller.editingNodeId != null &&
+                            widget.controller.editingNodeId != entry.key) {
+                          FocusManager.instance.primaryFocus?.unfocus();
+                        }
+                        final hw = HardwareKeyboard.instance;
+                        if (hw.isShiftPressed) {
+                          widget.controller.selectRangeToNode(entry.key);
+                        } else if (hw.isControlPressed || hw.isMetaPressed) {
+                          widget.controller.toggleNodeSelection(entry.key);
+                        } else {
+                          widget.controller.selectNode(entry.key);
+                        }
+                      },
+                      onDoubleTap: () {
+                        if (_isMultiTouchActive ||
+                            _suppressTouchAfterPinch ||
+                            _isConnectingToParent ||
+                            _isAddingRelationship) {
+                          return;
+                        }
+                        widget.controller.startEditing(entry.key);
+                      },
+                      isMultiTouchActive: () =>
+                          _isMultiTouchActive || _suppressTouchAfterPinch,
+                      onToggleDone: () =>
+                          widget.controller.toggleDone(entry.key),
+                      onToggleCollapse: () =>
+                          widget.controller.toggleCollapse(entry.key),
+                      onToggleNoteExpanded: () {
+                        if (cs.showAllNotes) {
+                          widget.onEditNote(entry.key);
+                        } else {
+                          widget.controller.toggleNodeNoteExpanded(entry.key);
+                        }
+                      },
+                      onCommitEdit: (value) =>
+                          widget.controller.renameNode(entry.key, value),
+                      onCancelEdit: widget.controller.stopEditing,
+                      onContextAction: (action) =>
+                          _handleContextAction(entry.key, action),
+                      onOpenContextMenu: (globalPos) =>
+                          _openNodeContextMenu(entry.key, globalPos),
+                      onTapHarness: widget.onTapHarnessChip == null
+                          ? null
+                          : () => widget.onTapHarnessChip!(entry.key),
+                      onToggleContentCollapsed: () => widget.controller
+                          .toggleNodeContentCollapsed(entry.key),
+                      onSetFileDisplayMode: (mode) => widget.controller
+                          .setFileNodeDisplayMode(entry.key, mode),
+                      onChangeFilePage:
+                          (page, {int? pageCount, double? aspectRatio}) =>
+                              widget.controller.setFileNodePreviewPage(
+                                entry.key,
+                                page,
+                                pageCount: pageCount,
+                                aspectRatio: aspectRatio,
+                              ),
+                      onOpenFileExternal: widget.onOpenFileNodeExternal == null
+                          ? null
+                          : () => widget.onOpenFileNodeExternal!(entry.key),
+                      onOpenMediaLightbox: widget.onOpenMediaLightbox == null
+                          ? null
+                          : () => widget.onOpenMediaLightbox!(entry.key),
+                      onRelocateMedia: widget.onRelocateNodeMedia == null
+                          ? null
+                          : () => widget.onRelocateNodeMedia!(entry.key),
+                      onResolveOnlineFileBytes:
+                          widget.controller.resolveOnlineFileBytesForNode,
+                      onToggleChecklistItem: (itemId) => widget.controller
+                          .toggleChecklistItem(entry.key, itemId),
+                      onEditRichContent: widget.onEditRichNodeContent == null
+                          ? null
+                          : () => widget.onEditRichNodeContent!(entry.key),
+                      onOpenLinkExternal: widget.onOpenLinkNodeExternal == null
+                          ? null
+                          : () => widget.onOpenLinkNodeExternal!(entry.key),
+                      onCodeCopied: widget.onCodeCopied,
+                      onDragStart: (globalPos) =>
+                          _handleNodeDragStart(entry.key, globalPos),
+                      onDragUpdate: (details) =>
+                          _handleNodeDragUpdate(entry.key, details),
+                      onDragEnd: () => _handleNodeDragEnd(entry.key),
+                      onDragCancel: _handleNodeDragCancel,
+                    ),
+                  ),
+                ),
+            if (project.inkStrokes.isNotEmpty)
+              Positioned.fill(
+                child: RepaintBoundary(
+                  child: IgnorePointer(
+                    child: ListenableBuilder(
+                      listenable: Listenable.merge([widget.stylusController]),
+                      builder: (context, _) => CustomPaint(
+                        painter: MindInkLayerPainter(
+                          strokes: project.inkStrokes,
+                          layout: layout,
+                          worldOrigin: worldOrigin,
+                          rootNodeId: project.rootNodeId,
+                          isDark: isDark,
+                          visible: widget.stylusController?.inkVisible ?? true,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            if (widget.controller.editingNodeId != null &&
+                layout.nodeRects.containsKey(
+                  widget.controller.editingNodeId!,
+                ) &&
+                project.nodes.containsKey(widget.controller.editingNodeId!))
+              () {
+                final editId = widget.controller.editingNodeId!;
+                final editRect = layout.nodeRects[editId]!;
+                return Positioned(
+                  key: ValueKey('node_$editId'),
+                  left: editRect.left - worldOrigin.dx,
+                  top: editRect.top - worldOrigin.dy,
+                  width: editRect.width,
+                  child: NodeCard(
+                    node: project.nodes[editId]!,
+                    depth: layout.depths[editId] ?? 0,
+                    accentColor: NodePalette.resolveBranchColor(
+                      project,
+                      editId,
+                      scheme.primary,
+                      topBranchIndexMap: topBranchIndexMap,
+                    ),
+                    canvasStyle: cs,
+                    numberLabel: layout.numberLabels[editId],
+                    progress:
+                        layout.taskProgressMap[editId] ?? TaskProgress.empty,
+                    hiddenDescendantCount: project.nodes[editId]!.isCollapsed
+                        ? widget.controller.countDescendants(editId)
+                        : 0,
+                    isSelected: widget.controller.isNodeSelected(editId),
+                    isEditing: true,
+                    editReplaceInitialText:
+                        widget.controller.editingReplaceInitialText,
+                    minEditHeight: editRect.height,
+                    isDimmed: hasFocusFilter && !focusedIds.contains(editId),
+                    isBeingDragged: false,
+                    onTap: () {},
+                    onDoubleTap: () {},
+                    onToggleDone: () => widget.controller.toggleDone(editId),
+                    onToggleCollapse: () =>
+                        widget.controller.toggleCollapse(editId),
+                    onToggleNoteExpanded: () {
+                      if (cs.showAllNotes) {
+                        widget.onEditNote(editId);
+                      } else {
+                        widget.controller.toggleNodeNoteExpanded(editId);
+                      }
+                    },
+                    onCommitEdit: (value) =>
+                        widget.controller.renameNode(editId, value),
+                    onCancelEdit: widget.controller.stopEditing,
+                    onCommitAndAddChild: (text) {
+                      widget.controller.renameNode(editId, text);
+                      widget.controller.addChildNode(editId, startEdit: true);
+                    },
+                    onAttachEditorHandlers:
+                        ({applyInlineFormat, commitAndAddChild}) => widget
+                            .viewportController
+                            .attachActiveEditorHandlers(
+                              applyInlineFormat: applyInlineFormat,
+                              commitAndAddChild: commitAndAddChild,
+                            ),
+                    onDetachEditorHandlers:
+                        ({applyInlineFormat, commitAndAddChild}) => widget
+                            .viewportController
+                            .detachActiveEditorHandlers(
+                              applyInlineFormat: applyInlineFormat,
+                              commitAndAddChild: commitAndAddChild,
+                            ),
+                    onAdjustFontSize: (delta) =>
+                        widget.controller.adjustNodeFontSize(editId, delta),
+                    onContextAction: (action) =>
+                        _handleContextAction(editId, action),
+                    onOpenContextMenu: (globalPos) =>
+                        _openNodeContextMenu(editId, globalPos),
+                    onTapHarness: widget.onTapHarnessChip == null
+                        ? null
+                        : () => widget.onTapHarnessChip!(editId),
+                    onDragStart: (_) {},
+                    onDragUpdate: (_) {},
+                    onDragEnd: () {},
+                    onDragCancel: () {},
+                  ),
+                );
+              }(),
+            // 展开/折叠分支按钮独立渲染在画布外层 Stack（完整 30×28+ 命中盒，不再受 NodeCard 边界裁切导致外侧半边点不到）
+            for (final entry in layout.nodeRects.entries)
+              if (project.nodes.containsKey(entry.key) &&
+                  project.nodes[entry.key]!.hasChildren &&
+                  widget.controller.editingNodeId != entry.key &&
+                  !_draggingNodeIds.contains(entry.key))
+                () {
+                  final node = project.nodes[entry.key]!;
+                  final rect = entry.value;
+                  final isOrg = cs.structure == MapStructure.orgChart;
+                  final expandLeft =
+                      !node.isRoot && (layout.branchSides[entry.key] ?? 1) < 0;
+                  final hiddenCount = node.isCollapsed
+                      ? widget.controller.countDescendants(entry.key)
+                      : 0;
+                  final label = node.isCollapsed ? '+$hiddenCount' : '−';
+                  final visualW = node.isCollapsed
+                      ? math.max(22.0, 12.0 + label.length * 7.0)
+                      : 22.0;
+                  final outwardShift = (node.isCollapsed && !isOrg)
+                      ? math.max(0.0, visualW * 0.5 - 4.0)
+                      : 0.0;
+                  final anchorX = isOrg
+                      ? rect.center.dx
+                      : (expandLeft
+                            ? rect.left - outwardShift
+                            : rect.right + outwardShift);
+                  final anchorY = isOrg ? rect.bottom : rect.center.dy;
+                  final isTouchViewport =
+                      MediaQuery.sizeOf(context).width < 600.0 ||
+                      AetherTheme.modalityOf(context).hoverSuppressed;
+                  final hitW = node.isCollapsed
+                      ? math.max(
+                          isTouchViewport ? 44.0 : 30.0,
+                          20.0 + label.length * 6.5,
+                        )
+                      : (isTouchViewport ? 44.0 : 30.0);
+                  final hitH = isTouchViewport ? 44.0 : 28.0;
+                  final accent = NodePalette.resolveBranchColor(
                     project,
-                    editId,
+                    entry.key,
                     scheme.primary,
                     topBranchIndexMap: topBranchIndexMap,
-                  ),
-                  canvasStyle: cs,
-                  numberLabel: layout.numberLabels[editId],
-                  progress:
-                      layout.taskProgressMap[editId] ?? TaskProgress.empty,
-                  hiddenDescendantCount: project.nodes[editId]!.isCollapsed
-                      ? widget.controller.countDescendants(editId)
-                      : 0,
-                  isSelected: widget.controller.isNodeSelected(editId),
-                  isEditing: true,
-                  editReplaceInitialText:
-                      widget.controller.editingReplaceInitialText,
-                  minEditHeight: editRect.height,
-                  isDimmed: hasFocusFilter && !focusedIds.contains(editId),
-                  isBeingDragged: false,
-                  onTap: () {},
-                  onDoubleTap: () {},
-                  onToggleDone: () => widget.controller.toggleDone(editId),
-                  onToggleCollapse: () =>
-                      widget.controller.toggleCollapse(editId),
-                  onToggleNoteExpanded: () {
-                    if (cs.showAllNotes) {
-                      widget.onEditNote(editId);
-                    } else {
-                      widget.controller.toggleNodeNoteExpanded(editId);
-                    }
-                  },
-                  onCommitEdit: (value) =>
-                      widget.controller.renameNode(editId, value),
-                  onCancelEdit: widget.controller.stopEditing,
-                  onCommitAndAddChild: (text) {
-                    widget.controller.renameNode(editId, text);
-                    widget.controller.addChildNode(editId, startEdit: true);
-                  },
-                  onAttachEditorHandlers: ({
-                    applyInlineFormat,
-                    commitAndAddChild,
-                  }) =>
-                      widget.viewportController.attachActiveEditorHandlers(
-                    applyInlineFormat: applyInlineFormat,
-                    commitAndAddChild: commitAndAddChild,
-                  ),
-                  onDetachEditorHandlers: ({
-                    applyInlineFormat,
-                    commitAndAddChild,
-                  }) =>
-                      widget.viewportController.detachActiveEditorHandlers(
-                    applyInlineFormat: applyInlineFormat,
-                    commitAndAddChild: commitAndAddChild,
-                  ),
-                  onAdjustFontSize: (delta) =>
-                      widget.controller.adjustNodeFontSize(editId, delta),
-                  onContextAction: (action) =>
-                      _handleContextAction(editId, action),
-                  onOpenContextMenu: (globalPos) =>
-                      _openNodeContextMenu(editId, globalPos),
-                  onTapHarness: widget.onTapHarnessChip == null
-                      ? null
-                      : () => widget.onTapHarnessChip!(editId),
-                  onDragStart: (_) {},
-                  onDragUpdate: (_) {},
-                  onDragEnd: () {},
-                  onDragCancel: () {},
-                ),
-              );
-            }(),
-          // 展开/折叠分支按钮独立渲染在画布外层 Stack（完整 30×28+ 命中盒，不再受 NodeCard 边界裁切导致外侧半边点不到）
-          for (final entry in layout.nodeRects.entries)
-            if (project.nodes.containsKey(entry.key) &&
-                project.nodes[entry.key]!.hasChildren &&
-                widget.controller.editingNodeId != entry.key &&
-                !_draggingNodeIds.contains(entry.key))
-              () {
-                final node = project.nodes[entry.key]!;
-                final rect = entry.value;
-                final isOrg = cs.structure == MapStructure.orgChart;
-                final expandLeft =
-                    !node.isRoot && (layout.branchSides[entry.key] ?? 1) < 0;
-                final hiddenCount = node.isCollapsed
-                    ? widget.controller.countDescendants(entry.key)
-                    : 0;
-                final label = node.isCollapsed ? '+$hiddenCount' : '−';
-                final visualW = node.isCollapsed
-                    ? math.max(22.0, 12.0 + label.length * 7.0)
-                    : 22.0;
-                final outwardShift = (node.isCollapsed && !isOrg)
-                    ? math.max(0.0, visualW * 0.5 - 4.0)
-                    : 0.0;
-                final anchorX = isOrg
-                    ? rect.center.dx
-                    : (expandLeft
-                        ? rect.left - outwardShift
-                        : rect.right + outwardShift);
-                final anchorY = isOrg ? rect.bottom : rect.center.dy;
-                final isTouchViewport =
-                    MediaQuery.sizeOf(context).width < 600.0 ||
-                        AetherTheme.modalityOf(context).hoverSuppressed;
-                final hitW = node.isCollapsed
-                    ? math.max(
-                        isTouchViewport ? 44.0 : 30.0,
-                        20.0 + label.length * 6.5,
-                      )
-                    : (isTouchViewport ? 44.0 : 30.0);
-                final hitH = isTouchViewport ? 44.0 : 28.0;
-                final accent = NodePalette.resolveBranchColor(
-                  project,
-                  entry.key,
-                  scheme.primary,
-                  topBranchIndexMap: topBranchIndexMap,
-                );
-                final dimmed =
-                    hasFocusFilter && !effectiveFocusedIds.contains(entry.key);
-                return Positioned(
-                  key: ValueKey('collapse_btn_${entry.key}'),
-                  left: anchorX - worldOrigin.dx - hitW * 0.5,
-                  top: anchorY - worldOrigin.dy - hitH * 0.5,
-                  width: hitW,
-                  height: hitH,
-                  child: Opacity(
-                    opacity: dimmed ? 0.28 : 1.0,
-                    child: ExMindTooltip(
-                      message: node.isCollapsed ? '展开分支' : '折叠分支',
-                      child: AetherTouchHitArea(
-                        minHitSize: isTouchViewport ? 44.0 : 28.0,
-                        hapticStyle: AetherHapticStyle.selection,
-                        onTap: () =>
-                            widget.controller.toggleCollapse(entry.key),
-                        child: Center(
-                          child: Container(
-                            height: 22,
-                            constraints: const BoxConstraints(minWidth: 22),
-                            padding: const EdgeInsets.symmetric(horizontal: 5),
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: node.isCollapsed
-                                  ? accent
-                                  : (isDark
-                                      ? scheme.surfaceContainerHighest
-                                      : Colors.white),
-                              borderRadius: BorderRadius.circular(99),
-                              border: Border.all(
+                  );
+                  final dimmed =
+                      hasFocusFilter &&
+                      !effectiveFocusedIds.contains(entry.key);
+                  return Positioned(
+                    key: ValueKey('collapse_btn_${entry.key}'),
+                    left: anchorX - worldOrigin.dx - hitW * 0.5,
+                    top: anchorY - worldOrigin.dy - hitH * 0.5,
+                    width: hitW,
+                    height: hitH,
+                    child: Opacity(
+                      opacity: dimmed ? 0.28 : 1.0,
+                      child: ExMindTooltip(
+                        message: node.isCollapsed ? '展开分支' : '折叠分支',
+                        child: AetherTouchHitArea(
+                          minHitSize: isTouchViewport ? 44.0 : 28.0,
+                          hapticStyle: AetherHapticStyle.selection,
+                          onTap: () =>
+                              widget.controller.toggleCollapse(entry.key),
+                          child: Center(
+                            child: Container(
+                              height: 22,
+                              constraints: const BoxConstraints(minWidth: 22),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5,
+                              ),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
                                 color: node.isCollapsed
                                     ? accent
-                                    : scheme.outlineVariant,
-                                width: 1.2,
-                              ),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Colors.black.withValues(alpha: 0.10),
-                                  blurRadius: 4,
+                                    : (isDark
+                                          ? scheme.surfaceContainerHighest
+                                          : Colors.white),
+                                borderRadius: BorderRadius.circular(99),
+                                border: Border.all(
+                                  color: node.isCollapsed
+                                      ? accent
+                                      : scheme.outlineVariant,
+                                  width: 1.2,
                                 ),
-                              ],
-                            ),
-                            child: Text(
-                              label,
-                              style: TextStyle(
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w700,
-                                color: node.isCollapsed
-                                    ? Colors.white
-                                    : scheme.onSurfaceVariant,
-                                height: 1.0,
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: 0.10),
+                                    blurRadius: 4,
+                                  ),
+                                ],
+                              ),
+                              child: Text(
+                                label,
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: node.isCollapsed
+                                      ? Colors.white
+                                      : scheme.onSurfaceVariant,
+                                  height: 1.0,
+                                ),
                               ),
                             ),
                           ),
                         ),
                       ),
                     ),
+                  );
+                }(),
+            // 拖拽跨分支联系线端点时的目标节点吸附高亮框
+            if (_draggingRelCandidateNodeId != null &&
+                layout.nodeRects.containsKey(_draggingRelCandidateNodeId!))
+              () {
+                final r = layout.nodeRects[_draggingRelCandidateNodeId!]!;
+                return Positioned(
+                  left: r.left - worldOrigin.dx - 4,
+                  top: r.top - worldOrigin.dy - 4,
+                  width: r.width + 8,
+                  height: r.height + 8,
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: scheme.primary.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(13),
+                        border: Border.all(
+                          color: scheme.primary.withValues(alpha: 0.85),
+                          width: 2.0,
+                        ),
+                      ),
+                    ),
                   ),
                 );
               }(),
-          // 拖拽跨分支联系线端点时的目标节点吸附高亮框
-          if (_draggingRelCandidateNodeId != null &&
-              layout.nodeRects.containsKey(_draggingRelCandidateNodeId!))
-            () {
-              final r = layout.nodeRects[_draggingRelCandidateNodeId!]!;
-              return Positioned(
-                left: r.left - worldOrigin.dx - 4,
-                top: r.top - worldOrigin.dy - 4,
-                width: r.width + 8,
-                height: r.height + 8,
+            // 画布查找命中高亮框（普通命中柔和琥珀环，当前聚焦命中加强外圈）
+            if (searchHighlightIds.isNotEmpty)
+              for (final hitId in searchHighlightIds)
+                if (layout.nodeRects.containsKey(hitId))
+                  Positioned(
+                    left: layout.nodeRects[hitId]!.left - worldOrigin.dx - 4,
+                    top: layout.nodeRects[hitId]!.top - worldOrigin.dy - 4,
+                    width: layout.nodeRects[hitId]!.width + 8,
+                    height: layout.nodeRects[hitId]!.height + 8,
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        key: ValueKey('search_hit_ring_$hitId'),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(13),
+                          border: Border.all(
+                            color: hitId == searchActiveId
+                                ? const Color(0xFFD97706)
+                                : const Color(0xFFF59E0B)
+                                      .withValues(alpha: 0.65),
+                            width: hitId == searchActiveId ? 2.6 : 1.6,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+            // 跨分支联系线（绘制于节点之上以便清晰穿行）
+            if (resolvedRelationships.isNotEmpty)
+              Positioned.fill(
                 child: IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: scheme.primary.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(13),
-                      border: Border.all(
-                        color: scheme.primary.withValues(alpha: 0.85),
-                        width: 2.0,
-                      ),
-                    ),
-                  ),
-                ),
-              );
-            }(),
-          // 画布查找命中高亮框（普通命中柔和琥珀环，当前聚焦命中加强外圈）
-          if (searchHighlightIds.isNotEmpty)
-            for (final hitId in searchHighlightIds)
-              if (layout.nodeRects.containsKey(hitId))
-                Positioned(
-                  left: layout.nodeRects[hitId]!.left - worldOrigin.dx - 4,
-                  top: layout.nodeRects[hitId]!.top - worldOrigin.dy - 4,
-                  width: layout.nodeRects[hitId]!.width + 8,
-                  height: layout.nodeRects[hitId]!.height + 8,
-                  child: IgnorePointer(
-                    child: DecoratedBox(
-                      key: ValueKey('search_hit_ring_$hitId'),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(13),
-                        border: Border.all(
-                          color: hitId == searchActiveId
-                              ? const Color(0xFFD97706)
-                              : const Color(0xFFF59E0B).withValues(alpha: 0.65),
-                          width: hitId == searchActiveId ? 2.6 : 1.6,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-          // 跨分支联系线（绘制于节点之上以便清晰穿行）
-          if (resolvedRelationships.isNotEmpty)
-            Positioned.fill(
-              child: IgnorePointer(
-                child: RepaintBoundary(
-                  child: ValueListenableBuilder<String?>(
-                    valueListenable: _hoveredRelId,
-                    builder: (context, hoveredId, _) {
-                      final relsForPaint = hoveredId == null
-                          ? resolvedRelationships
-                          : <ResolvedRelationshipGeometry>[
-                              for (final r in resolvedRelationships)
-                                r.relationship.id == hoveredId
-                                    ? r.copyWithHighlight(true)
-                                    : r,
-                            ];
-                      return CustomPaint(
-                        painter: MindRelationshipsPainter(
-                          relationships: relsForPaint,
-                          worldOrigin: worldOrigin,
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ),
-            ),
-          // 外框标题交互胶囊（点击编辑标题、配色或删除）
-          for (final b in resolvedBoundaries)
-            Positioned(
-              key: ValueKey('boundary_pill_${b.boundary.id}'),
-              left: b.rect.left - worldOrigin.dx + 10,
-              top: b.rect.top - worldOrigin.dy - 11,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => _showAnnotationEditDialog(
-                  dialogTitle: '编辑外框分组',
-                  initialText: b.boundary.title,
-                  initialColorHex: b.boundary.colorHex,
-                  onSave: (title, hex) => widget.controller.updateBoundary(
-                    b.boundary.id,
-                    title: title,
-                    colorHex: hex,
-                    clearColor: hex == null,
-                  ),
-                  onDelete: () =>
-                      widget.controller.deleteBoundary(b.boundary.id),
-                ),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 2.5,
-                  ),
-                  decoration: BoxDecoration(
-                    color: b.color,
-                    borderRadius: BorderRadius.circular(6),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.12),
-                        blurRadius: 4,
-                        offset: const Offset(0, 1),
-                      ),
-                    ],
-                  ),
-                  child: Text(
-                    b.boundary.title,
-                    style: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.white,
-                      height: 1.2,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          // 概要总结卡片（紧贴花括号尖端，点击编辑文字、配色或删除）
-          for (final s in resolvedSummaries)
-            Positioned(
-              key: ValueKey('summary_card_${s.summary.id}'),
-              left: s.isLeftSide
-                  ? s.tipPoint.dx - worldOrigin.dx - 134
-                  : s.tipPoint.dx - worldOrigin.dx + 8,
-              top: s.tipPoint.dy - worldOrigin.dy - 17,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => _showAnnotationEditDialog(
-                  dialogTitle: '编辑分支概要',
-                  initialText: s.summary.title,
-                  initialColorHex: s.summary.colorHex,
-                  onSave: (title, hex) => widget.controller.updateSummary(
-                    s.summary.id,
-                    title: title,
-                    colorHex: hex,
-                    clearColor: hex == null,
-                  ),
-                  onDelete: () =>
-                      widget.controller.deleteSummary(s.summary.id),
-                ),
-                child: Container(
-                  constraints: const BoxConstraints(
-                    minWidth: 72,
-                    maxWidth: 168,
-                  ),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: isDark
-                        ? const Color(0xFF1F2430)
-                        : Colors.white,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                      color: s.color.withValues(alpha: 0.65),
-                      width: 1.4,
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(
-                          alpha: isDark ? 0.28 : 0.07,
-                        ),
-                        blurRadius: 6,
-                        offset: const Offset(0, 2),
-                      ),
-                    ],
-                  ),
-                  child: Text(
-                    s.summary.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: scheme.onSurface,
-                      height: 1.25,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          // 联系线起止两端点拖拽手柄（支持沿卡片四周自定义接入方向，也支持拖至另一张卡片重新连接）
-          for (final r in resolvedRelationships) ...[
-            Positioned(
-              key: ValueKey('rel_start_handle_${r.relationship.id}'),
-              left: r.start.dx - worldOrigin.dx - 11,
-              top: r.start.dy - worldOrigin.dy - 11,
-              width: 22,
-              height: 22,
-              child: ExMindTooltip(
-                message: '拖拽调整起点接入方向或改连其他卡片',
-                child: MouseRegion(
-                  cursor: _draggingRelId == r.relationship.id &&
-                          _draggingRelPart == 'start'
-                      ? SystemMouseCursors.grabbing
-                      : SystemMouseCursors.grab,
-                  onEnter: (_) => _hoveredRelId.value = r.relationship.id,
-                  onExit: (_) {
-                    if (_hoveredRelId.value == r.relationship.id) {
-                      _hoveredRelId.value = null;
-                    }
-                  },
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onPanStart: (d) {
-                      setState(() {
-                        _draggingRelId = r.relationship.id;
-                        _draggingRelPart = 'start';
-                        _draggingRelSourceNodeId = r.relationship.sourceNodeId;
-                        _draggingRelSourceAnchor = r.relationship.sourceAnchor;
-                        _draggingRelFreeStartWorld = null;
-                        _draggingRelCandidateNodeId = null;
-                      });
-                      _updateRelEndpointDrag(
-                        rel: r.relationship,
-                        isStart: true,
-                        globalPosition: d.globalPosition,
-                      );
-                    },
-                    onPanUpdate: (d) {
-                      if (_draggingRelId != r.relationship.id ||
-                          _draggingRelPart != 'start') {
-                        return;
-                      }
-                      _updateRelEndpointDrag(
-                        rel: r.relationship,
-                        isStart: true,
-                        globalPosition: d.globalPosition,
-                      );
-                    },
-                    onPanEnd: (_) => _finishRelEndpointDrag(
-                      rel: r.relationship,
-                      isStart: true,
-                    ),
-                    onPanCancel: () => setState(_clearRelDragState),
-                    child: Center(
-                      child: ValueListenableBuilder<String?>(
-                        valueListenable: _hoveredRelId,
-                        builder: (context, hoveredId, _) {
-                          final isHl = r.isHighlighted ||
-                              hoveredId == r.relationship.id;
-                          return AnimatedContainer(
-                            duration: const Duration(milliseconds: 110),
-                            width: isHl ? 12 : 9,
-                            height: isHl ? 12 : 9,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: isHl
-                                  ? Colors.white
-                                  : Colors.transparent,
-                              border: isHl
-                                  ? Border.all(color: r.color, width: 2.2)
-                                  : null,
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            Positioned(
-              key: ValueKey('rel_end_handle_${r.relationship.id}'),
-              left: r.end.dx - worldOrigin.dx - 12,
-              top: r.end.dy - worldOrigin.dy - 12,
-              width: 24,
-              height: 24,
-              child: ExMindTooltip(
-                message: '拖拽调整箭头接入方向或改连其他卡片',
-                child: MouseRegion(
-                  cursor: _draggingRelId == r.relationship.id &&
-                          _draggingRelPart == 'end'
-                      ? SystemMouseCursors.grabbing
-                      : SystemMouseCursors.grab,
-                  onEnter: (_) => _hoveredRelId.value = r.relationship.id,
-                  onExit: (_) {
-                    if (_hoveredRelId.value == r.relationship.id) {
-                      _hoveredRelId.value = null;
-                    }
-                  },
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onPanStart: (d) {
-                      setState(() {
-                        _draggingRelId = r.relationship.id;
-                        _draggingRelPart = 'end';
-                        _draggingRelTargetNodeId = r.relationship.targetNodeId;
-                        _draggingRelTargetAnchor = r.relationship.targetAnchor;
-                        _draggingRelFreeEndWorld = null;
-                        _draggingRelCandidateNodeId = null;
-                      });
-                      _updateRelEndpointDrag(
-                        rel: r.relationship,
-                        isStart: false,
-                        globalPosition: d.globalPosition,
-                      );
-                    },
-                    onPanUpdate: (d) {
-                      if (_draggingRelId != r.relationship.id ||
-                          _draggingRelPart != 'end') {
-                        return;
-                      }
-                      _updateRelEndpointDrag(
-                        rel: r.relationship,
-                        isStart: false,
-                        globalPosition: d.globalPosition,
-                      );
-                    },
-                    onPanEnd: (_) => _finishRelEndpointDrag(
-                      rel: r.relationship,
-                      isStart: false,
-                    ),
-                    onPanCancel: () => setState(_clearRelDragState),
-                    child: Center(
-                      child: ValueListenableBuilder<String?>(
-                        valueListenable: _hoveredRelId,
-                        builder: (context, hoveredId, _) {
-                          final isHl = r.isHighlighted ||
-                              hoveredId == r.relationship.id;
-                          return AnimatedContainer(
-                            duration: const Duration(milliseconds: 110),
-                            width: isHl ? 13 : 10,
-                            height: isHl ? 13 : 10,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: isHl
-                                  ? r.color.withValues(alpha: 0.22)
-                                  : Colors.transparent,
-                              border: isHl
-                                  ? Border.all(color: r.color, width: 1.8)
-                                  : null,
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
-          // 联系线中点标签与拖拽调弧度手柄（点击编辑/删除，拖拽平滑调整弧度）
-          for (final r in resolvedRelationships)
-            Positioned(
-              key: ValueKey('rel_pill_${r.relationship.id}'),
-              left: r.midpoint.dx - worldOrigin.dx - 44,
-              top: r.midpoint.dy - worldOrigin.dy - 13,
-              width: 88,
-              child: Center(
-                child: MouseRegion(
-                  cursor: SystemMouseCursors.grab,
-                  onEnter: (_) => _hoveredRelId.value = r.relationship.id,
-                  onExit: (_) {
-                    if (_hoveredRelId.value == r.relationship.id) {
-                      _hoveredRelId.value = null;
-                    }
-                  },
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => _showAnnotationEditDialog(
-                      dialogTitle: '编辑跨分支联系线',
-                      initialText: r.relationship.label,
-                      initialColorHex: r.relationship.colorHex,
-                      onSave: (label, hex) =>
-                          widget.controller.updateRelationship(
-                        r.relationship.id,
-                        label: label,
-                        colorHex: hex,
-                        clearColor: hex == null,
-                      ),
-                      onDelete: () => widget.controller
-                          .deleteRelationship(r.relationship.id),
-                    ),
-                    onPanStart: (d) {
-                      _draggingRelId = r.relationship.id;
-                      _draggingRelPart = 'control';
-                      _draggingRelBaseOffset = r.relationship.controlOffset;
-                      _draggingRelLiveOffset = r.relationship.controlOffset;
-                      _draggingRelStartGlobal = d.globalPosition;
-                    },
-                    onPanUpdate: (d) {
-                      if (_draggingRelId != r.relationship.id ||
-                          _draggingRelPart != 'control' ||
-                          _draggingRelStartGlobal == null ||
-                          _draggingRelBaseOffset == null) {
-                        return;
-                      }
-                      final deltaWorld =
-                          (d.globalPosition - _draggingRelStartGlobal!) /
-                              _scale;
-                      // 中点位移量 × 2 对应贝塞尔控制点位移，跟手度 1:1
-                      setState(() {
-                        _draggingRelLiveOffset =
-                            _draggingRelBaseOffset! + deltaWorld * 2.0;
-                      });
-                    },
-                    onPanEnd: (_) {
-                      final relId = _draggingRelId;
-                      final live = _draggingRelLiveOffset;
-                      setState(_clearRelDragState);
-                      if (relId != null && live != null) {
-                        widget.controller.updateRelationship(
-                          relId,
-                          controlOffset: live,
+                  child: RepaintBoundary(
+                    child: ValueListenableBuilder<String?>(
+                      valueListenable: _hoveredRelId,
+                      builder: (context, hoveredId, _) {
+                        final relsForPaint = hoveredId == null
+                            ? resolvedRelationships
+                            : <ResolvedRelationshipGeometry>[
+                                for (final r in resolvedRelationships)
+                                  r.relationship.id == hoveredId
+                                      ? r.copyWithHighlight(true)
+                                      : r,
+                              ];
+                        return CustomPaint(
+                          painter: MindRelationshipsPainter(
+                            relationships: relsForPaint,
+                            worldOrigin: worldOrigin,
+                          ),
                         );
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            // 外框标题交互胶囊（点击编辑标题、配色或删除）
+            for (final b in resolvedBoundaries)
+              Positioned(
+                key: ValueKey('boundary_pill_${b.boundary.id}'),
+                left: b.rect.left - worldOrigin.dx + 10,
+                top: b.rect.top - worldOrigin.dy - 11,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => _showAnnotationEditDialog(
+                    dialogTitle: '编辑外框分组',
+                    initialText: b.boundary.title,
+                    initialColorHex: b.boundary.colorHex,
+                    onSave: (title, hex) => widget.controller.updateBoundary(
+                      b.boundary.id,
+                      title: title,
+                      colorHex: hex,
+                      clearColor: hex == null,
+                    ),
+                    onDelete: () =>
+                        widget.controller.deleteBoundary(b.boundary.id),
+                  ),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 2.5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: b.color,
+                      borderRadius: BorderRadius.circular(6),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.12),
+                          blurRadius: 4,
+                          offset: const Offset(0, 1),
+                        ),
+                      ],
+                    ),
+                    child: Text(
+                      b.boundary.title,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white,
+                        height: 1.2,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            // 概要总结卡片（紧贴花括号尖端，点击编辑文字、配色或删除）
+            for (final s in resolvedSummaries)
+              Positioned(
+                key: ValueKey('summary_card_${s.summary.id}'),
+                left: s.isLeftSide
+                    ? s.tipPoint.dx - worldOrigin.dx - 134
+                    : s.tipPoint.dx - worldOrigin.dx + 8,
+                top: s.tipPoint.dy - worldOrigin.dy - 17,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => _showAnnotationEditDialog(
+                    dialogTitle: '编辑分支概要',
+                    initialText: s.summary.title,
+                    initialColorHex: s.summary.colorHex,
+                    onSave: (title, hex) => widget.controller.updateSummary(
+                      s.summary.id,
+                      title: title,
+                      colorHex: hex,
+                      clearColor: hex == null,
+                    ),
+                    onDelete: () =>
+                        widget.controller.deleteSummary(s.summary.id),
+                  ),
+                  child: Container(
+                    constraints: const BoxConstraints(
+                      minWidth: 72,
+                      maxWidth: 168,
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: isDark ? const Color(0xFF1F2430) : Colors.white,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: s.color.withValues(alpha: 0.65),
+                        width: 1.4,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(
+                            alpha: isDark ? 0.28 : 0.07,
+                          ),
+                          blurRadius: 6,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                    child: Text(
+                      s.summary.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: scheme.onSurface,
+                        height: 1.25,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            // 联系线起止两端点拖拽手柄（支持沿卡片四周自定义接入方向，也支持拖至另一张卡片重新连接）
+            for (final r in resolvedRelationships) ...[
+              Positioned(
+                key: ValueKey('rel_start_handle_${r.relationship.id}'),
+                left: r.start.dx - worldOrigin.dx - 11,
+                top: r.start.dy - worldOrigin.dy - 11,
+                width: 22,
+                height: 22,
+                child: ExMindTooltip(
+                  message: '拖拽调整起点接入方向或改连其他卡片',
+                  child: MouseRegion(
+                    cursor:
+                        _draggingRelId == r.relationship.id &&
+                            _draggingRelPart == 'start'
+                        ? SystemMouseCursors.grabbing
+                        : SystemMouseCursors.grab,
+                    onEnter: (_) => _hoveredRelId.value = r.relationship.id,
+                    onExit: (_) {
+                      if (_hoveredRelId.value == r.relationship.id) {
+                        _hoveredRelId.value = null;
                       }
                     },
-                    onPanCancel: () => setState(_clearRelDragState),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 7,
-                        vertical: 2.5,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onPanStart: (d) {
+                        setState(() {
+                          _draggingRelId = r.relationship.id;
+                          _draggingRelPart = 'start';
+                          _draggingRelSourceNodeId =
+                              r.relationship.sourceNodeId;
+                          _draggingRelSourceAnchor =
+                              r.relationship.sourceAnchor;
+                          _draggingRelFreeStartWorld = null;
+                          _draggingRelCandidateNodeId = null;
+                        });
+                        _updateRelEndpointDrag(
+                          rel: r.relationship,
+                          isStart: true,
+                          globalPosition: d.globalPosition,
+                        );
+                      },
+                      onPanUpdate: (d) {
+                        if (_draggingRelId != r.relationship.id ||
+                            _draggingRelPart != 'start') {
+                          return;
+                        }
+                        _updateRelEndpointDrag(
+                          rel: r.relationship,
+                          isStart: true,
+                          globalPosition: d.globalPosition,
+                        );
+                      },
+                      onPanEnd: (_) => _finishRelEndpointDrag(
+                        rel: r.relationship,
+                        isStart: true,
                       ),
-                      decoration: BoxDecoration(
-                        color: isDark
-                            ? const Color(0xFF1F2430).withValues(alpha: 0.94)
-                            : Colors.white.withValues(alpha: 0.96),
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(
-                          color: r.color.withValues(alpha: 0.72),
-                          width: 1.2,
-                        ),
-                      ),
-                      child: Text(
-                        r.relationship.label.isEmpty
-                            ? '联系'
-                            : r.relationship.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w600,
-                          color: r.color,
-                          height: 1.2,
+                      onPanCancel: () => setState(_clearRelDragState),
+                      child: Center(
+                        child: ValueListenableBuilder<String?>(
+                          valueListenable: _hoveredRelId,
+                          builder: (context, hoveredId, _) {
+                            final isHl =
+                                r.isHighlighted ||
+                                hoveredId == r.relationship.id;
+                            return AnimatedContainer(
+                              duration: const Duration(milliseconds: 110),
+                              width: isHl ? 12 : 9,
+                              height: isHl ? 12 : 9,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: isHl ? Colors.white : Colors.transparent,
+                                border: isHl
+                                    ? Border.all(color: r.color, width: 2.2)
+                                    : null,
+                              ),
+                            );
+                          },
                         ),
                       ),
                     ),
                   ),
                 ),
               ),
-            ),
-        ],
-      ),
+              Positioned(
+                key: ValueKey('rel_end_handle_${r.relationship.id}'),
+                left: r.end.dx - worldOrigin.dx - 12,
+                top: r.end.dy - worldOrigin.dy - 12,
+                width: 24,
+                height: 24,
+                child: ExMindTooltip(
+                  message: '拖拽调整箭头接入方向或改连其他卡片',
+                  child: MouseRegion(
+                    cursor:
+                        _draggingRelId == r.relationship.id &&
+                            _draggingRelPart == 'end'
+                        ? SystemMouseCursors.grabbing
+                        : SystemMouseCursors.grab,
+                    onEnter: (_) => _hoveredRelId.value = r.relationship.id,
+                    onExit: (_) {
+                      if (_hoveredRelId.value == r.relationship.id) {
+                        _hoveredRelId.value = null;
+                      }
+                    },
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onPanStart: (d) {
+                        setState(() {
+                          _draggingRelId = r.relationship.id;
+                          _draggingRelPart = 'end';
+                          _draggingRelTargetNodeId =
+                              r.relationship.targetNodeId;
+                          _draggingRelTargetAnchor =
+                              r.relationship.targetAnchor;
+                          _draggingRelFreeEndWorld = null;
+                          _draggingRelCandidateNodeId = null;
+                        });
+                        _updateRelEndpointDrag(
+                          rel: r.relationship,
+                          isStart: false,
+                          globalPosition: d.globalPosition,
+                        );
+                      },
+                      onPanUpdate: (d) {
+                        if (_draggingRelId != r.relationship.id ||
+                            _draggingRelPart != 'end') {
+                          return;
+                        }
+                        _updateRelEndpointDrag(
+                          rel: r.relationship,
+                          isStart: false,
+                          globalPosition: d.globalPosition,
+                        );
+                      },
+                      onPanEnd: (_) => _finishRelEndpointDrag(
+                        rel: r.relationship,
+                        isStart: false,
+                      ),
+                      onPanCancel: () => setState(_clearRelDragState),
+                      child: Center(
+                        child: ValueListenableBuilder<String?>(
+                          valueListenable: _hoveredRelId,
+                          builder: (context, hoveredId, _) {
+                            final isHl =
+                                r.isHighlighted ||
+                                hoveredId == r.relationship.id;
+                            return AnimatedContainer(
+                              duration: const Duration(milliseconds: 110),
+                              width: isHl ? 13 : 10,
+                              height: isHl ? 13 : 10,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: isHl
+                                    ? r.color.withValues(alpha: 0.22)
+                                    : Colors.transparent,
+                                border: isHl
+                                    ? Border.all(color: r.color, width: 1.8)
+                                    : null,
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+            // 联系线中点标签与拖拽调弧度手柄（点击编辑/删除，拖拽平滑调整弧度）
+            for (final r in resolvedRelationships)
+              Positioned(
+                key: ValueKey('rel_pill_${r.relationship.id}'),
+                left: r.midpoint.dx - worldOrigin.dx - 44,
+                top: r.midpoint.dy - worldOrigin.dy - 13,
+                width: 88,
+                child: Center(
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.grab,
+                    onEnter: (_) => _hoveredRelId.value = r.relationship.id,
+                    onExit: (_) {
+                      if (_hoveredRelId.value == r.relationship.id) {
+                        _hoveredRelId.value = null;
+                      }
+                    },
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => _showAnnotationEditDialog(
+                        dialogTitle: '编辑跨分支联系线',
+                        initialText: r.relationship.label,
+                        initialColorHex: r.relationship.colorHex,
+                        onSave: (label, hex) =>
+                            widget.controller.updateRelationship(
+                              r.relationship.id,
+                              label: label,
+                              colorHex: hex,
+                              clearColor: hex == null,
+                            ),
+                        onDelete: () => widget.controller.deleteRelationship(
+                          r.relationship.id,
+                        ),
+                      ),
+                      onPanStart: (d) {
+                        _draggingRelId = r.relationship.id;
+                        _draggingRelPart = 'control';
+                        _draggingRelBaseOffset = r.relationship.controlOffset;
+                        _draggingRelLiveOffset = r.relationship.controlOffset;
+                        _draggingRelStartGlobal = d.globalPosition;
+                      },
+                      onPanUpdate: (d) {
+                        if (_draggingRelId != r.relationship.id ||
+                            _draggingRelPart != 'control' ||
+                            _draggingRelStartGlobal == null ||
+                            _draggingRelBaseOffset == null) {
+                          return;
+                        }
+                        final deltaWorld =
+                            (d.globalPosition - _draggingRelStartGlobal!) /
+                            _scale;
+                        // 中点位移量 × 2 对应贝塞尔控制点位移，跟手度 1:1
+                        setState(() {
+                          _draggingRelLiveOffset =
+                              _draggingRelBaseOffset! + deltaWorld * 2.0;
+                        });
+                      },
+                      onPanEnd: (_) {
+                        final relId = _draggingRelId;
+                        final live = _draggingRelLiveOffset;
+                        setState(_clearRelDragState);
+                        if (relId != null && live != null) {
+                          widget.controller.updateRelationship(
+                            relId,
+                            controlOffset: live,
+                          );
+                        }
+                      },
+                      onPanCancel: () => setState(_clearRelDragState),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2.5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? const Color(0xFF1F2430).withValues(alpha: 0.94)
+                              : Colors.white.withValues(alpha: 0.96),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: r.color.withValues(alpha: 0.72),
+                            width: 1.2,
+                          ),
+                        ),
+                        child: Text(
+                          r.relationship.label.isEmpty
+                              ? '联系'
+                              : r.relationship.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w600,
+                            color: r.color,
+                            height: 1.2,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
 
@@ -3874,10 +3959,11 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         ? RepaintBoundary(
             child: CanvasDotGridLayer(
               camera: _camera,
-              dotColor: (canvasBg.computeLuminance() < 0.45
-                      ? Colors.white
-                      : Colors.black)
-                  .withValues(alpha: isDark ? 0.13 : 0.12),
+              dotColor:
+                  (canvasBg.computeLuminance() < 0.45
+                          ? Colors.white
+                          : Colors.black)
+                      .withValues(alpha: isDark ? 0.13 : 0.12),
               devicePixelRatio: dpr,
             ),
           )
@@ -3911,8 +3997,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         _blankDragKind = event.kind;
         if (_isAddingRelationship) {
           _connectPointerLocal.value = event.localPosition;
-          _connectHoverTargetId.value =
-              _hitTestRelationshipTarget(event.localPosition);
+          _connectHoverTargetId.value = _hitTestRelationshipTarget(
+            event.localPosition,
+          );
         }
         if (_isTouchLike(event.kind)) return;
         if (event.buttons == kSecondaryMouseButton ||
@@ -3930,12 +4017,14 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         _hoverPen(event);
         if (_isAddingRelationship) {
           _connectPointerLocal.value = event.localPosition;
-          _connectHoverTargetId.value =
-              _hitTestRelationshipTarget(event.localPosition);
+          _connectHoverTargetId.value = _hitTestRelationshipTarget(
+            event.localPosition,
+          );
         } else if (_isConnectingToParent && !_isConnectDragging) {
           _connectPointerLocal.value = event.localPosition;
-          _connectHoverTargetId.value =
-              _hitTestConnectTarget(event.localPosition);
+          _connectHoverTargetId.value = _hitTestConnectTarget(
+            event.localPosition,
+          );
         }
       },
       onPointerMove: (event) {
@@ -3956,8 +4045,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         if (_panPointerId == event.pointer && _lastPanLocal != null) {
           final delta = event.localPosition - _lastPanLocal!;
           if (!_isCanvasPanning.value) {
-            final moved = (event.localPosition - (_panStartLocal ?? event.localPosition))
-                .distance;
+            final moved =
+                (event.localPosition - (_panStartLocal ?? event.localPosition))
+                    .distance;
             if (_panButtons == kSecondaryMouseButton && moved < 4.0) {
               return;
             }
@@ -3997,8 +4087,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         valueListenable: _isCanvasPanning,
         builder: (context, panning, child) => MouseRegion(
           onExit: (_) => _hoverPen(null),
-          cursor:
-              panning ? SystemMouseCursors.grabbing : SystemMouseCursors.basic,
+          cursor: panning
+              ? SystemMouseCursors.grabbing
+              : SystemMouseCursors.basic,
           child: child,
         ),
         child: ColoredBox(
@@ -4035,7 +4126,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                   trigger: (_, _) => GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTapUp: (details) {
-                      if (_isFingerTouch(details.kind) && _isPalmRejected) return;
+                      if (_isFingerTouch(details.kind) && _isPalmRejected) {
+                        return;
+                      }
                       _marqueeStartLocal = null;
                       _isBlankTouchPanning = false;
                       if (_isAddingRelationship) {
@@ -4084,8 +4177,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                       final now = DateTime.now();
                       final prevAt = _lastBlankTapAt;
                       final prevLocal = _lastBlankTapLocal;
-                      final doubleTapTolerance =
-                          _isTouchLike(details.kind) ? 24.0 : 14.0;
+                      final doubleTapTolerance = _isTouchLike(details.kind)
+                          ? 24.0
+                          : 14.0;
                       if (prevAt != null &&
                           prevLocal != null &&
                           now.difference(prevAt) <= _blankDoubleTapThreshold &&
@@ -4103,7 +4197,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                       widget.controller.clearSelection();
                     },
                     onLongPressStart: (details) {
-                      if (_isFingerTouch(_blankDragKind) && _isPalmRejected) return;
+                      if (_isFingerTouch(_blankDragKind) && _isPalmRejected) {
+                        return;
+                      }
                       if (_isMultiTouchActive || _suppressTouchAfterPinch) {
                         return;
                       }
@@ -4111,8 +4207,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                         FocusManager.instance.primaryFocus?.unfocus();
                       }
                       HapticFeedback.selectionClick();
-                      _blankMenuRelativeToRoot =
-                          _viewportToRelativeToRoot(details.localPosition);
+                      _blankMenuRelativeToRoot = _viewportToRelativeToRoot(
+                        details.localPosition,
+                      );
                       _blankMenuController.openAt(details.globalPosition);
                     },
                     onSecondaryTapDown: (details) {
@@ -4128,8 +4225,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                       if (widget.controller.isEditing) {
                         FocusManager.instance.primaryFocus?.unfocus();
                       }
-                      _blankMenuRelativeToRoot =
-                          _viewportToRelativeToRoot(details.localPosition);
+                      _blankMenuRelativeToRoot = _viewportToRelativeToRoot(
+                        details.localPosition,
+                      );
                       _blankMenuController.openAt(details.globalPosition);
                     },
                     onPanDown: (details) {
@@ -4276,9 +4374,11 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                                       layout.nodeRects.containsKey(id))
                                     Positioned(
                                       key: ValueKey('drag_mirror_$id'),
-                                      left: layout.nodeRects[id]!.left -
+                                      left:
+                                          layout.nodeRects[id]!.left -
                                           worldOrigin.dx,
-                                      top: layout.nodeRects[id]!.top -
+                                      top:
+                                          layout.nodeRects[id]!.top -
                                           worldOrigin.dy,
                                       width: layout.nodeRects[id]!.width,
                                       height: layout.nodeRects[id]!.height,
@@ -4287,26 +4387,29 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                                         depth: layout.depths[id] ?? 0,
                                         accentColor:
                                             NodePalette.resolveBranchColor(
-                                          project,
-                                          id,
-                                          scheme.primary,
-                                          topBranchIndexMap: topBranchIndexMap,
-                                        ),
+                                              project,
+                                              id,
+                                              scheme.primary,
+                                              topBranchIndexMap:
+                                                  topBranchIndexMap,
+                                            ),
                                         canvasStyle: cs,
                                         numberLabel: layout.numberLabels[id],
-                                        progress: layout.taskProgressMap[id] ??
+                                        progress:
+                                            layout.taskProgressMap[id] ??
                                             TaskProgress.empty,
-                                        hiddenDescendantCount: project
-                                                .nodes[id]!.isCollapsed
+                                        hiddenDescendantCount:
+                                            project.nodes[id]!.isCollapsed
                                             ? widget.controller
-                                                .countDescendants(id)
+                                                  .countDescendants(id)
                                             : 0,
-                                        isSelected:
-                                            widget.controller.isNodeSelected(id),
+                                        isSelected: widget.controller
+                                            .isNodeSelected(id),
                                         selectedCount:
                                             widget.controller.selectedCount,
                                         isEditing: false,
-                                        isDimmed: hasFocusFilter &&
+                                        isDimmed:
+                                            hasFocusFilter &&
                                             !effectiveFocusedIds.contains(id),
                                         isBeingDragged: true,
                                         isPendingAi: widget.controller
@@ -4314,8 +4417,10 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                                         isPendingAiKept: widget.controller
                                             .isPendingAiNodeKept(id),
                                         hasCopiedStyle: widget
-                                            .controller.hasCopiedNodeStyle,
-                                        expandLeft: !project.nodes[id]!.isRoot &&
+                                            .controller
+                                            .hasCopiedNodeStyle,
+                                        expandLeft:
+                                            !project.nodes[id]!.isRoot &&
                                             (layout.branchSides[id] ?? 1) < 0,
                                         onTap: () {},
                                         onDoubleTap: () {},
@@ -4336,10 +4441,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                             ),
                           ),
                         ),
-                        builder: (context, delta, mirror) => Transform.translate(
-                          offset: delta,
-                          child: mirror,
-                        ),
+                        builder: (context, delta, mirror) =>
+                            Transform.translate(offset: delta, child: mirror),
                       ),
                       builder: (context, scene) {
                         final pan = _camera.pan;
@@ -4386,21 +4489,26 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                   child: IgnorePointer(
                     child: ListenableBuilder(
                       listenable: _camera,
-                      builder: (context, _) => ValueListenableBuilder<ActiveStylusOverlay>(
-                        valueListenable: _stylusOverlayNotifier,
-                        builder: (context, overlay, _) => CustomPaint(
-                          painter: ActiveStylusOverlayPainter(
-                            overlay: overlay,
-                            isDark: isDark,
-                            accentColor: scheme.primary,
-                            cameraPan: _panOffset,
-                            cameraScale: _scale,
-                            rootCenterWorld: rootRect?.center ?? Offset.zero,
-                            nodeRects: layout.nodeRects,
+                      builder: (context, _) =>
+                          ValueListenableBuilder<ActiveStylusOverlay>(
+                            valueListenable: _stylusOverlayNotifier,
+                            builder: (context, overlay, _) => CustomPaint(
+                              painter: ActiveStylusOverlayPainter(
+                                overlay: overlay,
+                                isDark: isDark,
+                                accentColor: scheme.primary,
+                                cameraPan: _panOffset,
+                                cameraScale: _scale,
+                                rootCenterWorld:
+                                    rootRect?.center ?? Offset.zero,
+                                nodeRects: layout.nodeRects,
+                              ),
+                              child: _relationshipCandidate(
+                                overlay,
+                                scheme.primary,
+                              ),
+                            ),
                           ),
-                          child: _relationshipCandidate(overlay, scheme.primary),
-                        ),
-                      ),
                     ),
                   ),
                 ),
@@ -4510,8 +4618,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                         ),
                         boxShadow: [
                           BoxShadow(
-                            color: Colors.black
-                                .withValues(alpha: isDark ? 0.32 : 0.10),
+                            color: Colors.black.withValues(
+                              alpha: isDark ? 0.32 : 0.10,
+                            ),
                             blurRadius: 14,
                             offset: const Offset(0, 4),
                           ),
@@ -4545,8 +4654,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                                 vertical: 2.5,
                               ),
                               decoration: BoxDecoration(
-                                color: scheme.onSurface
-                                    .withValues(alpha: isDark ? 0.10 : 0.07),
+                                color: scheme.onSurface.withValues(
+                                  alpha: isDark ? 0.10 : 0.07,
+                                ),
                                 borderRadius: BorderRadius.circular(999),
                               ),
                               child: Text(
@@ -4587,8 +4697,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                         ),
                         boxShadow: [
                           BoxShadow(
-                            color: Colors.black
-                                .withValues(alpha: isDark ? 0.32 : 0.10),
+                            color: Colors.black.withValues(
+                              alpha: isDark ? 0.32 : 0.10,
+                            ),
                             blurRadius: 14,
                             offset: const Offset(0, 4),
                           ),
@@ -4607,8 +4718,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                             _isConnectDragging
                                 ? '拖向目标节点松手即可设为上一级'
                                 : (_connectingNodeIds.length > 1
-                                    ? '点击目标节点，将 ${_connectingNodeIds.length} 个自由节点连接到其下方'
-                                    : '点击画布中任意目标节点，将其设为上一级'),
+                                      ? '点击目标节点，将 ${_connectingNodeIds.length} 个自由节点连接到其下方'
+                                      : '点击画布中任意目标节点，将其设为上一级'),
                             style: TextStyle(
                               fontSize: 12.5,
                               fontWeight: FontWeight.w500,
@@ -4626,8 +4737,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                                 vertical: 2.5,
                               ),
                               decoration: BoxDecoration(
-                                color: scheme.onSurface
-                                    .withValues(alpha: isDark ? 0.10 : 0.07),
+                                color: scheme.onSurface.withValues(
+                                  alpha: isDark ? 0.10 : 0.07,
+                                ),
                                 borderRadius: BorderRadius.circular(999),
                               ),
                               child: Text(
@@ -4677,8 +4789,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                                   final hoverTitle = hoverId == null
                                       ? null
                                       : project.nodes[hoverId]?.title
-                                          .replaceAll('\n', ' ')
-                                          .trim();
+                                            .replaceAll('\n', ' ')
+                                            .trim();
                                   return Container(
                                     key: const ValueKey('external_drop_banner'),
                                     padding: const EdgeInsets.symmetric(
@@ -4688,13 +4800,15 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                                     decoration: BoxDecoration(
                                       color: isDark
                                           ? const Color(0xFF1F2430)
-                                              .withValues(alpha: 0.94)
-                                          : Colors.white
-                                              .withValues(alpha: 0.96),
+                                                .withValues(alpha: 0.94)
+                                          : Colors.white.withValues(
+                                              alpha: 0.96,
+                                            ),
                                       borderRadius: BorderRadius.circular(999),
                                       border: Border.all(
-                                        color: scheme.primary
-                                            .withValues(alpha: 0.42),
+                                        color: scheme.primary.withValues(
+                                          alpha: 0.42,
+                                        ),
                                       ),
                                       boxShadow: [
                                         BoxShadow(
@@ -4764,11 +4878,13 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                           selectedRect.top * _scale + _panOffset.dy;
                       final nodeBottomY =
                           (selectedRect.bottom - capsuleReserve) * _scale +
-                              _panOffset.dy;
+                          _panOffset.dy;
 
                       const double barH = 36.0;
-                      final barMaxW =
-                          math.max(220.0, _viewportSize.width - 24.0);
+                      final barMaxW = math.max(
+                        220.0,
+                        _viewportSize.width - 24.0,
+                      );
                       final effectiveBarW = math.min(360.0, barMaxW);
                       final maxLeft = math.max(
                         12.0,
@@ -4788,8 +4904,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                       final bool flipBelow = preferredTop < minTop;
                       final double top = flipBelow
                           ? (nodeBottomY + 24.0)
-                              .clamp(minTop, maxTop)
-                              .toDouble()
+                                .clamp(minTop, maxTop)
+                                .toDouble()
                           : preferredTop.clamp(minTop, maxTop).toDouble();
                       final availMaxW = math.min(
                         barMaxW,
@@ -4805,7 +4921,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                             child: TweenAnimationBuilder<double>(
                               key: ValueKey('node_qb_anim_${selectedNode.id}'),
                               tween: Tween<double>(begin: 0.0, end: 1.0),
-                              duration: AetherTheme.motionOf(context).reduceMotion
+                              duration:
+                                  AetherTheme.motionOf(context).reduceMotion
                                   ? Duration.zero
                                   : const Duration(milliseconds: 140),
                               curve: Curves.easeOutCubic,
@@ -4826,52 +4943,58 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                                 child: KeyedSubtree(
                                   key: _quickBarKey,
                                   child: CanvasNodeQuickBar(
-                                node: selectedNode,
-                                selectedCount: widget.controller.selectedCount,
-                                onAddChild: () =>
-                                    widget.controller.addChildNode(selectedNode.id),
-                                onToggleTask: () =>
-                                    widget.controller.toggleTask(selectedNode.id),
-                                onToggleDeliverable: () => widget.controller
-                                    .toggleDeliverable(selectedNode.id),
-                                onToggleFormat: (fmt) => widget.controller
-                                    .toggleNodeMarkdownFormat(selectedNode.id, fmt),
-                                onApplyQuickFill: (hex) => widget.controller
-                                    .updateNodeStyle(
-                                  selectedNode.id,
-                                  (s) => s.copyWith(
-                                    fillMode: hex == null
-                                        ? null
-                                        : NodeFillMode.solid,
-                                    fillColorHex: hex,
-                                  ),
-                                ),
-                                onApplyShape: (shape) => widget.controller
-                                    .updateNodeStyle(
-                                  selectedNode.id,
-                                  (s) => s.copyWith(shape: shape),
-                                ),
-                                onToggleContentCollapse:
-                                    selectedNode.supportsContentCollapse
+                                    node: selectedNode,
+                                    selectedCount:
+                                        widget.controller.selectedCount,
+                                    onAddChild: () => widget.controller
+                                        .addChildNode(selectedNode.id),
+                                    onToggleTask: () => widget.controller
+                                        .toggleTask(selectedNode.id),
+                                    onToggleDeliverable: () => widget.controller
+                                        .toggleDeliverable(selectedNode.id),
+                                    onToggleFormat: (fmt) => widget.controller
+                                        .toggleNodeMarkdownFormat(
+                                          selectedNode.id,
+                                          fmt,
+                                        ),
+                                    onApplyQuickFill: (hex) =>
+                                        widget.controller.updateNodeStyle(
+                                          selectedNode.id,
+                                          (s) => s.copyWith(
+                                            fillMode: hex == null
+                                                ? null
+                                                : NodeFillMode.solid,
+                                            fillColorHex: hex,
+                                          ),
+                                        ),
+                                    onApplyShape: (shape) =>
+                                        widget.controller.updateNodeStyle(
+                                          selectedNode.id,
+                                          (s) => s.copyWith(shape: shape),
+                                        ),
+                                    onToggleContentCollapse:
+                                        selectedNode.supportsContentCollapse
                                         ? () => widget.controller
-                                            .toggleNodeContentCollapsed(
-                                              selectedNode.id,
-                                            )
+                                              .toggleNodeContentCollapsed(
+                                                selectedNode.id,
+                                              )
                                         : null,
-                                onAddRelationship: () =>
-                                    _startAddRelationship(selectedNode.id),
-                                onAddBoundary: () {
-                                  final targets =
-                                      widget.controller.selectedCount > 1
+                                    onAddRelationship: () =>
+                                        _startAddRelationship(selectedNode.id),
+                                    onAddBoundary: () {
+                                      final targets =
+                                          widget.controller.selectedCount > 1
                                           ? widget.controller.selectedNodeIds
                                           : <String>[selectedNode.id];
-                                  widget.controller.addBoundaryForNodes(targets);
-                                },
-                                onEditNote: () =>
-                                    widget.onEditNote(selectedNode.id),
-                              onOpenStylePanel: () =>
-                                  widget.onEditStyle(selectedNode.id),
-                            ),
+                                      widget.controller.addBoundaryForNodes(
+                                        targets,
+                                      );
+                                    },
+                                    onEditNote: () =>
+                                        widget.onEditNote(selectedNode.id),
+                                    onOpenStylePanel: () =>
+                                        widget.onEditStyle(selectedNode.id),
+                                  ),
                                 ),
                               ),
                             ),
@@ -4907,8 +5030,10 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                           midWorld.dy * _scale + _panOffset.dy,
                         );
                         const double barH = 36.0;
-                        final barMaxW =
-                            math.max(220.0, _viewportSize.width - 24.0);
+                        final barMaxW = math.max(
+                          220.0,
+                          _viewportSize.width - 24.0,
+                        );
                         final effectiveW = math.min(460.0, barMaxW);
                         final maxLeft = math.max(
                           12.0,
@@ -4942,8 +5067,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                                 tween: Tween<double>(begin: 0.0, end: 1.0),
                                 duration:
                                     AetherTheme.motionOf(context).reduceMotion
-                                        ? Duration.zero
-                                        : const Duration(milliseconds: 140),
+                                    ? Duration.zero
+                                    : const Duration(milliseconds: 140),
                                 curve: Curves.easeOutCubic,
                                 builder: (ctx, t, child) => Opacity(
                                   opacity: t,
@@ -4962,44 +5087,44 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                                   child: CanvasEdgeQuickBar(
                                     childNode: edgeChild,
                                     canvasStyle: cs,
-                                    onChangeEdgeStyle: (style) => widget
-                                        .controller
-                                        .updateNodeStyle(
-                                      edgeChild.id,
-                                      (s) => s.copyWith(edgeStyle: style),
-                                    ),
-                                    onChangeWeight: (weight) => widget
-                                        .controller
-                                        .updateNodeStyle(
-                                      edgeChild.id,
-                                      (s) =>
-                                          s.copyWith(branchLineWeight: weight),
-                                    ),
-                                    onChangeEndpoint: (ep) => widget.controller
-                                        .updateNodeStyle(
-                                      edgeChild.id,
-                                      (s) => s.copyWith(branchEndpoint: ep),
-                                    ),
-                                    onChangeColor: (hex) => widget.controller
-                                        .updateNodeStyle(
-                                      edgeChild.id,
-                                      (s) => s.copyWith(branchColorHex: hex),
-                                    ),
+                                    onChangeEdgeStyle: (style) =>
+                                        widget.controller.updateNodeStyle(
+                                          edgeChild.id,
+                                          (s) => s.copyWith(edgeStyle: style),
+                                        ),
+                                    onChangeWeight: (weight) =>
+                                        widget.controller.updateNodeStyle(
+                                          edgeChild.id,
+                                          (s) => s.copyWith(
+                                            branchLineWeight: weight,
+                                          ),
+                                        ),
+                                    onChangeEndpoint: (ep) =>
+                                        widget.controller.updateNodeStyle(
+                                          edgeChild.id,
+                                          (s) => s.copyWith(branchEndpoint: ep),
+                                        ),
+                                    onChangeColor: (hex) =>
+                                        widget.controller.updateNodeStyle(
+                                          edgeChild.id,
+                                          (s) =>
+                                              s.copyWith(branchColorHex: hex),
+                                        ),
                                     onDetach: () {
                                       final cid = edgeChild.id;
                                       _setSelectedEdgeChildId(null);
                                       _detachFromParent(cid);
                                     },
-                                    onResetEdgeStyle: () => widget.controller
-                                        .updateNodeStyle(
-                                      edgeChild.id,
-                                      (s) => s.copyWith(
-                                        edgeStyle: null,
-                                        branchLineWeight: null,
-                                        branchEndpoint: null,
-                                        branchColorHex: null,
-                                      ),
-                                    ),
+                                    onResetEdgeStyle: () =>
+                                        widget.controller.updateNodeStyle(
+                                          edgeChild.id,
+                                          (s) => s.copyWith(
+                                            edgeStyle: null,
+                                            branchLineWeight: null,
+                                            branchEndpoint: null,
+                                            branchColorHex: null,
+                                          ),
+                                        ),
                                     onClose: _clearEdgeSelection,
                                   ),
                                 ),
@@ -5073,7 +5198,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                                     leadingIcon: AetherIcons.check,
                                     variant: AetherButtonVariant.filled,
                                     size: AetherControlSize.small,
-                                    onPressed: widget.controller
+                                    onPressed: widget
+                                        .controller
                                         .acceptAllPendingAiNodes,
                                   ),
                                   AetherButton(
@@ -5083,7 +5209,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                                     label: '仅保留选中 (${review.keptCount})',
                                     variant: AetherButtonVariant.tonal,
                                     size: AetherControlSize.small,
-                                    onPressed: widget.controller
+                                    onPressed: widget
+                                        .controller
                                         .keepSelectedPendingAiNodes,
                                   ),
                                   AetherButton(
@@ -5095,7 +5222,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                                     variant: AetherButtonVariant.outlined,
                                     tone: AetherTone.danger,
                                     size: AetherControlSize.small,
-                                    onPressed: widget.controller
+                                    onPressed: widget
+                                        .controller
                                         .rejectAllPendingAiNodes,
                                   ),
                                 ],
@@ -5119,8 +5247,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                     camera: _camera,
                     viewportSize: _viewportSize,
                     layout: layout,
-                    rootNodeId: widget.controller.drillDownRootId ??
-                        project.rootNodeId,
+                    rootNodeId:
+                        widget.controller.drillDownRootId ?? project.rootNodeId,
                     selectedNodeIds: widget.controller.selectedNodeIds,
                     accentColor: scheme.primary,
                     isDark: isDark,
@@ -5143,8 +5271,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                         child: Material(
                           elevation: 8,
                           borderRadius: BorderRadius.circular(10),
-                          color:
-                              scheme.primaryContainer.withValues(alpha: 0.94),
+                          color: scheme.primaryContainer.withValues(
+                            alpha: 0.94,
+                          ),
                           child: Padding(
                             padding: const EdgeInsets.symmetric(
                               horizontal: 12,
@@ -5169,29 +5298,32 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                                   ),
                                 const SizedBox(width: 6),
                                 ConstrainedBox(
-                                  constraints:
-                                      const BoxConstraints(maxWidth: 180),
+                                  constraints: const BoxConstraints(
+                                    maxWidth: 180,
+                                  ),
                                   child: Text(
                                     blankBranchSide != null
                                         ? (blankBranchSide < 0
-                                            ? '松手移至左侧排列'
-                                            : '松手移至右侧排列')
+                                              ? '松手移至左侧排列'
+                                              : '松手移至右侧排列')
                                         : (dropTarget != null &&
-                                                dropTarget.targetId ==
-                                                    project.rootNodeId &&
-                                                dropTarget.targetSide != null
-                                            ? (dropTarget.targetSide! < 0
-                                                ? '移至中心主题左侧'
-                                                : '移至中心主题右侧')
-                                            : (draggingAutoNode.isFloating &&
-                                                    dropTarget != null &&
-                                                    project.nodes[dropTarget
-                                                            .targetId] !=
-                                                        null
-                                                ? '连接到「${project.nodes[dropTarget.targetId]!.title.replaceAll('\n', ' ')}」'
-                                                : (_draggingNodeIds.length > 1
-                                                    ? '移动 ${_draggingNodeIds.length} 个节点'
-                                                    : draggingAutoNode.title))),
+                                                  dropTarget.targetId ==
+                                                      project.rootNodeId &&
+                                                  dropTarget.targetSide != null
+                                              ? (dropTarget.targetSide! < 0
+                                                    ? '移至中心主题左侧'
+                                                    : '移至中心主题右侧')
+                                              : (draggingAutoNode.isFloating &&
+                                                        dropTarget != null &&
+                                                        project.nodes[dropTarget
+                                                                .targetId] !=
+                                                            null
+                                                    ? '连接到「${project.nodes[dropTarget.targetId]!.title.replaceAll('\n', ' ')}」'
+                                                    : (_draggingNodeIds.length >
+                                                              1
+                                                          ? '移动 ${_draggingNodeIds.length} 个节点'
+                                                          : draggingAutoNode
+                                                                .title))),
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
                                       fontSize: 13,
@@ -5218,7 +5350,10 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       builder: (context, constraints) {
         final nextSize = constraints.biggest;
         final viewInsetBottom = MediaQuery.viewInsetsOf(context).bottom;
-        final effectiveHeight = math.max(0.0, nextSize.height - viewInsetBottom);
+        final effectiveHeight = math.max(
+          0.0,
+          nextSize.height - viewInsetBottom,
+        );
         if (nextSize != _viewportSize) {
           // 窗口拉动改尺寸时保持画布以左上角锚定（彻底消除居中抢拉导致的抽搐）；
           // 右侧面板展开/收起时的居中左移由 WorkbenchPage 外层的弹簧 Transform.translate 独立驱动。
@@ -5242,7 +5377,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
             _lastRevealedViewportHeight = effectiveHeight;
           }
           final totalHeightDrop = _lastViewportHeight - effectiveHeight;
-          final heightShrankSignificantly = totalHeightDrop > 60.0 &&
+          final heightShrankSignificantly =
+              totalHeightDrop > 60.0 &&
               (_lastRevealedViewportHeight - effectiveHeight).abs() > 1.0;
           if (editingChanged || heightShrankSignificantly) {
             _lastRevealedViewportHeight = effectiveHeight;
@@ -5254,14 +5390,20 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                 if (!mounted) return;
                 final activeEditId = widget.controller.editingNodeId;
                 if (activeEditId != null) {
-                  final bottomReserve = _pendingEditRevealViewInsetBottom +
-                      math.max(28.0, math.min(widget.bottomSafeClearance, 72.0));
+                  final bottomReserve =
+                      _pendingEditRevealViewInsetBottom +
+                      math.max(
+                        28.0,
+                        math.min(widget.bottomSafeClearance, 72.0),
+                      );
                   _ensureNodeVisible(
                     activeEditId,
                     topPadding: math.max(56.0, widget.topSafeClearance),
                     bottomPadding: bottomReserve,
-                    horizontalPadding:
-                        math.min(32.0, _viewportSize.width * 0.08),
+                    horizontalPadding: math.min(
+                      32.0,
+                      _viewportSize.width * 0.08,
+                    ),
                   );
                 }
               });
@@ -5295,13 +5437,15 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
           onEnter: (details) {
             _isExternalFileDragging.value = true;
             _externalDropLocal.value = details.localPosition;
-            _externalDropHoverNodeId.value =
-                _hitTestAnyNode(details.localPosition);
+            _externalDropHoverNodeId.value = _hitTestAnyNode(
+              details.localPosition,
+            );
           },
           onMove: (details) {
             _externalDropLocal.value = details.localPosition;
-            _externalDropHoverNodeId.value =
-                _hitTestAnyNode(details.localPosition);
+            _externalDropHoverNodeId.value = _hitTestAnyNode(
+              details.localPosition,
+            );
           },
           onLeave: () {
             _isExternalFileDragging.value = false;
@@ -5339,8 +5483,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
   }) {
     const double btnSize = 18;
     const double gap = 6;
-    final capsuleReserve =
-        node.harness != null ? TreeLayoutEngine.harnessCapsuleReserve : 0.0;
+    final capsuleReserve = node.harness != null
+        ? TreeLayoutEngine.harnessCapsuleReserve
+        : 0.0;
     final cardBottom = rect.bottom - capsuleReserve;
     final left = rect.left * _scale + _panOffset.dx;
     final right = rect.right * _scale + _panOffset.dx;
@@ -5348,16 +5493,15 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     final centerX = rect.center.dx * _scale + _panOffset.dx;
     final cardCenterY = ((rect.top + cardBottom) / 2) * _scale + _panOffset.dy;
 
-    final bool expandLeft = !node.isRoot &&
-        (_latestLayout.branchSides[node.id] ?? 1) < 0;
+    final bool expandLeft =
+        !node.isRoot && (_latestLayout.branchSides[node.id] ?? 1) < 0;
 
     late final Offset childPos;
     late final Offset siblingPos;
     late final Offset connectPos;
     const double connectSize = 20;
     final top = rect.top * _scale + _panOffset.dy;
-    final double childGap =
-        node.hasChildren ? (14.0 * _scale + 8.0) : gap;
+    final double childGap = node.hasChildren ? (14.0 * _scale + 8.0) : gap;
     if (structure == MapStructure.orgChart) {
       childPos = Offset(centerX - btnSize / 2, bottom + childGap);
       siblingPos = Offset(right + gap, cardCenterY - btnSize / 2);
@@ -5376,7 +5520,10 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         centerX - btnSize / 2,
         node.harness != null ? bottom + 3 : bottom + gap,
       );
-      connectPos = Offset(left - connectSize - gap, cardCenterY - connectSize / 2);
+      connectPos = Offset(
+        left - connectSize - gap,
+        cardCenterY - connectSize / 2,
+      );
     }
 
     return <Widget>[
@@ -5457,8 +5604,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     required Color accentColor,
     required Color haloColor,
   }) {
-    final capsuleReserve =
-        node.harness != null ? TreeLayoutEngine.harnessCapsuleReserve : 0.0;
+    final capsuleReserve = node.harness != null
+        ? TreeLayoutEngine.harnessCapsuleReserve
+        : 0.0;
     final left = rect.left * _scale + _panOffset.dx;
     final top = rect.top * _scale + _panOffset.dy;
     final right = rect.right * _scale + _panOffset.dx;
@@ -5467,17 +5615,18 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     final h = bottom - top;
     if (w < 36 || h < 20) return const <Widget>[];
 
-    final isProportionalMedia = !node.isContentCollapsed &&
+    final isProportionalMedia =
+        !node.isContentCollapsed &&
         (node.kind == NodeKind.image ||
             (node.kind == NodeKind.file &&
                 (node.payload?.fileDisplayMode ??
                         FileNodeDisplayMode.badgeCard) ==
                     FileNodeDisplayMode.inlinePreview));
 
-    const double cornerHit = 16.0;
+    const double cornerHit = 24.0;
     const double edgeThickness = 8.0;
     final edgeInsetX = math.min(12.0, w * 0.25);
-    final edgeInsetY = math.min(10.0, h * 0.25);
+    final edgeInsetY = math.min(12.0, h * 0.25);
 
     Widget buildEdge(_ResizeHandleKind kind, Rect box, MouseCursor cursor) {
       return Positioned(
@@ -5491,8 +5640,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onDoubleTap: () => widget.controller.resizeNodeWidth(node.id, null),
-            onPanDown: (d) =>
-                _beginNodeResize(node.id, kind, d.globalPosition),
+            onPanDown: (d) => _beginNodeResize(node.id, kind, d.globalPosition),
             onPanStart: (d) {
               if (_resizingNodeId == null) {
                 _beginNodeResize(node.id, kind, d.globalPosition);
@@ -5509,7 +5657,11 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       );
     }
 
-    Widget buildCorner(_ResizeHandleKind kind, Offset center, MouseCursor cursor) {
+    Widget buildCorner(
+      _ResizeHandleKind kind,
+      Offset center,
+      MouseCursor cursor,
+    ) {
       return Positioned(
         key: ValueKey('resize_handle_${kind.name}'),
         left: center.dx - cornerHit / 2,
@@ -5519,39 +5671,45 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         child: ExMindTooltip(
           message: '拖拽缩放（双击恢复默认宽度）',
           delay: const Duration(milliseconds: 650),
-          child: MouseRegion(
-            cursor: cursor,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onDoubleTap: () =>
-                  widget.controller.resizeNodeWidth(node.id, null),
-              onPanDown: (d) =>
-                  _beginNodeResize(node.id, kind, d.globalPosition),
-              onPanStart: (d) {
-                if (_resizingNodeId == null) {
-                  _beginNodeResize(node.id, kind, d.globalPosition);
-                } else {
-                  _updateNodeResize(d.globalPosition);
-                }
-              },
-              onPanUpdate: (d) => _updateNodeResize(d.globalPosition),
-              onPanEnd: (_) => _endNodeResize(),
-              onPanCancel: _cancelNodeResize,
-              child: Center(
-                child: Container(
-                  width: 8.5,
-                  height: 8.5,
-                  decoration: BoxDecoration(
-                    color: haloColor,
-                    borderRadius: BorderRadius.circular(2.5),
-                    border: Border.all(color: accentColor, width: 1.6),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.14),
-                        blurRadius: 3,
-                        offset: const Offset(0, 1),
+          child: AetherTouchHitArea(
+            minHitSize: 24,
+            child: Semantics(
+              label: '拖拽缩放 (${kind.name})',
+              child: MouseRegion(
+                cursor: cursor,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onDoubleTap: () =>
+                      widget.controller.resizeNodeWidth(node.id, null),
+                  onPanDown: (d) =>
+                      _beginNodeResize(node.id, kind, d.globalPosition),
+                  onPanStart: (d) {
+                    if (_resizingNodeId == null) {
+                      _beginNodeResize(node.id, kind, d.globalPosition);
+                    } else {
+                      _updateNodeResize(d.globalPosition);
+                    }
+                  },
+                  onPanUpdate: (d) => _updateNodeResize(d.globalPosition),
+                  onPanEnd: (_) => _endNodeResize(),
+                  onPanCancel: _cancelNodeResize,
+                  child: Center(
+                    child: Container(
+                      width: 8.5,
+                      height: 8.5,
+                      decoration: BoxDecoration(
+                        color: haloColor,
+                        borderRadius: BorderRadius.circular(2.5),
+                        border: Border.all(color: accentColor, width: 1.6),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.14),
+                            blurRadius: 3,
+                            offset: const Offset(0, 1),
+                          ),
+                        ],
                       ),
-                    ],
+                    ),
                   ),
                 ),
               ),

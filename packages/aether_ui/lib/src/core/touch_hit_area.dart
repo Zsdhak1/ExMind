@@ -8,6 +8,8 @@ import '../input/haptics.dart';
 import '../input/modality.dart';
 import '../theme/theme.dart';
 
+const double _kMinAccessibleHitSize = 24.0;
+
 /// No layout padding. Ancestors must still admit hits in the expanded region.
 class AetherTouchHitArea extends StatefulWidget {
   const AetherTouchHitArea({
@@ -66,8 +68,10 @@ class _HitState extends State<AetherTouchHitArea> {
       });
     }
     return _Bounds(
-      minimum:
-          widget.minHitSize ?? AetherTheme.metricsOf(context).touchTargetMin,
+      minimum: math.max(
+        _kMinAccessibleHitSize,
+        widget.minHitSize ?? AetherTheme.metricsOf(context).touchTargetMin,
+      ),
       debugColor: widget.showDebugBounds
           ? AetherTheme.colorsOf(context).primary
           : null,
@@ -147,6 +151,12 @@ class _HitBox extends RenderProxyBox {
   @override
   Rect get semanticBounds => bounds;
   @override
+  void describeSemanticsConfiguration(SemanticsConfiguration config) {
+    super.describeSemanticsConfiguration(config);
+    config.isSemanticBoundary = true;
+  }
+
+  @override
   Rect get paintBounds => debugColor == null ? super.paintBounds : bounds;
   @override
   bool hitTest(BoxHitTestResult result, {required Offset position}) {
@@ -154,8 +164,12 @@ class _HitBox extends RenderProxyBox {
       return super.hitTest(result, position: position);
     }
     if (!bounds.contains(position) || size.isEmpty) return false;
+    final clamped = Offset(
+      position.dx.clamp(0.01, math.max(0.01, size.width - 0.01)),
+      position.dy.clamp(0.01, math.max(0.01, size.height - 0.01)),
+    );
     return result.addWithPaintOffset(
-      offset: position - size.center(Offset.zero),
+      offset: position - clamped,
       position: position,
       hitTest: (result, local) => hitTestChildren(result, position: local),
     );
