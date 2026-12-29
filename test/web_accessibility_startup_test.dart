@@ -1,8 +1,5 @@
 import 'dart:io';
 
-import 'package:exmind/main.dart';
-import 'package:flutter/foundation.dart' show TargetPlatform;
-import 'package:flutter/semantics.dart' show SemanticsBinding;
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -51,48 +48,5 @@ void main() {
       expect(declarations, contains('touch-action: manipulation;'));
       expect(declarations, isNot(contains('touch-action: none')));
     });
-  });
-
-  group('Web startup semantics initialization (lib/main.dart)', () {
-    testWidgets(
-      'enables SemanticsBinding and disables browser context menu on web startup',
-      semanticsEnabled: false,
-      (tester) async {
-        var contextMenuDisabled = false;
-        expect(SemanticsBinding.instance.semanticsEnabled, isFalse);
-
-        final handle = initializePlatformStartup(
-          isWeb: true,
-          disableContextMenu: () async {
-            contextMenuDisabled = true;
-          },
-        );
-        try {
-          expect(contextMenuDisabled, isTrue);
-          expect(handle, isNotNull);
-          expect(SemanticsBinding.instance.semanticsEnabled, isTrue);
-        } finally {
-          handle?.dispose();
-        }
-        expect(SemanticsBinding.instance.semanticsEnabled, isFalse);
-      },
-    );
-
-    testWidgets(
-      'does not eagerly enable SemanticsBinding on non-web desktop startup',
-      semanticsEnabled: false,
-      (tester) async {
-        expect(SemanticsBinding.instance.semanticsEnabled, isFalse);
-
-        final handle = initializePlatformStartup(
-          isWeb: false,
-          targetPlatform: TargetPlatform.windows,
-        );
-        addTearDown(() => handle?.dispose());
-
-        expect(handle, isNull);
-        expect(SemanticsBinding.instance.semanticsEnabled, isFalse);
-      },
-    );
   });
 }

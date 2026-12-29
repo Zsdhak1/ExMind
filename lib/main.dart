@@ -5,8 +5,7 @@ import 'package:aether_ui/aether_ui.dart';
 import 'package:aether_ui/surface_lab.dart';
 import 'package:aether_window/aether_window.dart';
 import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform, kIsWeb, visibleForTesting;
-import 'package:flutter/semantics.dart' show SemanticsBinding, SemanticsHandle;
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/services.dart'
     show BrowserContextMenu, SystemChrome, SystemUiMode, SystemUiOverlayStyle;
 import 'package:material_ui/material_ui.dart';
@@ -23,27 +22,13 @@ import 'theme/surface_tuning.dart';
 import 'ui/theme_transition_shell.dart';
 import 'ui/workbench_page.dart';
 
-@visibleForTesting
-SemanticsHandle? initializePlatformStartup({
-  bool isWeb = kIsWeb,
-  TargetPlatform? targetPlatform,
-  Future<void> Function()? disableContextMenu,
-}) {
-  if (isWeb) {
-    unawaited(
-      (disableContextMenu ?? BrowserContextMenu.disableContextMenu)(),
-    );
-    return SemanticsBinding.instance.ensureSemantics();
-  } else if ((targetPlatform ?? defaultTargetPlatform) ==
-      TargetPlatform.android) {
-    unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
-  }
-  return null;
-}
-
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  initializePlatformStartup();
+  if (kIsWeb) {
+    unawaited(BrowserContextMenu.disableContextMenu());
+  } else if (defaultTargetPlatform == TargetPlatform.android) {
+    unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
+  }
   final window = AetherWindowController();
   if (await window.attach()) {
     runApp(ExMindApp(windowController: window));

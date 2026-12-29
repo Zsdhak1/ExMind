@@ -4260,110 +4260,112 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                 Positioned.fill(
                   key: const ValueKey('free_drag_live_nodes_layer'),
                   child: IgnorePointer(
-                    child: ListenableBuilder(
-                      listenable: _camera,
-                      child: ValueListenableBuilder<Offset>(
-                        valueListenable: _freeDragLiveWorldDelta,
-                        child: RepaintBoundary(
-                          child: SizedBox(
-                            width: math.max(1.0, contentBounds.width),
-                            height: math.max(1.0, contentBounds.height),
-                            child: Stack(
-                              clipBehavior: Clip.none,
-                              children: [
-                                for (final id in _freeDragSubtreeIds)
-                                  if (project.nodes.containsKey(id) &&
-                                      layout.nodeRects.containsKey(id))
-                                    Positioned(
-                                      key: ValueKey('drag_mirror_$id'),
-                                      left: layout.nodeRects[id]!.left -
-                                          worldOrigin.dx,
-                                      top: layout.nodeRects[id]!.top -
-                                          worldOrigin.dy,
-                                      width: layout.nodeRects[id]!.width,
-                                      height: layout.nodeRects[id]!.height,
-                                      child: NodeCard(
-                                        node: project.nodes[id]!,
-                                        depth: layout.depths[id] ?? 0,
-                                        accentColor:
-                                            NodePalette.resolveBranchColor(
-                                          project,
-                                          id,
-                                          scheme.primary,
-                                          topBranchIndexMap: topBranchIndexMap,
+                    child: ExcludeSemantics(
+                      child: ListenableBuilder(
+                        listenable: _camera,
+                        child: ValueListenableBuilder<Offset>(
+                          valueListenable: _freeDragLiveWorldDelta,
+                          child: RepaintBoundary(
+                            child: SizedBox(
+                              width: math.max(1.0, contentBounds.width),
+                              height: math.max(1.0, contentBounds.height),
+                              child: Stack(
+                                clipBehavior: Clip.none,
+                                children: [
+                                  for (final id in _freeDragSubtreeIds)
+                                    if (project.nodes.containsKey(id) &&
+                                        layout.nodeRects.containsKey(id))
+                                      Positioned(
+                                        key: ValueKey('drag_mirror_$id'),
+                                        left: layout.nodeRects[id]!.left -
+                                            worldOrigin.dx,
+                                        top: layout.nodeRects[id]!.top -
+                                            worldOrigin.dy,
+                                        width: layout.nodeRects[id]!.width,
+                                        height: layout.nodeRects[id]!.height,
+                                        child: NodeCard(
+                                          node: project.nodes[id]!,
+                                          depth: layout.depths[id] ?? 0,
+                                          accentColor:
+                                              NodePalette.resolveBranchColor(
+                                            project,
+                                            id,
+                                            scheme.primary,
+                                            topBranchIndexMap: topBranchIndexMap,
+                                          ),
+                                          canvasStyle: cs,
+                                          numberLabel: layout.numberLabels[id],
+                                          progress: layout.taskProgressMap[id] ??
+                                              TaskProgress.empty,
+                                          hiddenDescendantCount: project
+                                                  .nodes[id]!.isCollapsed
+                                              ? widget.controller
+                                                  .countDescendants(id)
+                                              : 0,
+                                          isSelected:
+                                              widget.controller.isNodeSelected(id),
+                                          selectedCount:
+                                              widget.controller.selectedCount,
+                                          isEditing: false,
+                                          isDimmed: hasFocusFilter &&
+                                              !effectiveFocusedIds.contains(id),
+                                          isBeingDragged: true,
+                                          isPendingAi: widget.controller
+                                              .isPendingAiNode(id),
+                                          isPendingAiKept: widget.controller
+                                              .isPendingAiNodeKept(id),
+                                          hasCopiedStyle: widget
+                                              .controller.hasCopiedNodeStyle,
+                                          expandLeft: !project.nodes[id]!.isRoot &&
+                                              (layout.branchSides[id] ?? 1) < 0,
+                                          onTap: () {},
+                                          onDoubleTap: () {},
+                                          onToggleDone: () {},
+                                          onToggleCollapse: () {},
+                                          onToggleNoteExpanded: () {},
+                                          onCommitEdit: (_) {},
+                                          onCancelEdit: () {},
+                                          onContextAction: (_) {},
+                                          onOpenContextMenu: (_) {},
+                                          onDragStart: (_) {},
+                                          onDragUpdate: (_) {},
+                                          onDragEnd: () {},
+                                          onDragCancel: () {},
                                         ),
-                                        canvasStyle: cs,
-                                        numberLabel: layout.numberLabels[id],
-                                        progress: layout.taskProgressMap[id] ??
-                                            TaskProgress.empty,
-                                        hiddenDescendantCount: project
-                                                .nodes[id]!.isCollapsed
-                                            ? widget.controller
-                                                .countDescendants(id)
-                                            : 0,
-                                        isSelected:
-                                            widget.controller.isNodeSelected(id),
-                                        selectedCount:
-                                            widget.controller.selectedCount,
-                                        isEditing: false,
-                                        isDimmed: hasFocusFilter &&
-                                            !effectiveFocusedIds.contains(id),
-                                        isBeingDragged: true,
-                                        isPendingAi: widget.controller
-                                            .isPendingAiNode(id),
-                                        isPendingAiKept: widget.controller
-                                            .isPendingAiNodeKept(id),
-                                        hasCopiedStyle: widget
-                                            .controller.hasCopiedNodeStyle,
-                                        expandLeft: !project.nodes[id]!.isRoot &&
-                                            (layout.branchSides[id] ?? 1) < 0,
-                                        onTap: () {},
-                                        onDoubleTap: () {},
-                                        onToggleDone: () {},
-                                        onToggleCollapse: () {},
-                                        onToggleNoteExpanded: () {},
-                                        onCommitEdit: (_) {},
-                                        onCancelEdit: () {},
-                                        onContextAction: (_) {},
-                                        onOpenContextMenu: (_) {},
-                                        onDragStart: (_) {},
-                                        onDragUpdate: (_) {},
-                                        onDragEnd: () {},
-                                        onDragCancel: () {},
                                       ),
-                                    ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
-                        ),
-                        builder: (context, delta, mirror) => Transform.translate(
-                          offset: delta,
-                          child: mirror,
-                        ),
-                      ),
-                      builder: (context, scene) {
-                        final pan = _camera.pan;
-                        final scale = _camera.scale;
-                        return OverflowBox(
-                          alignment: Alignment.topLeft,
-                          minWidth: 0,
-                          maxWidth: double.infinity,
-                          minHeight: 0,
-                          maxHeight: double.infinity,
-                          child: Transform(
-                            alignment: Alignment.topLeft,
-                            transform: Matrix4.identity()
-                              ..translateByDouble(
-                                pan.dx + worldOrigin.dx * scale,
-                                pan.dy + worldOrigin.dy * scale,
-                                0.0,
-                                1.0,
-                              )
-                              ..scaleByDouble(scale, scale, 1.0, 1.0),
-                            child: scene,
+                          builder: (context, delta, mirror) => Transform.translate(
+                            offset: delta,
+                            child: mirror,
                           ),
-                        );
-                      },
+                        ),
+                        builder: (context, scene) {
+                          final pan = _camera.pan;
+                          final scale = _camera.scale;
+                          return OverflowBox(
+                            alignment: Alignment.topLeft,
+                            minWidth: 0,
+                            maxWidth: double.infinity,
+                            minHeight: 0,
+                            maxHeight: double.infinity,
+                            child: Transform(
+                              alignment: Alignment.topLeft,
+                              transform: Matrix4.identity()
+                                ..translateByDouble(
+                                  pan.dx + worldOrigin.dx * scale,
+                                  pan.dy + worldOrigin.dy * scale,
+                                  0.0,
+                                  1.0,
+                                )
+                                ..scaleByDouble(scale, scale, 1.0, 1.0),
+                              child: scene,
+                            ),
+                          );
+                        },
+                      ),
                     ),
                   ),
                 ),
