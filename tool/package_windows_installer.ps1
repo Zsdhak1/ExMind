@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   校验 Flutter Windows Release 产物、补齐 MSVC C++ 运行时依赖，并使用 Inno Setup (ISCC) 打包 ExMind Windows 安装程序。
 
