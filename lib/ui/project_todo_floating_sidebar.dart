@@ -11,18 +11,9 @@ import '../models/mind_node.dart';
 import '../state/mind_map_controller.dart';
 import 'exmind_tooltip.dart';
 
-enum _TodoFilter {
-  all,
-  undone,
-  done,
-  withDue,
-}
+enum _TodoFilter { all, undone, done, withDue }
 
-enum _TodoEntryKind {
-  taskNode,
-  checklistItem,
-  harnessTodo,
-}
+enum _TodoEntryKind { taskNode, checklistItem, harnessTodo }
 
 class _ProjectTodoEntry {
   const _ProjectTodoEntry({
@@ -110,8 +101,9 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
   List<_ProjectTodoEntry> _cachedTodos = const <_ProjectTodoEntry>[];
   int _cachedDoneCount = 0;
 
-  (int, int, TextScaler, TextDirection)? _cachedPillWidthKey;
+  (int, int, TextScaler, TextDirection)? _cachedPillSizeKey;
   double _cachedPillWidth = 108.0;
+  double _cachedPillHeight = _collapsedHeight;
 
   @override
   void initState() {
@@ -187,7 +179,7 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
     super.dispose();
   }
 
-  double _measurePillWidth(
+  (double, double) _measurePillSize(
     BuildContext context,
     int doneCount,
     int totalCount,
@@ -195,18 +187,16 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
     final textScaler = MediaQuery.textScalerOf(context);
     final textDirection = Directionality.of(context);
     final cacheKey = (doneCount, totalCount, textScaler, textDirection);
-    if (_cachedPillWidthKey == cacheKey) {
-      return _cachedPillWidth;
+    if (_cachedPillSizeKey == cacheKey) {
+      return (_cachedPillWidth, _cachedPillHeight);
     }
     final baseStyle = DefaultTextStyle.of(context).style;
     final titleStyle = baseStyle.merge(
       const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
     );
-    final badgeStyle = AetherTheme.typographyOf(context).style(
-      AetherTypeRole.labelSmall,
-      emphasized: true,
-      tabularNumbers: true,
-    );
+    final badgeStyle = AetherTheme.typographyOf(
+      context,
+    ).style(AetherTypeRole.labelSmall, emphasized: true, tabularNumbers: true);
 
     final titlePainter = TextPainter(
       text: TextSpan(text: '待办', style: titleStyle),
@@ -222,15 +212,23 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
     )..layout();
 
     final badgeWidth = math.max(16.0, badgePainter.width + 8.0);
+    final maxPillWidth = math.max(220.0, 220.0 * textScaler.scale(1.0));
     // 水平内边距 (12*2) + 图标 (14) + 间距 (6*2) + 标题 + 计数徽章 + 亚像素余量 (4)
-    final measured = (24.0 + 14.0 + 12.0 + titlePainter.width + badgeWidth + 4.0)
-        .ceilToDouble()
-        .clamp(108.0, 220.0);
+    final measuredWidth =
+        (24.0 + 14.0 + 12.0 + titlePainter.width + badgeWidth + 4.0)
+            .ceilToDouble()
+            .clamp(108.0, maxPillWidth);
+    final measuredHeight = math.max(
+      _collapsedHeight,
+      (math.max(titlePainter.height, badgePainter.height + 4.0) + 12.0)
+          .ceilToDouble(),
+    );
     titlePainter.dispose();
     badgePainter.dispose();
-    _cachedPillWidthKey = cacheKey;
-    _cachedPillWidth = measured;
-    return measured;
+    _cachedPillSizeKey = cacheKey;
+    _cachedPillWidth = measuredWidth;
+    _cachedPillHeight = measuredHeight;
+    return (measuredWidth, measuredHeight);
   }
 
   double _resolveExpandedHeight(
@@ -248,8 +246,10 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
       return requested;
     }
     if (constraints.hasBoundedHeight && constraints.maxHeight.isFinite) {
-      final bounded = constraints.maxHeight
-          .clamp(_collapsedHeight, double.infinity);
+      final bounded = constraints.maxHeight.clamp(
+        _collapsedHeight,
+        double.infinity,
+      );
       _lastBoundedExpandedHeight = bounded;
       return bounded;
     }
@@ -374,11 +374,7 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
           padding: const EdgeInsets.fromLTRB(12, 10, 8, 8),
           child: Row(
             children: [
-              AetherIcon(
-                AetherIcons.taskAlt,
-                size: 15,
-                color: scheme.primary,
-              ),
+              AetherIcon(AetherIcons.taskAlt, size: 15, color: scheme.primary),
               const SizedBox(width: 6),
               Text(
                 '项目待办',
@@ -508,7 +504,8 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
                     final item = filtered[idx];
                     final isSelected =
                         widget.controller.selectedNodeId == item.nodeId;
-                    final canToggle = item.kind == _TodoEntryKind.taskNode ||
+                    final canToggle =
+                        item.kind == _TodoEntryKind.taskNode ||
                         (item.kind == _TodoEntryKind.checklistItem &&
                             item.itemId != null);
                     return _TodoItemRow(
@@ -582,9 +579,12 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
     final ratio = totalCount == 0 ? 0.0 : doneCount / totalCount;
 
     final needPill = !widget.expanded || _morphCtrl.value < _pillFadeEnd;
-    final pillWidth = needPill
-        ? _measurePillWidth(context, doneCount, totalCount)
-        : _cachedPillWidth;
+    final (pillWidth, pillHeight) = needPill
+        ? _measurePillSize(context, doneCount, totalCount)
+        : (_cachedPillWidth, _cachedPillHeight);
+    final collapsedRadius = pillHeight > _collapsedHeight
+        ? pillHeight / 2.0
+        : _collapsedRadius;
     final pillFill = isDark
         ? colors.surfaceContainerHigh
         : colors.surfaceContainerLowest;
@@ -597,7 +597,8 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
             key: const ValueKey('project_todo_floating_pill'),
             doneCount: doneCount,
             totalCount: totalCount,
-            borderRadius: BorderRadius.circular(_collapsedRadius),
+            minHeight: pillHeight,
+            borderRadius: BorderRadius.circular(collapsedRadius),
             onPressed: widget.onToggleExpanded,
           )
         : null;
@@ -665,12 +666,12 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
               final t = _morphCtrl.value.clamp(0.0, 1.0);
               final currentWidth = ui.lerpDouble(pillWidth, expandedWidth, t)!;
               final currentHeight = ui.lerpDouble(
-                _collapsedHeight,
+                pillHeight,
                 expandedHeight,
                 t,
               )!;
               final currentRadius = BorderRadius.circular(
-                ui.lerpDouble(_collapsedRadius, _expandedRadius, t)!,
+                ui.lerpDouble(collapsedRadius, _expandedRadius, t)!,
               );
               final currentElevation = ui.lerpDouble(1.0, 2.0, t)!.round();
               final currentSurfaceHeight = ui.lerpDouble(1.0, 1.5, t)!;
@@ -678,8 +679,10 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
 
               final pillOpacity = (1.0 - (t / _pillFadeEnd)).clamp(0.0, 1.0);
               final panelOpacity =
-                  ((t - _panelFadeStart) / (1.0 - _panelFadeStart))
-                      .clamp(0.0, 1.0);
+                  ((t - _panelFadeStart) / (1.0 - _panelFadeStart)).clamp(
+                    0.0,
+                    1.0,
+                  );
               final showPill = pillContent != null && t < _pillFadeEnd;
               final showPanel =
                   panelContent != null && (t > 0.0 || widget.expanded);
@@ -707,7 +710,7 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
                               left: 0,
                               top: 0,
                               width: pillWidth,
-                              height: _collapsedHeight,
+                              height: pillHeight,
                               child: IgnorePointer(
                                 ignoring: widget.expanded || t > _pillFadeEnd,
                                 child: Opacity(
@@ -766,12 +769,14 @@ class _TodoPillContent extends StatefulWidget {
     super.key,
     required this.doneCount,
     required this.totalCount,
+    required this.minHeight,
     required this.borderRadius,
     required this.onPressed,
   });
 
   final int doneCount;
   final int totalCount;
+  final double minHeight;
   final BorderRadius borderRadius;
   final VoidCallback onPressed;
 
@@ -807,37 +812,42 @@ class _TodoPillContentState extends State<_TodoPillContent> {
             hovered: _hovered,
             pressed: _pressed,
             borderRadius: widget.borderRadius,
-            child: SizedBox.expand(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.center,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      AetherIcon(
-                        AetherIcons.taskAlt,
-                        size: 14,
-                        color: scheme.primary,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        '待办',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: colors.onSurface,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: widget.minHeight),
+              child: Center(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 4,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        AetherIcon(
+                          AetherIcons.taskAlt,
+                          size: 14,
+                          color: scheme.primary,
                         ),
-                      ),
-                      const SizedBox(width: 6),
-                      AetherBadge(
-                        label: '${widget.doneCount}/${widget.totalCount}',
-                        tone: AetherTone.neutral,
-                        bordered: false,
-                      ),
-                    ],
+                        const SizedBox(width: 6),
+                        Text(
+                          '待办',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: colors.onSurface,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        AetherBadge(
+                          label: '${widget.doneCount}/${widget.totalCount}',
+                          tone: AetherTone.neutral,
+                          bordered: false,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -932,8 +942,9 @@ class _TodoItemRowState extends State<_TodoItemRow> {
                             height: 1.32,
                             fontWeight: FontWeight.w500,
                             color: item.isDone
-                                ? scheme.onSurfaceVariant
-                                    .withValues(alpha: 0.65)
+                                ? scheme.onSurfaceVariant.withValues(
+                                    alpha: 0.65,
+                                  )
                                 : colors.onSurface,
                             decoration: item.isDone
                                 ? TextDecoration.lineThrough
@@ -951,8 +962,9 @@ class _TodoItemRowState extends State<_TodoItemRow> {
                                 ),
                                 margin: const EdgeInsets.only(right: 5),
                                 decoration: BoxDecoration(
-                                  color:
-                                      scheme.onSurface.withValues(alpha: 0.07),
+                                  color: scheme.onSurface.withValues(
+                                    alpha: 0.07,
+                                  ),
                                   borderRadius: BorderRadius.circular(4),
                                 ),
                                 child: Text(
@@ -972,8 +984,9 @@ class _TodoItemRowState extends State<_TodoItemRow> {
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   fontSize: 10.5,
-                                  color: scheme.onSurfaceVariant
-                                      .withValues(alpha: 0.8),
+                                  color: scheme.onSurfaceVariant.withValues(
+                                    alpha: 0.8,
+                                  ),
                                 ),
                               ),
                             ),

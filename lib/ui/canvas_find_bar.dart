@@ -84,10 +84,7 @@ class _CanvasFindBarState extends State<CanvasFindBar> {
       _activeIndex = nextIdx;
     });
     final activeId = nextIdx >= 0 ? found[nextIdx] : null;
-    widget.controller.setSearchHighlights(
-      found.toSet(),
-      activeId: activeId,
-    );
+    widget.controller.setSearchHighlights(found.toSet(), activeId: activeId);
     if (jumpToActive && activeId != null) {
       widget.onJumpToNode(activeId);
     }
@@ -99,10 +96,7 @@ class _CanvasFindBarState extends State<CanvasFindBar> {
     final normalized = nextIdx < 0 ? nextIdx + _matches.length : nextIdx;
     setState(() => _activeIndex = normalized);
     final activeId = _matches[normalized];
-    widget.controller.setSearchHighlights(
-      _matches.toSet(),
-      activeId: activeId,
-    );
+    widget.controller.setSearchHighlights(_matches.toSet(), activeId: activeId);
     widget.onJumpToNode(activeId);
   }
 
@@ -139,10 +133,13 @@ class _CanvasFindBarState extends State<CanvasFindBar> {
     final isDark = scheme.brightness == Brightness.dark;
     final lab = AetherSurfaceLab.maybeOf(context);
     final line = AetherTheme.layoutOf(context).hairline;
-    final surfaceFill =
-        isDark ? colors.surfaceContainerHigh : colors.surfaceContainerLowest;
-    final screenCap = (MediaQuery.sizeOf(context).width - 24.0)
-        .clamp(220.0, 344.0);
+    final surfaceFill = isDark
+        ? colors.surfaceContainerHigh
+        : colors.surfaceContainerLowest;
+    final screenCap = (MediaQuery.sizeOf(context).width - 24.0).clamp(
+      220.0,
+      344.0,
+    );
     final barWidth = widget.maxWidth == null
         ? screenCap
         : widget.maxWidth!.clamp(220.0, 344.0);
@@ -213,12 +210,14 @@ class _CanvasFindBarState extends State<CanvasFindBar> {
                               hintText: '查找节点标题或备注...',
                               hintStyle: TextStyle(
                                 fontSize: 12.5,
-                                color: scheme.onSurfaceVariant
-                                    .withValues(alpha: 0.72),
+                                color: scheme.onSurfaceVariant.withValues(
+                                  alpha: 0.72,
+                                ),
                               ),
                               border: InputBorder.none,
-                              contentPadding:
-                                  const EdgeInsets.symmetric(vertical: 4),
+                              contentPadding: const EdgeInsets.symmetric(
+                                vertical: 4,
+                              ),
                             ),
                           ),
                         ),
@@ -251,8 +250,9 @@ class _CanvasFindBarState extends State<CanvasFindBar> {
                           semanticLabel: '上一个',
                           size: AetherControlSize.small,
                           flat: true,
-                          onPressed:
-                              _matches.isEmpty ? null : () => _stepMatch(-1),
+                          onPressed: _matches.isEmpty
+                              ? null
+                              : () => _stepMatch(-1),
                         ),
                       ),
                       ExMindTooltip(
@@ -263,8 +263,9 @@ class _CanvasFindBarState extends State<CanvasFindBar> {
                           semanticLabel: '下一个',
                           size: AetherControlSize.small,
                           flat: true,
-                          onPressed:
-                              _matches.isEmpty ? null : () => _stepMatch(1),
+                          onPressed: _matches.isEmpty
+                              ? null
+                              : () => _stepMatch(1),
                         ),
                       ),
                       ExMindTooltip(
@@ -387,20 +388,20 @@ class DrillDownBreadcrumbBar extends StatelessWidget {
   final ValueChanged<String> onSelectAncestor;
   final VoidCallback onExit;
 
-  double _measureBreadcrumbsWidth(
-    BuildContext context,
-    List<String> labels,
-  ) {
+  double _measureBreadcrumbsWidth(BuildContext context, List<String> labels) {
     final style = Theme.of(context).textTheme.labelLarge!;
     final dir = Directionality.of(context);
+    final textScaler = MediaQuery.textScalerOf(context);
     var total = 0.0;
     for (var i = 0; i < labels.length; i++) {
       final tp = TextPainter(
         text: TextSpan(text: labels[i], style: style),
         textDirection: dir,
+        textScaler: textScaler,
         maxLines: 1,
       )..layout();
       total += tp.width + 20;
+      tp.dispose();
       if (i > 0) total += 20;
     }
     return total.ceilToDouble();
@@ -418,24 +419,29 @@ class DrillDownBreadcrumbBar extends StatelessWidget {
     ];
     final screenW = MediaQuery.sizeOf(context).width;
     final compact = screenW < 480.0;
-    final maxAllowed =
-        (screenW * (compact ? 0.44 : 0.45)).clamp(110.0, 480.0);
-    final breadcrumbWidth =
-        _measureBreadcrumbsWidth(context, labels).clamp(64.0, maxAllowed);
+    final maxAllowed = (screenW * (compact ? 0.44 : 0.45)).clamp(110.0, 480.0);
+    final breadcrumbWidth = _measureBreadcrumbsWidth(
+      context,
+      labels,
+    ).clamp(64.0, maxAllowed);
+    final baseBarHeight = metrics.controlHeight + 6;
+    final labelStyle = Theme.of(context).textTheme.labelLarge;
+    final scaledLineHeight =
+        MediaQuery.textScalerOf(context).scale(labelStyle?.fontSize ?? 14.0) *
+        (labelStyle?.height ?? 1.4);
+    final barHeight = scaledLineHeight + 12.0 > baseBarHeight
+        ? (scaledLineHeight + 12.0).ceilToDouble()
+        : baseBarHeight;
 
     return AetherFloatingBar(
       key: const ValueKey('drill_down_banner'),
       pill: true,
-      height: metrics.controlHeight + 6,
+      height: barHeight,
       elevation: 2,
       spacing: 6,
       padding: const EdgeInsets.symmetric(horizontal: 10),
       children: [
-        AetherIcon(
-          AetherIcons.fullscreen,
-          size: 14,
-          color: colors.primary,
-        ),
+        AetherIcon(AetherIcons.fullscreen, size: 14, color: colors.primary),
         SizedBox(
           width: breadcrumbWidth,
           child: AetherBreadcrumbBar(
