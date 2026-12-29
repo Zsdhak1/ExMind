@@ -79,9 +79,15 @@ class _NodeAiChatTabState extends State<NodeAiChatTab> {
     '帮我拆解具体执行步骤',
   ];
 
+  late Listenable _chatListenable;
+
   @override
   void initState() {
     super.initState();
+    _chatListenable = Listenable.merge(<Listenable>[
+      widget.controller,
+      widget.controller.aiStreamingDraftsRevision,
+    ]);
     widget.controller.addListener(_onControllerChanged);
     _contextBundle = widget.controller.cachedAiContextBundle(widget.node.id);
     unawaited(widget.controller.ensureNodeChatLoaded(widget.node.id));
@@ -94,6 +100,10 @@ class _NodeAiChatTabState extends State<NodeAiChatTab> {
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_onControllerChanged);
       widget.controller.addListener(_onControllerChanged);
+      _chatListenable = Listenable.merge(<Listenable>[
+        widget.controller,
+        widget.controller.aiStreamingDraftsRevision,
+      ]);
     }
     if (oldWidget.node.id != widget.node.id ||
         oldWidget.controller != widget.controller) {
@@ -480,7 +490,7 @@ class _NodeAiChatTabState extends State<NodeAiChatTab> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: widget.controller,
+      listenable: _chatListenable,
       builder: (context, _) {
         final ctrl = widget.controller;
         final colors = AetherTheme.colorsOf(context);

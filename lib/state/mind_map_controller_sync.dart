@@ -66,8 +66,7 @@ extension MindMapControllerGitHubSync on MindMapController {
     String preferredRepoName = GitHubSyncConfig.defaultRepoName,
     String? basePath,
   }) async {
-    _isSyncingGitHub = true;
-    _safeNotify();
+    _setSyncingGitHub(true);
     try {
       final account = await _githubSyncService.fetchAuthenticatedUser(token);
       final repoSetup = await _githubSyncService.ensureSyncRepository(
@@ -100,8 +99,7 @@ extension MindMapControllerGitHubSync on MindMapController {
       _scheduleAppearanceSave();
       _safeNotify();
     } finally {
-      _isSyncingGitHub = false;
-      _safeNotify();
+      _setSyncingGitHub(false);
     }
 
     final repoFullName = _githubSyncConfig.repoFullName;
@@ -308,8 +306,7 @@ extension MindMapControllerGitHubSync on MindMapController {
     final initialLocalHash = computeProjectSemanticHash(initial);
     final wasDirtyAtStart = _hasDirtyChanges;
 
-    _isSyncingGitHub = true;
-    _safeNotify();
+    _setSyncingGitHub(true);
     try {
       final remote = await _githubSyncService.fetchRemoteProjectSnapshot(
         _githubSyncConfig,
@@ -427,6 +424,7 @@ extension MindMapControllerGitHubSync on MindMapController {
           diffSummary: diff.humanSummary,
         );
         await _persistSyncStateImmediately();
+        _safeNotify();
         return true;
       }
 
@@ -455,6 +453,7 @@ extension MindMapControllerGitHubSync on MindMapController {
         diffSummary: diff.humanSummary,
       );
       await _persistSyncStateImmediately();
+      _safeNotify();
       return false;
     } catch (e) {
       if (!silent) {
@@ -470,8 +469,7 @@ extension MindMapControllerGitHubSync on MindMapController {
       }
       return false;
     } finally {
-      _isSyncingGitHub = false;
-      _safeNotify();
+      _setSyncingGitHub(false);
     }
   }
 
@@ -647,8 +645,7 @@ extension MindMapControllerGitHubSync on MindMapController {
       );
     }
 
-    _isSyncingGitHub = true;
-    _safeNotify();
+    _setSyncingGitHub(true);
     final opFuture = _executePushActiveProject(
       forceOverwrite: forceOverwrite,
       silent: silent,
@@ -660,8 +657,7 @@ extension MindMapControllerGitHubSync on MindMapController {
       if (identical(_inFlightCloudPush, opFuture)) {
         _inFlightCloudPush = null;
       }
-      _isSyncingGitHub = false;
-      _safeNotify();
+      _setSyncingGitHub(false);
     }
   }
 
@@ -704,6 +700,7 @@ extension MindMapControllerGitHubSync on MindMapController {
         forceOverwrite: forceOverwrite,
       );
 
+      final prevConflict = _pendingSyncConflict;
       if (res.outcome == GitHubPushOutcome.synced) {
         final nextShas = Map<String, String>.from(_githubSyncConfig.remoteShas);
         if (res.remoteSha != null && res.remoteSha!.isNotEmpty) {
@@ -734,6 +731,9 @@ extension MindMapControllerGitHubSync on MindMapController {
           remoteSha: res.remoteSha,
         );
         await _persistSyncStateImmediately();
+        if (prevConflict != null) {
+          _safeNotify();
+        }
       } else if (res.outcome == GitHubPushOutcome.conflict) {
         final diffSummary = res.remoteProject != null
             ? computeSyncProjectDiff(project, res.remoteProject!).humanSummary
@@ -753,6 +753,7 @@ extension MindMapControllerGitHubSync on MindMapController {
           diffSummary: diffSummary,
         );
         await _persistSyncStateImmediately();
+        _safeNotify();
       } else {
         if (!silent) {
           _githubSyncConfig = _githubSyncConfig.copyWith(
@@ -943,8 +944,7 @@ extension MindMapControllerGitHubSync on MindMapController {
   /// 从 GitHub 私有库拉取全部云端项目并合并入本地工作空间。
   Future<int> pullProjectsFromGitHub() async {
     if (_isSyncingGitHub) return 0;
-    _isSyncingGitHub = true;
-    _safeNotify();
+    _setSyncingGitHub(true);
     try {
       await flushSave(scheduleAutoSync: false);
       final activeBeforeId = _activeProject?.id;
@@ -1073,6 +1073,9 @@ extension MindMapControllerGitHubSync on MindMapController {
         summary: '已从 GitHub 拉取并同步 ${pulled.length} 个项目$suffix',
       );
       await _persistSyncStateImmediately();
+      if (pulled.isNotEmpty || _pendingSyncConflict != previousConflict) {
+        _safeNotify();
+      }
       return pulled.length;
     } catch (e) {
       _recordSyncAudit(
@@ -1085,8 +1088,7 @@ extension MindMapControllerGitHubSync on MindMapController {
       await _persistSyncStateImmediately();
       rethrow;
     } finally {
-      _isSyncingGitHub = false;
-      _safeNotify();
+      _setSyncingGitHub(false);
     }
   }
 

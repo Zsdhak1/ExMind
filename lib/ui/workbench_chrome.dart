@@ -1068,12 +1068,15 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
                     horizontal: 5,
                     vertical: 4,
                   ),
-                  child: AetherBadge(
-                    dot: true,
-                    bordered: false,
-                    tone: controller.isSaving
-                        ? AetherTone.warning
-                        : AetherTone.success,
+                  child: ValueListenableBuilder<bool>(
+                    valueListenable: controller.isSavingListenable,
+                    builder: (context, isSaving, _) => AetherBadge(
+                      dot: true,
+                      bordered: false,
+                      tone: isSaving
+                          ? AetherTone.warning
+                          : AetherTone.success,
+                    ),
                   ),
                 ),
         ),
@@ -1120,13 +1123,15 @@ class _TopBarGitHubSyncBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = AetherTheme.colorsOf(context);
-    final gh = controller.githubSyncConfig;
-    final syncing = controller.isSyncingGitHub;
-    final conflict = controller.pendingSyncConflict;
-    final connected = gh.enabled && gh.isConfigured;
+    return ValueListenableBuilder<bool>(
+      valueListenable: controller.isSyncingGitHubListenable,
+      builder: (context, syncing, _) {
+        final colors = AetherTheme.colorsOf(context);
+        final gh = controller.githubSyncConfig;
+        final conflict = controller.pendingSyncConflict;
+        final connected = gh.enabled && gh.isConfigured;
 
-    if (syncing) {
+        if (syncing) {
       if (compact) {
         return ExMindTooltip(
           message: '正在与 GitHub 私有库同步...',
@@ -1327,6 +1332,8 @@ class _TopBarGitHubSyncBadge extends StatelessWidget {
                 onPressed: open,
               ),
             ),
+    );
+      },
     );
   }
 }
