@@ -276,6 +276,96 @@ class _FloatingPdfPipWindowState extends State<FloatingPdfPipWindow> {
       p.dy.clamp(top, math.max(top, bottom - height)),
     );
     final position = bound(_offset ?? Offset(view.width - width - 16, top + 8));
+    void applySizePreset(Size preset) {
+      final nextW = preset.width.clamp(minWidth, maxWidth).toDouble();
+      final nextH = preset.height
+          .clamp(
+            minHeight,
+            math.min(maxHeight, math.max(minHeight, bottom - top)),
+          )
+          .toDouble();
+      final curPos = _offset ?? position;
+      setState(() {
+        _size = Size(nextW, nextH);
+        _offset = Offset(
+          curPos.dx.clamp(0.0, math.max(0.0, view.width - nextW)),
+          curPos.dy.clamp(top, math.max(top, bottom - nextH)),
+        );
+      });
+    }
+
+    void snapToCorner(Offset target) {
+      setState(() {
+        _offset = bound(target);
+      });
+    }
+
+    void nudgePosition(Offset delta) {
+      setState(() {
+        _offset = bound((_offset ?? position) + delta);
+      });
+    }
+
+    final windowControlItems = <AetherMenuEntry>[
+      AetherMenuItem(
+        '移至左上角',
+        onPressed: () => snapToCorner(Offset(16, top + 8)),
+      ),
+      AetherMenuItem(
+        '移至右上角',
+        onPressed: () => snapToCorner(Offset(view.width - width - 16, top + 8)),
+      ),
+      AetherMenuItem(
+        '移至左下角',
+        onPressed: () => snapToCorner(Offset(16, bottom - height - 8)),
+      ),
+      AetherMenuItem(
+        '移至右下角',
+        onPressed: () =>
+            snapToCorner(Offset(view.width - width - 16, bottom - height - 8)),
+      ),
+      const AetherMenuSeparator(),
+      AetherMenuItem(
+        '上移',
+        icon: AetherIcons.arrowUpward,
+        keepOpen: true,
+        onPressed: () => nudgePosition(const Offset(0, -32)),
+      ),
+      AetherMenuItem(
+        '下移',
+        icon: AetherIcons.arrowDownward,
+        keepOpen: true,
+        onPressed: () => nudgePosition(const Offset(0, 32)),
+      ),
+      AetherMenuItem(
+        '左移',
+        icon: AetherIcons.arrowBack,
+        keepOpen: true,
+        onPressed: () => nudgePosition(const Offset(-32, 0)),
+      ),
+      AetherMenuItem(
+        '右移',
+        icon: AetherIcons.arrowForward,
+        keepOpen: true,
+        onPressed: () => nudgePosition(const Offset(32, 0)),
+      ),
+      const AetherMenuSeparator(),
+      AetherMenuItem(
+        '紧凑 (280 × 360)',
+        checked: (width - 280).abs() < 2 && (height - 360).abs() < 2,
+        onPressed: () => applySizePreset(const Size(280, 360)),
+      ),
+      AetherMenuItem(
+        '标准 (360 × 480)',
+        checked: (width - 360).abs() < 2 && (height - 480).abs() < 2,
+        onPressed: () => applySizePreset(const Size(360, 480)),
+      ),
+      AetherMenuItem(
+        '大号 (480 × 620)',
+        checked: (width - 480).abs() < 2 && (height - 620).abs() < 2,
+        onPressed: () => applySizePreset(const Size(480, 620)),
+      ),
+    ];
     final radius = BorderRadius.circular(16);
     final title = widget.node.payload?.fileRef?.name ?? widget.node.title;
     final barHeight = math.min(40.0, height / 3);
@@ -349,6 +439,26 @@ class _FloatingPdfPipWindowState extends State<FloatingPdfPipWindow> {
                             '下一页',
                             AetherIcons.chevronRight,
                             _page < _totalPages ? () => _flip(1) : null,
+                          ),
+                          SizedBox.square(
+                            dimension: 32,
+                            child: AetherMenu(
+                              adaptToMobileSheet: true,
+                              width: 224,
+                              items: windowControlItems,
+                              trigger: (_, open) => ExMindTooltip(
+                                message: '小窗位置与尺寸',
+                                child: AetherIconButton(
+                                  key: const ValueKey(
+                                    'pip_window_controls_btn',
+                                  ),
+                                  icon: AetherIcons.moreVert,
+                                  semanticLabel: '小窗位置与尺寸',
+                                  size: AetherControlSize.small,
+                                  onPressed: open,
+                                ),
+                              ),
+                            ),
                           ),
                           _button(
                             'pip_expand_btn',

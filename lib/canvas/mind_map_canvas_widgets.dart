@@ -138,12 +138,18 @@ class _AnnotationEditDialogBody extends StatefulWidget {
     required this.initialColorHex,
     required this.onSave,
     required this.onDelete,
+    this.initialControlOffset,
+    this.onCurveOffsetChanged,
+    this.onResetCurve,
   });
 
   final String initialText;
   final String? initialColorHex;
   final void Function(String nextText, String? nextColorHex) onSave;
   final VoidCallback onDelete;
+  final Offset? initialControlOffset;
+  final ValueChanged<Offset>? onCurveOffsetChanged;
+  final VoidCallback? onResetCurve;
 
   @override
   State<_AnnotationEditDialogBody> createState() =>
@@ -162,12 +168,14 @@ class _AnnotationEditDialogBodyState extends State<_AnnotationEditDialogBody> {
 
   late final TextEditingController _textCtrl;
   late String? _selectedHex;
+  Offset? _controlOffset;
 
   @override
   void initState() {
     super.initState();
     _textCtrl = TextEditingController(text: widget.initialText);
     _selectedHex = widget.initialColorHex;
+    _controlOffset = widget.initialControlOffset;
   }
 
   @override
@@ -176,8 +184,20 @@ class _AnnotationEditDialogBodyState extends State<_AnnotationEditDialogBody> {
     super.dispose();
   }
 
+  void _stepCurve(Offset delta) {
+    final next = (_controlOffset ?? Offset.zero) + delta;
+    setState(() => _controlOffset = next);
+    widget.onCurveOffsetChanged?.call(next);
+  }
+
+  void _resetCurve() {
+    setState(() => _controlOffset = Offset.zero);
+    widget.onResetCurve?.call();
+  }
+
   @override
   Widget build(BuildContext context) {
+    final curveOffset = _controlOffset;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -220,6 +240,72 @@ class _AnnotationEditDialogBodyState extends State<_AnnotationEditDialogBody> {
               ),
           ],
         ),
+        if (curveOffset != null && widget.onCurveOffsetChanged != null) ...[
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              const Text('曲线弧度', style: TextStyle(fontSize: 12)),
+              const Spacer(),
+              Text(
+                '(${curveOffset.dx.round()}, ${curveOffset.dy.round()})',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            spacing: 6,
+            children: [
+              AetherIconButton(
+                key: const ValueKey('rel_curve_up_btn'),
+                icon: AetherIcons.arrowUpward,
+                semanticLabel: '向上弯曲',
+                tooltip: '向上弯曲',
+                variant: AetherIconButtonVariant.tonal,
+                size: AetherControlSize.small,
+                onPressed: () => _stepCurve(const Offset(0, -24)),
+              ),
+              AetherIconButton(
+                key: const ValueKey('rel_curve_down_btn'),
+                icon: AetherIcons.arrowDownward,
+                semanticLabel: '向下弯曲',
+                tooltip: '向下弯曲',
+                variant: AetherIconButtonVariant.tonal,
+                size: AetherControlSize.small,
+                onPressed: () => _stepCurve(const Offset(0, 24)),
+              ),
+              AetherIconButton(
+                key: const ValueKey('rel_curve_left_btn'),
+                icon: AetherIcons.arrowBack,
+                semanticLabel: '向左弯曲',
+                tooltip: '向左弯曲',
+                variant: AetherIconButtonVariant.tonal,
+                size: AetherControlSize.small,
+                onPressed: () => _stepCurve(const Offset(-24, 0)),
+              ),
+              AetherIconButton(
+                key: const ValueKey('rel_curve_right_btn'),
+                icon: AetherIcons.arrowForward,
+                semanticLabel: '向右弯曲',
+                tooltip: '向右弯曲',
+                variant: AetherIconButtonVariant.tonal,
+                size: AetherControlSize.small,
+                onPressed: () => _stepCurve(const Offset(24, 0)),
+              ),
+              const Spacer(),
+              AetherButton(
+                key: const ValueKey('rel_curve_reset_btn'),
+                label: '重置弧度',
+                variant: AetherButtonVariant.outlined,
+                size: AetherControlSize.small,
+                onPressed: _resetCurve,
+              ),
+            ],
+          ),
+        ],
         const SizedBox(height: 18),
         Row(
           mainAxisAlignment: MainAxisAlignment.end,
