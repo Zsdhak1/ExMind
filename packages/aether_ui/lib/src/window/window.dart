@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter/gestures.dart' show kPrimaryButton;
 import 'package:material_ui/material_ui.dart';
 
+import '../core/focus_ring.dart';
 import '../core/motion_effects.dart';
 import '../motion/controller.dart';
 import '../overlays/overlays.dart';
@@ -550,26 +551,31 @@ class _CaptionState extends State<_Caption> {
               },
             ),
           },
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: widget.action,
-            onTapDown: (_) => press(true),
-            onTapCancel: () => press(false),
-            onTapUp: (_) => press(false),
-            child: ListenableBuilder(
-              listenable: bgOpacity,
-              builder: (_, child) => ColoredBox(
-                color: bgBase.withValues(alpha: bgOpacity.value),
-                child: child,
-              ),
-              child: Center(
-                child: ListenableBuilder(
-                  listenable: scale,
-                  builder: (_, child) =>
-                      Transform.scale(scale: scale.value, child: child),
-                  child: CustomPaint(
-                    size: const Size.square(10),
-                    painter: _Glyph(widget.label, glyphColor),
+          child: AetherFocusRing(
+            focused: focused,
+            borderRadius: BorderRadius.zero,
+            gap: -2,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: widget.action,
+              onTapDown: (_) => press(true),
+              onTapCancel: () => press(false),
+              onTapUp: (_) => press(false),
+              child: ListenableBuilder(
+                listenable: bgOpacity,
+                builder: (_, child) => ColoredBox(
+                  color: bgBase.withValues(alpha: bgOpacity.value),
+                  child: child,
+                ),
+                child: Center(
+                  child: ListenableBuilder(
+                    listenable: scale,
+                    builder: (_, child) =>
+                        Transform.scale(scale: scale.value, child: child),
+                    child: CustomPaint(
+                      size: const Size.square(10),
+                      painter: _Glyph(widget.label, glyphColor),
+                    ),
                   ),
                 ),
               ),

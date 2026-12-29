@@ -368,198 +368,209 @@ class _FieldState extends State<AetherTextField>
                 }
                 return ListenableBuilder(
                   listenable: grow,
-                  builder: (_, _) => CustomPaint(
-                    painter: _Paint(
-                      [expand, bgColor, borderColor, ?lab?.pageLight?.scroll],
-                      (canvas, size) {
-                        final spread = math.max(0.0, expand.value);
-                        final rect = (Offset.zero & size).inflate(
-                          2 * expand.value,
-                        );
-                        final box = RRect.fromRectAndRadius(
-                          rect,
-                          Radius.circular(
-                            w.pill ? rect.height / 2 : 8 + spread,
-                          ),
-                        );
-                        if (spread > 0) {
-                          _stroke(
-                            canvas,
-                            box.inflate(3 * spread),
-                            accent.withValues(
-                              alpha: (dark ? .26 : .18) * math.min(1, spread),
-                            ),
-                            4,
-                          );
-                        }
-                        canvas.drawRRect(box, Paint()..color = bgColor.value);
-                        lab?.rim(
-                          canvas,
-                          Path()..addRRect(box.deflate(line)),
-                          anchor: context,
-                          inset: true,
-                          travel: spread,
-                        );
-                        _stroke(canvas, box, borderColor.value, line);
-                      },
+                  builder: (_, _) => AetherFocusRing(
+                    focused: focused,
+                    invalid: isInvalid,
+                    borderRadius: BorderRadius.circular(
+                      w.pill ? height / 2 : 8,
                     ),
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      excludeFromSemantics: true,
-                      onTap: w.enabled ? node.requestFocus : null,
-                      child: Container(
-                        height: w.maxLines > 1 ? grow.value : height,
-                        padding: EdgeInsets.symmetric(
-                          horizontal: m.formPaddingH,
-                        ),
-                        child: Row(
-                          spacing: 6,
-                          children: [
-                            if (w.leadingIcon != null)
-                              ListenableBuilder(
-                                listenable: leadingColor,
-                                builder: (_, _) => AetherIcon(
-                                  w.leadingIcon,
-                                  size: glyph,
-                                  color: leadingColor.value,
-                                ),
-                              ),
-                            ?w.prefixWidget,
-                            if (w.prefix != null) adorn(w.prefix!),
-                            Expanded(
-                              child: Stack(
-                                alignment: w._centerText
-                                    ? Alignment.center
-                                    : AlignmentDirectional.centerStart,
-                                children: [
-                                  if (editor.text.isEmpty && w.hintText != null)
-                                    IgnorePointer(
-                                      child: Text(
-                                        w.hintText!,
-                                        style: style.copyWith(color: c.outline),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                  Semantics(
-                                    label:
-                                        w.semanticLabel ??
-                                        w.label ??
-                                        w.hintText,
-                                    child: Transform.translate(
-                                      offset: Offset(
-                                        0,
-                                        w.valueOffset?.value ?? 0,
-                                      ),
-                                      child: Transform.scale(
-                                        scale:
-                                            1.0 +
-                                            0.04 * (w._valueScale?.value ?? 0),
-                                        child: TextField(
-                                          autofocus: w.autofocus,
-                                          minLines: w.minLines,
-                                          maxLines: w.maxLines,
-                                          textAlign: w._centerText
-                                              ? TextAlign.center
-                                              : TextAlign.start,
-                                          controller: editor,
-                                          focusNode: node,
-                                          enabled: w.enabled,
-                                          readOnly: w.readOnly,
-                                          keyboardType: w.keyboardType,
-                                          textInputAction: w.textInputAction,
-                                          textCapitalization:
-                                              w.textCapitalization,
-                                          autofillHints: w.autofillHints,
-                                          scrollPadding: w.scrollPadding,
-                                          decoration: null,
-                                          style: style,
-                                          cursorColor: accent,
-                                          obscureText: w.password && !reveal,
-                                          enableSuggestions: !w.password,
-                                          autocorrect: !w.password,
-                                          inputFormatters: [
-                                            ...?w.inputFormatters,
-                                            if (w.maxLength != null)
-                                              LengthLimitingTextInputFormatter(
-                                                w.maxLength,
-                                              ),
-                                          ],
-                                          onChanged: w.onChanged,
-                                          onSubmitted: w.onSubmitted,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  if (w._inputOverlay != null)
-                                    Positioned.fill(child: w._inputOverlay),
-                                ],
-                              ),
+                    child: CustomPaint(
+                      painter: _Paint(
+                        [expand, bgColor, borderColor, ?lab?.pageLight?.scroll],
+                        (canvas, size) {
+                          final spread = math.max(0.0, expand.value);
+                          final rect = (Offset.zero & size).inflate(
+                            2 * expand.value,
+                          );
+                          final box = RRect.fromRectAndRadius(
+                            rect,
+                            Radius.circular(
+                              w.pill ? rect.height / 2 : 8 + spread,
                             ),
-                            if (w.clearable)
-                              ListenableBuilder(
-                                listenable: clearSpring,
-                                builder: (_, child) {
-                                  final v = clearSpring.value;
-                                  if (!clear && v <= 0.02) {
-                                    return const SizedBox.shrink();
-                                  }
-                                  return IgnorePointer(
-                                    ignoring: !clear,
-                                    child: Align(
-                                      widthFactor: v.clamp(0.0, 1.0),
-                                      alignment: Alignment.center,
-                                      child: Opacity(
-                                        opacity: v.clamp(0.0, 1.0),
+                          );
+                          if (spread > 0) {
+                            _stroke(
+                              canvas,
+                              box.inflate(3 * spread),
+                              accent.withValues(
+                                alpha: (dark ? .26 : .18) * math.min(1, spread),
+                              ),
+                              4,
+                            );
+                          }
+                          canvas.drawRRect(box, Paint()..color = bgColor.value);
+                          lab?.rim(
+                            canvas,
+                            Path()..addRRect(box.deflate(line)),
+                            anchor: context,
+                            inset: true,
+                            travel: spread,
+                          );
+                          _stroke(canvas, box, borderColor.value, line);
+                        },
+                      ),
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        excludeFromSemantics: true,
+                        onTap: w.enabled ? node.requestFocus : null,
+                        child: Container(
+                          height: w.maxLines > 1 ? grow.value : height,
+                          padding: EdgeInsets.symmetric(
+                            horizontal: m.formPaddingH,
+                          ),
+                          child: Row(
+                            spacing: 6,
+                            children: [
+                              if (w.leadingIcon != null)
+                                ListenableBuilder(
+                                  listenable: leadingColor,
+                                  builder: (_, _) => AetherIcon(
+                                    w.leadingIcon,
+                                    size: glyph,
+                                    color: leadingColor.value,
+                                  ),
+                                ),
+                              ?w.prefixWidget,
+                              if (w.prefix != null) adorn(w.prefix!),
+                              Expanded(
+                                child: Stack(
+                                  alignment: w._centerText
+                                      ? Alignment.center
+                                      : AlignmentDirectional.centerStart,
+                                  children: [
+                                    if (editor.text.isEmpty &&
+                                        w.hintText != null)
+                                      IgnorePointer(
+                                        child: Text(
+                                          w.hintText!,
+                                          style: style.copyWith(
+                                            color: c.outline,
+                                          ),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    Semantics(
+                                      label:
+                                          w.semanticLabel ??
+                                          w.label ??
+                                          w.hintText,
+                                      child: Transform.translate(
+                                        offset: Offset(
+                                          0,
+                                          w.valueOffset?.value ?? 0,
+                                        ),
                                         child: Transform.scale(
-                                          scale: 0.55 + 0.45 * v,
-                                          child: child,
+                                          scale:
+                                              1.0 +
+                                              0.04 *
+                                                  (w._valueScale?.value ?? 0),
+                                          child: TextField(
+                                            autofocus: w.autofocus,
+                                            minLines: w.minLines,
+                                            maxLines: w.maxLines,
+                                            textAlign: w._centerText
+                                                ? TextAlign.center
+                                                : TextAlign.start,
+                                            controller: editor,
+                                            focusNode: node,
+                                            enabled: w.enabled,
+                                            readOnly: w.readOnly,
+                                            keyboardType: w.keyboardType,
+                                            textInputAction: w.textInputAction,
+                                            textCapitalization:
+                                                w.textCapitalization,
+                                            autofillHints: w.autofillHints,
+                                            scrollPadding: w.scrollPadding,
+                                            decoration: null,
+                                            style: style,
+                                            cursorColor: accent,
+                                            obscureText: w.password && !reveal,
+                                            enableSuggestions: !w.password,
+                                            autocorrect: !w.password,
+                                            inputFormatters: [
+                                              ...?w.inputFormatters,
+                                              if (w.maxLength != null)
+                                                LengthLimitingTextInputFormatter(
+                                                  w.maxLength,
+                                                ),
+                                            ],
+                                            onChanged: w.onChanged,
+                                            onSubmitted: w.onSubmitted,
+                                          ),
                                         ),
                                       ),
                                     ),
-                                  );
-                                },
-                                child: action(
-                                  AetherIcons.close,
-                                  'Clear',
-                                  _clear,
+                                    if (w._inputOverlay != null)
+                                      Positioned.fill(child: w._inputOverlay),
+                                  ],
                                 ),
                               ),
-                            if (w.password)
-                              action(
-                                reveal
-                                    ? AetherIcons.visibilityOff
-                                    : AetherIcons.visibility,
-                                reveal ? 'Hide password' : 'Show password',
-                                () {
-                                  setState(() => reveal = !reveal);
-                                  node.requestFocus();
-                                },
-                              ),
-                            if (w.showCounter)
-                              AetherText(
-                                w.maxLength == null
-                                    ? '$n'
-                                    : '$n/${w.maxLength}',
-                                role: AetherTypeRole.labelSmall,
-                                color: isInvalid || n == w.maxLength
-                                    ? c.danger
-                                    : c.onSurfaceVariant,
-                                tabularFigures: true,
-                              ),
-                            if (w.suffix != null) adorn(w.suffix!),
-                            ?w.suffixWidget,
-                            if (w.trailingIcon != null)
-                              AetherIcon(
-                                w.trailingIcon,
-                                size: glyph,
-                                color: isInvalid
-                                    ? c.danger
-                                    : w.enabled
-                                    ? c.onSurfaceVariant
-                                    : c.outline,
-                              ),
-                          ],
+                              if (w.clearable)
+                                ListenableBuilder(
+                                  listenable: clearSpring,
+                                  builder: (_, child) {
+                                    final v = clearSpring.value;
+                                    if (!clear && v <= 0.02) {
+                                      return const SizedBox.shrink();
+                                    }
+                                    return IgnorePointer(
+                                      ignoring: !clear,
+                                      child: Align(
+                                        widthFactor: v.clamp(0.0, 1.0),
+                                        alignment: Alignment.center,
+                                        child: Opacity(
+                                          opacity: v.clamp(0.0, 1.0),
+                                          child: Transform.scale(
+                                            scale: 0.55 + 0.45 * v,
+                                            child: child,
+                                          ),
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                  child: action(
+                                    AetherIcons.close,
+                                    'Clear',
+                                    _clear,
+                                  ),
+                                ),
+                              if (w.password)
+                                action(
+                                  reveal
+                                      ? AetherIcons.visibilityOff
+                                      : AetherIcons.visibility,
+                                  reveal ? 'Hide password' : 'Show password',
+                                  () {
+                                    setState(() => reveal = !reveal);
+                                    node.requestFocus();
+                                  },
+                                ),
+                              if (w.showCounter)
+                                AetherText(
+                                  w.maxLength == null
+                                      ? '$n'
+                                      : '$n/${w.maxLength}',
+                                  role: AetherTypeRole.labelSmall,
+                                  color: isInvalid || n == w.maxLength
+                                      ? c.danger
+                                      : c.onSurfaceVariant,
+                                  tabularFigures: true,
+                                ),
+                              if (w.suffix != null) adorn(w.suffix!),
+                              ?w.suffixWidget,
+                              if (w.trailingIcon != null)
+                                AetherIcon(
+                                  w.trailingIcon,
+                                  size: glyph,
+                                  color: isInvalid
+                                      ? c.danger
+                                      : w.enabled
+                                      ? c.onSurfaceVariant
+                                      : c.outline,
+                                ),
+                            ],
+                          ),
                         ),
                       ),
                     ),

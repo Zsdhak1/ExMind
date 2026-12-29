@@ -396,6 +396,7 @@ class _BreadcrumbSegment extends StatefulWidget {
 
 class _BreadcrumbSegmentState extends State<_BreadcrumbSegment> {
   final _scale = AetherTimedScalar(1.0);
+  bool _wasPressed = false;
 
   @override
   void didChangeDependencies() {
@@ -419,32 +420,45 @@ class _BreadcrumbSegmentState extends State<_BreadcrumbSegment> {
   }
 
   @override
-  Widget build(BuildContext context) => MouseRegion(
-    cursor: widget.interactive ? SystemMouseCursors.click : MouseCursor.defer,
-    child: GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: widget.onPressed,
-      onTapDown: widget.interactive ? (_) => _setPressed(true) : null,
-      onTapUp: widget.interactive ? (_) => _setPressed(false) : null,
-      onTapCancel: widget.interactive ? () => _setPressed(false) : null,
-      child: Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          child: ListenableBuilder(
-            listenable: _scale,
-            builder: (_, child) =>
-                Transform.scale(scale: _scale.value, child: child),
-            child: Text(
-              widget.label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: widget.style,
-            ),
+  Widget build(BuildContext context) {
+    final shapes = AetherTheme.shapesOf(context);
+    final labelContent = Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        child: ListenableBuilder(
+          listenable: _scale,
+          builder: (_, child) =>
+              Transform.scale(scale: _scale.value, child: child),
+          child: Text(
+            widget.label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: widget.style,
           ),
         ),
       ),
-    ),
-  );
+    );
+    if (!widget.interactive) {
+      return Semantics(
+        label: widget.label,
+        selected: true,
+        child: labelContent,
+      );
+    }
+    return AetherInteractive(
+      onActivate: widget.onPressed,
+      semanticButton: true,
+      semanticLabel: widget.label,
+      focusRingBorderRadius: BorderRadius.circular(shapes.sm),
+      builder: (_, pressed, _) {
+        if (_wasPressed != pressed) {
+          _wasPressed = pressed;
+          _setPressed(pressed);
+        }
+        return labelContent;
+      },
+    );
+  }
 }
 
 /// Floating capsule / island surface container for canvas toolbars.

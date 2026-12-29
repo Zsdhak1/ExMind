@@ -432,112 +432,119 @@ class _ComboState<T> extends State<AetherComboBox<T>> {
                               ),
                             ),
                           );
-                          return AetherAnimatedColor(
-                            color: targetFill,
-                            duration: const Duration(milliseconds: 120),
-                            curve: Curves.easeOutCubic,
-                            reduceMotion: reduce,
-                            builder: (_, fill, _) => AetherAnimatedColor(
-                              color: targetBorder,
+                          return AetherFocusRing(
+                            focused: focused,
+                            borderRadius: BorderRadius.circular(
+                              w.pill ? h * 0.5 : theme.shapes.sm,
+                            ),
+                            child: AetherAnimatedColor(
+                              color: targetFill,
                               duration: const Duration(milliseconds: 120),
                               curve: Curves.easeOutCubic,
                               reduceMotion: reduce,
-                              builder: (_, borderColor, _) => Stack(
-                                clipBehavior: Clip.none,
-                                children: [
-                                  Positioned.fill(
-                                    child: IgnorePointer(
-                                      child: ListenableBuilder(
-                                        listenable: focusExpand,
-                                        builder: (_, _) {
-                                          final raw = focusExpand.value;
-                                          final expand = raw * 2.0;
-                                          final haloSpread = math.max(0.0, raw);
-                                          final haloOpacity = haloSpread.clamp(
-                                            0.0,
-                                            1.0,
-                                          );
-                                          final bgR = w.pill
-                                              ? (h + expand * 2.0) * 0.5
-                                              : theme.shapes.sm +
-                                                    math.max(0.0, expand) * 0.5;
-                                          final radius = BorderRadius.circular(
-                                            bgR,
-                                          );
-                                          return Stack(
-                                            clipBehavior: Clip.none,
-                                            children: [
-                                              if (haloOpacity > 0.005)
-                                                Positioned(
-                                                  left:
-                                                      -expand -
-                                                      3.0 * haloSpread,
-                                                  right:
-                                                      -expand -
-                                                      3.0 * haloSpread,
-                                                  top:
-                                                      -expand -
-                                                      3.0 * haloSpread,
-                                                  bottom:
-                                                      -expand -
-                                                      3.0 * haloSpread,
-                                                  child: Opacity(
-                                                    opacity: haloOpacity,
-                                                    child: DecoratedBox(
-                                                      decoration: BoxDecoration(
-                                                        borderRadius:
-                                                            BorderRadius.circular(
-                                                              bgR +
-                                                                  3.0 *
-                                                                      haloSpread,
-                                                            ),
-                                                        border: Border.all(
-                                                          width: 4,
-                                                          color: accent
-                                                              .withValues(
-                                                                alpha: dark
-                                                                    ? 0.26
-                                                                    : 0.18,
+                              builder: (_, fill, _) => AetherAnimatedColor(
+                                color: targetBorder,
+                                duration: const Duration(milliseconds: 120),
+                                curve: Curves.easeOutCubic,
+                                reduceMotion: reduce,
+                                builder: (_, borderColor, _) => Stack(
+                                  clipBehavior: Clip.none,
+                                  children: [
+                                    Positioned.fill(
+                                      child: IgnorePointer(
+                                        child: ListenableBuilder(
+                                          listenable: focusExpand,
+                                          builder: (_, _) {
+                                            final raw = focusExpand.value;
+                                            final expand = raw * 2.0;
+                                            final haloSpread = math.max(
+                                              0.0,
+                                              raw,
+                                            );
+                                            final haloOpacity = haloSpread
+                                                .clamp(0.0, 1.0);
+                                            final bgR = w.pill
+                                                ? (h + expand * 2.0) * 0.5
+                                                : theme.shapes.sm +
+                                                      math.max(0.0, expand) *
+                                                          0.5;
+                                            final radius =
+                                                BorderRadius.circular(bgR);
+                                            return Stack(
+                                              clipBehavior: Clip.none,
+                                              children: [
+                                                if (haloOpacity > 0.005)
+                                                  Positioned(
+                                                    left:
+                                                        -expand -
+                                                        3.0 * haloSpread,
+                                                    right:
+                                                        -expand -
+                                                        3.0 * haloSpread,
+                                                    top:
+                                                        -expand -
+                                                        3.0 * haloSpread,
+                                                    bottom:
+                                                        -expand -
+                                                        3.0 * haloSpread,
+                                                    child: Opacity(
+                                                      opacity: haloOpacity,
+                                                      child: DecoratedBox(
+                                                        decoration: BoxDecoration(
+                                                          borderRadius:
+                                                              BorderRadius.circular(
+                                                                bgR +
+                                                                    3.0 *
+                                                                        haloSpread,
                                                               ),
+                                                          border: Border.all(
+                                                            width: 4,
+                                                            color: accent
+                                                                .withValues(
+                                                                  alpha: dark
+                                                                      ? 0.26
+                                                                      : 0.18,
+                                                                ),
+                                                          ),
                                                         ),
                                                       ),
                                                     ),
                                                   ),
-                                                ),
-                                              Positioned(
-                                                left: -expand,
-                                                right: -expand,
-                                                top: -expand,
-                                                bottom: -expand,
-                                                child: AetherSurfaceBox(
-                                                  lab: lab,
-                                                  borderRadius: radius,
-                                                  fill: fill,
-                                                  borderColor: borderColor,
-                                                  borderWidth:
-                                                      theme.layout.hairline,
-                                                  inset: true,
-                                                  castShadow: false,
-                                                  child: _TimedStateLayer(
-                                                    hovered:
-                                                        w.enabled &&
-                                                        hovered &&
-                                                        !open,
-                                                    pressed:
-                                                        w.enabled && pressed,
-                                                    color: c.onSurface,
+                                                Positioned(
+                                                  left: -expand,
+                                                  right: -expand,
+                                                  top: -expand,
+                                                  bottom: -expand,
+                                                  child: AetherSurfaceBox(
+                                                    lab: lab,
                                                     borderRadius: radius,
+                                                    fill: fill,
+                                                    borderColor: borderColor,
+                                                    borderWidth:
+                                                        theme.layout.hairline,
+                                                    inset: true,
+                                                    castShadow: false,
+                                                    child: _TimedStateLayer(
+                                                      hovered:
+                                                          w.enabled &&
+                                                          hovered &&
+                                                          !open,
+                                                      pressed:
+                                                          w.enabled && pressed,
+                                                      color: c.onSurface,
+                                                      borderRadius: radius,
+                                                    ),
                                                   ),
                                                 ),
-                                              ),
-                                            ],
-                                          );
-                                        },
+                                              ],
+                                            );
+                                          },
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                  rowContent,
-                                ],
+                                    rowContent,
+                                  ],
+                                ),
                               ),
                             ),
                           );

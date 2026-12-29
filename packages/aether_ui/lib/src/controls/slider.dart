@@ -325,239 +325,254 @@ class _SliderState extends State<AetherSlider> with _Springs<AetherSlider> {
         onFocusChange: (v) {
           if (mounted) setState(() => focused = v);
         },
-        child: MouseRegion(
-          cursor: enabled
-              ? (down ? SystemMouseCursors.grabbing : SystemMouseCursors.click)
-              : MouseCursor.defer,
-          onEnter: (_) {
-            if (!suppressed) setState(() => hover = true);
-          },
-          onHover: (_) {
-            if (!suppressed && !hover) setState(() => hover = true);
-          },
-          onExit: (_) => setState(() => hover = false),
-          child: Listener(
-            behavior: HitTestBehavior.opaque,
-            onPointerDown: enabled ? _down : null,
-            onPointerMove: enabled && w.snapIntervals != null ? _move : null,
-            onPointerUp: _up,
-            onPointerCancel: _up,
-            onPointerSignal: (e) {
-              if (e is PointerScrollEvent && focused && enabled) {
-                final delta = e.scrollDelta.dy != 0
-                    ? e.scrollDelta.dy
-                    : e.scrollDelta.dx;
-                if (delta == 0) return;
-                GestureBinding.instance.pointerSignalResolver.register(
-                  e,
-                  (_) => _change(w.value - step * delta.sign),
-                );
-              }
+        child: AetherFocusRing(
+          focused: focused && enabled,
+          color: focusColor,
+          borderRadius: BorderRadius.circular(shapes.full),
+          child: MouseRegion(
+            cursor: enabled
+                ? (down
+                      ? SystemMouseCursors.grabbing
+                      : SystemMouseCursors.click)
+                : MouseCursor.defer,
+            onEnter: (_) {
+              if (!suppressed) setState(() => hover = true);
             },
-            child: GestureDetector(
+            onHover: (_) {
+              if (!suppressed && !hover) setState(() => hover = true);
+            },
+            onExit: (_) => setState(() => hover = false),
+            child: Listener(
               behavior: HitTestBehavior.opaque,
-              excludeFromSemantics: true,
-              onTapUp: enabled ? _tap : null,
-              onTapCancel: () {
-                lastTap = null;
+              onPointerDown: enabled ? _down : null,
+              onPointerMove: enabled && w.snapIntervals != null ? _move : null,
+              onPointerUp: _up,
+              onPointerCancel: _up,
+              onPointerSignal: (e) {
+                if (e is PointerScrollEvent && focused && enabled) {
+                  final delta = e.scrollDelta.dy != 0
+                      ? e.scrollDelta.dy
+                      : e.scrollDelta.dx;
+                  if (delta == 0) return;
+                  GestureBinding.instance.pointerSignalResolver.register(
+                    e,
+                    (_) => _change(w.value - step * delta.sign),
+                  );
+                }
               },
-              dragStartBehavior: DragStartBehavior.down,
-              onHorizontalDragUpdate: enabled
-                  ? (d) {
-                      if (w.snapIntervals == null ||
-                          d.kind != PointerDeviceKind.mouse) {
-                        _at(d.localPosition.dx);
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                excludeFromSemantics: true,
+                onTapUp: enabled ? _tap : null,
+                onTapCancel: () {
+                  lastTap = null;
+                },
+                dragStartBehavior: DragStartBehavior.down,
+                onHorizontalDragUpdate: enabled
+                    ? (d) {
+                        if (w.snapIntervals == null ||
+                            d.kind != PointerDeviceKind.mouse) {
+                          _at(d.localPosition.dx);
+                        }
                       }
-                    }
-                  : null,
-              child: RepaintBoundary(
-                key: _trackKey,
-                child: CustomPaint(
-                  size: Size(200, math.max(m.smallControlHeight, thumb + 6)),
-                  painter: _Paint(
-                    [
-                      position,
-                      press,
-                      bubble,
-                      _haloOpacity,
-                      _focusOpacity,
-                      ?lab?.pageLight?.scroll,
-                      if (w.snapIntervals != null) ...[stretchX, stretchY],
-                    ],
-                    (canvas, size) {
-                      final y = size.height / 2,
-                          width = math.max(0.0, size.width - thumb),
-                          h = 4 + w.size.index + press.value * 1.5;
-                      final t = position.value.clamp(0.0, 1.0),
-                          origin = w.bipolar ? .5 : 0.0;
-                      final x = thumb / 2 + width * t;
-                      final start = thumb / 2 + width * math.min(origin, t),
-                          end = thumb / 2 + width * math.max(origin, t);
-                      RRect track(Rect rect, Color color) {
-                        final rrect = RRect.fromRectAndRadius(
-                          rect,
-                          Radius.circular(h / 2),
-                        );
-                        canvas.drawRRect(rrect, Paint()..color = color);
-                        return rrect;
-                      }
+                    : null,
+                child: RepaintBoundary(
+                  key: _trackKey,
+                  child: CustomPaint(
+                    size: Size(200, math.max(m.smallControlHeight, thumb + 6)),
+                    painter: _Paint(
+                      [
+                        position,
+                        press,
+                        bubble,
+                        _haloOpacity,
+                        _focusOpacity,
+                        ?lab?.pageLight?.scroll,
+                        if (w.snapIntervals != null) ...[stretchX, stretchY],
+                      ],
+                      (canvas, size) {
+                        final y = size.height / 2,
+                            width = math.max(0.0, size.width - thumb),
+                            h = 4 + w.size.index + press.value * 1.5;
+                        final t = position.value.clamp(0.0, 1.0),
+                            origin = w.bipolar ? .5 : 0.0;
+                        final x = thumb / 2 + width * t;
+                        final start = thumb / 2 + width * math.min(origin, t),
+                            end = thumb / 2 + width * math.max(origin, t);
+                        RRect track(Rect rect, Color color) {
+                          final rrect = RRect.fromRectAndRadius(
+                            rect,
+                            Radius.circular(h / 2),
+                          );
+                          canvas.drawRRect(rrect, Paint()..color = color);
+                          return rrect;
+                        }
 
-                      final baseTrack = track(
-                        Rect.fromLTWH(thumb / 2, y - h / 2, width, h),
-                        enabled
-                            ? c.surfaceContainerHighest
-                            : c.surfaceContainer,
-                      );
-                      if (lab != null && lab.beveled) {
-                        lab.rim(
-                          canvas,
-                          Path()..addRRect(baseTrack),
-                          inset: true,
-                          anchor: context,
+                        final baseTrack = track(
+                          Rect.fromLTWH(thumb / 2, y - h / 2, width, h),
+                          enabled
+                              ? c.surfaceContainerHighest
+                              : c.surfaceContainer,
                         );
-                      }
-                      if (end > start) {
-                        track(
-                          Rect.fromLTWH(start, y - h / 2, end - start, h),
-                          accent,
+                        if (lab != null && lab.beveled) {
+                          lab.rim(
+                            canvas,
+                            Path()..addRRect(baseTrack),
+                            inset: true,
+                            anchor: context,
+                          );
+                        }
+                        if (end > start) {
+                          track(
+                            Rect.fromLTWH(start, y - h / 2, end - start, h),
+                            accent,
+                          );
+                        }
+                        if (w.bipolar && width > 12) {
+                          track(
+                            Rect.fromCenter(
+                              center: Offset(size.width / 2, y),
+                              width: 2,
+                              height: h + 4,
+                            ),
+                            enabled ? c.outline : c.outlineVariant,
+                          );
+                        }
+                        for (var i = 0; i < count; i++) {
+                          final tx = thumb / 2 + i / (count - 1) * width;
+                          final tickColor = tx >= start && tx <= end
+                              ? ink.onBase
+                              : c.onSurfaceVariant;
+                          canvas.drawCircle(
+                            Offset(tx, y),
+                            1.5,
+                            Paint()
+                              ..color = tickColor.withValues(
+                                alpha: tickColor.a * (enabled ? .72 : .35),
+                              ),
+                          );
+                        }
+                        final v = reduced
+                            ? 0.0
+                            : math.min(1.0, position.velocity.abs() / 16);
+                        final scale = enabled
+                            ? 1 + .22 * press.value + (!down && hover ? .10 : 0)
+                            : 1.0;
+                        canvas.save();
+                        canvas.translate(
+                          x + (w.snapIntervals == null ? 0 : stretchX.value),
+                          y + (w.snapIntervals == null ? 0 : stretchY.value),
                         );
-                      }
-                      if (w.bipolar && width > 12) {
-                        track(
-                          Rect.fromCenter(
-                            center: Offset(size.width / 2, y),
-                            width: 2,
-                            height: h + 4,
+                        final haloAlpha = _haloOpacity.value;
+                        if (enabled && haloAlpha > .001) {
+                          canvas.drawCircle(
+                            Offset.zero,
+                            thumb / 2 + 6,
+                            Paint()
+                              ..color = accent.withValues(
+                                alpha: accent.a * haloAlpha,
+                              ),
+                          );
+                        }
+                        canvas.scale(
+                          scale * (1 + .12 * v),
+                          scale * (1 - .06 * v),
+                        );
+                        final box = RRect.fromRectAndRadius(
+                          Rect.fromCircle(
+                            center: Offset.zero,
+                            radius: thumb / 2,
                           ),
-                          enabled ? c.outline : c.outlineVariant,
+                          Radius.circular(thumb / 2),
                         );
-                      }
-                      for (var i = 0; i < count; i++) {
-                        final tx = thumb / 2 + i / (count - 1) * width;
-                        final tickColor = tx >= start && tx <= end
-                            ? ink.onBase
-                            : c.onSurfaceVariant;
-                        canvas.drawCircle(
-                          Offset(tx, y),
-                          1.5,
+                        if (lab != null) {
+                          final thumbPath = Path()..addRRect(box);
+                          lab.cast(
+                            canvas,
+                            thumbPath,
+                            fill: fill,
+                            anchor: context,
+                            origin: Offset(x, y),
+                            travel: press.value,
+                            motion: Offset(
+                              position.velocity.clamp(-16.0, 16.0) * .35,
+                              0,
+                            ),
+                          );
+                          canvas.drawRRect(box, Paint()..color = fill);
+                          lab.rim(
+                            canvas,
+                            thumbPath,
+                            travel: press.value,
+                            anchor: context,
+                            origin: Offset(x, y),
+                          );
+                        } else {
+                          _shadow(canvas, box, shadow);
+                          canvas.drawRRect(box, Paint()..color = fill);
+                        }
+                        _stroke(canvas, box, accent, down ? 2.5 : 2);
+                        final focusAlpha = _focusOpacity.value;
+                        if (focusAlpha > .001) {
+                          _stroke(
+                            canvas,
+                            box.inflate(
+                              shapes.focusRingGap + shapes.focusRingWidth,
+                            ),
+                            focusColor.withValues(
+                              alpha: focusColor.a * focusAlpha,
+                            ),
+                            shapes.focusRingWidth,
+                          );
+                        }
+                        canvas.restore();
+                        final b = bubble.value;
+                        if (b <= .01) return;
+                        final text = TextPainter(
+                          text: TextSpan(text: label, style: style),
+                          textDirection: direction,
+                        )..layout();
+                        final bw = math.max(30.0, text.width + 14),
+                            bh = math.max(22.0, text.height + 6);
+                        final bubbleRect = RRect.fromRectAndRadius(
+                          Rect.fromLTWH(-bw / 2, -bh, bw, bh),
+                          Radius.circular(shapes.sm),
+                        );
+                        canvas.save();
+                        canvas.translate(x, y - thumb / 2 - 10 + (1 - b) * 6);
+                        canvas.scale(.82 + b * .18);
+                        canvas.saveLayer(
+                          Rect.fromLTWH(
+                            -bw / 2 - 16,
+                            -bh - 16,
+                            bw + 32,
+                            bh + 32,
+                          ),
                           Paint()
-                            ..color = tickColor.withValues(
-                              alpha: tickColor.a * (enabled ? .72 : .35),
+                            ..color = Colors.white.withValues(
+                              alpha: b.clamp(0, 1),
                             ),
                         );
-                      }
-                      final v = reduced
-                          ? 0.0
-                          : math.min(1.0, position.velocity.abs() / 16);
-                      final scale = enabled
-                          ? 1 + .22 * press.value + (!down && hover ? .10 : 0)
-                          : 1.0;
-                      canvas.save();
-                      canvas.translate(
-                        x + (w.snapIntervals == null ? 0 : stretchX.value),
-                        y + (w.snapIntervals == null ? 0 : stretchY.value),
-                      );
-                      final haloAlpha = _haloOpacity.value;
-                      if (enabled && haloAlpha > .001) {
-                        canvas.drawCircle(
-                          Offset.zero,
-                          thumb / 2 + 6,
-                          Paint()
-                            ..color = accent.withValues(
-                              alpha: accent.a * haloAlpha,
-                            ),
+                        _shadow(canvas, bubbleRect, bubbleShadow);
+                        final paint = Paint()..color = c.inverseSurface;
+                        canvas.drawPath(
+                          Path()
+                            ..moveTo(-5, -1)
+                            ..lineTo(5, -1)
+                            ..lineTo(0, 4)
+                            ..close(),
+                          paint,
                         );
-                      }
-                      canvas.scale(
-                        scale * (1 + .12 * v),
-                        scale * (1 - .06 * v),
-                      );
-                      final box = RRect.fromRectAndRadius(
-                        Rect.fromCircle(center: Offset.zero, radius: thumb / 2),
-                        Radius.circular(thumb / 2),
-                      );
-                      if (lab != null) {
-                        final thumbPath = Path()..addRRect(box);
-                        lab.cast(
+                        canvas.drawRRect(bubbleRect, paint);
+                        text.paint(
                           canvas,
-                          thumbPath,
-                          fill: fill,
-                          anchor: context,
-                          origin: Offset(x, y),
-                          travel: press.value,
-                          motion: Offset(
-                            position.velocity.clamp(-16.0, 16.0) * .35,
-                            0,
-                          ),
+                          Offset(-text.width / 2, -(bh + text.height) / 2),
                         );
-                        canvas.drawRRect(box, Paint()..color = fill);
-                        lab.rim(
-                          canvas,
-                          thumbPath,
-                          travel: press.value,
-                          anchor: context,
-                          origin: Offset(x, y),
-                        );
-                      } else {
-                        _shadow(canvas, box, shadow);
-                        canvas.drawRRect(box, Paint()..color = fill);
-                      }
-                      _stroke(canvas, box, accent, down ? 2.5 : 2);
-                      final focusAlpha = _focusOpacity.value;
-                      if (focusAlpha > .001) {
-                        _stroke(
-                          canvas,
-                          box.inflate(
-                            shapes.focusRingGap + shapes.focusRingWidth,
-                          ),
-                          focusColor.withValues(
-                            alpha: focusColor.a * focusAlpha,
-                          ),
-                          shapes.focusRingWidth,
-                        );
-                      }
-                      canvas.restore();
-                      final b = bubble.value;
-                      if (b <= .01) return;
-                      final text = TextPainter(
-                        text: TextSpan(text: label, style: style),
-                        textDirection: direction,
-                      )..layout();
-                      final bw = math.max(30.0, text.width + 14),
-                          bh = math.max(22.0, text.height + 6);
-                      final bubbleRect = RRect.fromRectAndRadius(
-                        Rect.fromLTWH(-bw / 2, -bh, bw, bh),
-                        Radius.circular(shapes.sm),
-                      );
-                      canvas.save();
-                      canvas.translate(x, y - thumb / 2 - 10 + (1 - b) * 6);
-                      canvas.scale(.82 + b * .18);
-                      canvas.saveLayer(
-                        Rect.fromLTWH(-bw / 2 - 16, -bh - 16, bw + 32, bh + 32),
-                        Paint()
-                          ..color = Colors.white.withValues(
-                            alpha: b.clamp(0, 1),
-                          ),
-                      );
-                      _shadow(canvas, bubbleRect, bubbleShadow);
-                      final paint = Paint()..color = c.inverseSurface;
-                      canvas.drawPath(
-                        Path()
-                          ..moveTo(-5, -1)
-                          ..lineTo(5, -1)
-                          ..lineTo(0, 4)
-                          ..close(),
-                        paint,
-                      );
-                      canvas.drawRRect(bubbleRect, paint);
-                      text.paint(
-                        canvas,
-                        Offset(-text.width / 2, -(bh + text.height) / 2),
-                      );
-                      text.dispose();
-                      canvas.restore();
-                      canvas.restore();
-                    },
+                        text.dispose();
+                        canvas.restore();
+                        canvas.restore();
+                      },
+                    ),
                   ),
                 ),
               ),

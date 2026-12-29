@@ -63,7 +63,7 @@ class _Carousel extends State<AetherCarousel> {
   PageController get pages => widget.controller ?? local;
   FocusNode get _focus => widget.focusNode ?? _localFocus;
   Timer? timer;
-  bool active = false, scrolling = false;
+  bool active = false, scrolling = false, _focused = false;
   late int _currentIndex = (widget.controller?.initialPage ?? 0).clamp(
     0,
     math.max(0, widget.children.length - 1),
@@ -134,6 +134,7 @@ class _Carousel extends State<AetherCarousel> {
     final count = widget.children.length;
     return Focus(
       focusNode: _focus,
+      onFocusChange: (v) => setState(() => _focused = v),
       onKeyEvent: (_, event) {
         if (event is KeyUpEvent || count <= 1) return KeyEventResult.ignored;
         final k = event.logicalKey;
@@ -158,137 +159,142 @@ class _Carousel extends State<AetherCarousel> {
         }
         return KeyEventResult.ignored;
       },
-      child: AetherViewportActivity(
-        margin: 0,
-        onChanged: (v) {
-          active = v;
-          schedule();
-        },
-        child: Listener(
-          onPointerDown: (e) {
-            pointers.add(e.pointer);
+      child: AetherFocusRing(
+        focused: _focused,
+        borderRadius: BorderRadius.circular(AetherTheme.of(context).shapes.md),
+        child: AetherViewportActivity(
+          margin: 0,
+          onChanged: (v) {
+            active = v;
             schedule();
           },
-          onPointerUp: up,
-          onPointerCancel: up,
-          child: NotificationListener<ScrollNotification>(
-            onNotification: (n) {
-              if (n.depth == 0 &&
-                  (n is ScrollStartNotification ||
-                      n is ScrollEndNotification)) {
-                scrolling = n is ScrollStartNotification;
-                schedule();
-              }
-              return false;
+          child: Listener(
+            onPointerDown: (e) {
+              pointers.add(e.pointer);
+              schedule();
             },
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                PageView.builder(
-                  scrollBehavior: ScrollConfiguration.of(context)
-                      .copyWith(dragDevices: PointerDeviceKind.values.toSet()),
-                  controller: pages,
-                  scrollDirection: widget.axis,
-                  physics: const _Paging(),
-                  onPageChanged: (i) {
-                    if (i != _currentIndex) {
-                      setState(() => _currentIndex = i);
-                      _tick(AetherHapticStyle.light);
-                    }
-                    widget.onChanged?.call(i);
-                  },
-                  itemCount: count,
-                  itemBuilder: (_, i) => ListenableBuilder(
-                    listenable: pages,
-                    child: Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: horizontal ? widget.peekWidth : 0,
-                        vertical: horizontal ? 0 : widget.peekWidth,
-                      ),
-                      child: MouseRegion(
-                        cursor: i != _currentIndex
-                            ? SystemMouseCursors.click
-                            : SystemMouseCursors.basic,
-                        onEnter: (_) => setState(() => _hoveredSlide = i),
-                        onExit: (_) {
-                          if (_hoveredSlide == i) {
-                            setState(() {
-                              _hoveredSlide = -1;
-                              if (_pressedSlide == i) _pressedSlide = -1;
-                            });
-                          }
-                        },
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.translucent,
-                          onTapDown: i != _currentIndex
-                              ? (_) => setState(() => _pressedSlide = i)
-                              : null,
-                          onTapUp: i != _currentIndex
-                              ? (_) => setState(() => _pressedSlide = -1)
-                              : null,
-                          onTapCancel: i != _currentIndex
-                              ? () => setState(() => _pressedSlide = -1)
-                              : null,
-                          onTap: i != _currentIndex
-                              ? () => _goTo(i, reduceMotion: reduce)
-                              : null,
-                          child: _MobileTimedStateLayer(
-                            hovered: _hoveredSlide == i && i != _currentIndex,
-                            pressed: _pressedSlide == i && i != _currentIndex,
-                            color: colors.onSurface,
-                            borderRadius: BorderRadius.circular(18),
-                            child: widget.children[i],
+            onPointerUp: up,
+            onPointerCancel: up,
+            child: NotificationListener<ScrollNotification>(
+              onNotification: (n) {
+                if (n.depth == 0 &&
+                    (n is ScrollStartNotification ||
+                        n is ScrollEndNotification)) {
+                  scrolling = n is ScrollStartNotification;
+                  schedule();
+                }
+                return false;
+              },
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  PageView.builder(
+                    scrollBehavior: ScrollConfiguration.of(
+                      context,
+                    ).copyWith(dragDevices: PointerDeviceKind.values.toSet()),
+                    controller: pages,
+                    scrollDirection: widget.axis,
+                    physics: const _Paging(),
+                    onPageChanged: (i) {
+                      if (i != _currentIndex) {
+                        setState(() => _currentIndex = i);
+                        _tick(AetherHapticStyle.light);
+                      }
+                      widget.onChanged?.call(i);
+                    },
+                    itemCount: count,
+                    itemBuilder: (_, i) => ListenableBuilder(
+                      listenable: pages,
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: horizontal ? widget.peekWidth : 0,
+                          vertical: horizontal ? 0 : widget.peekWidth,
+                        ),
+                        child: MouseRegion(
+                          cursor: i != _currentIndex
+                              ? SystemMouseCursors.click
+                              : SystemMouseCursors.basic,
+                          onEnter: (_) => setState(() => _hoveredSlide = i),
+                          onExit: (_) {
+                            if (_hoveredSlide == i) {
+                              setState(() {
+                                _hoveredSlide = -1;
+                                if (_pressedSlide == i) _pressedSlide = -1;
+                              });
+                            }
+                          },
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.translucent,
+                            onTapDown: i != _currentIndex
+                                ? (_) => setState(() => _pressedSlide = i)
+                                : null,
+                            onTapUp: i != _currentIndex
+                                ? (_) => setState(() => _pressedSlide = -1)
+                                : null,
+                            onTapCancel: i != _currentIndex
+                                ? () => setState(() => _pressedSlide = -1)
+                                : null,
+                            onTap: i != _currentIndex
+                                ? () => _goTo(i, reduceMotion: reduce)
+                                : null,
+                            child: _MobileTimedStateLayer(
+                              hovered: _hoveredSlide == i && i != _currentIndex,
+                              pressed: _pressedSlide == i && i != _currentIndex,
+                              color: colors.onSurface,
+                              borderRadius: BorderRadius.circular(18),
+                              child: widget.children[i],
+                            ),
                           ),
                         ),
                       ),
+                      builder: (_, child) {
+                        final d = (_page(pages) - i).abs().clamp(0.0, 1.0);
+                        return Opacity(
+                          opacity: 1 - .26 * d,
+                          child: Transform.scale(
+                            scale: 1 - .06 * d,
+                            child: child,
+                          ),
+                        );
+                      },
                     ),
-                    builder: (_, child) {
-                      final d = (_page(pages) - i).abs().clamp(0.0, 1.0);
-                      return Opacity(
-                        opacity: 1 - .26 * d,
-                        child: Transform.scale(
-                          scale: 1 - .06 * d,
-                          child: child,
-                        ),
-                      );
-                    },
                   ),
-                ),
-                if (arrows)
-                  for (final next in [false, true])
-                    Align(
-                      alignment: horizontal
-                          ? (next
-                                ? Alignment.centerRight
-                                : Alignment.centerLeft)
-                          : (next
-                                ? Alignment.bottomCenter
-                                : Alignment.topCenter),
-                      child: Padding(
-                        padding: const EdgeInsets.all(8),
-                        child: AetherIconButton(
-                          variant: AetherIconButtonVariant.tonal,
-                          icon: horizontal
-                              ? (next
-                                    ? AetherIcons.chevronRight
-                                    : AetherIcons.chevronLeft)
-                              : (next
-                                    ? AetherIcons.arrowDownward
-                                    : AetherIcons.arrowUpward),
-                          semanticLabel: next ? 'Next' : 'Previous',
-                          onPressed:
-                              (next
-                                  ? _currentIndex + 1 < count
-                                  : _currentIndex > 0)
-                              ? () => _goTo(
-                                  _currentIndex + (next ? 1 : -1),
-                                  reduceMotion: reduce,
-                                )
-                              : null,
+                  if (arrows)
+                    for (final next in [false, true])
+                      Align(
+                        alignment: horizontal
+                            ? (next
+                                  ? Alignment.centerRight
+                                  : Alignment.centerLeft)
+                            : (next
+                                  ? Alignment.bottomCenter
+                                  : Alignment.topCenter),
+                        child: Padding(
+                          padding: const EdgeInsets.all(8),
+                          child: AetherIconButton(
+                            variant: AetherIconButtonVariant.tonal,
+                            icon: horizontal
+                                ? (next
+                                      ? AetherIcons.chevronRight
+                                      : AetherIcons.chevronLeft)
+                                : (next
+                                      ? AetherIcons.arrowDownward
+                                      : AetherIcons.arrowUpward),
+                            semanticLabel: next ? 'Next' : 'Previous',
+                            onPressed:
+                                (next
+                                    ? _currentIndex + 1 < count
+                                    : _currentIndex > 0)
+                                ? () => _goTo(
+                                    _currentIndex + (next ? 1 : -1),
+                                    reduceMotion: reduce,
+                                  )
+                                : null,
+                          ),
                         ),
                       ),
-                    ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

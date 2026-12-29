@@ -29,6 +29,7 @@ class _Zoom extends State<AetherPinchZoomView> {
   Offset tap = Offset.zero, origin = Offset.zero;
   double base = 1;
   Size size = Size.zero;
+  bool _focused = false;
   @override
   void dispose() {
     zoom.dispose();
@@ -106,167 +107,177 @@ class _Zoom extends State<AetherPinchZoomView> {
         final center = size.center(Offset.zero);
         return Focus(
           focusNode: focus,
+          onFocusChange: (v) => setState(() => _focused = v),
           onKeyEvent: key,
-          child: Listener(
-            onPointerDown: (_) => focus.requestFocus(),
-            onPointerSignal: (event) {
-              if (!widget.wheelZoomEnabled || event is! PointerScrollEvent) {
-                return;
-              }
-              final modOk =
-                  !widget.wheelRequiresModifier ||
-                  HardwareKeyboard.instance.isControlPressed;
-              if (!modOk) return;
-              if (event.scrollDelta.dy == 0) return;
-              GestureBinding.instance.pointerSignalResolver.register(
-                event,
-                (_) => scale(
-                  event.scrollDelta.dy < 0
-                      ? zoom.value * 1.15
-                      : zoom.value / 1.15,
-                  event.localPosition - center,
-                ),
-              );
-            },
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onDoubleTapDown: (d) => tap = d.localPosition - center,
-                  onDoubleTap: () {
-                    _tick(AetherHapticStyle.selection);
-                    if (zoom.value > widget.minScale + .01) {
-                      move(widget.minScale, Offset.zero);
-                    } else {
-                      scale(widget.doubleTapScale, tap);
-                    }
-                  },
-                  onScaleStart: (d) {
-                    base = zoom.value;
-                    origin = (d.localFocalPoint - center - pan) / base;
-                  },
-                  onScaleUpdate: (d) {
-                    final raw = base * d.scale;
-                    final z =
-                        clamp(raw) +
-                        (raw - clamp(raw)).clamp(-widget.minScale, 1.0) * .24;
-                    move(
-                      z,
-                      d.localFocalPoint - center - origin * z,
-                      elastic: true,
-                    );
-                  },
-                  onScaleEnd: (_) => settle(),
-                  child: ClipRect(
-                    child: ListenableBuilder(
-                      listenable: Listenable.merge([x, y, zoom]),
-                      child: SizedBox.expand(child: widget.child),
-                      builder: (_, child) => Transform.translate(
-                        offset: pan,
-                        child: Transform.scale(scale: zoom.value, child: child),
-                      ),
-                    ),
+          child: AetherFocusRing(
+            focused: _focused,
+            borderRadius: BorderRadius.circular(theme.shapes.md),
+            child: Listener(
+              onPointerDown: (_) => focus.requestFocus(),
+              onPointerSignal: (event) {
+                if (!widget.wheelZoomEnabled || event is! PointerScrollEvent) {
+                  return;
+                }
+                final modOk =
+                    !widget.wheelRequiresModifier ||
+                    HardwareKeyboard.instance.isControlPressed;
+                if (!modOk) return;
+                if (event.scrollDelta.dy == 0) return;
+                GestureBinding.instance.pointerSignalResolver.register(
+                  event,
+                  (_) => scale(
+                    event.scrollDelta.dy < 0
+                        ? zoom.value * 1.15
+                        : zoom.value / 1.15,
+                    event.localPosition - center,
                   ),
-                ),
-                if (widget.showControls)
-                  Positioned(
-                    right: 10,
-                    bottom: 10,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onDoubleTap: () {},
-                      child: AetherElevationShadow(
-                        elevation: 2,
-                        borderRadius: BorderRadius.circular(18),
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color:
-                                (dark
-                                        ? colors.surfaceContainerHighest
-                                        : colors.surfaceContainerLow)
-                                    .withValues(
-                                      alpha: reduceTransparency ? 1.0 : 0.94,
-                                    ),
-                            borderRadius: BorderRadius.circular(18),
-                            border: theme.contrastLevel >= 0.8
-                                ? Border.all(
-                                    color: colors.outlineVariant,
-                                    width: hairline,
-                                  )
-                                : null,
-                          ),
-                          child: ListenableBuilder(
-                            listenable: zoom,
-                            builder: (_, _) {
-                              final zoomed = zoom.value > widget.minScale + .01;
-                              final canOut = zoomed;
-                              final canIn = zoom.value < widget.maxScale - .01;
-                              return Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 2,
-                                ),
-                                child: SizedBox(
-                                  height: 32,
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    spacing: 2,
-                                    children: [
-                                      AetherIconButton(
-                                        icon: AetherIcons.zoomOut,
-                                        size: AetherControlSize.small,
-                                        semanticLabel: 'Zoom out',
-                                        onPressed: canOut
-                                            ? () => scale(zoom.value / 1.35)
-                                            : null,
-                                      ),
-                                      Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 2,
-                                        ),
-                                        child: Text(
-                                          '${(zoom.value * 100).round()}%',
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .labelSmall
-                                              ?.copyWith(
-                                                color: colors.onSurface,
-                                                fontFeatures: const [
-                                                  FontFeature.tabularFigures(),
-                                                ],
-                                              ),
-                                        ),
-                                      ),
-                                      AetherIconButton(
-                                        icon: AetherIcons.zoomIn,
-                                        size: AetherControlSize.small,
-                                        semanticLabel: 'Zoom in',
-                                        onPressed: canIn
-                                            ? () => scale(zoom.value * 1.35)
-                                            : null,
-                                      ),
-                                      if (zoomed)
-                                        AetherIconButton(
-                                          icon: AetherIcons.restartAlt,
-                                          size: AetherControlSize.small,
-                                          semanticLabel: 'Reset zoom',
-                                          onPressed: () => move(
-                                            widget.minScale,
-                                            Offset.zero,
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                ),
-                              );
-                            },
+                );
+              },
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onDoubleTapDown: (d) => tap = d.localPosition - center,
+                    onDoubleTap: () {
+                      _tick(AetherHapticStyle.selection);
+                      if (zoom.value > widget.minScale + .01) {
+                        move(widget.minScale, Offset.zero);
+                      } else {
+                        scale(widget.doubleTapScale, tap);
+                      }
+                    },
+                    onScaleStart: (d) {
+                      base = zoom.value;
+                      origin = (d.localFocalPoint - center - pan) / base;
+                    },
+                    onScaleUpdate: (d) {
+                      final raw = base * d.scale;
+                      final z =
+                          clamp(raw) +
+                          (raw - clamp(raw)).clamp(-widget.minScale, 1.0) * .24;
+                      move(
+                        z,
+                        d.localFocalPoint - center - origin * z,
+                        elastic: true,
+                      );
+                    },
+                    onScaleEnd: (_) => settle(),
+                    child: ClipRect(
+                      child: ListenableBuilder(
+                        listenable: Listenable.merge([x, y, zoom]),
+                        child: SizedBox.expand(child: widget.child),
+                        builder: (_, child) => Transform.translate(
+                          offset: pan,
+                          child: Transform.scale(
+                            scale: zoom.value,
+                            child: child,
                           ),
                         ),
                       ),
                     ),
                   ),
-              ],
+                  if (widget.showControls)
+                    Positioned(
+                      right: 10,
+                      bottom: 10,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onDoubleTap: () {},
+                        child: AetherElevationShadow(
+                          elevation: 2,
+                          borderRadius: BorderRadius.circular(18),
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color:
+                                  (dark
+                                          ? colors.surfaceContainerHighest
+                                          : colors.surfaceContainerLow)
+                                      .withValues(
+                                        alpha: reduceTransparency ? 1.0 : 0.94,
+                                      ),
+                              borderRadius: BorderRadius.circular(18),
+                              border: theme.contrastLevel >= 0.8
+                                  ? Border.all(
+                                      color: colors.outlineVariant,
+                                      width: hairline,
+                                    )
+                                  : null,
+                            ),
+                            child: ListenableBuilder(
+                              listenable: zoom,
+                              builder: (_, _) {
+                                final zoomed =
+                                    zoom.value > widget.minScale + .01;
+                                final canOut = zoomed;
+                                final canIn =
+                                    zoom.value < widget.maxScale - .01;
+                                return Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 2,
+                                  ),
+                                  child: SizedBox(
+                                    height: 32,
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      spacing: 2,
+                                      children: [
+                                        AetherIconButton(
+                                          icon: AetherIcons.zoomOut,
+                                          size: AetherControlSize.small,
+                                          semanticLabel: 'Zoom out',
+                                          onPressed: canOut
+                                              ? () => scale(zoom.value / 1.35)
+                                              : null,
+                                        ),
+                                        Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 2,
+                                          ),
+                                          child: Text(
+                                            '${(zoom.value * 100).round()}%',
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .labelSmall
+                                                ?.copyWith(
+                                                  color: colors.onSurface,
+                                                  fontFeatures: const [
+                                                    FontFeature.tabularFigures(),
+                                                  ],
+                                                ),
+                                          ),
+                                        ),
+                                        AetherIconButton(
+                                          icon: AetherIcons.zoomIn,
+                                          size: AetherControlSize.small,
+                                          semanticLabel: 'Zoom in',
+                                          onPressed: canIn
+                                              ? () => scale(zoom.value * 1.35)
+                                              : null,
+                                        ),
+                                        if (zoomed)
+                                          AetherIconButton(
+                                            icon: AetherIcons.restartAlt,
+                                            size: AetherControlSize.small,
+                                            semanticLabel: 'Reset zoom',
+                                            onPressed: () => move(
+                                              widget.minScale,
+                                              Offset.zero,
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
         );

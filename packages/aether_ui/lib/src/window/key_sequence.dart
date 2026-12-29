@@ -6,7 +6,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../surface_lab.dart';
 import '../controls/controls.dart';
+import '../core/focus_ring.dart';
 import '../core/icon.dart';
+import '../core/interactive.dart';
 import '../core/motion_effects.dart';
 import '../core/state_layer.dart';
 import '../foundation/icons.dart';
@@ -165,7 +167,7 @@ class AetherKeySequenceInputState extends State<AetherKeySequenceInput>
   late AetherKeySequenceCapture _capture;
   late List<String> _last;
   String? _warning;
-  bool _hovered = false, _clearHovered = false, _clearPressed = false;
+  bool _hovered = false;
   bool _wasFocused = false, _clearInit = false, _reduced = false;
   void _init(List<String> initial) {
     _capture = AetherKeySequenceCapture(
@@ -365,175 +367,172 @@ class AetherKeySequenceInputState extends State<AetherKeySequenceInput>
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  CustomPaint(
-                    painter: _KeySeqBgPainter(
-                      listenable: Listenable.merge([
-                        _focusExpand,
-                        _pulse,
-                        bgColor,
-                        borderColor,
-                      ]),
-                      expand: _focusExpand,
-                      bgColor: bgColor,
-                      borderColor: borderColor,
-                      haloAccent: haloAccent,
-                      pulsePhase: () => _pulsePhase,
-                      recording: recording,
-                      dark: dark,
-                      radiusBase: radiusBase,
-                      line: line,
-                      lab: lab,
-                      anchor: context,
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.all(14),
-                      child: Row(
-                        children: [
-                          Icon(
-                            AetherIcons.keyboard.outline,
-                            color: !widget.enabled
-                                ? c.outline
-                                : widget.invalid
-                                ? c.semantic.danger.base
-                                : focused
-                                ? c.primary
-                                : c.onSurfaceVariant,
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Wrap(
-                              spacing: 10,
-                              runSpacing: 6,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                for (final (idx, chord)
-                                    in _capture.displayed.indexed)
-                                  _KeyCapPop(
-                                    key: ValueKey('$idx:$chord'),
-                                    reduced: _reduced,
-                                    child: AetherKbd(chord),
-                                  ),
-                                if (recording || _capture.value.isEmpty)
-                                  Text(
-                                    recording
-                                        ? 'Press keys…'
-                                        : 'Click to record',
-                                    style: TextStyle(
-                                      color: recording
-                                          ? c.primary
-                                          : c.onSurfaceVariant,
-                                    ),
-                                  ),
-                              ],
+                  AetherFocusRing(
+                    focused: focused,
+                    invalid: widget.invalid,
+                    borderRadius: BorderRadius.circular(radiusBase),
+                    child: CustomPaint(
+                      painter: _KeySeqBgPainter(
+                        listenable: Listenable.merge([
+                          _focusExpand,
+                          _pulse,
+                          bgColor,
+                          borderColor,
+                        ]),
+                        expand: _focusExpand,
+                        bgColor: bgColor,
+                        borderColor: borderColor,
+                        haloAccent: haloAccent,
+                        pulsePhase: () => _pulsePhase,
+                        recording: recording,
+                        dark: dark,
+                        radiusBase: radiusBase,
+                        line: line,
+                        lab: lab,
+                        anchor: context,
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Row(
+                          children: [
+                            Icon(
+                              AetherIcons.keyboard.outline,
+                              color: !widget.enabled
+                                  ? c.outline
+                                  : widget.invalid
+                                  ? c.semantic.danger.base
+                                  : focused
+                                  ? c.primary
+                                  : c.onSurfaceVariant,
                             ),
-                          ),
-                          if (recording)
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 3,
-                              ),
-                              decoration: BoxDecoration(
-                                color: c.primaryContainer,
-                                borderRadius: BorderRadius.circular(11),
-                                border: Border.all(
-                                  color: c.primary.withValues(alpha: 0.35),
-                                  width: line,
-                                ),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                spacing: 5,
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Wrap(
+                                spacing: 10,
+                                runSpacing: 6,
+                                crossAxisAlignment: WrapCrossAlignment.center,
                                 children: [
-                                  ListenableBuilder(
-                                    listenable: _pulse,
-                                    builder: (_, _) => Opacity(
-                                      opacity: _pulsePhase,
-                                      child: Container(
-                                        width: 6,
-                                        height: 6,
-                                        decoration: BoxDecoration(
-                                          color: c.danger,
-                                          shape: BoxShape.circle,
-                                        ),
+                                  for (final (idx, chord)
+                                      in _capture.displayed.indexed)
+                                    _KeyCapPop(
+                                      key: ValueKey('$idx:$chord'),
+                                      reduced: _reduced,
+                                      child: AetherKbd(chord),
+                                    ),
+                                  if (recording || _capture.value.isEmpty)
+                                    Text(
+                                      recording
+                                          ? 'Press keys…'
+                                          : 'Click to record',
+                                      style: TextStyle(
+                                        color: recording
+                                            ? c.primary
+                                            : c.onSurfaceVariant,
                                       ),
                                     ),
-                                  ),
-                                  Text(
-                                    'Recording...',
-                                    style: AetherTheme.typographyOf(context)
-                                        .style(AetherTypeRole.labelSmall)
-                                        .copyWith(color: c.onPrimaryContainer),
-                                  ),
                                 ],
                               ),
                             ),
-                          if (widget.clearable)
-                            ListenableBuilder(
-                              listenable: _clearSpring,
-                              builder: (_, child) {
-                                final v = _clearSpring.value;
-                                if (!showClear && v <= 0.02) {
-                                  return const SizedBox.shrink();
-                                }
-                                return IgnorePointer(
-                                  ignoring: !showClear,
-                                  child: Align(
-                                    widthFactor: v.clamp(0.0, 1.0),
-                                    alignment: Alignment.center,
-                                    child: Opacity(
-                                      opacity: v.clamp(0.0, 1.0),
-                                      child: Transform.scale(
-                                        scale: 0.55 + 0.45 * v,
-                                        child: child,
-                                      ),
-                                    ),
+                            if (recording)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: c.primaryContainer,
+                                  borderRadius: BorderRadius.circular(11),
+                                  border: Border.all(
+                                    color: c.primary.withValues(alpha: 0.35),
+                                    width: line,
                                   ),
-                                );
-                              },
-                              child: Semantics(
-                                button: true,
-                                label: 'Clear shortcut',
-                                child: MouseRegion(
-                                  cursor: SystemMouseCursors.click,
-                                  onEnter: (_) =>
-                                      setState(() => _clearHovered = true),
-                                  onExit: (_) =>
-                                      setState(() => _clearHovered = false),
-                                  child: GestureDetector(
-                                    behavior: HitTestBehavior.opaque,
-                                    onTapDown: (_) =>
-                                        setState(() => _clearPressed = true),
-                                    onTapCancel: () =>
-                                        setState(() => _clearPressed = false),
-                                    onTapUp: (_) =>
-                                        setState(() => _clearPressed = false),
-                                    onTap: () {
-                                      _capture.clear();
-                                      widget.onChanged?.call(_capture.value);
-                                      _focus.requestFocus();
-                                    },
-                                    child: SizedBox.square(
-                                      dimension: 22,
-                                      child: AetherStateLayer(
-                                        hovered: _clearHovered,
-                                        pressed: _clearPressed,
-                                        color: c.onSurface,
-                                        borderRadius: BorderRadius.circular(11),
-                                        child: Center(
-                                          child: AetherIcon(
-                                            AetherIcons.close,
-                                            size: 14,
-                                            color: c.onSurfaceVariant,
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  spacing: 5,
+                                  children: [
+                                    ListenableBuilder(
+                                      listenable: _pulse,
+                                      builder: (_, _) => Opacity(
+                                        opacity: _pulsePhase,
+                                        child: Container(
+                                          width: 6,
+                                          height: 6,
+                                          decoration: BoxDecoration(
+                                            color: c.danger,
+                                            shape: BoxShape.circle,
                                           ),
                                         ),
                                       ),
                                     ),
-                                  ),
+                                    Text(
+                                      'Recording...',
+                                      style: AetherTheme.typographyOf(context)
+                                          .style(AetherTypeRole.labelSmall)
+                                          .copyWith(
+                                            color: c.onPrimaryContainer,
+                                          ),
+                                    ),
+                                  ],
                                 ),
                               ),
-                            ),
-                        ],
+                            if (widget.clearable)
+                              ListenableBuilder(
+                                listenable: _clearSpring,
+                                builder: (_, child) {
+                                  final v = _clearSpring.value;
+                                  if (!showClear && v <= 0.02) {
+                                    return const SizedBox.shrink();
+                                  }
+                                  return IgnorePointer(
+                                    ignoring: !showClear,
+                                    child: Align(
+                                      widthFactor: v.clamp(0.0, 1.0),
+                                      alignment: Alignment.center,
+                                      child: Opacity(
+                                        opacity: v.clamp(0.0, 1.0),
+                                        child: Transform.scale(
+                                          scale: 0.55 + 0.45 * v,
+                                          child: child,
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                },
+                                child: AetherInteractive(
+                                  onActivate: () {
+                                    _capture.clear();
+                                    widget.onChanged?.call(_capture.value);
+                                    _focus.requestFocus();
+                                  },
+                                  semanticLabel: 'Clear shortcut',
+                                  semanticButton: true,
+                                  focusRingBorderRadius: BorderRadius.circular(
+                                    11,
+                                  ),
+                                  builder: (hovered, pressed, _) =>
+                                      SizedBox.square(
+                                        dimension: 22,
+                                        child: AetherStateLayer(
+                                          hovered: hovered,
+                                          pressed: pressed,
+                                          color: c.onSurface,
+                                          borderRadius: BorderRadius.circular(
+                                            11,
+                                          ),
+                                          child: Center(
+                                            child: AetherIcon(
+                                              AetherIcons.close,
+                                              size: 14,
+                                              color: c.onSurfaceVariant,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                ),
+                              ),
+                          ],
+                        ),
                       ),
                     ),
                   ),

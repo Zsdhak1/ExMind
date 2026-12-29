@@ -676,7 +676,6 @@ class _TabButtonState extends State<AetherTabButton> {
   bool _primed = false;
   bool _localHover = false;
   bool _localPressed = false;
-  bool _localFocused = false;
   bool _closeHover = false;
 
   void _syncVisuals({
@@ -897,50 +896,52 @@ class _TabButtonState extends State<AetherTabButton> {
       );
     }
 
-    return Focus(
+    return AetherInteractive(
+      onActivate: effectiveEnabled ? (widget.onPressed ?? () {}) : null,
+      onDoubleTap: effectiveEnabled ? widget.onDoubleTap : null,
+      onTertiaryTapUp:
+          !effectiveEnabled || !isClosable || widget.onClose == null
+          ? null
+          : (_) => widget.onClose!(),
       canRequestFocus: effectiveEnabled,
-      onFocusChange: (v) => setState(() => _localFocused = v),
-      child: MouseRegion(
-        cursor: effectiveEnabled ? SystemMouseCursors.click : MouseCursor.defer,
-        onEnter: (_) => setState(() => _localHover = true),
-        onExit: (_) => setState(() {
-          _localHover = false;
-          _localPressed = false;
-        }),
-        child: Listener(
-          onPointerDown: effectiveEnabled
-              ? (_) => setState(() => _localPressed = true)
-              : null,
-          onPointerUp: (_) => setState(() => _localPressed = false),
-          onPointerCancel: (_) => setState(() => _localPressed = false),
-          child: GestureDetector(
-            onTap: effectiveEnabled ? widget.onPressed : null,
-            onDoubleTap: effectiveEnabled ? widget.onDoubleTap : null,
-            onTertiaryTapUp:
-                !effectiveEnabled || !isClosable || widget.onClose == null
-                ? null
-                : (_) => widget.onClose!(),
-            behavior: HitTestBehavior.opaque,
-            child: AetherFocusRing(
-              focused: _localFocused,
-              color: focusColor,
+      semanticButton: true,
+      semanticLabel: widget.label,
+      semanticSelected: isSelected,
+      semanticEnabled: effectiveEnabled,
+      focusRingColor: focusColor,
+      focusRingBorderRadius: BorderRadius.circular(shapes.sm),
+      focusRingGap: 1,
+      builder: (hover, pressed, _) {
+        if (_localHover != hover || _localPressed != pressed) {
+          _localHover = hover;
+          _localPressed = pressed;
+          _syncVisuals(
+            inBar: false,
+            selected: isSelected,
+            hovered: hover,
+            pressed: pressed,
+            enabled: effectiveEnabled,
+            targetFg: !effectiveEnabled
+                ? c.outline
+                : isSelected
+                ? accent
+                : hover
+                ? c.onSurface
+                : c.onSurfaceVariant,
+          );
+        }
+        return ListenableBuilder(
+          listenable: _stateOpacity,
+          child: sized,
+          builder: (_, child) => DecoratedBox(
+            decoration: BoxDecoration(
+              color: stateBase.withValues(alpha: _stateOpacity.value),
               borderRadius: BorderRadius.circular(shapes.sm),
-              gap: 1,
-              child: ListenableBuilder(
-                listenable: _stateOpacity,
-                child: sized,
-                builder: (_, child) => DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: stateBase.withValues(alpha: _stateOpacity.value),
-                    borderRadius: BorderRadius.circular(shapes.sm),
-                  ),
-                  child: child,
-                ),
-              ),
             ),
+            child: child,
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }

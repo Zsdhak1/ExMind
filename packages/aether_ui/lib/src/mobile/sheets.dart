@@ -1239,6 +1239,7 @@ class _SheetState extends State<_Sheet> {
     return Focus(
       focusNode: _rowsFocus,
       autofocus: true,
+      onFocusChange: (_) => setState(() {}),
       onKeyEvent: (_, event) {
         if (event is KeyUpEvent) return KeyEventResult.ignored;
         final k = event.logicalKey;
@@ -1304,89 +1305,96 @@ class _SheetState extends State<_Sheet> {
                 spacing: 8,
                 children: [
                   Flexible(
-                    child: AetherElevationShadow(
-                      elevation: 2,
+                    child: AetherFocusRing(
+                      focused: _rowsFocus.hasFocus,
                       borderRadius: cardRadius,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: cardFill,
-                          borderRadius: cardRadius,
-                          border: cardBorder,
-                        ),
-                        child: ClipRRect(
-                          borderRadius: cardRadius,
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              MouseRegion(
-                                cursor: SystemMouseCursors.resizeUpDown,
-                                child: SizedBox(
-                                  height: 18,
-                                  width: double.infinity,
-                                  child: Align(
-                                    alignment: Alignment.topCenter,
-                                    child: Container(
-                                      margin: const EdgeInsets.only(top: 8),
-                                      width: 34,
-                                      height: 4,
-                                      decoration: BoxDecoration(
-                                        color: colors.outlineVariant,
-                                        borderRadius: BorderRadius.circular(2),
+                      child: AetherElevationShadow(
+                        elevation: 2,
+                        borderRadius: cardRadius,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: cardFill,
+                            borderRadius: cardRadius,
+                            border: cardBorder,
+                          ),
+                          child: ClipRRect(
+                            borderRadius: cardRadius,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                MouseRegion(
+                                  cursor: SystemMouseCursors.resizeUpDown,
+                                  child: SizedBox(
+                                    height: 18,
+                                    width: double.infinity,
+                                    child: Align(
+                                      alignment: Alignment.topCenter,
+                                      child: Container(
+                                        margin: const EdgeInsets.only(top: 8),
+                                        width: 34,
+                                        height: 4,
+                                        decoration: BoxDecoration(
+                                          color: colors.outlineVariant,
+                                          borderRadius: BorderRadius.circular(
+                                            2,
+                                          ),
+                                        ),
                                       ),
                                     ),
                                   ),
                                 ),
-                              ),
-                              if (a.title != null || a.message != null) ...[
-                                Padding(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    16,
-                                    4,
-                                    16,
-                                    10,
+                                if (a.title != null || a.message != null) ...[
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      16,
+                                      4,
+                                      16,
+                                      10,
+                                    ),
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      spacing: 4,
+                                      children: [
+                                        if (a.title != null)
+                                          Text(
+                                            a.title!,
+                                            textAlign: TextAlign.center,
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .titleSmall
+                                                ?.copyWith(
+                                                  color: colors.onSurface,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                          ),
+                                        if (a.message != null)
+                                          Text(
+                                            a.message!,
+                                            textAlign: TextAlign.center,
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .bodySmall
+                                                ?.copyWith(
+                                                  color:
+                                                      colors.onSurfaceVariant,
+                                                ),
+                                          ),
+                                      ],
+                                    ),
                                   ),
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    spacing: 4,
-                                    children: [
-                                      if (a.title != null)
-                                        Text(
-                                          a.title!,
-                                          textAlign: TextAlign.center,
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .titleSmall
-                                              ?.copyWith(
-                                                color: colors.onSurface,
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                        ),
-                                      if (a.message != null)
-                                        Text(
-                                          a.message!,
-                                          textAlign: TextAlign.center,
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .bodySmall
-                                              ?.copyWith(
-                                                color: colors.onSurfaceVariant,
-                                              ),
-                                        ),
-                                    ],
+                                  const AetherDivider(),
+                                ],
+                                Flexible(
+                                  child: SingleChildScrollView(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 4,
+                                    ),
+                                    physics: const ClampingScrollPhysics(),
+                                    child: _buildActionRows(a, colors),
                                   ),
                                 ),
-                                const AetherDivider(),
                               ],
-                              Flexible(
-                                child: SingleChildScrollView(
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 4,
-                                  ),
-                                  physics: const ClampingScrollPhysics(),
-                                  child: _buildActionRows(a, colors),
-                                ),
-                              ),
-                            ],
+                            ),
                           ),
                         ),
                       ),

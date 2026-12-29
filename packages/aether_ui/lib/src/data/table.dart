@@ -676,7 +676,7 @@ class _TimedRowLayerPainter extends CustomPainter {
   bool? hitTest(Offset position) => false;
 }
 
-class _SelectAllCell extends StatefulWidget {
+class _SelectAllCell extends StatelessWidget {
   const _SelectAllCell({
     required this.allSelected,
     required this.someSelected,
@@ -684,53 +684,35 @@ class _SelectAllCell extends StatefulWidget {
   });
   final bool allSelected, someSelected;
   final VoidCallback onTap;
-  @override
-  State<_SelectAllCell> createState() => _SelectAllCellState();
-}
 
-class _SelectAllCellState extends State<_SelectAllCell> {
-  bool _hovered = false, _pressed = false;
   @override
   Widget build(BuildContext context) {
     final colors = AetherTheme.colorsOf(context);
-    final active = widget.allSelected || widget.someSelected;
+    final active = allSelected || someSelected;
     return SizedBox(
       width: 44,
       height: double.infinity,
-      child: Semantics(
-        button: true,
-        checked: widget.allSelected
-            ? true
-            : (widget.someSelected ? null : false),
-        label: widget.allSelected ? 'Deselect all' : 'Select all',
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
-          onEnter: (_) => setState(() => _hovered = true),
-          onExit: (_) => setState(() {
-            _hovered = false;
-            _pressed = false;
-          }),
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTapDown: (_) => setState(() => _pressed = true),
-            onTapUp: (_) => setState(() => _pressed = false),
-            onTapCancel: () => setState(() => _pressed = false),
-            onTap: widget.onTap,
-            child: _TimedRowStateLayer(
-              hovered: _hovered,
-              pressed: _pressed,
-              color: colors.onSurface,
-              child: Center(
-                child: AetherIcon(
-                  widget.allSelected
-                      ? AetherIcons.checkBox
-                      : (widget.someSelected
-                            ? AetherIcons.indeterminateCheckBox
-                            : AetherIcons.checkBoxOutlineBlank),
-                  size: 16,
-                  color: active ? colors.primary : colors.onSurfaceVariant,
-                ),
-              ),
+      child: AetherInteractive(
+        onActivate: onTap,
+        semanticButton: true,
+        semanticChecked: allSelected ? true : (someSelected ? null : false),
+        semanticMixed: !allSelected && someSelected,
+        semanticLabel: allSelected ? 'Deselect all' : 'Select all',
+        focusRingBorderRadius: BorderRadius.circular(4),
+        focusRingGap: -2,
+        builder: (hovered, pressed, _) => _TimedRowStateLayer(
+          hovered: hovered,
+          pressed: pressed,
+          color: colors.onSurface,
+          child: Center(
+            child: AetherIcon(
+              allSelected
+                  ? AetherIcons.checkBox
+                  : (someSelected
+                        ? AetherIcons.indeterminateCheckBox
+                        : AetherIcons.checkBoxOutlineBlank),
+              size: 16,
+              color: active ? colors.primary : colors.onSurfaceVariant,
             ),
           ),
         ),
@@ -739,7 +721,7 @@ class _SelectAllCellState extends State<_SelectAllCell> {
   }
 }
 
-class _HeaderCell<T> extends StatefulWidget {
+class _HeaderCell<T> extends StatelessWidget {
   const _HeaderCell({
     required this.column,
     required this.width,
@@ -765,45 +747,45 @@ class _HeaderCell<T> extends StatefulWidget {
   final void Function(String fromId, String toId) onReorderTo;
   final ValueChanged<double> onResizeDelta;
   final VoidCallback onResizeReset;
-  @override
-  State<_HeaderCell<T>> createState() => _HeaderCellState<T>();
-}
 
-class _HeaderCellState<T> extends State<_HeaderCell<T>> {
-  bool _hovered = false, _pressed = false;
   @override
   Widget build(BuildContext context) {
-    final c = widget.column;
+    final c = column;
     final colors = AetherTheme.colorsOf(context);
     final reduce = AetherTheme.motionOf(context).reduceMotion;
-    final isSorted = widget.direction != AetherSortDirection.none;
-    final sortable = widget.onSort != null;
-    final fromIdx = widget.draggingFromId == null
+    final isSorted = direction != AetherSortDirection.none;
+    final sortable = onSort != null;
+    final sortDesc = switch (direction) {
+      AetherSortDirection.ascending => 'sorted ascending',
+      AetherSortDirection.descending => 'sorted descending',
+      AetherSortDirection.none => 'not sorted',
+    };
+    final fromIdx = draggingFromId == null
         ? -1
-        : widget.order.indexOf(widget.draggingFromId!);
-    final myIdx = widget.order.indexOf(c.id);
+        : order.indexOf(draggingFromId!);
+    final myIdx = order.indexOf(c.id);
     final dropAfter = fromIdx >= 0 && myIdx > fromIdx;
     return SizedBox(
-      width: widget.width,
+      width: width,
       height: double.infinity,
       child: Opacity(
-        opacity: widget.isDragging ? 0.55 : 1.0,
+        opacity: isDragging ? 0.55 : 1.0,
         child: Row(
           children: [
             Expanded(
               child: DragTarget<String>(
                 onWillAcceptWithDetails: (d) =>
-                    widget.order.contains(d.data) && d.data != c.id,
-                onAcceptWithDetails: (d) => widget.onReorderTo(d.data, c.id),
+                    order.contains(d.data) && d.data != c.id,
+                onAcceptWithDetails: (d) => onReorderTo(d.data, c.id),
                 builder: (context, active, _) => Stack(
                   fit: StackFit.expand,
                   children: [
                     Draggable<String>(
                       data: c.id,
                       axis: Axis.horizontal,
-                      onDragStarted: () => widget.onDragChanged(c.id),
-                      onDragEnd: (_) => widget.onDragChanged(null),
-                      onDraggableCanceled: (_, _) => widget.onDragChanged(null),
+                      onDragStarted: () => onDragChanged(c.id),
+                      onDragEnd: (_) => onDragChanged(null),
+                      onDraggableCanceled: (_, _) => onDragChanged(null),
                       feedback: Material(
                         elevation: 3,
                         child: Padding(
@@ -811,82 +793,71 @@ class _HeaderCellState<T> extends State<_HeaderCell<T>> {
                           child: Text(c.label),
                         ),
                       ),
-                      child: MouseRegion(
-                        cursor: widget.isDragging
+                      child: AetherInteractive(
+                        onActivate: onSort,
+                        canRequestFocus: sortable,
+                        showFocusRing: sortable,
+                        focusRingBorderRadius: BorderRadius.circular(4),
+                        focusRingGap: -2,
+                        semanticHeader: true,
+                        semanticButton: sortable ? true : null,
+                        semanticLabel: sortable
+                            ? '${c.label}, $sortDesc'
+                            : c.label,
+                        cursor: isDragging
                             ? SystemMouseCursors.grabbing
                             : (sortable
                                   ? SystemMouseCursors.click
                                   : SystemMouseCursors.basic),
-                        onEnter: (_) => setState(() => _hovered = true),
-                        onExit: (_) => setState(() {
-                          _hovered = false;
-                          _pressed = false;
-                        }),
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTapDown: sortable
-                              ? (_) => setState(() => _pressed = true)
-                              : null,
-                          onTapUp: sortable
-                              ? (_) => setState(() => _pressed = false)
-                              : null,
-                          onTapCancel: sortable
-                              ? () => setState(() => _pressed = false)
-                              : null,
-                          onTap: widget.onSort,
-                          child: _TimedRowStateLayer(
-                            hovered: sortable && _hovered,
-                            pressed: sortable && _pressed,
-                            color: colors.onSurface,
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                              ),
-                              child: Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      c.label,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
+                        builder: (hovered, pressed, _) => _TimedRowStateLayer(
+                          hovered: sortable && hovered,
+                          pressed: sortable && pressed,
+                          color: colors.onSurface,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    c.label,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: isSorted
+                                          ? colors.primary
+                                          : colors.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ),
+                                if (sortable)
+                                  AnimatedOpacity(
+                                    opacity: isSorted
+                                        ? 1.0
+                                        : (hovered ? 0.42 : 0.0),
+                                    duration: reduce
+                                        ? Duration.zero
+                                        : const Duration(milliseconds: 120),
+                                    curve: Curves.easeOutCubic,
+                                    child: AnimatedRotation(
+                                      turns:
+                                          isSorted &&
+                                              direction ==
+                                                  AetherSortDirection.descending
+                                          ? 0.5
+                                          : 0.0,
+                                      duration: reduce
+                                          ? Duration.zero
+                                          : const Duration(milliseconds: 160),
+                                      curve: Curves.easeOutCubic,
+                                      child: AetherIcon(
+                                        AetherIcons.arrowUpward,
+                                        size: 14,
                                         color: isSorted
                                             ? colors.primary
                                             : colors.onSurfaceVariant,
                                       ),
                                     ),
                                   ),
-                                  if (sortable)
-                                    AnimatedOpacity(
-                                      opacity: isSorted
-                                          ? 1.0
-                                          : (_hovered ? 0.42 : 0.0),
-                                      duration: reduce
-                                          ? Duration.zero
-                                          : const Duration(milliseconds: 120),
-                                      curve: Curves.easeOutCubic,
-                                      child: AnimatedRotation(
-                                        turns:
-                                            isSorted &&
-                                                widget.direction ==
-                                                    AetherSortDirection
-                                                        .descending
-                                            ? 0.5
-                                            : 0.0,
-                                        duration: reduce
-                                            ? Duration.zero
-                                            : const Duration(milliseconds: 160),
-                                        curve: Curves.easeOutCubic,
-                                        child: AetherIcon(
-                                          AetherIcons.arrowUpward,
-                                          size: 14,
-                                          color: isSorted
-                                              ? colors.primary
-                                              : colors.onSurfaceVariant,
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
+                              ],
                             ),
                           ),
                         ),
@@ -912,10 +883,12 @@ class _HeaderCellState<T> extends State<_HeaderCell<T>> {
                 ),
               ),
             ),
-            if (widget.showResize)
+            if (showResize)
               _ResizeHandle(
-                onDelta: widget.onResizeDelta,
-                onDoubleTap: widget.onResizeReset,
+                columnLabel: c.label,
+                width: width,
+                onDelta: onResizeDelta,
+                onDoubleTap: onResizeReset,
               ),
           ],
         ),
@@ -925,7 +898,14 @@ class _HeaderCellState<T> extends State<_HeaderCell<T>> {
 }
 
 class _ResizeHandle extends StatefulWidget {
-  const _ResizeHandle({required this.onDelta, required this.onDoubleTap});
+  const _ResizeHandle({
+    required this.columnLabel,
+    required this.width,
+    required this.onDelta,
+    required this.onDoubleTap,
+  });
+  final String columnLabel;
+  final double width;
   final ValueChanged<double> onDelta;
   final VoidCallback onDoubleTap;
   @override
@@ -933,37 +913,50 @@ class _ResizeHandle extends StatefulWidget {
 }
 
 class _ResizeHandleState extends State<_ResizeHandle> {
-  bool _hovered = false, _pressed = false;
+  bool _pressed = false;
   @override
   Widget build(BuildContext context) {
     final colors = AetherTheme.colorsOf(context);
     final hairline = AetherTheme.layoutOf(context).hairline;
-    final active = _hovered || _pressed;
-    return MouseRegion(
-      cursor: SystemMouseCursors.resizeColumn,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onDoubleTap: widget.onDoubleTap,
-        onHorizontalDragStart: (_) => setState(() => _pressed = true),
-        onHorizontalDragUpdate: (d) => widget.onDelta(d.delta.dx),
-        onHorizontalDragEnd: (_) => setState(() => _pressed = false),
-        onHorizontalDragCancel: () => setState(() => _pressed = false),
-        child: SizedBox(
-          width: 10,
-          child: Opacity(
-            opacity: active ? 1.0 : 0.7,
-            child: VerticalDivider(
+    return AetherAdjustable(
+      axis: Axis.horizontal,
+      coarseMultiplier: 4.0,
+      onStep: (delta) => widget.onDelta(delta * 10.0),
+      onHome: widget.onDoubleTap,
+      semanticLabel: 'Resize ${widget.columnLabel} column',
+      semanticValue: '${widget.width.round()} px',
+      increasedValue: '${(widget.width + 10).round()} px',
+      decreasedValue: '${math.max(0, widget.width - 10).round()} px',
+      focusRingBorderRadius: BorderRadius.circular(4),
+      focusRingGap: -1,
+      builder: (hovered, focused) {
+        final active = hovered || _pressed || focused;
+        return MouseRegion(
+          cursor: SystemMouseCursors.resizeColumn,
+          child: GestureDetector(
+            excludeFromSemantics: true,
+            behavior: HitTestBehavior.opaque,
+            onDoubleTap: widget.onDoubleTap,
+            onHorizontalDragStart: (_) => setState(() => _pressed = true),
+            onHorizontalDragUpdate: (d) => widget.onDelta(d.delta.dx),
+            onHorizontalDragEnd: (_) => setState(() => _pressed = false),
+            onHorizontalDragCancel: () => setState(() => _pressed = false),
+            child: SizedBox(
               width: 10,
-              thickness: active ? 2 : hairline,
-              indent: active ? 4 : 7,
-              endIndent: active ? 4 : 7,
-              color: active ? colors.primary : colors.outlineVariant,
+              child: Opacity(
+                opacity: active ? 1.0 : 0.7,
+                child: VerticalDivider(
+                  width: 10,
+                  thickness: active ? 2 : hairline,
+                  indent: active ? 4 : 7,
+                  endIndent: active ? 4 : 7,
+                  color: active ? colors.primary : colors.outlineVariant,
+                ),
+              ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }

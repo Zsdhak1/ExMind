@@ -551,102 +551,109 @@ class _Wheel extends State<AetherWheelPicker> {
             });
           }
         },
-        child: Container(
-          height: frameH,
-          decoration: BoxDecoration(
-            color: frameBg,
-            borderRadius: BorderRadius.circular(radius),
-            border: (_focused || theme.contrastLevel >= 0.8)
-                ? Border.all(
-                    color: _focused ? c.primary : c.outlineVariant,
-                    width: hairline,
-                  )
-                : null,
-          ),
-          clipBehavior: Clip.hardEdge,
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              Container(
-                height: math.max(24, widget.rowHeight - 4),
-                margin: const EdgeInsets.symmetric(horizontal: 6),
-                decoration: BoxDecoration(
-                  color: c.primaryContainer.withValues(
-                    alpha: dark ? 0.45 : 0.72,
+        child: AetherFocusRing(
+          focused: _focused,
+          borderRadius: BorderRadius.circular(radius),
+          child: Container(
+            height: frameH,
+            decoration: BoxDecoration(
+              color: frameBg,
+              borderRadius: BorderRadius.circular(radius),
+              border: (_focused || theme.contrastLevel >= 0.8)
+                  ? Border.all(
+                      color: _focused ? c.primary : c.outlineVariant,
+                      width: hairline,
+                    )
+                  : null,
+            ),
+            clipBehavior: Clip.hardEdge,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Container(
+                  height: math.max(24, widget.rowHeight - 4),
+                  margin: const EdgeInsets.symmetric(horizontal: 6),
+                  decoration: BoxDecoration(
+                    color: c.primaryContainer.withValues(
+                      alpha: dark ? 0.45 : 0.72,
+                    ),
+                    borderRadius: BorderRadius.circular(
+                      math.max(6, radius - 3),
+                    ),
                   ),
-                  borderRadius: BorderRadius.circular(math.max(6, radius - 3)),
                 ),
-              ),
-              ScrollConfiguration(
-                behavior: ScrollConfiguration.of(context)
-                    .copyWith(dragDevices: PointerDeviceKind.values.toSet()),
-                child: ListWheelScrollView.useDelegate(
-                  controller: controller,
-                  itemExtent: widget.rowHeight,
-                  physics: const FixedExtentScrollPhysics(),
-                  diameterRatio: 3,
-                  onSelectedItemChanged: (i) {
-                    _currentIndex = i;
-                    _tick();
-                    widget.onChanged?.call(i);
-                  },
-                  childDelegate: ListWheelChildBuilderDelegate(
-                    childCount: widget.items.length,
-                    builder: (context, i) => ListenableBuilder(
-                      listenable: controller,
-                      builder: (_, _) {
-                        final distance =
-                            (i -
-                                    (controller.hasClients
-                                        ? controller.offset / widget.rowHeight
-                                        : widget.initialIndex))
-                                .abs();
-                        return MouseRegion(
-                          cursor: SystemMouseCursors.click,
-                          onEnter: (_) => setState(() => _hoveredRow = i),
-                          onExit: (_) {
-                            if (_hoveredRow == i) {
-                              setState(() {
-                                _hoveredRow = -1;
-                                if (_pressedRow == i) _pressedRow = -1;
-                              });
-                            }
-                          },
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTapDown: (_) => setState(() => _pressedRow = i),
-                            onTapUp: (_) => setState(() => _pressedRow = -1),
-                            onTapCancel: () => setState(() => _pressedRow = -1),
-                            onTap: () {
-                              _focus.requestFocus();
-                              _selectIndex(i);
+                ScrollConfiguration(
+                  behavior: ScrollConfiguration.of(context)
+                      .copyWith(dragDevices: PointerDeviceKind.values.toSet()),
+                  child: ListWheelScrollView.useDelegate(
+                    controller: controller,
+                    itemExtent: widget.rowHeight,
+                    physics: const FixedExtentScrollPhysics(),
+                    diameterRatio: 3,
+                    onSelectedItemChanged: (i) {
+                      _currentIndex = i;
+                      _tick();
+                      widget.onChanged?.call(i);
+                    },
+                    childDelegate: ListWheelChildBuilderDelegate(
+                      childCount: widget.items.length,
+                      builder: (context, i) => ListenableBuilder(
+                        listenable: controller,
+                        builder: (_, _) {
+                          final distance =
+                              (i -
+                                      (controller.hasClients
+                                          ? controller.offset / widget.rowHeight
+                                          : widget.initialIndex))
+                                  .abs();
+                          return MouseRegion(
+                            cursor: SystemMouseCursors.click,
+                            onEnter: (_) => setState(() => _hoveredRow = i),
+                            onExit: (_) {
+                              if (_hoveredRow == i) {
+                                setState(() {
+                                  _hoveredRow = -1;
+                                  if (_pressedRow == i) _pressedRow = -1;
+                                });
+                              }
                             },
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 2,
-                              ),
-                              child: _MobileTimedStateLayer(
-                                hovered: _hoveredRow == i,
-                                pressed: _pressedRow == i,
-                                color: c.primary,
-                                borderRadius: BorderRadius.circular(
-                                  math.max(6, radius - 3),
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTapDown: (_) => setState(() => _pressedRow = i),
+                              onTapUp: (_) => setState(() => _pressedRow = -1),
+                              onTapCancel: () =>
+                                  setState(() => _pressedRow = -1),
+                              onTap: () {
+                                _focus.requestFocus();
+                                _selectIndex(i);
+                              },
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
                                 ),
-                                child: Opacity(
-                                  opacity: math.max(.28, 1 - .34 * distance),
-                                  child: Transform.scale(
-                                    scale: math.max(.84, 1 - .08 * distance),
-                                    child: Center(
-                                      child: Text(
-                                        widget.items[i],
-                                        style: TextStyle(
-                                          fontFeatures: const [
-                                            FontFeature.tabularFigures(),
-                                          ],
-                                          color: distance < .5
-                                              ? c.onPrimaryContainer
-                                              : c.onSurface,
+                                child: _MobileTimedStateLayer(
+                                  hovered: _hoveredRow == i,
+                                  pressed: _pressedRow == i,
+                                  color: c.primary,
+                                  borderRadius: BorderRadius.circular(
+                                    math.max(6, radius - 3),
+                                  ),
+                                  child: Opacity(
+                                    opacity: math.max(.28, 1 - .34 * distance),
+                                    child: Transform.scale(
+                                      scale: math.max(.84, 1 - .08 * distance),
+                                      child: Center(
+                                        child: Text(
+                                          widget.items[i],
+                                          style: TextStyle(
+                                            fontFeatures: const [
+                                              FontFeature.tabularFigures(),
+                                            ],
+                                            color: distance < .5
+                                                ? c.onPrimaryContainer
+                                                : c.onSurface,
+                                          ),
                                         ),
                                       ),
                                     ),
@@ -654,54 +661,54 @@ class _Wheel extends State<AetherWheelPicker> {
                                 ),
                               ),
                             ),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                ),
-              ),
-              Positioned(
-                top: 0,
-                left: 0,
-                right: 0,
-                height: fadeH,
-                child: IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          frameBg.withValues(alpha: 0.94),
-                          frameBg.withValues(alpha: 0.0),
-                        ],
+                          );
+                        },
                       ),
                     ),
                   ),
                 ),
-              ),
-              Positioned(
-                bottom: 0,
-                left: 0,
-                right: 0,
-                height: fadeH,
-                child: IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          frameBg.withValues(alpha: 0.0),
-                          frameBg.withValues(alpha: 0.94),
-                        ],
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  height: fadeH,
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            frameBg.withValues(alpha: 0.94),
+                            frameBg.withValues(alpha: 0.0),
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
-            ],
+                Positioned(
+                  bottom: 0,
+                  left: 0,
+                  right: 0,
+                  height: fadeH,
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            frameBg.withValues(alpha: 0.0),
+                            frameBg.withValues(alpha: 0.94),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

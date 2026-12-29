@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../surface_lab.dart';
+import '../core/focus_ring.dart';
 import '../core/motion_effects.dart';
 import '../foundation/icons.dart';
 import '../motion/controller.dart';
@@ -336,19 +337,23 @@ class AetherDropZoneState extends State<AetherDropZone>
                         ),
                         child: child,
                       );
-                      return CustomPaint(
-                        painter: lab != null && lab.beveled
-                            ? AetherSurfaceFinishPainter(
-                                lab: lab,
-                                anchor: context,
-                                borderRadius: BorderRadius.circular(18),
-                                fill: Colors.transparent,
-                                inset: true,
-                                castShadow: false,
-                                paintFill: false,
-                              )
-                            : null,
-                        child: dashed,
+                      return AetherFocusRing(
+                        focused: _focused,
+                        borderRadius: BorderRadius.circular(18),
+                        child: CustomPaint(
+                          painter: lab != null && lab.beveled
+                              ? AetherSurfaceFinishPainter(
+                                  lab: lab,
+                                  anchor: context,
+                                  borderRadius: BorderRadius.circular(18),
+                                  fill: Colors.transparent,
+                                  inset: true,
+                                  castShadow: false,
+                                  paintFill: false,
+                                )
+                              : null,
+                          child: dashed,
+                        ),
                       );
                     },
                     child: TextButton(

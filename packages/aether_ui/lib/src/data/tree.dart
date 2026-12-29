@@ -583,58 +583,62 @@ class _Tree<T> extends State<AetherTreeView<T>> {
           setState(() {});
         },
         onKeyEvent: key,
-        child: CustomPaint(
-          painter: _TreeFocusBgPainter(
-            expand: _focusExpand,
-            borderColor: _borderColor!,
-            bgColor: dark ? c.surfaceContainerLow : c.surfaceContainerLowest,
-            haloColor: c.primary.withValues(alpha: dark ? 0.26 : 0.18),
-            baseRadius: shapes.md,
-            borderWidth: (_focused || theme.contrastLevel >= 0.8)
-                ? hairline
-                : 0,
-          ),
-          child: Padding(
-            padding: EdgeInsets.all(hairline),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(shapes.md),
-              child: ListenableBuilder(
-                listenable: widget.model,
-                builder: (context, _) {
-                  final model = widget.model, rows = model.visible;
-                  return CellHover(
-                    count: rows.length,
-                    stride: widget.rowHeight,
-                    scroll: scroll,
-                    enabled: (_) => widget.enabled,
-                    child: ListView.builder(
-                      controller: scroll,
-                      itemExtent: widget.rowHeight,
-                      itemCount: rows.length,
-                      itemBuilder: (context, i) {
-                        final row = rows[i], n = row.node;
-                        return AetherTreeViewDelegate(
-                          key: ValueKey(n.id),
-                          depth: row.depth,
-                          expanded: model.isExpanded(n.id),
-                          selected: selected.contains(n.id),
-                          enabled: widget.enabled,
-                          showHoverState: false,
-                          onTap: () => select(n.id),
-                          onToggle: n.hasChildren
-                              ? () {
-                                  if (!widget.enabled) return;
-                                  focus.requestFocus();
-                                  current = n.id;
-                                  model.toggle(n.id);
-                                }
-                              : null,
-                          child: widget.label(n.value),
-                        );
-                      },
-                    ),
-                  );
-                },
+        child: AetherFocusRing(
+          focused: _focused,
+          borderRadius: BorderRadius.circular(shapes.md),
+          child: CustomPaint(
+            painter: _TreeFocusBgPainter(
+              expand: _focusExpand,
+              borderColor: _borderColor!,
+              bgColor: dark ? c.surfaceContainerLow : c.surfaceContainerLowest,
+              haloColor: c.primary.withValues(alpha: dark ? 0.26 : 0.18),
+              baseRadius: shapes.md,
+              borderWidth: (_focused || theme.contrastLevel >= 0.8)
+                  ? hairline
+                  : 0,
+            ),
+            child: Padding(
+              padding: EdgeInsets.all(hairline),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(shapes.md),
+                child: ListenableBuilder(
+                  listenable: widget.model,
+                  builder: (context, _) {
+                    final model = widget.model, rows = model.visible;
+                    return CellHover(
+                      count: rows.length,
+                      stride: widget.rowHeight,
+                      scroll: scroll,
+                      enabled: (_) => widget.enabled,
+                      child: ListView.builder(
+                        controller: scroll,
+                        itemExtent: widget.rowHeight,
+                        itemCount: rows.length,
+                        itemBuilder: (context, i) {
+                          final row = rows[i], n = row.node;
+                          return AetherTreeViewDelegate(
+                            key: ValueKey(n.id),
+                            depth: row.depth,
+                            expanded: model.isExpanded(n.id),
+                            selected: selected.contains(n.id),
+                            enabled: widget.enabled,
+                            showHoverState: false,
+                            onTap: () => select(n.id),
+                            onToggle: n.hasChildren
+                                ? () {
+                                    if (!widget.enabled) return;
+                                    focus.requestFocus();
+                                    current = n.id;
+                                    model.toggle(n.id);
+                                  }
+                                : null,
+                            child: widget.label(n.value),
+                          );
+                        },
+                      ),
+                    );
+                  },
+                ),
               ),
             ),
           ),

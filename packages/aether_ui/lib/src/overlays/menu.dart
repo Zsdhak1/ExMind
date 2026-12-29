@@ -376,12 +376,16 @@ class _RowsState extends State<_Rows> {
                 ),
               ),
             if (widget.mobileSheet && _stack.isNotEmpty) ...[
-              Semantics(
-                button: true,
-                label: 'Back',
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: _popSubmenu,
+              AetherInteractive(
+                onActivate: _popSubmenu,
+                semanticButton: true,
+                semanticLabel: 'Back',
+                focusRingBorderRadius: BorderRadius.circular(shapes.sm),
+                builder: (hovered, pressed, _) => AetherStateLayer(
+                  hovered: hovered,
+                  pressed: pressed,
+                  color: colors.onSurface,
+                  borderRadius: BorderRadius.circular(shapes.sm),
                   child: SizedBox(
                     height: math.max(36, m.menuItemHeight + 4),
                     child: Padding(
