@@ -76,7 +76,6 @@ abstract class OnlineFileService {
   static const int maxOnlineFileBytes = 20 * 1024 * 1024;
   static const Duration _httpTimeout = Duration(seconds: 45);
   static const int _maxRedirects = 3;
-  static const Set<int> _redirectStatusCodes = <int>{301, 302, 303, 307, 308};
 
   final BoundedByteCache _remoteCache = BoundedByteCache(
     maxEntries: 8,
@@ -205,106 +204,56 @@ abstract class OnlineFileService {
     }
 
     if (candidates.isNotEmpty) {
-      final ownsClient = httpClient == null;
-      final client = httpClient ?? http.Client();
-      final validator = uriValidator ?? validateRemoteUri;
-      try {
-        for (final rawUrl in candidates) {
-          try {
-            final initialUri = Uri.tryParse(rawUrl);
-            if (initialUri == null) continue;
-            var currentUri = initialUri;
+      for (final rawUrl in candidates) {
+        try {
+          final initialUri = Uri.tryParse(rawUrl);
+          if (initialUri == null) continue;
 
-            http.StreamedResponse? finalResponse;
-            for (var hop = 0; hop <= _maxRedirects; hop++) {
-              final blockedReason = await validator(currentUri);
-              if (blockedReason != null) {
-                finalResponse = null;
-                break;
-              }
+          final guarded = await SsrfGuard.sendGetWithRedirectGuard(
+            initialUri: initialUri,
+            client: httpClient,
+            uriValidator: uriValidator,
+            timeout: _httpTimeout,
+            maxRedirects: _maxRedirects,
+          );
+          final finalResponse = guarded.response;
+          if (finalResponse == null) continue;
+          if (finalResponse.statusCode != 200) {
+            SsrfGuard.discardStream(finalResponse.stream);
+            continue;
+          }
+          final ctype =
+              (finalResponse.headers['content-type'] ?? '').toLowerCase();
+          if (!expectsHtml && ctype.contains('text/html')) {
+            SsrfGuard.discardStream(finalResponse.stream);
+            continue;
+          }
+          final declaredLength = finalResponse.contentLength;
+          if (declaredLength != null &&
+              declaredLength > maxOnlineFileBytes) {
+            SsrfGuard.discardStream(finalResponse.stream);
+            continue;
+          }
 
-              final request = http.Request('GET', currentUri)
-                ..followRedirects = false;
-              final resp = await client.send(request).timeout(_httpTimeout);
-              if (_redirectStatusCodes.contains(resp.statusCode)) {
-                unawaited(
-                  resp.stream
-                      .listen((_) {}, onError: (_) {}, cancelOnError: true)
-                      .cancel(),
-                );
-                if (hop >= _maxRedirects) {
-                  finalResponse = null;
-                  break;
-                }
-                final location = resp.headers['location']?.trim();
-                if (location == null || location.isEmpty) {
-                  finalResponse = null;
-                  break;
-                }
-                try {
-                  currentUri = currentUri.resolve(location);
-                } on FormatException {
-                  finalResponse = null;
-                  break;
-                }
-                continue;
-              }
-              finalResponse = resp;
+          final builder = BytesBuilder(copy: false);
+          var exceededLimit = false;
+          await for (final chunk
+              in finalResponse.stream.timeout(_httpTimeout)) {
+            if (builder.length + chunk.length > maxOnlineFileBytes) {
+              exceededLimit = true;
               break;
             }
-
-            if (finalResponse == null) continue;
-            if (finalResponse.statusCode != 200) {
-              unawaited(
-                finalResponse.stream
-                    .listen((_) {}, onError: (_) {}, cancelOnError: true)
-                    .cancel(),
-              );
-              continue;
-            }
-            final ctype =
-                (finalResponse.headers['content-type'] ?? '').toLowerCase();
-            if (!expectsHtml && ctype.contains('text/html')) {
-              unawaited(
-                finalResponse.stream
-                    .listen((_) {}, onError: (_) {}, cancelOnError: true)
-                    .cancel(),
-              );
-              continue;
-            }
-            final declaredLength = finalResponse.contentLength;
-            if (declaredLength != null &&
-                declaredLength > maxOnlineFileBytes) {
-              unawaited(
-                finalResponse.stream
-                    .listen((_) {}, onError: (_) {}, cancelOnError: true)
-                    .cancel(),
-              );
-              continue;
-            }
-
-            final builder = BytesBuilder(copy: false);
-            var exceededLimit = false;
-            await for (final chunk
-                in finalResponse.stream.timeout(_httpTimeout)) {
-              if (builder.length + chunk.length > maxOnlineFileBytes) {
-                exceededLimit = true;
-                break;
-              }
-              builder.add(chunk);
-            }
-            if (exceededLimit || builder.isEmpty) {
-              continue;
-            }
-            final data = builder.takeBytes();
-            _remoteCache.put(cacheKey, data);
-            return data;
-          } catch (_) {
-            // 继续尝试回退源
+            builder.add(chunk);
           }
+          if (exceededLimit || builder.isEmpty) {
+            continue;
+          }
+          final data = builder.takeBytes();
+          _remoteCache.put(cacheKey, data);
+          return data;
+        } catch (_) {
+          // 继续尝试回退源
         }
-      } finally {
-        if (ownsClient) client.close();
       }
     }
 

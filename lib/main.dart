@@ -13,6 +13,7 @@ import 'package:material_ui/material_ui.dart';
 import 'models/ai_config.dart';
 import 'services/ai_service.dart';
 import 'services/app_release_update_service.dart';
+import 'services/telemetry_service.dart';
 import 'services/web_update_service.dart';
 import 'state/mind_map_controller.dart';
 import 'storage/local_storage_factory.dart';
@@ -105,6 +106,11 @@ class _ExMindAppState extends State<ExMindApp> {
         );
         AppReleaseUpdateService.instance.start();
       }
+      unawaited(
+        TelemetryService.instance.start(
+          channelProvider: () => AppReleaseUpdateService.instance.updateChannel,
+        ),
+      );
     }
 
     _homeWidget = AetherOverlayHost(

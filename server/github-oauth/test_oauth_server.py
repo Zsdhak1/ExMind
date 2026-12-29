@@ -13,13 +13,16 @@ from http.server import ThreadingHTTPServer
 from unittest import mock
 
 from oauth_server import (
+    NativeOAuthSessionStore,
     OAuthConfig,
     ReleaseCacheStore,
     ShareFileStore,
+    ShareStorageFullError,
     ShareStore,
     _VerifyFailureTracker,
     build_handler_class,
 )
+from telemetry_store import TelemetryStore
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -75,6 +78,7 @@ class OAuthServerTest(unittest.TestCase):
             kw["release_cache"] = release_cache
         if verify_failure_tracker is not None:
             kw["verify_failure_tracker"] = verify_failure_tracker
+        kw["telemetry_store"] = TelemetryStore(":memory:")
         server = ThreadingHTTPServer(("127.0.0.1", 0), build_handler_class(cfg, **kw))
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -1139,7 +1143,7 @@ class OAuthServerTest(unittest.TestCase):
                 share_body = json.dumps(
                     {"project": {"name": "RL", "nodes": {"root": {"id": "root"}}}}
                 ).encode("utf-8")
-                for _ in range(2):
+                for spoofed_left in ("198.51.100.99", "198.51.100.77"):
                     with urlopen(
                         Request(
                             f"{base}/api/share",
@@ -1147,7 +1151,7 @@ class OAuthServerTest(unittest.TestCase):
                             method="POST",
                             headers={
                                 "Content-Type": "application/json",
-                                "X-Forwarded-For": "203.0.113.10, 10.0.0.1",
+                                "X-Forwarded-For": f"{spoofed_left}, 203.0.113.10",
                             },
                         )
                     ) as resp:
@@ -1167,7 +1171,7 @@ class OAuthServerTest(unittest.TestCase):
                     )
                 self.assertEqual(rl_ctx.exception.code, 429)
 
-                # Different client IP in X-Forwarded-For has its own bucket
+                # Different rightmost proxy-appended IP in X-Forwarded-For has its own bucket
                 with urlopen(
                     Request(
                         f"{base}/api/share",
@@ -1175,7 +1179,7 @@ class OAuthServerTest(unittest.TestCase):
                         method="POST",
                         headers={
                             "Content-Type": "application/json",
-                            "X-Forwarded-For": "203.0.113.20",
+                            "X-Forwarded-For": "203.0.113.10, 203.0.113.20",
                         },
                     )
                 ) as resp:
@@ -1245,16 +1249,18 @@ class OAuthServerTest(unittest.TestCase):
                 fh.write("{not valid json")
 
             store = ShareStore(tmpdir)
-            # Prime index once
-            with store._lock:
-                store._ensure_index_locked(os.path.abspath(tmpdir))
+            abs_dir = os.path.abspath(tmpdir)
+            # Prime index once via production _ensure_index
+            store._ensure_index(abs_dir)
             self.assertIn(expired_id, store._index)
             self.assertIn(active_id, store._index)
 
             # Pruning must use the in-memory index without calling open() on any JSON file
             with mock.patch("builtins.open", side_effect=AssertionError("open() should not be called")):
                 with store._lock:
-                    store._prune_expired_locked(os.path.abspath(tmpdir), now, force=True)
+                    expired_paths = store._collect_expired_locked(abs_dir, now, force=True)
+                for path in expired_paths:
+                    os.unlink(path)
 
             self.assertFalse(os.path.exists(expired_path))
             self.assertTrue(os.path.exists(active_path))
@@ -2017,6 +2023,345 @@ class OAuthServerTest(unittest.TestCase):
                     )
             self.assertEqual(len(store._index), before_count)
             self.assertEqual(store._total_bytes, before_bytes)
+
+    def test_share_file_store_inflight_protected_from_quota_eviction(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = ShareFileStore(tmpdir, max_count=1, max_total_bytes=1024)
+            write_started = threading.Event()
+            allow_finish = threading.Event()
+            real_replace = os.replace
+
+            def gated_replace(src, dst):
+                if dst.endswith(".bin"):
+                    write_started.set()
+                    allow_finish.wait(timeout=2.0)
+                return real_replace(src, dst)
+
+            first_result = []
+            with mock.patch("oauth_server.os.replace", side_effect=gated_replace):
+                writer = threading.Thread(
+                    target=lambda: first_result.append(
+                        store.create_file(
+                            raw_bytes=b"first-inflight-payload",
+                            file_name="first.txt",
+                            mime_type="text/plain",
+                            ttl_hours=24,
+                        )
+                    ),
+                    daemon=True,
+                )
+                writer.start()
+                self.assertTrue(write_started.wait(timeout=1.0))
+
+                # Concurrent create_file cannot evict the inflight reservation and raises 507 error
+                with self.assertRaises(ShareStorageFullError):
+                    store.create_file(
+                        raw_bytes=b"second-blocked-payload",
+                        file_name="second.txt",
+                        mime_type="text/plain",
+                        ttl_hours=24,
+                    )
+
+                allow_finish.set()
+                writer.join(timeout=2.0)
+                self.assertFalse(writer.is_alive())
+
+            self.assertEqual(len(first_result), 1)
+            first_id = first_result[0]["fileId"]
+            status, _meta, body = store.get_file(first_id)
+            self.assertEqual(status, 200)
+            self.assertEqual(body, b"first-inflight-payload")
+
+            # Oversized single upload raises ShareStorageFullError without wiping existing files
+            with self.assertRaises(ShareStorageFullError):
+                store.create_file(
+                    raw_bytes=b"x" * 2048,
+                    file_name="too_big.bin",
+                    mime_type="application/octet-stream",
+                    ttl_hours=24,
+                )
+            status_after, _meta_after, body_after = store.get_file(first_id)
+            self.assertEqual(status_after, 200)
+            self.assertEqual(body_after, b"first-inflight-payload")
+
+            # Once first write completes, normal eviction succeeds
+            second = store.create_file(
+                raw_bytes=b"replacement-payload",
+                file_name="replacement.txt",
+                mime_type="text/plain",
+                ttl_hours=24,
+            )
+            self.assertEqual(store.get_file(first_id)[0], 404)
+            self.assertEqual(store.get_file(second["fileId"])[0], 200)
+
+    def test_share_file_upload_inflight_quota_returns_507(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            server, base = self._start_server(
+                share_store_dir=tmpdir,
+                share_file_max_bytes=2048,
+            )
+            try:
+                with mock.patch.object(
+                    ShareFileStore,
+                    "create_file",
+                    side_effect=ShareStorageFullError("full"),
+                ):
+                    with self.assertRaises(HTTPError) as ctx:
+                        urlopen(
+                            Request(
+                                f"{base}/api/share/files",
+                                data=b"hello",
+                                method="POST",
+                                headers={
+                                    "Content-Type": "application/octet-stream",
+                                    "X-File-Name": "a.txt",
+                                    "Origin": "https://exmind.hljup.cn",
+                                },
+                            )
+                        )
+                self.assertEqual(ctx.exception.code, 507)
+                payload = json.loads(ctx.exception.read().decode("utf-8"))
+                self.assertEqual(payload["error"], "storage_full")
+            finally:
+                server.shutdown()
+                server.server_close()
+
+    def test_share_store_ensure_index_singleflight_and_delete_mid_scan(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            share_id = "midscan_sh_1"
+            share_path = os.path.join(tmpdir, f"{share_id}.json")
+            delete_token = "tok_midscan_delete_123"
+            delete_hash = __import__("hashlib").sha256(
+                delete_token.encode("utf-8")
+            ).hexdigest()
+            with open(share_path, "w", encoding="utf-8") as fh:
+                json.dump(
+                    {
+                        "shareId": share_id,
+                        "expiresAtEpoch": time.time() + 3600,
+                        "deleteTokenHash": delete_hash,
+                        "project": {"nodes": {}},
+                    },
+                    fh,
+                )
+
+            store = ShareStore(tmpdir)
+            abs_dir = os.path.abspath(tmpdir)
+            scan_started = threading.Event()
+            allow_scan_finish = threading.Event()
+            scan_calls = []
+            real_scan = ShareStore._scan_directory
+
+            def slow_scan(directory):
+                scan_calls.append(directory)
+                result = real_scan(directory)
+                scan_started.set()
+                allow_scan_finish.wait(timeout=2.0)
+                return result
+
+            with mock.patch.object(ShareStore, "_scan_directory", side_effect=slow_scan):
+                threads = [
+                    threading.Thread(target=store._ensure_index, args=(abs_dir,), daemon=True)
+                    for _ in range(5)
+                ]
+                for t in threads:
+                    t.start()
+                self.assertTrue(scan_started.wait(timeout=1.0))
+
+                # Delete share while cold-start scan is in flight
+                del_status, _del_payload = store.delete_share(share_id, delete_token)
+                self.assertEqual(del_status, 200)
+
+                allow_scan_finish.set()
+                for t in threads:
+                    t.join(timeout=2.0)
+                    self.assertFalse(t.is_alive())
+
+            self.assertEqual(len(scan_calls), 1)
+            self.assertNotIn(share_id, store._index)
+            self.assertEqual(store._total_bytes, 0)
+
+    def test_share_file_store_ensure_index_singleflight_and_delete_mid_scan(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            files_dir = os.path.join(tmpdir, "files")
+            os.makedirs(files_dir, exist_ok=True)
+            file_id = "midscan_fl_1"
+            delete_token = "tok_midscan_file_123"
+            delete_hash = __import__("hashlib").sha256(
+                delete_token.encode("utf-8")
+            ).hexdigest()
+            with open(os.path.join(files_dir, f"{file_id}.bin"), "wb") as fh:
+                fh.write(b"payload")
+            with open(os.path.join(files_dir, f"{file_id}.meta.json"), "w", encoding="utf-8") as fh:
+                json.dump(
+                    {
+                        "fileId": file_id,
+                        "sizeBytes": 7,
+                        "expiresEpoch": time.time() + 3600,
+                        "deleteTokenHash": delete_hash,
+                    },
+                    fh,
+                )
+
+            store = ShareFileStore(files_dir)
+            scan_started = threading.Event()
+            allow_scan_finish = threading.Event()
+            scan_calls = []
+            real_scan = ShareFileStore._scan_directory
+
+            def slow_scan(directory):
+                scan_calls.append(directory)
+                result = real_scan(directory)
+                scan_started.set()
+                allow_scan_finish.wait(timeout=2.0)
+                return result
+
+            with mock.patch.object(ShareFileStore, "_scan_directory", side_effect=slow_scan):
+                threads = [
+                    threading.Thread(target=store._ensure_index, args=(files_dir,), daemon=True)
+                    for _ in range(5)
+                ]
+                for t in threads:
+                    t.start()
+                self.assertTrue(scan_started.wait(timeout=1.0))
+
+                del_status, _del_payload = store.delete_file(file_id, delete_token)
+                self.assertEqual(del_status, 200)
+
+                allow_scan_finish.set()
+                for t in threads:
+                    t.join(timeout=2.0)
+                    self.assertFalse(t.is_alive())
+
+            self.assertEqual(len(scan_calls), 1)
+            self.assertNotIn(file_id, store._index)
+            self.assertEqual(store._total_bytes, 0)
+
+    def test_native_oauth_poll_at_max_sessions_and_v2_requires_consumed_code(self):
+        store = NativeOAuthSessionStore(max_sessions=16)
+        sessions = [
+            store.create_session(platform="android", require_user_code=True)
+            for _ in range(16)
+        ]
+        oldest = sessions[0]
+        # Polling at exact max_sessions must NOT evict any active session
+        for s in sessions:
+            status, payload = store.poll_session(s["sessionId"], s["pollSecret"])
+            self.assertEqual(status, 200)
+            self.assertEqual(payload["status"], "pending")
+        self.assertEqual(len(store._sessions), 16)
+
+        # Completing a v2 session whose userCode was never consumed MUST be refused
+        self.assertFalse(
+            store.complete_session(oldest["sessionId"], access_token="gho_should_reject")
+        )
+        status, payload = store.poll_session(oldest["sessionId"], oldest["pollSecret"])
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["status"], "pending")
+
+        # Creating the 17th session evicts the oldest session
+        store.create_session(platform="android", require_user_code=True)
+        self.assertEqual(len(store._sessions), 16)
+        evicted_status, _ = store.poll_session(oldest["sessionId"], oldest["pollSecret"])
+        self.assertEqual(evicted_status, 404)
+
+    def test_verify_failure_tracker_overflow_watermark_and_burst_slot(self):
+        fake_now = [1000.0]
+        tracker = _VerifyFailureTracker(
+            max_backoff_seconds=60.0,
+            clock=lambda: fake_now[0],
+        )
+        # 1100 failures exceed 2**1024; must not raise OverflowError and must stay capped
+        for _ in range(1100):
+            _csrf_locked, retry_after = tracker.record_failure("203.0.113.5", "csrf_1")
+            self.assertLessEqual(retry_after, 60)
+        self.assertEqual(retry_after, 60)
+
+        # Concurrent verify slot prevents burst bypass from same IP
+        self.assertEqual(tracker.acquire_ip_attempt("198.51.100.1"), 0)
+        self.assertGreaterEqual(tracker.acquire_ip_attempt("198.51.100.1"), 1)
+        tracker.release_ip_attempt("198.51.100.1")
+        self.assertEqual(tracker.acquire_ip_attempt("198.51.100.1"), 0)
+        tracker.release_ip_attempt("198.51.100.1")
+
+        # Reads do not trigger pruning; writes evict down to watermark (3840) when hitting 4096
+        for i in range(4095):
+            tracker.record_failure(f"10.0.{i // 256}.{i % 256}", f"sid_{i}")
+        with mock.patch.object(tracker, "_prune_locked", wraps=tracker._prune_locked) as prune_spy:
+            tracker.ip_retry_after("10.0.0.1")
+            tracker.is_csrf_locked("sid_1")
+            self.assertEqual(prune_spy.call_count, 0)
+        tracker.record_failure("10.99.99.99", "sid_overflow")
+        self.assertLessEqual(len(tracker._ip_state), 3841)
+        self.assertLessEqual(len(tracker._csrf_state), 3841)
+
+        # HTTP integration: concurrent burst POSTs from the same IP serialize via IP slot
+        fake_now_http = [2000.0]
+        http_tracker = _VerifyFailureTracker(clock=lambda: fake_now_http[0])
+        server, base = self._start_server(
+            native_verify_rate_limit_per_min=100,
+            verify_failure_tracker=http_tracker,
+        )
+        opener = build_opener(_NoRedirect)
+        try:
+            csrf_cookie_1, csrf_token_1 = self._fetch_verify_csrf(
+                base, headers={"X-Forwarded-For": "203.0.113.88"}
+            )
+            csrf_cookie_2, csrf_token_2 = self._fetch_verify_csrf(
+                base, headers={"X-Forwarded-For": "203.0.113.88"}
+            )
+            entered = threading.Event()
+            release = threading.Event()
+
+            from oauth_server import NativeOAuthSessionStore as _NSS
+
+            real_verify = _NSS.verify_and_consume_user_code
+
+            def slow_verify(self_store, raw_code):
+                if raw_code == "SLOW-CODE":
+                    entered.set()
+                    release.wait(timeout=2.0)
+                return real_verify(self_store, raw_code)
+
+            statuses = []
+            with mock.patch.object(_NSS, "verify_and_consume_user_code", slow_verify):
+                def send_post(cookie, token, code):
+                    try:
+                        opener.open(
+                            Request(
+                                f"{base}/auth/github/native/verify",
+                                data=urlencode(
+                                    {"csrf_token": token, "user_code": code}
+                                ).encode("utf-8"),
+                                method="POST",
+                                headers={
+                                    "Content-Type": "application/x-www-form-urlencoded",
+                                    "Cookie": cookie,
+                                    "X-Forwarded-For": "203.0.113.88",
+                                },
+                            )
+                        )
+                        statuses.append(200)
+                    except HTTPError as exc:
+                        statuses.append(exc.code)
+
+                t1 = threading.Thread(
+                    target=send_post,
+                    args=(csrf_cookie_1, csrf_token_1, "SLOW-CODE"),
+                    daemon=True,
+                )
+                t1.start()
+                self.assertTrue(entered.wait(timeout=1.0))
+
+                send_post(csrf_cookie_2, csrf_token_2, "FAST-CODE")
+                release.set()
+                t1.join(timeout=2.0)
+                self.assertFalse(t1.is_alive())
+
+            self.assertEqual(sorted(statuses), [400, 429])
+        finally:
+            server.shutdown()
+            server.server_close()
 
 
 if __name__ == "__main__":

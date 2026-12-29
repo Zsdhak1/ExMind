@@ -5,6 +5,7 @@ part of 'mind_map_controller.dart';
 extension MindMapControllerAi on MindMapController {
   /// 更新 AI 接口配置并仅保存在本机偏好，不写入导图 JSON 文件。
   void updateAiConfig(AiConfig next) {
+    _aiSecretDirtyInSession = true;
     _aiConfig = next.copyWith(
       baseUrl: next.baseUrl.trim(),
       apiKey: next.apiKey.trim(),
@@ -44,6 +45,7 @@ extension MindMapControllerAi on MindMapController {
       apiKey: profile.apiKey.trim(),
     );
     if (sanitized.id.isEmpty) return;
+    _aiSecretDirtyInSession = true;
     _aiConfig = _aiConfig.upsertProvider(sanitized, activate: activate);
     _safeNotify();
     _scheduleAppearanceSave();
@@ -51,6 +53,7 @@ extension MindMapControllerAi on MindMapController {
 
   /// 删除指定 AI 服务商档案；若删除的是当前激活项则自动切换到剩余首个服务商。
   void removeAiProvider(String providerId) {
+    _aiSecretDirtyInSession = true;
     _aiConfig = _aiConfig.removeProvider(providerId);
     _safeNotify();
     _scheduleAppearanceSave();
