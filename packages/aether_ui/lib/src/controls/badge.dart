@@ -168,7 +168,7 @@ class _BadgeState extends State<AetherBadge>
           child: Transform.translate(
             offset: w.followOffset,
             child: CustomPaint(
-              painter: _Paint([pulse], (canvas, s) {
+              painter: _Paint([pulse], key: ink.base, (canvas, s) {
                 final t = Curves.easeOutCubic.transform(pulse.value);
                 final box = Rect.fromCenter(
                   center: s.center(Offset.zero),

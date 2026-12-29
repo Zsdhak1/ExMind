@@ -176,6 +176,8 @@ class AetherKeySequenceInputState extends State<AetherKeySequenceInput>
     _warning = widget.conflictChecker?.call(_last);
   }
 
+  double _readPulsePhase() => _pulsePhase;
+
   @override
   void initState() {
     super.initState();
@@ -377,7 +379,7 @@ class AetherKeySequenceInputState extends State<AetherKeySequenceInput>
                       bgColor: bgColor,
                       borderColor: borderColor,
                       haloAccent: haloAccent,
-                      pulsePhase: () => _pulsePhase,
+                      pulsePhase: _readPulsePhase,
                       recording: recording,
                       dark: dark,
                       radiusBase: radiusBase,
@@ -635,5 +637,16 @@ class _KeySeqBgPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_KeySeqBgPainter old) => true;
+  bool shouldRepaint(_KeySeqBgPainter old) =>
+      old.expand != expand ||
+      old.bgColor != bgColor ||
+      old.borderColor != borderColor ||
+      old.haloAccent != haloAccent ||
+      old.pulsePhase != pulsePhase ||
+      old.recording != recording ||
+      old.dark != dark ||
+      old.radiusBase != radiusBase ||
+      old.line != line ||
+      old.lab != lab ||
+      old.anchor != anchor;
 }

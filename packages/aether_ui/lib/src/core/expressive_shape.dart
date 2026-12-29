@@ -74,6 +74,7 @@ class AetherExpressiveShapeState extends State<AetherExpressiveShape>
   late final Ticker _ticker = createTicker(_tick);
   final _time = ValueNotifier(0.0);
   final rotationNotifier = ValueNotifier(0.0);
+  final _samples = AetherShapeSamples();
   late final _changes = Listenable.merge([_time, _amp, _morph]);
   bool _active = false, _reduce = false;
   double _angle = 0;
@@ -81,6 +82,11 @@ class AetherExpressiveShapeState extends State<AetherExpressiveShape>
   double get effectiveRotation => widget.rotation + _angle;
   bool get isTicking => _ticker.isActive;
   double get morphProgress => _morph.value.clamp(0, 1.18);
+
+  @visibleForTesting
+  AetherShapeSamples get debugSamples => _samples;
+
+  AetherShapeGeometry _readGeometry() => geometry;
   AetherShapeGeometry get geometry => AetherShapeGeometry(
     _from.blend(widget.shape.contour, morphProgress),
     amplitude:
@@ -168,7 +174,8 @@ class AetherExpressiveShapeState extends State<AetherExpressiveShape>
             painter: AetherShapePainter(
               lab: lab,
               anchor: context,
-              geometry: () => geometry,
+              geometry: _readGeometry,
+              samples: _samples,
               repaint: Listenable.merge([
                 _changes,
                 ?widget.rotationListenable,

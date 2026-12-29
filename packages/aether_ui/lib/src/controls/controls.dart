@@ -168,13 +168,14 @@ mixin _Springs<W extends StatefulWidget> on State<W> {
 }
 
 class _Paint extends CustomPainter {
-  _Paint(List<Listenable> channels, this.draw)
+  _Paint(List<Listenable> channels, this.draw, {required this.key})
     : super(repaint: Listenable.merge(channels));
   final void Function(Canvas, Size) draw;
+  final Object key;
   @override
   void paint(Canvas canvas, Size size) => draw(canvas, size);
   @override
-  bool shouldRepaint(_Paint old) => true;
+  bool shouldRepaint(_Paint old) => old.key != key;
   @override
   bool? hitTest(Offset position) => false;
 }

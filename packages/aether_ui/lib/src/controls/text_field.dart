@@ -371,6 +371,7 @@ class _FieldState extends State<AetherTextField>
                   builder: (_, _) => CustomPaint(
                     painter: _Paint(
                       [expand, bgColor, borderColor, ?lab?.pageLight?.scroll],
+                      key: (w.pill, accent, dark, lab, line),
                       (canvas, size) {
                         final spread = math.max(0.0, expand.value);
                         final rect = (Offset.zero & size).inflate(

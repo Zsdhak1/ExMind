@@ -33,7 +33,7 @@ export 'src/pickers/color.dart';
 export 'src/pickers/date_time.dart';
 export 'src/rendering/runtime_shader.dart' show AetherShaderScope;
 export 'src/rendering/shape_geometry.dart';
-export 'src/rendering/shape_painter.dart';
+export 'src/rendering/shape_painter.dart' show AetherShapePainter;
 export 'src/theme/theme.dart';
 export 'src/tokens/elevation.dart';
 export 'src/tokens/geometry.dart';

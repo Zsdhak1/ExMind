@@ -24,8 +24,10 @@ class AetherShapePainter extends CustomPainter {
     this.anchor,
     this.shader,
     this.dpr = 1,
+    AetherShapeSamples? samples,
     super.repaint,
-  });
+  }) : _samples = samples ?? AetherShapeSamples(),
+       _geometrySnapshot = geometry();
   final AetherShapeGeometry Function() geometry;
   final Color fill, stroke, glow, overlayColor;
   final double strokeWidth,
@@ -37,7 +39,8 @@ class AetherShapePainter extends CustomPainter {
   final FragmentShader? shader;
   final AetherSurfaceLab? lab;
   final BuildContext? anchor;
-  late final _samples = _Samples();
+  final AetherShapeSamples _samples;
+  final AetherShapeGeometry _geometrySnapshot;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -155,7 +158,23 @@ class AetherShapePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(AetherShapePainter old) => true;
+  bool shouldRepaint(AetherShapePainter old) =>
+      old.fill != fill ||
+      old.stroke != stroke ||
+      old.strokeWidth != strokeWidth ||
+      old.glow != glow ||
+      old.glowRadius != glowRadius ||
+      old.glowOpacity != glowOpacity ||
+      old.highlight != highlight ||
+      old.overlayColor != overlayColor ||
+      old.overlayOpacity != overlayOpacity ||
+      old.dpr != dpr ||
+      old.shader != shader ||
+      old.lab != lab ||
+      old.anchor != anchor ||
+      old.geometry != geometry ||
+      old._geometrySnapshot != _geometrySnapshot ||
+      old._samples != _samples;
 
   @override
   bool? hitTest(Offset position) => false;
@@ -163,7 +182,7 @@ class AetherShapePainter extends CustomPainter {
 
 /// Reuse polar samples across all ten glow layers; rotation alone does not
 /// invalidate the radii. Interpolate through the 144 samples with closed cubics.
-class _Samples {
+class AetherShapeSamples {
   static const n = 144;
   static const step = 2 * math.pi / n;
   static final _cos = List.generate(n, (i) => math.cos(i * step));
@@ -171,9 +190,14 @@ class _Samples {
   final _r = Float64List(n), _dx = Float64List(n), _dy = Float64List(n);
   final _x = Float64List(n), _y = Float64List(n);
   AetherShapeGeometry? _previous;
+
+  @visibleForTesting
+  int debugRadiiComputations = 0;
+
   void update(AetherShapeGeometry g) {
     if (g.contour != _previous?.contour ||
         g.amplitude != _previous?.amplitude) {
+      debugRadiiComputations++;
       for (var i = 0; i < n; i++) {
         _r[i] = g.radiusAt(i * step);
       }

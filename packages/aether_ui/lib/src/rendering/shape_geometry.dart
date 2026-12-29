@@ -67,6 +67,21 @@ class AetherContour {
     if (c8 != 0) r += c8 * math.cos(8 * theta);
     return r;
   }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AetherContour &&
+          other.base == base &&
+          other.square == square &&
+          other.c4 == c4 &&
+          other.c7 == c7 &&
+          other.c9 == c9 &&
+          other.c12 == c12 &&
+          other.c8 == c8;
+
+  @override
+  int get hashCode => Object.hash(base, square, c4, c7, c9, c12, c8);
 }
 
 @immutable
@@ -106,4 +121,15 @@ class AetherShapeGeometry {
     final r = radiusAt(math.atan2(dy, dx) - radians);
     return dx * dx + dy * dy <= r * r;
   }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AetherShapeGeometry &&
+          other.contour == contour &&
+          other.amplitude == amplitude &&
+          other.rotation == rotation;
+
+  @override
+  int get hashCode => Object.hash(contour, amplitude, rotation);
 }

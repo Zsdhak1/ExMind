@@ -589,17 +589,18 @@ class _SegmentState<T> extends State<AetherSegmentedControl<T>>
                     children: [
                       if (lab != null && lab.beveled)
                         CustomPaint(
-                          painter: _Paint([?lab.pageLight?.scroll], (
-                            canvas,
-                            size,
-                          ) {
-                            lab.rim(
-                              canvas,
-                              Path()..addRRect(r.toRRect(Offset.zero & size)),
-                              anchor: context,
-                              inset: true,
-                            );
-                          }),
+                          painter: _Paint(
+                            [?lab.pageLight?.scroll],
+                            key: (lab, r),
+                            (canvas, size) {
+                              lab.rim(
+                                canvas,
+                                Path()..addRRect(r.toRRect(Offset.zero & size)),
+                                anchor: context,
+                                inset: true,
+                              );
+                            },
+                          ),
                         ),
                       AetherHoverIndicatorLayer(
                         controller: hover,
@@ -637,6 +638,25 @@ class _SegmentState<T> extends State<AetherSegmentedControl<T>>
                             if (feel != null) flexY,
                             if (depth) dragDepth,
                           ],
+                          key: (
+                            widget.segments.length,
+                            dark,
+                            c.outlineVariant,
+                            c.surfaceContainerHigh,
+                            c.surfaceContainerHighest,
+                            c.surfaceContainerLowest,
+                            c.shadow,
+                            line,
+                            reduced,
+                            feel != null,
+                            depth,
+                            lab,
+                            enabled,
+                            tint,
+                            high,
+                            decorative,
+                            _lastGlowLocal,
+                          ),
                           (canvas, size) {
                             final cw =
                                 (size.width - 6) / widget.segments.length;

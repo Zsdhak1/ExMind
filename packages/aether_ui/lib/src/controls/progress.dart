@@ -582,7 +582,23 @@ class AetherLinearProgressPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(AetherLinearProgressPainter old) => true;
+  bool shouldRepaint(AetherLinearProgressPainter old) =>
+      old.clock != clock ||
+      old.progress != progress ||
+      old.ink != ink ||
+      old.trackColor != trackColor ||
+      old.wavy != wavy ||
+      old.sweep != sweep ||
+      old.showStopIndicator != showStopIndicator ||
+      old.reduced != reduced ||
+      old.shader != shader ||
+      old.aa != aa ||
+      old.strokeWidth != strokeWidth ||
+      old.waveAmplitude != waveAmplitude ||
+      old.waveLength != waveLength ||
+      old.trackGap != trackGap ||
+      old.waveAmpFactor != waveAmpFactor ||
+      old.sheen != sheen;
 }
 
 class AetherBusyIndicator extends StatefulWidget {
@@ -1054,7 +1070,26 @@ class AetherCircularProgressPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(AetherCircularProgressPainter old) => true;
+  bool shouldRepaint(AetherCircularProgressPainter old) =>
+      old.clock != clock ||
+      old.completionPulse != completionPulse ||
+      old.progress != progress ||
+      old.waveAmpFactor != waveAmpFactor ||
+      old.ink != ink ||
+      old.trackColor != trackColor ||
+      old.shader != shader ||
+      old.aa != aa ||
+      old.waveAmplitude != waveAmplitude ||
+      old.waveLength != waveLength ||
+      old.trackGap != trackGap ||
+      old.strokeWidth != strokeWidth ||
+      old.indeterminate != indeterminate ||
+      old.morphing != morphing ||
+      old.contained != contained ||
+      old.wavy != wavy ||
+      old.showTrack != showTrack ||
+      old.reduced != reduced ||
+      old.periodMs != periodMs;
 }
 
 enum AetherSkeletonShape { rect, circle, text }
@@ -1087,38 +1122,42 @@ class AetherSkeleton extends StatelessWidget {
           shape == AetherSkeletonShape.circle ? height : width,
           height,
         ),
-        painter: _Paint([clock], (canvas, s) {
-          final box = Offset.zero & s;
-          final raw = clock.value < 0.5
-              ? clock.value * 2.0
-              : (1.0 - clock.value) * 2.0;
-          final pulse = animating ? Curves.easeInOutSine.transform(raw) : 0.0;
-          if (shape == AetherSkeletonShape.circle) {
-            final radius = s.shortestSide / 2;
-            canvas.drawCircle(box.center, radius, Paint()..color = base);
-            if (pulse > 0.005) {
-              canvas.drawCircle(
-                box.center,
-                radius,
-                Paint()
-                  ..color = highlight.withValues(alpha: highlight.a * pulse),
-              );
+        painter: _Paint(
+          [clock],
+          key: (animating, shape, base, highlight, shapeTokens.sm),
+          (canvas, s) {
+            final box = Offset.zero & s;
+            final raw = clock.value < 0.5
+                ? clock.value * 2.0
+                : (1.0 - clock.value) * 2.0;
+            final pulse = animating ? Curves.easeInOutSine.transform(raw) : 0.0;
+            if (shape == AetherSkeletonShape.circle) {
+              final radius = s.shortestSide / 2;
+              canvas.drawCircle(box.center, radius, Paint()..color = base);
+              if (pulse > 0.005) {
+                canvas.drawCircle(
+                  box.center,
+                  radius,
+                  Paint()
+                    ..color = highlight.withValues(alpha: highlight.a * pulse),
+                );
+              }
+            } else {
+              final r = shape == AetherSkeletonShape.text
+                  ? math.min(shapeTokens.sm, s.height / 2)
+                  : shapeTokens.sm;
+              final rrect = RRect.fromRectAndRadius(box, Radius.circular(r));
+              canvas.drawRRect(rrect, Paint()..color = base);
+              if (pulse > 0.005) {
+                canvas.drawRRect(
+                  rrect,
+                  Paint()
+                    ..color = highlight.withValues(alpha: highlight.a * pulse),
+                );
+              }
             }
-          } else {
-            final r = shape == AetherSkeletonShape.text
-                ? math.min(shapeTokens.sm, s.height / 2)
-                : shapeTokens.sm;
-            final rrect = RRect.fromRectAndRadius(box, Radius.circular(r));
-            canvas.drawRRect(rrect, Paint()..color = base);
-            if (pulse > 0.005) {
-              canvas.drawRRect(
-                rrect,
-                Paint()
-                  ..color = highlight.withValues(alpha: highlight.a * pulse),
-              );
-            }
-          }
-        }),
+          },
+        ),
       ),
     );
   }

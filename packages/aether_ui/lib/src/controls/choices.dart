@@ -294,6 +294,7 @@ class _ChoiceState extends State<_Choice> with _Springs<_Choice> {
                       _borderColor,
                       ?lab?.pageLight?.scroll,
                     ],
+                    key: (side, haloColor, radius, lab, active, w.radio, fg),
                     (canvas, size) {
                       final mid = size.center(Offset.zero);
                       final haloAlpha = _haloOpacity.value;
@@ -651,6 +652,23 @@ class _SwitchState extends State<AetherSwitch> with _Springs<AetherSwitch> {
                       ?lab?.pageLight?.scroll,
                       if (feel != null) flexY,
                     ],
+                    key: (
+                      h,
+                      width,
+                      base,
+                      lab,
+                      w.value,
+                      w.size,
+                      visuallyEnabled,
+                      activeDown,
+                      c.scheme.brightness,
+                      c.shadow,
+                      trackStateColor,
+                      reduced,
+                      feel != null,
+                      thumbBorderWidth,
+                      thumbBorderColor,
+                    ),
                     (canvas, s) {
                       final track = RRect.fromRectAndRadius(
                         Offset.zero & s,

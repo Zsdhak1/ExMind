@@ -436,7 +436,6 @@ class _ToastBannerState extends State<AetherToastBanner>
   double _swipeVelX = 0.0;
   double _lastDragX = 0.0;
   DateTime? _lastDragTime;
-  Offset _pointerPos = Offset.zero;
   final _pointerNotifier = ValueNotifier<Offset>(Offset.zero);
   double _width = 320.0;
   double _elapsedMs = 0.0;
@@ -755,7 +754,7 @@ class _ToastBannerState extends State<AetherToastBanner>
                 borderRadius: radius,
                 accentColor: ink.base,
                 lineWidth: line,
-                pointerPos: () => _pointerPos,
+                pointerPos: _pointerNotifier,
                 sheenOpacity: _sheenOpacity,
                 borderOpacity: _borderOpacity,
                 showCountdown:
@@ -840,14 +839,12 @@ class _ToastBannerState extends State<AetherToastBanner>
     final interactive = MouseRegion(
       cursor: _dragging ? SystemMouseCursors.grabbing : MouseCursor.defer,
       onEnter: (e) {
-        _pointerPos = e.localPosition;
         _pointerNotifier.value = e.localPosition;
         setState(() => _hovered = true);
         _syncHoverVisuals(dark);
         _syncCountdownTicker();
       },
       onHover: (e) {
-        _pointerPos = e.localPosition;
         _pointerNotifier.value = e.localPosition;
         if (!_hovered) {
           setState(() => _hovered = true);
@@ -942,7 +939,7 @@ class _ToastOverlayPainter extends CustomPainter {
   final BorderRadius borderRadius;
   final Color accentColor;
   final double lineWidth;
-  final Offset Function() pointerPos;
+  final ValueListenable<Offset> pointerPos;
   final AetherTimedScalar sheenOpacity, borderOpacity, countdownOpacity;
   final bool showCountdown, decorative;
   final ValueNotifier<double> countdownFraction;
@@ -957,7 +954,7 @@ class _ToastOverlayPainter extends CustomPainter {
         canvas,
         rect,
         borderRadius,
-        center: pointerPos(),
+        center: pointerPos.value,
         radius: math.max(110.0, size.width * 0.325),
         opacity: sheen,
       );
@@ -994,7 +991,17 @@ class _ToastOverlayPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_ToastOverlayPainter old) => true;
+  bool shouldRepaint(_ToastOverlayPainter old) =>
+      old.borderRadius != borderRadius ||
+      old.accentColor != accentColor ||
+      old.lineWidth != lineWidth ||
+      old.pointerPos != pointerPos ||
+      old.sheenOpacity != sheenOpacity ||
+      old.borderOpacity != borderOpacity ||
+      old.showCountdown != showCountdown ||
+      old.countdownFraction != countdownFraction ||
+      old.countdownOpacity != countdownOpacity ||
+      old.decorative != decorative;
 }
 
 class _Notice {
