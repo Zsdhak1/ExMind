@@ -1288,6 +1288,7 @@ class _TopBarGitHubSyncBadgeState extends State<_TopBarGitHubSyncBadge> {
           '从云端拉取全部项目',
           icon: AetherIcons.cloudDownload,
           onPressed: () async {
+            if (controller.isSyncingGitHub) return;
             try {
               final count = await controller.pullProjectsFromGitHub();
               if (!context.mounted) return;
@@ -1309,6 +1310,7 @@ class _TopBarGitHubSyncBadgeState extends State<_TopBarGitHubSyncBadge> {
           '强制从云端全量拉取',
           icon: AetherIcons.refresh,
           onPressed: () async {
+            if (controller.isSyncingGitHub) return;
             try {
               final count = await controller.pullProjectsFromGitHub(
                 forceFullPull: true,

@@ -1483,8 +1483,14 @@ void main() {
       storage.loadedProjectIds.clear();
       storage.projectExistsCallIds.clear();
 
+      var notifyCount = 0;
+      void onNotify() => notifyCount++;
+      ctrl.addListener(onNotify);
+      addTearDown(() => ctrl.removeListener(onNotify));
+
       final count = await ctrl.pullProjectsFromGitHub();
       expect(count, 6);
+      expect(notifyCount, greaterThanOrEqualTo(1));
       // 全程不应触发任何完整 JSON 反序列化
       expect(storage.loadedProjectIds, isEmpty);
       // 活动项目 proj_light_0 直接命中内存快路径，不走磁盘存在性校验

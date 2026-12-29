@@ -1147,9 +1147,7 @@ extension MindMapControllerGitHubSync on MindMapController {
         summary: summaryText,
       );
       await _persistSyncStateImmediately();
-      if (pulled.isNotEmpty || _pendingSyncConflict != previousConflict) {
-        _safeNotify();
-      }
+      _safeNotify();
       return totalSyncedCount;
     } catch (e) {
       _recordSyncAudit(
