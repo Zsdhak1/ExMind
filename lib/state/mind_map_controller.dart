@@ -29,6 +29,7 @@ import '../services/ai_document_reader_service.dart';
 import '../services/ai_service.dart';
 import '../services/attachment_service.dart';
 import '../services/github_sync_service.dart';
+import '../services/global_search_service.dart';
 import '../services/harness_bridge_service.dart';
 import '../services/media_preview_service.dart';
 import '../services/online_file_service.dart';
@@ -329,6 +330,7 @@ class MindMapController extends ChangeNotifier {
       await _storage.saveProject(next);
       _projectPreviewCache.remove(id);
       _nonActiveDeliverablesCache.remove(id);
+      GlobalSearchService.invalidateProjectCache(this, id);
       _index = _index.copyWith(
         projects: [
           for (final item in _index.projects)
@@ -372,6 +374,7 @@ class MindMapController extends ChangeNotifier {
     _index = loaded;
     _projectPreviewCache.clear();
     _nonActiveDeliverablesCache.clear();
+    GlobalSearchService.clearCache(this);
     _activeProject = project;
     editingNodeId = null;
     editingReplaceInitialText = null;
@@ -1025,13 +1028,18 @@ class MindMapController extends ChangeNotifier {
   }
 
   /// 按需读取项目完整快照（供主页卡片实时绘制微缩矢量导图），基于 updatedAt 自动缓存。
-  Future<MindMapProject?> loadProjectSnapshot(String projectId) async {
+  Future<MindMapProject?> loadProjectSnapshot(
+    String projectId, {
+    bool cachePreview = true,
+  }) async {
     final active = _activeProject;
     if (active != null && active.id == projectId) {
-      _projectPreviewCache.put(projectId, (
-        updatedAt: active.updatedAt,
-        project: active,
-      ));
+      if (cachePreview) {
+        _projectPreviewCache.put(projectId, (
+          updatedAt: active.updatedAt,
+          project: active,
+        ));
+      }
       return active;
     }
     ProjectSummary? summary;
@@ -1047,7 +1055,7 @@ class MindMapController extends ChangeNotifier {
       return cached.project;
     }
     final loaded = await _storage.loadProject(projectId);
-    if (loaded != null) {
+    if (loaded != null && cachePreview) {
       _projectPreviewCache.put(projectId, (
         updatedAt: summary?.updatedAt ?? loaded.updatedAt,
         project: loaded,
@@ -1386,6 +1394,7 @@ class MindMapController extends ChangeNotifier {
       _loadedChatKeys.removeWhere((key) => key.startsWith('${projectId}__'));
       _projectPreviewCache.remove(projectId);
       _nonActiveDeliverablesCache.remove(projectId);
+      GlobalSearchService.invalidateProjectCache(this, projectId);
 
       final remaining =
           _index.projects.where((p) => p.id != projectId).toList();
@@ -2114,6 +2123,7 @@ class MindMapController extends ChangeNotifier {
     _aiCancelTokens.clear();
     _aiStreamingDrafts.clear();
     _aiContextPreviewCache.clear();
+    GlobalSearchService.clearCache(this);
     _aiService.close();
     _githubSyncService.close();
     unawaited(_harnessBridge.stop());
