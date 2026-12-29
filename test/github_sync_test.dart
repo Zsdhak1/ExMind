@@ -83,6 +83,7 @@ class _FakeAndroidOAuthHelper extends GitHubOAuthHelper {
 class _MemStorage implements ProjectStorageRepository {
   ProjectIndex _index = ProjectIndex();
   final Map<String, MindMapProject> projects = <String, MindMapProject>{};
+  final List<String> savedProjectIds = <String>[];
 
   @override
   Future<void> deleteProject(String projectId) async =>
@@ -117,8 +118,10 @@ class _MemStorage implements ProjectStorageRepository {
   ) async {}
 
   @override
-  Future<void> saveProject(MindMapProject project) async =>
-      projects[project.id] = project;
+  Future<void> saveProject(MindMapProject project) async {
+    savedProjectIds.add(project.id);
+    projects[project.id] = project;
+  }
 }
 
 void main() {
@@ -957,6 +960,409 @@ void main() {
       expect(blocked.outcome, GitHubPushOutcome.failed);
       expect(blocked.message, contains('冲突项目'));
       expect(putCalled, isFalse);
+    });
+  });
+
+  group('GitHub Sync 增量 SHA 拉取与受控并发测试', () {
+    test('20 个项目中 19 个 SHA 未变时仅发 2 次 GET、仅写盘 1 次、返回 20 且保留活动项目撤销栈',
+        () async {
+      final storage = _MemStorage();
+      final remoteFiles = <String, ({String sha, MindMapProject project})>{};
+      final initialShas = <String, String>{};
+      final summaries = <ProjectSummary>[];
+
+      for (var i = 0; i < 20; i++) {
+        final id = 'proj_${i.toString().padLeft(2, '0')}';
+        final sha = 'sha_v1_$i';
+        final proj = MindMapProject.createEmpty(id: id, name: '项目 $i');
+        await storage.saveProject(proj);
+        summaries.add(
+          ProjectSummary(
+            id: id,
+            name: proj.name,
+            updatedAt: proj.updatedAt,
+            nodeCount: proj.nodes.length,
+          ),
+        );
+        initialShas[id] = sha;
+        remoteFiles['exmind-data/projects/$id.json'] = (
+          sha: sha,
+          project: proj,
+        );
+      }
+      await storage.saveIndex(
+        ProjectIndex(
+          lastActiveProjectId: 'proj_00',
+          projects: summaries,
+        ),
+      );
+
+      // 仅修改第 19 号远端项目
+      final changedRemote = MindMapProject.createEmpty(
+        id: 'proj_19',
+        name: '项目 19（云端已更新）',
+      );
+      remoteFiles['exmind-data/projects/proj_19.json'] = (
+        sha: 'sha_v2_19',
+        project: changedRemote,
+      );
+
+      final getPaths = <String>[];
+      final mockClient = MockClient((req) async {
+        if (req.method == 'GET') {
+          getPaths.add(req.url.path);
+        }
+        if (req.method == 'GET' &&
+            req.url.path ==
+                '/repos/alice/exmind-vault/contents/exmind-data/projects') {
+          final list = remoteFiles.entries
+              .map(
+                (e) => <String, dynamic>{
+                  'name': e.key.split('/').last,
+                  'path': e.key,
+                  'sha': e.value.sha,
+                },
+              )
+              .toList();
+          return http.Response(jsonEncode(list), 200);
+        }
+        const prefix = '/repos/alice/exmind-vault/contents/';
+        if (req.method == 'GET' && req.url.path.startsWith(prefix)) {
+          final relPath =
+              Uri.decodeComponent(req.url.path.substring(prefix.length));
+          final entry = remoteFiles[relPath];
+          if (entry == null) {
+            return http.Response('{"message":"Not Found"}', 404);
+          }
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'sha': entry.sha,
+              'content': base64Encode(
+                utf8.encode(jsonEncode(entry.project.toJson())),
+              ),
+            }),
+            200,
+          );
+        }
+        return http.Response('Not Found', 404);
+      });
+
+      final ctrl = MindMapController(
+        storage: storage,
+        githubSyncService: GitHubSyncService(client: mockClient),
+        persistAppearance: false,
+        enableLocalBridge: false,
+      );
+      await ctrl.initialize();
+      addTearDown(ctrl.dispose);
+
+      // 在未变动的活动项目上制造撤销历史并落盘，确保拉取时不会清空撤销栈
+      ctrl.addChildNode(ctrl.activeProject!.rootNodeId, startEdit: false);
+      await ctrl.flushSave(scheduleAutoSync: false);
+      expect(ctrl.canUndo, isTrue);
+
+      ctrl.updateGitHubSyncConfig(
+        GitHubSyncConfig(
+          enabled: true,
+          owner: 'alice',
+          repo: 'exmind-vault',
+          token: 'ghp_tok',
+          remoteShas: initialShas,
+        ),
+      );
+
+      getPaths.clear();
+      storage.savedProjectIds.clear();
+
+      final totalCount = await ctrl.pullProjectsFromGitHub();
+
+      expect(totalCount, 20);
+      expect(getPaths, hasLength(2));
+      expect(
+        getPaths.first,
+        '/repos/alice/exmind-vault/contents/exmind-data/projects',
+      );
+      expect(
+        getPaths.last,
+        '/repos/alice/exmind-vault/contents/exmind-data/projects/proj_19.json',
+      );
+      expect(storage.savedProjectIds, <String>['proj_19']);
+      expect(storage.projects['proj_19']?.name, '项目 19（云端已更新）');
+      expect(ctrl.githubSyncConfig.remoteShas['proj_19'], 'sha_v2_19');
+      expect(ctrl.canUndo, isTrue);
+    });
+
+    test('冷拉取 20 个项目时按上限 6 并发分批拉取并保持确定性顺序', () async {
+      final remoteFiles = <String, ({String sha, MindMapProject project})>{};
+      final expectedOrder = <String>[];
+      for (var i = 0; i < 20; i++) {
+        final id = 'proj_${i.toString().padLeft(2, '0')}';
+        expectedOrder.add(id);
+        remoteFiles['exmind-data/projects/$id.json'] = (
+          sha: 'sha_$i',
+          project: MindMapProject.createEmpty(id: id, name: '并发项目 $i'),
+        );
+      }
+
+      var inFlight = 0;
+      var peakConcurrency = 0;
+      const simulatedLatency = Duration(milliseconds: 35);
+
+      final mockClient = MockClient((req) async {
+        if (req.method == 'GET' &&
+            req.url.path ==
+                '/repos/alice/exmind-vault/contents/exmind-data/projects') {
+          final list = remoteFiles.entries
+              .map(
+                (e) => <String, dynamic>{
+                  'name': e.key.split('/').last,
+                  'path': e.key,
+                  'sha': e.value.sha,
+                },
+              )
+              .toList();
+          return http.Response(jsonEncode(list), 200);
+        }
+        const prefix = '/repos/alice/exmind-vault/contents/';
+        if (req.method == 'GET' && req.url.path.startsWith(prefix)) {
+          inFlight++;
+          if (inFlight > peakConcurrency) {
+            peakConcurrency = inFlight;
+          }
+          try {
+            await Future<void>.delayed(simulatedLatency);
+            final relPath =
+                Uri.decodeComponent(req.url.path.substring(prefix.length));
+            final entry = remoteFiles[relPath]!;
+            return http.Response(
+              jsonEncode(<String, dynamic>{
+                'sha': entry.sha,
+                'content': base64Encode(
+                  utf8.encode(jsonEncode(entry.project.toJson())),
+                ),
+              }),
+              200,
+            );
+          } finally {
+            inFlight--;
+          }
+        }
+        return http.Response('Not Found', 404);
+      });
+
+      final service = GitHubSyncService(client: mockClient);
+      const cfg = GitHubSyncConfig(
+        enabled: true,
+        owner: 'alice',
+        repo: 'exmind-vault',
+        token: 'ghp_tok',
+      );
+
+      final sw = Stopwatch()..start();
+      final pulled = await service.pullAllProjects(cfg);
+      sw.stop();
+
+      expect(pulled, hasLength(20));
+      expect(pulled.map((e) => e.project.id).toList(), expectedOrder);
+      expect(peakConcurrency, greaterThan(1));
+      expect(peakConcurrency, lessThanOrEqualTo(6));
+      // 20 个顺序请求至少需要 20 * 35ms = 700ms；4 批并发应远低于 550ms
+      expect(sw.elapsedMilliseconds, lessThan(550));
+    });
+
+    test('本地已删除但仍记录在 remoteShas 中的项目不会被跳过，会在拉取时恢复', () async {
+      final storage = _MemStorage();
+      final kept = MindMapProject.createEmpty(id: 'proj_kept', name: '保留项目');
+      final deleted =
+          MindMapProject.createEmpty(id: 'proj_deleted', name: '本地丢失项目');
+      await storage.saveProject(kept);
+      await storage.saveIndex(
+        ProjectIndex(
+          lastActiveProjectId: 'proj_kept',
+          projects: <ProjectSummary>[
+            ProjectSummary(
+              id: kept.id,
+              name: kept.name,
+              updatedAt: kept.updatedAt,
+              nodeCount: kept.nodes.length,
+            ),
+            // 索引里残留该 ID，但实际存储文件已被删除
+            ProjectSummary(
+              id: deleted.id,
+              name: deleted.name,
+              updatedAt: deleted.updatedAt,
+              nodeCount: deleted.nodes.length,
+            ),
+          ],
+        ),
+      );
+
+      final remoteFiles = <String, ({String sha, MindMapProject project})>{
+        'exmind-data/projects/proj_kept.json': (sha: 'sha_kept', project: kept),
+        'exmind-data/projects/proj_deleted.json': (
+          sha: 'sha_deleted',
+          project: deleted,
+        ),
+      };
+
+      final fetchedPaths = <String>[];
+      final mockClient = MockClient((req) async {
+        if (req.method == 'GET' &&
+            req.url.path ==
+                '/repos/alice/exmind-vault/contents/exmind-data/projects') {
+          final list = remoteFiles.entries
+              .map(
+                (e) => <String, dynamic>{
+                  'name': e.key.split('/').last,
+                  'path': e.key,
+                  'sha': e.value.sha,
+                },
+              )
+              .toList();
+          return http.Response(jsonEncode(list), 200);
+        }
+        const prefix = '/repos/alice/exmind-vault/contents/';
+        if (req.method == 'GET' && req.url.path.startsWith(prefix)) {
+          final relPath =
+              Uri.decodeComponent(req.url.path.substring(prefix.length));
+          fetchedPaths.add(relPath);
+          final entry = remoteFiles[relPath]!;
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'sha': entry.sha,
+              'content': base64Encode(
+                utf8.encode(jsonEncode(entry.project.toJson())),
+              ),
+            }),
+            200,
+          );
+        }
+        return http.Response('Not Found', 404);
+      });
+
+      final ctrl = MindMapController(
+        storage: storage,
+        githubSyncService: GitHubSyncService(client: mockClient),
+        persistAppearance: false,
+        enableLocalBridge: false,
+      );
+      await ctrl.initialize();
+      addTearDown(ctrl.dispose);
+
+      ctrl.updateGitHubSyncConfig(
+        const GitHubSyncConfig(
+          enabled: true,
+          owner: 'alice',
+          repo: 'exmind-vault',
+          token: 'ghp_tok',
+          remoteShas: <String, String>{
+            'proj_kept': 'sha_kept',
+            'proj_deleted': 'sha_deleted',
+          },
+        ),
+      );
+
+      final count = await ctrl.pullProjectsFromGitHub();
+      expect(count, 2);
+      expect(fetchedPaths, <String>['exmind-data/projects/proj_deleted.json']);
+      expect(storage.projects['proj_deleted']?.name, '本地丢失项目');
+      expect(ctrl.projects.any((p) => p.id == 'proj_deleted'), isTrue);
+    });
+
+    test('目录项缺失 sha、空 sha 或使用自定义文件名时正常回退下载而不跳过', () async {
+      final noShaProj =
+          MindMapProject.createEmpty(id: 'proj_no_sha', name: '缺失 SHA 项目');
+      final emptyShaProj =
+          MindMapProject.createEmpty(id: 'proj_empty_sha', name: '空 SHA 项目');
+      final customNameProj =
+          MindMapProject.createEmpty(id: 'proj_known', name: '自定义文件名项目');
+
+      final fetchedPaths = <String>[];
+      final mockClient = MockClient((req) async {
+        if (req.method == 'GET' &&
+            req.url.path ==
+                '/repos/alice/exmind-vault/contents/exmind-data/projects') {
+          return http.Response(
+            jsonEncode(<Map<String, dynamic>>[
+              <String, dynamic>{
+                'name': 'proj_no_sha.json',
+                'path': 'exmind-data/projects/proj_no_sha.json',
+              },
+              <String, dynamic>{
+                'name': 'proj_empty_sha.json',
+                'path': 'exmind-data/projects/proj_empty_sha.json',
+                'sha': '',
+              },
+              <String, dynamic>{
+                'name': 'custom_archive.json',
+                'path': 'exmind-data/projects/custom_archive.json',
+                'sha': 'sha_known',
+              },
+            ]),
+            200,
+          );
+        }
+        const prefix = '/repos/alice/exmind-vault/contents/';
+        if (req.method == 'GET' && req.url.path.startsWith(prefix)) {
+          final relPath =
+              Uri.decodeComponent(req.url.path.substring(prefix.length));
+          fetchedPaths.add(relPath);
+          final map = <String, ({String sha, MindMapProject project})>{
+            'exmind-data/projects/proj_no_sha.json': (
+              sha: 'sha_no',
+              project: noShaProj,
+            ),
+            'exmind-data/projects/proj_empty_sha.json': (
+              sha: 'sha_empty',
+              project: emptyShaProj,
+            ),
+            'exmind-data/projects/custom_archive.json': (
+              sha: 'sha_known',
+              project: customNameProj,
+            ),
+          };
+          final entry = map[relPath]!;
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'sha': entry.sha,
+              'content': base64Encode(
+                utf8.encode(jsonEncode(entry.project.toJson())),
+              ),
+            }),
+            200,
+          );
+        }
+        return http.Response('Not Found', 404);
+      });
+
+      final service = GitHubSyncService(client: mockClient);
+      final skipped = <String>[];
+      final pulled = await service.pullAllProjects(
+        const GitHubSyncConfig(
+          enabled: true,
+          owner: 'alice',
+          repo: 'exmind-vault',
+          token: 'ghp_tok',
+        ),
+        knownRemoteShas: const <String, String>{
+          'proj_no_sha': 'sha_no',
+          'proj_empty_sha': '',
+          'proj_known': 'sha_known',
+        },
+        onSkippedUnchanged: skipped.add,
+      );
+
+      expect(skipped, isEmpty);
+      expect(pulled, hasLength(3));
+      expect(fetchedPaths, <String>[
+        'exmind-data/projects/proj_no_sha.json',
+        'exmind-data/projects/proj_empty_sha.json',
+        'exmind-data/projects/custom_archive.json',
+      ]);
+      expect(
+        pulled.map((e) => e.project.id).toList(),
+        <String>['proj_no_sha', 'proj_empty_sha', 'proj_known'],
+      );
     });
   });
 }

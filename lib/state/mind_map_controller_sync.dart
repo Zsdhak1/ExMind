@@ -950,9 +950,23 @@ extension MindMapControllerGitHubSync on MindMapController {
       final activeBeforeId = _activeProject?.id;
       final activeBeforeUpdatedAt = _activeProject?.updatedAt;
       final previousConflict = _pendingSyncConflict;
+      final indexProjectIds = _index.projects.map((s) => s.id).toSet();
+      final knownRemoteShas = <String, String>{};
+      for (final entry in _githubSyncConfig.remoteShas.entries) {
+        final projectId = entry.key;
+        final sha = entry.value.trim();
+        if (sha.isEmpty || !indexProjectIds.contains(projectId)) continue;
+        if (await _storage.loadProject(projectId) != null) {
+          knownRemoteShas[projectId] = sha;
+        }
+      }
+
       final warnings = <String>[];
+      final skippedProjectIds = <String>[];
       final pulled = await _githubSyncService.pullAllProjects(
         _githubSyncConfig,
+        knownRemoteShas: knownRemoteShas,
+        onSkippedUnchanged: skippedProjectIds.add,
         onWarning: warnings.add,
       );
       final nextShas = Map<String, String>.from(_githubSyncConfig.remoteShas);
@@ -1055,6 +1069,7 @@ extension MindMapControllerGitHubSync on MindMapController {
       await _saveIndexSerialized();
       _pendingSyncConflict = nextPendingConflict;
 
+      final totalSyncedCount = pulled.length + skippedProjectIds.length;
       final details = <String>[];
       if (backupCount > 0) details.add('已备份 $backupCount 个本地冲突项目');
       if (nextPendingConflict != null) details.add('保留 1 个待处理冲突');
@@ -1062,7 +1077,7 @@ extension MindMapControllerGitHubSync on MindMapController {
       final suffix = details.isEmpty ? '' : '（${details.join('，')}）';
       _githubSyncConfig = _githubSyncConfig.copyWith(
         lastSyncedAt: DateTime.now().toUtc(),
-        lastSyncMessage: '已从 GitHub 拉取并同步 ${pulled.length} 个项目$suffix',
+        lastSyncMessage: '已从 GitHub 拉取并同步 $totalSyncedCount 个项目$suffix',
         remoteShas: Map<String, String>.unmodifiable(nextShas),
         syncedContentHashes: Map<String, String>.unmodifiable(nextHashes),
       );
@@ -1070,10 +1085,10 @@ extension MindMapControllerGitHubSync on MindMapController {
         action: SyncAuditAction.manualPull,
         projectId: _activeProject?.id,
         projectName: _activeProject?.name,
-        summary: '已从 GitHub 拉取并同步 ${pulled.length} 个项目$suffix',
+        summary: '已从 GitHub 拉取并同步 $totalSyncedCount 个项目$suffix',
       );
       await _persistSyncStateImmediately();
-      return pulled.length;
+      return totalSyncedCount;
     } catch (e) {
       _recordSyncAudit(
         action: SyncAuditAction.pullFailed,

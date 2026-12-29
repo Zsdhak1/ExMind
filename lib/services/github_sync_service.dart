@@ -692,9 +692,13 @@ class GitHubSyncService {
     );
   }
 
+  static const int _pullBatchSize = 6;
+
   /// 从 GitHub 私有库拉取 `{basePath}/projects/*.json` 下全部导图项目。
   Future<List<GitHubPulledProject>> pullAllProjects(
     GitHubSyncConfig config, {
+    Map<String, String> knownRemoteShas = const <String, String>{},
+    void Function(String projectId)? onSkippedUnchanged,
     void Function(String warning)? onWarning,
   }) async {
     if (!config.isConfigured) {
@@ -714,39 +718,66 @@ class GitHubSyncService {
     final entries = jsonDecode(listResp.body);
     if (entries is! List) return const <GitHubPulledProject>[];
 
-    final out = <GitHubPulledProject>[];
+    final toFetch = <({String name, String path})>[];
     for (final raw in entries) {
       if (raw is! Map) continue;
       final name = raw['name']?.toString() ?? '';
       final path = raw['path']?.toString() ?? '';
       if (!name.toLowerCase().endsWith('.json') || path.isEmpty) continue;
 
-      final fileState = await _fetchRemoteProjectFile(config, path);
-      if (fileState.statusCode != 200) {
-        onWarning?.call('跳过 $name：拉取失败 (${fileState.statusCode})');
-        continue;
+      final entrySha = raw['sha']?.toString().trim() ?? '';
+      if (name.endsWith('.json') && entrySha.isNotEmpty) {
+        final candidateId = name.substring(0, name.length - 5);
+        final knownSha = knownRemoteShas[candidateId]?.trim();
+        if (candidateId.isNotEmpty &&
+            knownSha != null &&
+            knownSha.isNotEmpty &&
+            knownSha == entrySha) {
+          onSkippedUnchanged?.call(candidateId);
+          continue;
+        }
       }
-      if (fileState.contentBase64 == null || fileState.contentBase64!.isEmpty) {
-        onWarning?.call('跳过 $name：远端内容为空');
-        continue;
-      }
-      final proj = fileState.project;
-      if (proj == null) {
-        onWarning?.call(
-          '跳过 $name：解析失败${fileState.decodeError == null ? '' : '（${fileState.decodeError}）'}',
-        );
-        continue;
-      }
-      if (proj.nodes.isEmpty) {
-        onWarning?.call('跳过 $name：项目无有效节点');
-        continue;
-      }
-      out.add(
-        GitHubPulledProject(
-          project: proj,
-          remoteSha: fileState.sha ?? '',
-        ),
+
+      toFetch.add((name: name, path: path));
+    }
+
+    final out = <GitHubPulledProject>[];
+    for (var i = 0; i < toFetch.length; i += _pullBatchSize) {
+      final slice =
+          toFetch.skip(i).take(_pullBatchSize).toList(growable: false);
+      final results = await Future.wait(
+        slice.map((entry) => _fetchRemoteProjectFile(config, entry.path)),
       );
+      for (var j = 0; j < slice.length; j++) {
+        final name = slice[j].name;
+        final fileState = results[j];
+        if (fileState.statusCode != 200) {
+          onWarning?.call('跳过 $name：拉取失败 (${fileState.statusCode})');
+          continue;
+        }
+        if (fileState.contentBase64 == null ||
+            fileState.contentBase64!.isEmpty) {
+          onWarning?.call('跳过 $name：远端内容为空');
+          continue;
+        }
+        final proj = fileState.project;
+        if (proj == null) {
+          onWarning?.call(
+            '跳过 $name：解析失败${fileState.decodeError == null ? '' : '（${fileState.decodeError}）'}',
+          );
+          continue;
+        }
+        if (proj.nodes.isEmpty) {
+          onWarning?.call('跳过 $name：项目无有效节点');
+          continue;
+        }
+        out.add(
+          GitHubPulledProject(
+            project: proj,
+            remoteSha: fileState.sha ?? '',
+          ),
+        );
+      }
     }
     return out;
   }
