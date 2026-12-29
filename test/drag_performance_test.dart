@@ -115,6 +115,13 @@ void main() {
       findsOneWidget,
     );
     expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('free_drag_live_nodes_layer')),
+        matching: find.byType(ExcludeSemantics),
+      ),
+      findsOneWidget,
+    );
+    expect(
       find.byKey(const ValueKey('free_drag_live_edges_layer')),
       findsOneWidget,
     );
