@@ -448,6 +448,11 @@ extension _WorkbenchCommandsExt on _WorkbenchPageState {
       return false;
     }
 
+    if (_viewMode == WorkbenchViewMode.outline ||
+        _outlineFocusScopeNode.hasFocus) {
+      return false;
+    }
+
     if (isAlt && !isPrimaryMod) {
       if (isShift && key == LogicalKeyboardKey.keyA) {
         ctrl.expandAllNodes();

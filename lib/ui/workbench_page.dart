@@ -55,6 +55,7 @@ import 'node_inspector.dart';
 import 'node_template_dialogs.dart';
 import 'onboarding_guide_sheet.dart';
 import 'onboarding_overlay_layer.dart';
+import 'outline_editor_view.dart';
 import 'project_home_page.dart';
 import 'project_todo_floating_sidebar.dart';
 import 'settings_page.dart';
@@ -342,6 +343,11 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   bool _checkedInitialShareUrl = false;
   bool _savingSharedPreview = false;
   String? _lightboxNodeId;
+  WorkbenchViewMode _viewMode = WorkbenchViewMode.canvas;
+  double _splitRatio = 0.42;
+  final FocusScopeNode _outlineFocusScopeNode =
+      FocusScopeNode(debugLabel: 'outline_editor_scope');
+  final ScrollController _outlineScrollController = ScrollController();
 
   @override
   void initState() {
@@ -518,6 +524,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     _todoSheetController.dispose();
     _stylusController.dispose();
     _viewportController.dispose();
+    _outlineFocusScopeNode.dispose();
+    _outlineScrollController.dispose();
     _shortcutFocusNode.dispose();
     super.dispose();
   }
@@ -888,6 +896,134 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     } else {
       _viewportController.centerOnNode(nodeId);
     }
+  }
+
+  void _setViewMode(WorkbenchViewMode mode) {
+    if (_viewMode == mode) return;
+    if (mode != WorkbenchViewMode.canvas && widget.controller.isEditing) {
+      widget.controller.stopEditing();
+    }
+    setState(() => _viewMode = mode);
+    _scheduleHitRegionsReport();
+  }
+
+  Widget _buildMainWorkspaceBody({
+    required BuildContext context,
+    required MindMapController ctrl,
+    required WorkbenchViewMode effectiveViewMode,
+    required Widget canvasChild,
+    required double viewportWidth,
+    required double leftOffset,
+    required double rightOffset,
+    required double topClearance,
+    required double bottomClearance,
+  }) {
+    final colors = AetherTheme.colorsOf(context);
+    final scheme = colors.scheme;
+
+    if (effectiveViewMode == WorkbenchViewMode.canvas) {
+      return KeyedSubtree(
+        key: _anchorCanvasKey,
+        child: Transform.translate(
+          offset: Offset((leftOffset - rightOffset) * 0.5, 0),
+          child: canvasChild,
+        ),
+      );
+    }
+
+    if (effectiveViewMode == WorkbenchViewMode.outline) {
+      return Stack(
+        children: [
+          Offstage(
+            offstage: true,
+            child: KeyedSubtree(
+              key: _anchorCanvasKey,
+              child: canvasChild,
+            ),
+          ),
+          Positioned.fill(
+            left: leftOffset,
+            right: rightOffset,
+            child: RepaintBoundary(
+              child: BidirectionalOutlineEditor(
+                controller: ctrl,
+                focusScopeNode: _outlineFocusScopeNode,
+                scrollController: _outlineScrollController,
+                isSplitPane: false,
+                topClearance: topClearance,
+                bottomClearance: bottomClearance,
+                onRevealOnCanvas: _focusAndRevealNode,
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
+    // 分栏模式（左侧双向大纲 + 可拖拽分隔线 + 右侧独立重绘边界画布）
+    const dividerWidth = 8.0;
+    const minPaneWidth = 280.0;
+    final availW = math.max(
+      minPaneWidth * 2 + dividerWidth,
+      viewportWidth - leftOffset - rightOffset,
+    );
+    final usableW = availW - dividerWidth;
+    final maxOutlineW = math.max(minPaneWidth, usableW - minPaneWidth);
+    final outlineW = (usableW * _splitRatio).clamp(minPaneWidth, maxOutlineW);
+
+    return Positioned.fill(
+      left: leftOffset,
+      right: rightOffset,
+      child: Row(
+        children: [
+          SizedBox(
+            width: outlineW,
+            child: RepaintBoundary(
+              child: BidirectionalOutlineEditor(
+                controller: ctrl,
+                focusScopeNode: _outlineFocusScopeNode,
+                scrollController: _outlineScrollController,
+                isSplitPane: true,
+                topClearance: topClearance + (_immersiveMode ? 0.0 : 42.0),
+                bottomClearance: bottomClearance,
+                onRevealOnCanvas: _focusAndRevealNode,
+              ),
+            ),
+          ),
+          MouseRegion(
+            cursor: SystemMouseCursors.resizeColumn,
+            child: GestureDetector(
+              key: const ValueKey('split_pane_divider'),
+              behavior: HitTestBehavior.opaque,
+              onHorizontalDragUpdate: (details) {
+                if (usableW <= 0) return;
+                final nextW =
+                    (outlineW + details.delta.dx).clamp(minPaneWidth, maxOutlineW);
+                final nextRatio = (nextW / usableW).clamp(0.22, 0.72);
+                if ((nextRatio - _splitRatio).abs() > 0.001) {
+                  setState(() => _splitRatio = nextRatio);
+                }
+              },
+              child: SizedBox(
+                width: dividerWidth,
+                child: Center(
+                  child: Container(
+                    width: 1.5,
+                    color: scheme.outlineVariant.withValues(alpha: 0.7),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: KeyedSubtree(
+              key: _anchorCanvasKey,
+              child: canvasChild,
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   void _maybeAutoStartFirstRunOnboarding() {
@@ -2173,6 +2309,9 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         Widget buildCenterPill({
           bool compact = false,
           bool ultraCompact = false,
+          WorkbenchViewMode viewMode = WorkbenchViewMode.canvas,
+          bool canSplit = true,
+          bool compactViewModeSwitcher = false,
         }) {
           return AetherWindowInteractive(
             enabled: topPillsInteractive,
@@ -2184,6 +2323,10 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                   addChildButtonKey: _anchorTopCenterAddChildKey,
                   compact: compact,
                   ultraCompact: ultraCompact,
+                  viewMode: viewMode,
+                  canSplit: canSplit,
+                  compactViewModeSwitcher: compactViewModeSwitcher,
+                  onViewModeChanged: _setViewMode,
                   onSearch: _openQuickSearch,
                   onOpenDetails: () {
                     final id = ctrl.selectedNodeId;
@@ -2729,27 +2872,57 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                         .clamp(220.0, 344.0)
                                         .toDouble();
 
+                                    final availWorkspaceW =
+                                        viewportBox.maxWidth -
+                                            leftOffset -
+                                            rightOffset;
+                                    final canSplitMode = !isPhoneMode &&
+                                        availWorkspaceW >=
+                                            kMinSplitWorkbenchWidth;
+                                    final effectiveViewMode = (!canSplitMode &&
+                                            _viewMode ==
+                                                WorkbenchViewMode.split)
+                                        ? WorkbenchViewMode.canvas
+                                        : _viewMode;
+
                                   return Stack(
                                   children: [
-                                    // 1. 无限画布层：保持固定子树结构（永不触发 GlobalKey 重挂），切画布时执行方向感知左右滑动 + 光学横向高斯模糊
-                                    Positioned.fill(
-                                      child: KeyedSubtree(
-                                        key: _anchorCanvasKey,
-                                        child: Transform.translate(
-                                          offset: Offset(
-                                            (leftOffset - rightOffset) * 0.5,
-                                            0,
-                                          ),
-                                          child: canvasChild!,
+                                    // 1. 无限画布层 / 分栏双向大纲 / 全屏大纲：保持 _stableCanvas 固定子树与独立重绘边界
+                                    if (effectiveViewMode ==
+                                        WorkbenchViewMode.split)
+                                      _buildMainWorkspaceBody(
+                                        context: context,
+                                        ctrl: ctrl,
+                                        effectiveViewMode: effectiveViewMode,
+                                        canvasChild: canvasChild!,
+                                        viewportWidth: viewportBox.maxWidth,
+                                        leftOffset: leftOffset,
+                                        rightOffset: rightOffset,
+                                        topClearance: nextClearance.top,
+                                        bottomClearance: nextClearance.bottom,
+                                      )
+                                    else
+                                      Positioned.fill(
+                                        child: _buildMainWorkspaceBody(
+                                          context: context,
+                                          ctrl: ctrl,
+                                          effectiveViewMode: effectiveViewMode,
+                                          canvasChild: canvasChild!,
+                                          viewportWidth: viewportBox.maxWidth,
+                                          leftOffset: leftOffset,
+                                          rightOffset: rightOffset,
+                                          topClearance: nextClearance.top,
+                                          bottomClearance: nextClearance.bottom,
                                         ),
                                       ),
-                                    ),
-                                    Positioned(
-                                      bottom: nextClearance.bottom + 10,
-                                      left: leftOffset + leftSafe,
-                                      right: rightOffset + rightSafe,
-                                      child: Center(child: _inkToolbar(ctrl)),
-                                    ),
+                                    if (effectiveViewMode !=
+                                        WorkbenchViewMode.outline)
+                                      Positioned(
+                                        bottom: nextClearance.bottom + 10,
+                                        left: leftOffset + leftSafe,
+                                        right: rightOffset + rightSafe,
+                                        child: Center(child: _inkToolbar(ctrl)),
+                                      ),
                                     if (project?.nodes[_pipPdfNodeId] case final MindNode pipNode)
                                       _pdfWindow(
                                         pipNode,
@@ -2812,6 +2985,14 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                                 _setFloatingTodoVisible(
                                               !_showFloatingTodoSidebar,
                                             ),
+                                            viewMode: effectiveViewMode,
+                                            onToggleOutlineMode: () =>
+                                                _setViewMode(
+                                              effectiveViewMode ==
+                                                      WorkbenchViewMode.outline
+                                                  ? WorkbenchViewMode.canvas
+                                                  : WorkbenchViewMode.outline,
+                                            ),
                                             onShareProject: () => unawaited(
                                               _openShareCurrentProject(),
                                             ),
@@ -2854,7 +3035,10 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                                     ),
                                                   ),
                                                   const SizedBox(width: 8),
-                                                  buildCenterPill(),
+                                                  buildCenterPill(
+                                                    viewMode: effectiveViewMode,
+                                                    canSplit: canSplitMode,
+                                                  ),
                                                   const SizedBox(width: 8),
                                                   Flexible(
                                                     child: Align(
@@ -2900,6 +3084,10 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                                         buildCenterPill(
                                                           compact: true,
                                                           ultraCompact: isTouch,
+                                                          viewMode:
+                                                              effectiveViewMode,
+                                                          canSplit:
+                                                              canSplitMode,
                                                         ),
                                                         const SizedBox(
                                                           width: 8,
@@ -2944,6 +3132,14 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                                             isTopCenterCompact,
                                                         ultraCompact:
                                                             isTopCenterUltraCompact,
+                                                        viewMode:
+                                                            effectiveViewMode,
+                                                        canSplit: canSplitMode,
+                                                        compactViewModeSwitcher:
+                                                            insets.availTopW <
+                                                                (isTouch
+                                                                    ? 1240.0
+                                                                    : 960.0),
                                                       ),
                                                       const SizedBox(width: 8),
                                                       buildRightPill(
@@ -3015,7 +3211,9 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                     // 4. 画布底栏：手机端改为单行上下文拇指栏（含软键盘输入辅助条）；平板/桌面保留原有双侧浮岛
                                     if (!_immersiveMode &&
                                         isPhoneMode &&
-                                        !hasMobileBottomSheetOpen)
+                                        !hasMobileBottomSheetOpen &&
+                                        effectiveViewMode !=
+                                            WorkbenchViewMode.outline)
                                       Positioned(
                                         left: leftSafe,
                                         right: rightSafe,
@@ -3191,19 +3389,21 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                                       ],
                                                     ],
                                                   ),
-                                                  Align(
-                                                    alignment:
-                                                        Alignment.centerRight,
-                                                    child:
-                                                        SingleChildScrollView(
-                                                      scrollDirection:
-                                                          Axis.horizontal,
+                                                  if (effectiveViewMode !=
+                                                      WorkbenchViewMode.outline)
+                                                    Align(
+                                                      alignment:
+                                                          Alignment.centerRight,
                                                       child:
-                                                          buildBottomRightPill(
-                                                        compact: true,
+                                                          SingleChildScrollView(
+                                                        scrollDirection:
+                                                            Axis.horizontal,
+                                                        child:
+                                                            buildBottomRightPill(
+                                                          compact: true,
+                                                        ),
                                                       ),
                                                     ),
-                                                  ),
                                                 ],
                                               )
                                             : Row(
@@ -3256,11 +3456,15 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                                       ],
                                                     ),
                                                   ),
-                                                  const SizedBox(width: 8),
-                                                  buildBottomRightPill(
-                                                    compact:
-                                                        isBottomCompactRight,
-                                                  ),
+                                                  if (effectiveViewMode !=
+                                                      WorkbenchViewMode
+                                                          .outline) ...[
+                                                    const SizedBox(width: 8),
+                                                    buildBottomRightPill(
+                                                      compact:
+                                                          isBottomCompactRight,
+                                                    ),
+                                                  ],
                                                 ],
                                               ),
                                       ),
