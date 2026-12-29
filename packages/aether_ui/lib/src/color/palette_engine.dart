@@ -179,20 +179,13 @@ final class AetherPaletteEngine {
     );
     Color neutral(int low, int high) =>
         Color(s.neutralPalette.get(dark ? low : high));
-    final surfaceContainerHigh = neutral(20, 92);
-    final outline = adjust(Color(s.outline), surfaceContainerHigh);
-    final outlineVariant = AetherColorMath.ensureContrast(
-      Color(s.outlineVariant),
-      surfaceContainerHigh,
-      3.0 + 1.5 * c,
-    );
     final scheme = ColorScheme(
       brightness: brightness,
       surface: surface,
       surfaceDim: Color(s.surfaceDim),
       surfaceBright: Color(s.surfaceBright),
-      outline: outline,
-      outlineVariant: outlineVariant,
+      outline: Color(s.outline),
+      outlineVariant: Color(s.outlineVariant),
       scrim: Color(s.scrim),
       shadow: Color(s.shadow),
       inverseSurface: Color(s.inverseSurface),
@@ -200,7 +193,7 @@ final class AetherPaletteEngine {
       surfaceContainerLowest: neutral(4, 100),
       surfaceContainerLow: neutral(11, 96),
       surfaceContainer: neutral(15, 94),
-      surfaceContainerHigh: surfaceContainerHigh,
+      surfaceContainerHigh: neutral(20, 92),
       surfaceContainerHighest: neutral(26, 90),
       onSurface: AetherColorMath.ensureContrast(
         Color(s.onSurface),
