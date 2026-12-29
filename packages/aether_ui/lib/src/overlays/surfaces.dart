@@ -1013,7 +1013,7 @@ class AetherTooltip extends StatefulWidget {
     this.maxWidth = 280,
     this.maxLines = 2,
     this.delay = const Duration(milliseconds: 280),
-    this.timeout = const Duration(milliseconds: 5000),
+    this.timeout,
     this.showArrow = true,
     this.controller,
   }) : assert(
@@ -1039,24 +1039,30 @@ class AetherTooltip extends StatefulWidget {
 }
 
 class _TooltipState extends State<AetherTooltip> {
+  static const _hoverExitGrace = Duration(milliseconds: 120);
+
   final handle = AetherOverlayController();
   final _caretState = _TooltipCaretState();
   ValueListenable<bool>? _keyboard;
   Timer? timer;
   Timer? _timeoutTimer;
+  Timer? _exitTimer;
   bool hovered = false,
+      popupHovered = false,
       focused = false,
       suppressed = false,
       _dismissedByPress = false,
+      _dismissedByEscape = false,
       _focusFromPointer = false,
-      _tempVisible = false;
+      _tempVisible = false,
+      _listeningEscape = false;
 
   static const _enterScaleCurve = AetherOutBackCurve(1.1);
 
   bool get _shouldShow {
     if (_tempVisible) return true;
-    if (suppressed) return false;
-    final pointerHovered = hovered && !_dismissedByPress;
+    if (suppressed || _dismissedByEscape) return false;
+    final pointerHovered = (hovered || popupHovered) && !_dismissedByPress;
     final keyboardFocused =
         focused &&
         (_keyboard?.value ?? false) &&
@@ -1065,14 +1071,96 @@ class _TooltipState extends State<AetherTooltip> {
     return pointerHovered || keyboardFocused;
   }
 
+  void _attachEscapeListener() {
+    if (_listeningEscape) return;
+    _listeningEscape = true;
+    HardwareKeyboard.instance.addHandler(_onHardwareKeyEvent);
+  }
+
+  void _detachEscapeListener() {
+    if (!_listeningEscape) return;
+    _listeningEscape = false;
+    HardwareKeyboard.instance.removeHandler(_onHardwareKeyEvent);
+  }
+
+  bool _onHardwareKeyEvent(KeyEvent event) {
+    if (event is KeyDownEvent &&
+        event.logicalKey == LogicalKeyboardKey.escape) {
+      _dismissByEscape();
+    }
+    return false;
+  }
+
+  void _maybeClearEscapeDismissal() {
+    if (!hovered && !popupHovered && !focused) {
+      _dismissedByEscape = false;
+    }
+  }
+
+  void _dismissByEscape() {
+    _exitTimer?.cancel();
+    _exitTimer = null;
+    timer?.cancel();
+    _timeoutTimer?.cancel();
+    _tempVisible = false;
+    popupHovered = false;
+    _dismissedByEscape = true;
+    _detachEscapeListener();
+    handle.close();
+    _maybeClearEscapeDismissal();
+  }
+
+  void _handleOverlayChanged(bool open) {
+    if (open) {
+      _attachEscapeListener();
+      return;
+    }
+    _detachEscapeListener();
+    if (popupHovered) {
+      popupHovered = false;
+      _maybeClearEscapeDismissal();
+    }
+  }
+
+  void _scheduleHoverExit() {
+    if (!handle.isOpen || handle._owner?.isClosing == true) {
+      _exitTimer?.cancel();
+      _exitTimer = null;
+      update();
+      return;
+    }
+    if (_shouldShow) return;
+    _exitTimer?.cancel();
+    _exitTimer = Timer(_hoverExitGrace, () {
+      _exitTimer = null;
+      if (!mounted) return;
+      update();
+    });
+  }
+
+  void _onPopupEnter() {
+    _exitTimer?.cancel();
+    _exitTimer = null;
+    popupHovered = true;
+    update();
+  }
+
+  void _onPopupExit() {
+    popupHovered = false;
+    _maybeClearEscapeDismissal();
+    _scheduleHoverExit();
+  }
+
   void _openWithTimeout() {
     handle.open();
+    _attachEscapeListener();
     _timeoutTimer?.cancel();
     final t = widget.timeout;
     if (t != null && t > Duration.zero) {
       _timeoutTimer = Timer(t, () {
         if (!mounted) return;
         _tempVisible = false;
+        _detachEscapeListener();
         handle.close();
       });
     }
@@ -1080,10 +1168,13 @@ class _TooltipState extends State<AetherTooltip> {
 
   void showTemporarily(Duration duration) {
     final ms = math.max(400, duration.inMilliseconds);
+    _exitTimer?.cancel();
+    _exitTimer = null;
     timer?.cancel();
     _timeoutTimer?.cancel();
     _tempVisible = true;
     handle.open();
+    _attachEscapeListener();
     _timeoutTimer = Timer(Duration(milliseconds: ms), () {
       if (!mounted) return;
       _tempVisible = false;
@@ -1092,20 +1183,30 @@ class _TooltipState extends State<AetherTooltip> {
   }
 
   void _hideNow() {
+    _exitTimer?.cancel();
+    _exitTimer = null;
     timer?.cancel();
     _timeoutTimer?.cancel();
     _tempVisible = false;
+    popupHovered = false;
+    _detachEscapeListener();
     handle.close();
+    _maybeClearEscapeDismissal();
   }
 
   void update() {
     timer?.cancel();
     if (!_shouldShow) {
+      _exitTimer?.cancel();
+      _exitTimer = null;
       _timeoutTimer?.cancel();
+      _detachEscapeListener();
       handle.close();
       return;
     }
-    if (handle.isOpen) return;
+    _exitTimer?.cancel();
+    _exitTimer = null;
+    if (handle.isOpen && handle._owner?.isClosing != true) return;
     timer = Timer(widget.delay, _openWithTimeout);
   }
 
@@ -1142,7 +1243,9 @@ class _TooltipState extends State<AetherTooltip> {
   @override
   void dispose() {
     if (widget.controller?._state == this) widget.controller?._state = null;
+    _detachEscapeListener();
     _keyboard?.removeListener(update);
+    _exitTimer?.cancel();
     timer?.cancel();
     _timeoutTimer?.cancel();
     super.dispose();
@@ -1160,6 +1263,7 @@ class _TooltipState extends State<AetherTooltip> {
       controller: handle,
       passive: true,
       layer: AetherOverlayLayer.tooltip,
+      onChanged: _handleOverlayChanged,
       transitionDurations: const (
         enter: Duration(milliseconds: 165),
         exit: Duration(milliseconds: 85),
@@ -1192,70 +1296,80 @@ class _TooltipState extends State<AetherTooltip> {
                 maxLines: widget.maxLines,
                 overflow: overflow,
               );
-        final tipCard = Builder(
-          builder: (ctx) {
-            final lab = AetherSurfaceLab.maybeOf(ctx);
-            final mono = AetherTheme.typographyOf(ctx).monoBody;
-            final tipRadius = BorderRadius.circular(
-              AetherTheme.shapesOf(ctx).sm,
-            );
-            final row = Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                spacing: 8,
+        final tipCard = MouseRegion(
+          hitTestBehavior: HitTestBehavior.translucent,
+          onEnter: (_) => _onPopupEnter(),
+          onExit: (_) => _onPopupExit(),
+          child: Builder(
+            builder: (ctx) {
+              final lab = AetherSurfaceLab.maybeOf(ctx);
+              final mono = AetherTheme.typographyOf(ctx).monoBody;
+              final tipRadius = BorderRadius.circular(
+                AetherTheme.shapesOf(ctx).sm,
+              );
+              final row = Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 7,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 8,
+                  children: [
+                    Flexible(child: body),
+                    if (widget.shortcut != null)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: colors.inverseOnSurface.withValues(alpha: .16),
+                          borderRadius: BorderRadius.circular(5),
+                          border: Border.all(
+                            color: colors.inverseOnSurface.withValues(
+                              alpha: .24,
+                            ),
+                            width: 1,
+                          ),
+                        ),
+                        child: Text(
+                          widget.shortcut!,
+                          style: style.copyWith(
+                            fontFamily: mono.fontFamily,
+                            fontFamilyFallback: mono.fontFamilyFallback,
+                            fontSize: 11,
+                            color: colors.inverseOnSurface,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              );
+              final surface = AetherSurfaceBox(
+                lab: lab,
+                borderRadius: tipRadius,
+                fill: colors.inverseSurface,
+                height: 1.1,
+                child: row,
+              );
+              if (!widget.showArrow) return surface;
+              return Stack(
+                clipBehavior: Clip.none,
                 children: [
-                  Flexible(child: body),
-                  if (widget.shortcut != null)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 2,
+                  Positioned.fill(
+                    child: CustomPaint(
+                      painter: _TooltipCaretPainter(
+                        state: _caretState,
+                        color: colors.inverseSurface,
                       ),
-                      decoration: BoxDecoration(
-                        color: colors.inverseOnSurface.withValues(alpha: .16),
-                        borderRadius: BorderRadius.circular(5),
-                        border: Border.all(
-                          color: colors.inverseOnSurface.withValues(alpha: .24),
-                          width: 1,
-                        ),
-                      ),
-                      child: Text(
-                        widget.shortcut!,
-                        style: style.copyWith(
-                          fontFamily: mono.fontFamily,
-                          fontFamilyFallback: mono.fontFamilyFallback,
-                          fontSize: 11,
-                          color: colors.inverseOnSurface,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            );
-            final surface = AetherSurfaceBox(
-              lab: lab,
-              borderRadius: tipRadius,
-              fill: colors.inverseSurface,
-              height: 1.1,
-              child: row,
-            );
-            if (!widget.showArrow) return surface;
-            return Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Positioned.fill(
-                  child: CustomPaint(
-                    painter: _TooltipCaretPainter(
-                      state: _caretState,
-                      color: colors.inverseSurface,
                     ),
                   ),
-                ),
-                surface,
-              ],
-            );
-          },
+                  surface,
+                ],
+              );
+            },
+          ),
         );
         return ListenableBuilder(
           listenable: owner.width,
@@ -1310,20 +1424,34 @@ class _TooltipState extends State<AetherTooltip> {
           },
           child: Focus(
             canRequestFocus: false,
+            onKeyEvent: (_, event) {
+              if (event is KeyDownEvent &&
+                  event.logicalKey == LogicalKeyboardKey.escape &&
+                  (handle.isOpen || timer != null)) {
+                _dismissByEscape();
+              }
+              return KeyEventResult.ignored;
+            },
             onFocusChange: (v) {
               focused = v;
-              if (!v) _focusFromPointer = false;
+              if (!v) {
+                _focusFromPointer = false;
+                _maybeClearEscapeDismissal();
+              }
               update();
             },
             child: MouseRegion(
               onEnter: (_) {
+                _exitTimer?.cancel();
+                _exitTimer = null;
                 hovered = true;
                 update();
               },
               onExit: (_) {
                 hovered = false;
                 _dismissedByPress = false;
-                update();
+                _maybeClearEscapeDismissal();
+                _scheduleHoverExit();
               },
               child: widget.child,
             ),
