@@ -15,16 +15,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
-String _decodeUtf16LeBase64(String b64) {
-  final bytes = base64Decode(b64);
-  expect(bytes.length.isEven, true);
-  final units = List<int>.generate(
-    bytes.length ~/ 2,
-    (i) => bytes[i * 2] | (bytes[i * 2 + 1] << 8),
-  );
-  return String.fromCharCodes(units);
-}
-
 class _SpyHttpClient extends http.BaseClient {
   bool closed = false;
 
@@ -41,47 +31,28 @@ class _SpyHttpClient extends http.BaseClient {
 }
 
 void main() {
-  group('Windows 附件打开脚本与 UTF-16LE Base64 编码测试', () {
-    test('正确转义含空格、中文与单引号的本地文件路径并往返编码', () {
-      const path = r"C:\Users\O'Brien\我的文档\project plan'2026.pdf";
-      final script = IoAttachmentService.buildWindowsOpenFileScript(path);
+  group('Windows 附件打开与资源管理器定位命令测试', () {
+    test('打开命令使用 -FilePath \$env:EXMIND_TARGET 且不再使用 -LiteralPath', () {
       expect(
-        script,
-        r"Start-Process -LiteralPath 'C:\Users\O''Brien\我的文档\project plan''2026.pdf'",
+        IoAttachmentService.windowsOpenCommand,
+        r'Start-Process -FilePath $env:EXMIND_TARGET',
       );
-
-      final encoded = IoAttachmentService.encodePowerShellUtf16Base64(script);
-      expect(_decodeUtf16LeBase64(encoded), script);
+      expect(
+        IoAttachmentService.windowsOpenCommand,
+        isNot(contains('-LiteralPath')),
+      );
     });
 
-    test('正确生成并编码 http/https URL 打开脚本', () {
-      final uri = Uri.parse("https://example.com/docs?q=O'Brien&lang=zh");
-      final script = IoAttachmentService.buildWindowsOpenUrlScript(uri);
-      expect(
-        script,
-        "Start-Process -FilePath '${uri.toString().replaceAll("'", "''")}'",
-      );
+    test('资源管理器定位命令通过环境变量传参并为含逗号路径加引号', () {
+      final fileScript =
+          IoAttachmentService.buildWindowsRevealScript(isFile: true);
+      expect(fileScript, contains(r'$env:EXMIND_TARGET'));
+      expect(fileScript, contains(r'''('/select,"' + $env:EXMIND_TARGET + '"')'''));
 
-      final encoded = IoAttachmentService.encodePowerShellUtf16Base64(script);
-      expect(_decodeUtf16LeBase64(encoded), script);
-    });
-
-    test('正确转义含 Unicode 弯引号（U+2018/2019/201A/201B）的路径与 URL', () {
-      const path = 'C:\\Docs\\a\u2018b\u2019c\u201Ad\u201Be.pdf';
-      final fileScript = IoAttachmentService.buildWindowsOpenFileScript(path);
-      expect(
-        fileScript,
-        "Start-Process -LiteralPath 'C:\\Docs\\a\u2018\u2018b\u2019\u2019c\u201A\u201Ad\u201B\u201Be.pdf'",
-      );
-
-      final uri = Uri.https('example.com', '/doc', <String, String>{
-        'q': 'x\u2019y',
-      });
-      final urlScript = IoAttachmentService.buildWindowsOpenUrlScript(uri);
-      expect(
-        urlScript,
-        "Start-Process -FilePath '${uri.toString().replaceAll('\u2019', '\u2019\u2019')}'",
-      );
+      final dirScript =
+          IoAttachmentService.buildWindowsRevealScript(isFile: false);
+      expect(dirScript, contains(r'$env:EXMIND_TARGET'));
+      expect(dirScript, contains(r'''('"' + $env:EXMIND_TARGET + '"')'''));
     });
   });
 

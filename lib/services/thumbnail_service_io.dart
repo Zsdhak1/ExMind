@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/painting.dart';
 
+import 'file_path_security.dart';
 import 'media_preview_service.dart';
 import 'thumbnail_service.dart';
 
@@ -163,6 +164,9 @@ class IoThumbnailService extends BaseThumbnailService {
   }) async {
     final trimmed = localPath.trim();
     if (trimmed.isEmpty) return null;
+    if (!FilePathSecurity.validateLocalPathForRead(trimmed).isAllowed) {
+      return null;
+    }
     try {
       final file = File(trimmed);
       if (!await file.exists()) return null;

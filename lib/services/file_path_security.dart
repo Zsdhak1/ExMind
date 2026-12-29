@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 /// 本地路径与文件类型校验结果。
 class PathValidationResult {
   const PathValidationResult.ok()
@@ -168,12 +166,25 @@ abstract final class FilePathSecurity {
     return stripTrailingDotsAndWhitespace(cleaned);
   }
 
-  /// 判断路径是否包含 NTFS Alternate Data Stream（ADS）后缀（如 `doc.pdf::$DATA`、`file.txt:hidden`）。
+  /// 判断路径是否包含 NTFS Alternate Data Stream（ADS）后缀（如 `doc.pdf::$DATA`、`C:\file.txt:hidden`）。
   ///
-  /// 会保留 Windows 盘符前缀（如 `C:`、`G:`），仅检查盘符以外路径段中的冒号。
+  /// 始终拦截任意位置的 `::$DATA`（不区分大小写）；仅在 Windows 风格路径（含 `\` 或以盘符 `X:` 开头）下
+  /// 将盘符以外路径段中的冒号视作 NTFS ADS，保留 POSIX 文件名（如 `/Users/alice/meeting 10:30.pdf`）。
   static bool hasNtfsAdsSuffix(String rawPath) {
     final trimmed = rawPath.trim();
     if (trimmed.isEmpty) return false;
+    if (trimmed.toLowerCase().contains(r'::$data')) {
+      return true;
+    }
+    final isWindowsStyle = trimmed.contains('\\') ||
+        (trimmed.length >= 2 &&
+            trimmed.codeUnitAt(1) == 0x3A &&
+            ((trimmed.codeUnitAt(0) >= 0x41 && trimmed.codeUnitAt(0) <= 0x5A) ||
+                (trimmed.codeUnitAt(0) >= 0x61 &&
+                    trimmed.codeUnitAt(0) <= 0x7A)));
+    if (!isWindowsStyle) {
+      return false;
+    }
     final normalized = trimmed.replaceAll('\\', '/');
     final segments = normalized.split('/');
     for (var i = 0; i < segments.length; i++) {
@@ -214,6 +225,11 @@ abstract final class FilePathSecurity {
     }
     if (isBlockedUncOrDevicePath(trimmed)) {
       return const PathValidationResult.blocked('出于安全策略，已阻止访问网络共享或设备路径');
+    }
+    if (hasNtfsAdsSuffix(trimmed)) {
+      return const PathValidationResult.blocked(
+        '出于安全策略，已阻止包含 NTFS 备用数据流的路径',
+      );
     }
     return const PathValidationResult.ok();
   }
@@ -277,13 +293,28 @@ abstract final class FilePathSecurity {
     );
   }
 
+  static dynamic _deepCloneJsonValue(dynamic value) {
+    if (value is Map) {
+      return <String, dynamic>{
+        for (final entry in value.entries)
+          entry.key.toString(): _deepCloneJsonValue(entry.value),
+      };
+    }
+    if (value is List) {
+      return <dynamic>[
+        for (final item in value) _deepCloneJsonValue(item),
+      ];
+    }
+    return value;
+  }
+
   static Map<String, dynamic> _sanitizeProjectJson(
     Map<String, dynamic> rawProjectJson, {
     required bool stripAllLocalPaths,
     required bool stripSharePrivateFields,
   }) {
     final cloned =
-        jsonDecode(jsonEncode(rawProjectJson)) as Map<String, dynamic>;
+        _deepCloneJsonValue(rawProjectJson) as Map<String, dynamic>;
     _sanitizeNodesMap(
       cloned['nodes'],
       stripAllLocalPaths: stripAllLocalPaths,

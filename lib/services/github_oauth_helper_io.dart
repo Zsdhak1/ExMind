@@ -2,8 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:url_launcher/url_launcher.dart';
+
 import 'android_platform_bridge.dart';
-import 'attachment_service_io.dart';
 import 'github_oauth_helper.dart';
 
 GitHubOAuthHelper createPlatformGitHubOAuthHelper() => _IoGitHubOAuthHelper();
@@ -76,19 +77,7 @@ class _IoGitHubOAuthHelper extends GitHubOAuthHelper {
       if (Platform.isAndroid) {
         return await AndroidPlatformBridge.openExternalUrl(uri.toString());
       } else if (Platform.isWindows) {
-        final encoded = IoAttachmentService.encodePowerShellUtf16Base64(
-          IoAttachmentService.buildWindowsOpenUrlScript(uri),
-        );
-        final res = await Process.run(
-          'powershell',
-          <String>[
-            '-NoProfile',
-            '-NonInteractive',
-            '-EncodedCommand',
-            encoded,
-          ],
-        );
-        return res.exitCode == 0;
+        return await launchUrl(uri, mode: LaunchMode.externalApplication);
       } else if (Platform.isMacOS) {
         final res = await Process.run('open', <String>[uri.toString()]);
         return res.exitCode == 0;

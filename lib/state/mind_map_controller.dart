@@ -530,8 +530,24 @@ class MindMapController extends ChangeNotifier {
     }
     if (_hasDirtyChanges || hasPendingAutoSyncPush) return true;
     final baselineHash = _githubSyncConfig.syncedContentHashes[active.id];
-    if (baselineHash == null || baselineHash.isEmpty) return false;
-    return computeProjectSemanticHash(active) != baselineHash;
+    if (baselineHash == null || baselineHash.isEmpty) {
+      return !_githubSyncConfig.remoteShas.containsKey(active.id);
+    }
+    return _semanticHashOf(active) != baselineHash;
+  }
+
+  MindMapProject? _lastHashedProject;
+  String? _lastHashedProjectValue;
+
+  String _semanticHashOf(MindMapProject project) {
+    if (identical(_lastHashedProject, project) &&
+        _lastHashedProjectValue != null) {
+      return _lastHashedProjectValue!;
+    }
+    final hash = computeProjectSemanticHash(project);
+    _lastHashedProject = project;
+    _lastHashedProjectValue = hash;
+    return hash;
   }
 
   List<ShareLinkRecord> get shareLinkRecords =>
@@ -608,12 +624,20 @@ class MindMapController extends ChangeNotifier {
 
   Timer? _appearanceSaveTimer;
   Timer? _surfaceSaveTimer;
+  Future<void>? _appearanceLoadFuture;
+  Future<void> _appearanceSaveChain = Future<void>.value();
   bool _webEphemeralCredentials = false;
   String? _credentialStorageWarning;
   int _credentialWarningRevision = 0;
   bool _hadStoredAiSecret = false;
   bool _hadStoredGitHubSecret = false;
   bool _hadStoredShareSecret = false;
+  bool _aiSecretReadFailed = false;
+  bool _githubSecretReadFailed = false;
+  bool _shareSecretReadFailed = false;
+  bool _aiSecretDirtyInSession = false;
+  bool _githubSecretDirtyInSession = false;
+  bool _shareSecretDirtyInSession = false;
 
   MindMapProject? _freeDragStartSnapshot;
   String? _freeDragNodeId;
@@ -737,6 +761,13 @@ class MindMapController extends ChangeNotifier {
   String? get lastCopiedPlainText => _lastCopiedPlainText;
 
   ProjectIndex get index => _index;
+  ProjectSummary? findProjectSummary(String projectId) {
+    for (final p in _index.projects) {
+      if (p.id == projectId) return p;
+    }
+    return null;
+  }
+
   List<ProjectSummary> get allProjects => _index.projects;
   List<ProjectSummary> get projects =>
       _index.projects.where((p) => p.isActive).toList(growable: false);
@@ -990,7 +1021,8 @@ class MindMapController extends ChangeNotifier {
     notifyListeners();
 
     try {
-      await _loadAppearancePrefs();
+      _appearanceLoadFuture = _loadAppearancePrefs();
+      await _appearanceLoadFuture;
       storageDescription = await _storage.getStorageDescription();
       final loadedIndex = await _storage.loadIndex();
       _index = loadedIndex;
@@ -1325,6 +1357,9 @@ class MindMapController extends ChangeNotifier {
       );
       await _storage.saveProject(renamed);
       _projectPreviewCache.put(projectId, (updatedAt: now, project: renamed));
+      _nonActiveDeliverablesCache.remove(projectId);
+      GlobalSearchService.invalidateProjectCache(this, projectId);
+      _bumpProjectRevision(projectId);
       final updatedList = _index.projects.map((p) {
         if (p.id != projectId) return p;
         return p.copyWith(
@@ -1939,6 +1974,12 @@ class MindMapController extends ChangeNotifier {
     }
   }
 
+  int _bumpProjectRevision(String projectId) {
+    final next = (_projectRevisions[projectId] ?? 1) + 1;
+    _projectRevisions[projectId] = next;
+    return next;
+  }
+
   void _bumpRevisionAndPublish(
     String eventType, {
     String? projectId,
@@ -1949,8 +1990,7 @@ class MindMapController extends ChangeNotifier {
     final effectiveProjectId = projectId ?? _activeProject?.id;
     int? projectRev;
     if (effectiveProjectId != null && effectiveProjectId.isNotEmpty) {
-      projectRev = (_projectRevisions[effectiveProjectId] ?? 1) + 1;
-      _projectRevisions[effectiveProjectId] = projectRev;
+      projectRev = _bumpProjectRevision(effectiveProjectId);
     }
     try {
       _harnessBridge.publishEvent(<String, dynamic>{
@@ -2181,6 +2221,8 @@ class MindMapController extends ChangeNotifier {
     _aiCancelTokens.clear();
     _aiStreamingDrafts.clear();
     _aiContextPreviewCache.clear();
+    _lastHashedProject = null;
+    _lastHashedProjectValue = null;
     GlobalSearchService.clearCache(this);
     _aiService.close();
     _githubSyncService.close();

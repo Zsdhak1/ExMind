@@ -363,8 +363,9 @@ void main() {
       await tester.pumpAndSettle();
 
       // 2) Autosave cycle: toggling isSaving true -> false triggers 0
-      //    MindMapCanvas rebuilds while save AetherBadge tone updates AND
-      //    _TopBarGitHubSyncBadge clears 「待同步」 when autoPushOnSave is off.
+      //    MindMapCanvas rebuilds while save AetherBadge tone updates; because
+      //    the new project has never been pushed to GitHub yet, 「待同步」 stays
+      //    visible until the first GitHub push in 3a succeeds.
       ctrl.renameNode(rootId, '待自动保存节点');
       await tester.pump();
       expect(find.text('待同步'), findsOneWidget);
@@ -394,8 +395,11 @@ void main() {
         savedBadges.any((b) => b.dot && b.tone == AetherTone.success),
         isTrue,
       );
-      expect(find.text('待同步'), findsNothing);
-      expect(find.text('已同步'), findsOneWidget);
+      // Local save completed, but this brand-new project has never been pushed
+      // to GitHub yet (not in remoteShas), so the cloud badge stays 「待同步」
+      // until the first push succeeds.
+      expect(find.text('待同步'), findsOneWidget);
+      expect(find.text('已同步'), findsNothing);
 
       // 3a) First GitHub push (new project added to remoteShas): notifies main
       //     controller once so home page cards refresh 「已云同步」 badge.

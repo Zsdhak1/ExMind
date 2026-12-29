@@ -611,6 +611,241 @@ void main() {
         'sha_flushed_1',
       );
     });
+
+    test('离线编辑活动项目且远端 SHA 变更时普通拉取转为冲突并保留撤销栈，forceFullPull 仍可强制恢复', () async {
+      final base = _buildBaseProject();
+      final remoteNewer = _buildDivergedRemote(base);
+      final storage = _MemStorage()..projects[base.id] = base;
+      await storage.saveIndex(
+        ProjectIndex(
+          lastActiveProjectId: base.id,
+          projects: <ProjectSummary>[
+            ProjectSummary(
+              id: base.id,
+              name: base.name,
+              updatedAt: base.updatedAt,
+              nodeCount: base.nodes.length,
+            ),
+          ],
+        ),
+      );
+
+      final mock = MockClient((req) async {
+        if (req.method == 'GET' &&
+            req.url.path.endsWith('/contents/exmind-data/projects')) {
+          return _jsonResp([
+            {
+              'name': '${base.id}.json',
+              'path': 'exmind-data/projects/${base.id}.json',
+              'sha': 'sha_remote_v2',
+            },
+          ], 200);
+        }
+        return _jsonResp({
+          'sha': 'sha_remote_v2',
+          'content': base64Encode(utf8.encode(jsonEncode(remoteNewer.toJson()))),
+        }, 200);
+      });
+
+      final ctrl = MindMapController(
+        storage: storage,
+        githubSyncService: GitHubSyncService(client: mock),
+        persistAppearance: false,
+      );
+      await ctrl.initialize();
+      addTearDown(ctrl.dispose);
+      ctrl.updateGitHubSyncConfig(
+        GitHubSyncConfig(
+          enabled: true,
+          owner: 'alice',
+          repo: 'exmind-vault',
+          token: 'ghp_tok',
+          remoteShas: <String, String>{base.id: 'sha_v1'},
+          syncedContentHashes: <String, String>{
+            base.id: computeProjectSemanticHash(base),
+          },
+        ),
+      );
+
+      ctrl.renameNode('n2', '离线本地改动');
+      await ctrl.flushSave(scheduleAutoSync: false);
+      expect(ctrl.canUndo, isTrue);
+
+      await ctrl.pullProjectsFromGitHub();
+      expect(ctrl.hasPendingSyncConflict, isTrue);
+      expect(ctrl.pendingSyncConflict?.projectId, base.id);
+      expect(ctrl.activeProject!.nodes['n2']!.title, '离线本地改动');
+      expect(ctrl.canUndo, isTrue);
+
+      await ctrl.pullProjectsFromGitHub(forceFullPull: true);
+      expect(ctrl.hasPendingSyncConflict, isFalse);
+      expect(ctrl.activeProject!.nodes.containsKey('n_remote'), isTrue);
+      expect(ctrl.activeProject!.nodes['n2']!.title, base.nodes['n2']!.title);
+    });
+
+    test('拉取期间并发新建的项目不会被陈旧索引快照抹除，并会清理已删项目的 SHA 记录', () async {
+      final base = _buildBaseProject();
+      final remoteUpdated = _buildDivergedRemote(base);
+      final storage = _MemStorage()..projects[base.id] = base;
+      await storage.saveIndex(
+        ProjectIndex(
+          lastActiveProjectId: base.id,
+          projects: <ProjectSummary>[
+            ProjectSummary(
+              id: base.id,
+              name: base.name,
+              updatedAt: base.updatedAt,
+              nodeCount: base.nodes.length,
+            ),
+          ],
+        ),
+      );
+
+      final gate = Completer<void>();
+      final mock = MockClient((req) async {
+        if (req.method == 'GET' &&
+            req.url.path.endsWith('/contents/exmind-data/projects')) {
+          return _jsonResp([
+            {
+              'name': '${base.id}.json',
+              'path': 'exmind-data/projects/${base.id}.json',
+              'sha': 'sha_v2',
+            },
+          ], 200);
+        }
+        await gate.future;
+        return _jsonResp({
+          'sha': 'sha_v2',
+          'content': base64Encode(utf8.encode(jsonEncode(remoteUpdated.toJson()))),
+        }, 200);
+      });
+
+      final ctrl = MindMapController(
+        storage: storage,
+        githubSyncService: GitHubSyncService(client: mock),
+        persistAppearance: false,
+      );
+      await ctrl.initialize();
+      addTearDown(ctrl.dispose);
+      ctrl.updateGitHubSyncConfig(
+        GitHubSyncConfig(
+          enabled: true,
+          owner: 'alice',
+          repo: 'exmind-vault',
+          token: 'ghp_tok',
+          remoteShas: <String, String>{
+            base.id: 'sha_v1',
+            'proj_deleted_stale': 'sha_ghost',
+          },
+          syncedContentHashes: <String, String>{
+            base.id: computeProjectSemanticHash(base),
+            'proj_deleted_stale': 'hash_ghost',
+          },
+        ),
+      );
+
+      final pullFuture = ctrl.pullProjectsFromGitHub();
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      await ctrl.createProject('并发新建项目');
+      final concurrentId = ctrl.activeProject!.id;
+      gate.complete();
+
+      await pullFuture;
+      expect(ctrl.projects.any((p) => p.id == concurrentId), isTrue);
+      expect(ctrl.projects.any((p) => p.id == base.id), isTrue);
+      expect(
+        (await storage.loadIndex()).projects.any((p) => p.id == concurrentId),
+        isTrue,
+      );
+      expect(
+        ctrl.githubSyncConfig.remoteShas.containsKey('proj_deleted_stale'),
+        isFalse,
+      );
+      expect(
+        ctrl.githubSyncConfig.syncedContentHashes
+            .containsKey('proj_deleted_stale'),
+        isFalse,
+      );
+    });
+
+    test('推送项目 B 成功时不会清除项目 A 的待处理冲突，且全新项目首次推送失败后显示未同步', () async {
+      final base = _buildBaseProject();
+      final remoteA = _buildDivergedRemote(base);
+      final storage = _MemStorage()..projects[base.id] = base;
+      await storage.saveIndex(
+        ProjectIndex(
+          lastActiveProjectId: base.id,
+          projects: <ProjectSummary>[
+            ProjectSummary(
+              id: base.id,
+              name: base.name,
+              updatedAt: base.updatedAt,
+              nodeCount: base.nodes.length,
+            ),
+          ],
+        ),
+      );
+
+      var failNextPut = false;
+      final mock = MockClient((req) async {
+        final path = req.url.path;
+        if (path.endsWith('/${base.id}.json') && req.method == 'GET') {
+          return _jsonResp({
+            'sha': 'sha_conflict_a',
+            'content': base64Encode(utf8.encode(jsonEncode(remoteA.toJson()))),
+          }, 200);
+        }
+        if (req.method == 'GET') {
+          return _jsonResp({'message': 'Not Found'}, 404);
+        }
+        if (req.method == 'PUT') {
+          if (failNextPut) {
+            return _jsonResp({'message': 'Server Error'}, 500);
+          }
+          return _jsonResp({
+            'content': {'sha': 'sha_b_synced'},
+          }, 201);
+        }
+        return _jsonResp({'message': 'unexpected'}, 500);
+      });
+
+      final ctrl = MindMapController(
+        storage: storage,
+        githubSyncService: GitHubSyncService(client: mock),
+        persistAppearance: false,
+      );
+      await ctrl.initialize();
+      addTearDown(ctrl.dispose);
+      ctrl.updateGitHubSyncConfig(
+        GitHubSyncConfig(
+          enabled: true,
+          owner: 'alice',
+          repo: 'exmind-vault',
+          token: 'ghp_tok',
+          remoteShas: <String, String>{base.id: 'sha_v1'},
+        ),
+      );
+
+      // 项目 A 触发冲突
+      final conflictRes = await ctrl.pushActiveProjectToGitHub();
+      expect(conflictRes.outcome, GitHubPushOutcome.conflict);
+      expect(ctrl.pendingSyncConflict?.projectId, base.id);
+
+      // 创建全新项目 B：首次推送失败 -> hasUnpushedActiveProjectChanges 必须为 true
+      await ctrl.createProject('项目 B');
+      failNextPut = true;
+      final failedB = await ctrl.pushActiveProjectToGitHub();
+      expect(failedB.outcome, GitHubPushOutcome.failed);
+      expect(ctrl.hasUnpushedActiveProjectChanges, isTrue);
+
+      // 再次推送项目 B 成功 -> 不得清除项目 A 的 _pendingSyncConflict
+      failNextPut = false;
+      final syncedB = await ctrl.pushActiveProjectToGitHub();
+      expect(syncedB.outcome, GitHubPushOutcome.synced);
+      expect(ctrl.hasUnpushedActiveProjectChanges, isFalse);
+      expect(ctrl.hasPendingSyncConflict, isTrue);
+      expect(ctrl.pendingSyncConflict?.projectId, base.id);
+    });
   });
 
   group('冲突差异与审计弹窗 UI 测试', () {
