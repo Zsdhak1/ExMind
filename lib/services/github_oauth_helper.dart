@@ -162,7 +162,7 @@ abstract class GitHubOAuthHelper {
     final ownsClient = client == null;
     final httpClient = client ?? http.Client();
     try {
-      final startUri = baseUri.resolve('/auth/github/native/start');
+      final startUri = baseUri.resolve('/auth/github/native/v2/start');
       final startResp = await httpClient
           .post(
             startUri,

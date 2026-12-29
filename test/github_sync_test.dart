@@ -478,7 +478,7 @@ void main() {
 
     var pollCount = 0;
     final mockClient = MockClient((req) async {
-      if (req.method == 'POST' && req.url.path == '/auth/github/native/start') {
+      if (req.method == 'POST' && req.url.path == '/auth/github/native/v2/start') {
         final body = jsonDecode(req.body) as Map<String, dynamic>;
         expect(body['platform'], 'android');
         return http.Response(
@@ -571,7 +571,7 @@ void main() {
           200,
         );
       }
-      if (req.method == 'POST' && req.url.path == '/auth/github/native/start') {
+      if (req.method == 'POST' && req.url.path == '/auth/github/native/v2/start') {
         return http.Response(
           jsonEncode(<String, dynamic>{
             'ok': true,
@@ -691,6 +691,14 @@ void main() {
     expect(find.byKey(const ValueKey('gh_native_oauth_user_code')), findsOneWidget);
     expect(find.text('B7P4-9X2M'), findsOneWidget);
     expect(helper.openedUrls, isEmpty);
+
+    final copyCodeBtn =
+        find.byKey(const ValueKey('gh_native_oauth_copy_code_btn'));
+    expect(copyCodeBtn, findsOneWidget);
+    expect(find.text('复制授权码'), findsOneWidget);
+    await tester.tap(copyCodeBtn);
+    await tester.pump();
+    expect(find.text('已复制'), findsOneWidget);
 
     final openBrowserBtn =
         find.byKey(const ValueKey('gh_native_oauth_open_browser_btn'));

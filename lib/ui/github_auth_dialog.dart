@@ -68,6 +68,8 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody>
   bool _busy = false;
   bool _waitingWebPopup = false;
   bool _waitingNativeOAuth = false;
+  bool _nativeCodeCopied = false;
+  Timer? _copyFeedbackTimer;
   String? _statusText;
   String? _errorText;
 
@@ -115,6 +117,8 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody>
     _authAttemptId++;
     _pollTimer?.cancel();
     _pollTimer = null;
+    _copyFeedbackTimer?.cancel();
+    _copyFeedbackTimer = null;
     _cliSession?.cancel();
     _nativeSession?.cancel();
     if (_waitingWebPopup) {
@@ -313,9 +317,12 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody>
       return;
     }
 
+    _copyFeedbackTimer?.cancel();
+    _copyFeedbackTimer = null;
     setState(() {
       _busy = true;
       _waitingNativeOAuth = true;
+      _nativeCodeCopied = false;
       _errorText = null;
       _userCode = null;
       _verificationUri = null;
@@ -565,6 +572,8 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody>
     _authAttemptId++;
     _pollTimer?.cancel();
     _pollTimer = null;
+    _copyFeedbackTimer?.cancel();
+    _copyFeedbackTimer = null;
     _cliSession?.cancel();
     _cliSession = null;
     _nativeSession?.cancel();
@@ -576,6 +585,7 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody>
       _busy = false;
       _waitingWebPopup = false;
       _waitingNativeOAuth = false;
+      _nativeCodeCopied = false;
       _userCode = null;
       _verificationUri = null;
       _statusText = null;
@@ -854,8 +864,10 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody>
                       if (_nativeSession != null)
                         AetherButton(
                           key: const ValueKey('gh_native_oauth_copy_code_btn'),
-                          label: '复制授权码',
-                          leadingIcon: AetherIcons.contentCopy,
+                          label: _nativeCodeCopied ? '已复制' : '复制授权码',
+                          leadingIcon: _nativeCodeCopied
+                              ? AetherIcons.check
+                              : AetherIcons.contentCopy,
                           variant: AetherButtonVariant.outlined,
                           tone: AetherTone.neutral,
                           size: AetherControlSize.small,
@@ -864,6 +876,15 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody>
                               Clipboard.setData(
                                 ClipboardData(text: _nativeSession!.userCode),
                               ),
+                            );
+                            _copyFeedbackTimer?.cancel();
+                            setState(() => _nativeCodeCopied = true);
+                            _copyFeedbackTimer = Timer(
+                              const Duration(seconds: 2),
+                              () {
+                                if (!mounted) return;
+                                setState(() => _nativeCodeCopied = false);
+                              },
                             );
                           },
                         ),

@@ -12,7 +12,13 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 from http.server import ThreadingHTTPServer
 from unittest import mock
 
-from oauth_server import OAuthConfig, ReleaseCacheStore, ShareStore, build_handler_class
+from oauth_server import (
+    OAuthConfig,
+    ReleaseCacheStore,
+    ShareStore,
+    _VerifyFailureTracker,
+    build_handler_class,
+)
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -34,9 +40,11 @@ class OAuthServerTest(unittest.TestCase):
         share_rate_limit_per_min=20,
         native_start_rate_limit_per_min=30,
         native_verify_rate_limit_per_min=30,
+        allow_legacy_native_oauth=True,
         share_file_max_bytes=15 * 1024 * 1024,
         release_fetcher=None,
         release_cache=None,
+        verify_failure_tracker=None,
     ):
         cfg = OAuthConfig(
             client_id=client_id,
@@ -54,6 +62,7 @@ class OAuthServerTest(unittest.TestCase):
             share_rate_limit_per_min=share_rate_limit_per_min,
             native_start_rate_limit_per_min=native_start_rate_limit_per_min,
             native_verify_rate_limit_per_min=native_verify_rate_limit_per_min,
+            allow_legacy_native_oauth=allow_legacy_native_oauth,
             share_file_max_bytes=share_file_max_bytes,
         )
         kw = {}
@@ -63,27 +72,36 @@ class OAuthServerTest(unittest.TestCase):
             kw["release_fetcher"] = release_fetcher
         if release_cache is not None:
             kw["release_cache"] = release_cache
+        if verify_failure_tracker is not None:
+            kw["verify_failure_tracker"] = verify_failure_tracker
         server = ThreadingHTTPServer(("127.0.0.1", 0), build_handler_class(cfg, **kw))
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         base = f"http://127.0.0.1:{server.server_port}"
         return server, base
 
-    def _fetch_verify_csrf(self, base):
-        with urlopen(f"{base}/auth/github/native/verify") as resp:
+    def _extract_verify_csrf(self, headers, html_text):
+        set_cookie = headers.get("Set-Cookie", "")
+        jar = SimpleCookie()
+        jar.load(set_cookie)
+        self.assertIn("exmind_native_verify_csrf", jar)
+        csrf_cookie = (
+            f"exmind_native_verify_csrf={jar['exmind_native_verify_csrf'].value}"
+        )
+        match = re.search(r'name="csrf_token"\s+value="([^"]+)"', html_text)
+        self.assertIsNotNone(match)
+        return csrf_cookie, match.group(1)
+
+    def _fetch_verify_csrf(self, base, *, headers=None):
+        req = Request(f"{base}/auth/github/native/verify", headers=headers or {})
+        with urlopen(req) as resp:
             self.assertEqual(resp.status, 200)
             self.assertEqual(resp.headers.get("X-Frame-Options"), "DENY")
             csp = resp.headers.get("Content-Security-Policy", "")
             self.assertIn("frame-ancestors 'none'", csp)
             html_text = resp.read().decode("utf-8")
-            set_cookie = resp.headers.get("Set-Cookie", "")
-        jar = SimpleCookie()
-        jar.load(set_cookie)
-        self.assertIn("exmind_native_verify_csrf", jar)
-        csrf_cookie = f"exmind_native_verify_csrf={jar['exmind_native_verify_csrf'].value}"
-        match = re.search(r'name="csrf_token"\s+value="([^"]+)"', html_text)
-        self.assertIsNotNone(match)
-        return csrf_cookie, match.group(1)
+            resp_headers = resp.headers
+        return self._extract_verify_csrf(resp_headers, html_text)
 
     def test_health_unconfigured(self):
         server, base = self._start_server(client_id="", client_secret="")
@@ -459,14 +477,16 @@ class OAuthServerTest(unittest.TestCase):
         server, base = self._start_server(exchanger=fake_exchange)
         opener = build_opener(_NoRedirect)
         try:
-            # 1. Health reports nativeSupported=True
+            # 1. Health reports nativeSupported=True and nativeV2Supported=True
             with urlopen(f"{base}/auth/github/health") as resp:
                 health = json.loads(resp.read().decode("utf-8"))
             self.assertTrue(health["nativeSupported"])
+            self.assertTrue(health["nativeV2Supported"])
+            self.assertTrue(health["legacyNativeSupported"])
 
-            # 2. Start native session
+            # 2. Start native v2 session
             start_req = Request(
-                f"{base}/auth/github/native/start",
+                f"{base}/auth/github/native/v2/start",
                 data=json.dumps({"platform": "android"}).encode("utf-8"),
                 method="POST",
                 headers={"Content-Type": "application/json"},
@@ -601,7 +621,7 @@ class OAuthServerTest(unittest.TestCase):
         try:
             with urlopen(
                 Request(
-                    f"{base}/auth/github/native/start",
+                    f"{base}/auth/github/native/v2/start",
                     data=json.dumps({"platform": "desktop"}).encode("utf-8"),
                     method="POST",
                     headers={"Content-Type": "application/json"},
@@ -661,10 +681,17 @@ class OAuthServerTest(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
-    def test_native_login_query_session_rejected_with_400(self):
-        server, base = self._start_server()
+    def test_legacy_native_v1_compat_and_v2_downgrade_blocked(self):
+        def fake_exchange(client_id, client_secret, code, redirect_uri):
+            return {"access_token": "gho_legacy_v1_token_111"}
+
+        server, base = self._start_server(
+            exchanger=fake_exchange,
+            allow_legacy_native_oauth=True,
+        )
         opener = build_opener(_NoRedirect)
         try:
+            # 1. Legacy v1 start returns loginUrl and works end-to-end for v1.0.1-beta.x clients
             with urlopen(
                 Request(
                     f"{base}/auth/github/native/start",
@@ -673,36 +700,121 @@ class OAuthServerTest(unittest.TestCase):
                     headers={"Content-Type": "application/json"},
                 )
             ) as resp:
-                started = json.loads(resp.read().decode("utf-8"))
-            session_id = started["sessionId"]
+                self.assertEqual(resp.status, 201)
+                v1 = json.loads(resp.read().decode("utf-8"))
+            self.assertIn("loginUrl", v1)
+            self.assertNotIn("userCode", v1)
+            v1_sid = v1["sessionId"]
 
-            with self.assertRaises(HTTPError) as ctx:
-                opener.open(f"{base}/auth/github/login?mode=native&session={session_id}")
-            self.assertEqual(ctx.exception.code, 400)
-            self.assertIsNone(ctx.exception.headers.get("Location"))
-            self.assertIsNone(ctx.exception.headers.get("Set-Cookie"))
-            body = ctx.exception.read().decode("utf-8")
-            self.assertIn("/auth/github/native/verify", body)
+            with self.assertRaises(HTTPError) as redir_ctx:
+                opener.open(f"{base}/auth/github/login?mode=native&session={v1_sid}")
+            self.assertEqual(redir_ctx.exception.code, 302)
+            state = parse_qs(urlparse(redir_ctx.exception.headers["Location"]).query)[
+                "state"
+            ][0]
+            jar = SimpleCookie()
+            for cookie_line in redir_ctx.exception.headers.get_all("Set-Cookie") or []:
+                jar.load(cookie_line)
+            cookie_header = f"exmind_oauth_state={jar['exmind_oauth_state'].value}"
+
+            with urlopen(
+                Request(
+                    f"{base}/auth/github/callback?code=v1_code&state={state}",
+                    headers={"Cookie": cookie_header},
+                )
+            ) as resp:
+                self.assertEqual(resp.status, 200)
+
+            with urlopen(
+                Request(
+                    f"{base}/auth/github/native/poll",
+                    data=json.dumps(
+                        {"sessionId": v1_sid, "pollSecret": v1["pollSecret"]}
+                    ).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+            ) as resp:
+                claimed = json.loads(resp.read().decode("utf-8"))
+            self.assertTrue(claimed["ok"])
+            self.assertEqual(claimed["status"], "authorized")
+            self.assertEqual(claimed["accessToken"], "gho_legacy_v1_token_111")
+
+            # 2. A v2 session ID MUST NOT be allowed to downgrade onto legacy /auth/github/login?mode=native
+            with urlopen(
+                Request(
+                    f"{base}/auth/github/native/v2/start",
+                    data=json.dumps({"platform": "android"}).encode("utf-8"),
+                    method="POST",
+                    headers={"Content-Type": "application/json"},
+                )
+            ) as resp:
+                v2 = json.loads(resp.read().decode("utf-8"))
+            v2_sid = v2["sessionId"]
+
+            with self.assertRaises(HTTPError) as downgrade_ctx:
+                opener.open(f"{base}/auth/github/login?mode=native&session={v2_sid}")
+            self.assertEqual(downgrade_ctx.exception.code, 400)
+            self.assertIsNone(downgrade_ctx.exception.headers.get("Location"))
+            self.assertIsNone(downgrade_ctx.exception.headers.get("Set-Cookie"))
+            self.assertIn(
+                "/auth/github/native/verify",
+                downgrade_ctx.exception.read().decode("utf-8"),
+            )
         finally:
             server.shutdown()
             server.server_close()
 
-    def test_native_verify_rejects_csrf_and_locks_out_after_5_attempts(self):
-        server, base = self._start_server()
+        # 3. Disabling allow_legacy_native_oauth rejects both v1 start (410) and v1 login (400)
+        server_off, base_off = self._start_server(allow_legacy_native_oauth=False)
+        try:
+            with self.assertRaises(HTTPError) as start_off_ctx:
+                urlopen(
+                    Request(
+                        f"{base_off}/auth/github/native/start",
+                        data=json.dumps({"platform": "android"}).encode("utf-8"),
+                        method="POST",
+                        headers={"Content-Type": "application/json"},
+                    )
+                )
+            self.assertEqual(start_off_ctx.exception.code, 410)
+
+            with self.assertRaises(HTTPError) as login_off_ctx:
+                opener.open(
+                    f"{base_off}/auth/github/login?mode=native&session=sess_legacy_disabled_1234"
+                )
+            self.assertEqual(login_off_ctx.exception.code, 400)
+            self.assertIn(
+                "/auth/github/native/verify",
+                login_off_ctx.exception.read().decode("utf-8"),
+            )
+        finally:
+            server_off.shutdown()
+            server_off.server_close()
+
+    def test_native_verify_csrf_per_ip_backoff_per_csrf_lockout_without_global_dos(self):
+        fake_now = [1000.0]
+        tracker = _VerifyFailureTracker(clock=lambda: fake_now[0])
+        server, base = self._start_server(
+            native_verify_rate_limit_per_min=100,
+            verify_failure_tracker=tracker,
+        )
         opener = build_opener(_NoRedirect)
         try:
+            # Victim starts a legitimate v2 native session
             with urlopen(
                 Request(
-                    f"{base}/auth/github/native/start",
+                    f"{base}/auth/github/native/v2/start",
                     data=json.dumps({"platform": "android"}).encode("utf-8"),
                     method="POST",
-                    headers={"Content-Type": "application/json"},
+                    headers={
+                        "Content-Type": "application/json",
+                        "X-Forwarded-For": "198.51.100.7",
+                    },
                 )
             ) as resp:
-                started = json.loads(resp.read().decode("utf-8"))
-            session_id = started["sessionId"]
-            poll_secret = started["pollSecret"]
-            valid_code = started["userCode"]
+                victim = json.loads(resp.read().decode("utf-8"))
+            victim_code = victim["userCode"]
 
             # Missing CSRF cookie -> 403
             with self.assertRaises(HTTPError) as no_cookie_ctx:
@@ -710,99 +822,175 @@ class OAuthServerTest(unittest.TestCase):
                     Request(
                         f"{base}/auth/github/native/verify",
                         data=urlencode(
-                            {"csrf_token": "anything", "user_code": valid_code}
+                            {"csrf_token": "anything", "user_code": victim_code}
                         ).encode("utf-8"),
                         method="POST",
-                        headers={"Content-Type": "application/x-www-form-urlencoded"},
+                        headers={
+                            "Content-Type": "application/x-www-form-urlencoded",
+                            "X-Forwarded-For": "203.0.113.99",
+                        },
                     )
                 )
             self.assertEqual(no_cookie_ctx.exception.code, 403)
 
             # Mismatched CSRF token -> 403
-            csrf_cookie, csrf_token = self._fetch_verify_csrf(base)
+            att_cookie, att_token = self._fetch_verify_csrf(
+                base, headers={"X-Forwarded-For": "203.0.113.99"}
+            )
             with self.assertRaises(HTTPError) as bad_csrf_ctx:
                 opener.open(
                     Request(
                         f"{base}/auth/github/native/verify",
                         data=urlencode(
-                            {"csrf_token": "wrong_token", "user_code": valid_code}
+                            {"csrf_token": "wrong_token", "user_code": victim_code}
                         ).encode("utf-8"),
                         method="POST",
                         headers={
                             "Content-Type": "application/x-www-form-urlencoded",
-                            "Cookie": csrf_cookie,
+                            "Cookie": att_cookie,
+                            "X-Forwarded-For": "203.0.113.99",
                         },
                     )
                 )
             self.assertEqual(bad_csrf_ctx.exception.code, 403)
 
-            # 4 invalid userCode attempts -> 400 each
-            for idx in range(4):
-                with self.assertRaises(HTTPError) as bad_code_ctx:
+            # Attacker submits 3 wrong codes -> 400 each, 3rd triggers 2s IP backoff
+            for idx in range(3):
+                with self.assertRaises(HTTPError) as bad_ctx:
                     opener.open(
                         Request(
                             f"{base}/auth/github/native/verify",
                             data=urlencode(
-                                {"csrf_token": csrf_token, "user_code": f"BAD0-000{idx}"}
+                                {"csrf_token": att_token, "user_code": f"BAD0-000{idx}"}
                             ).encode("utf-8"),
                             method="POST",
                             headers={
                                 "Content-Type": "application/x-www-form-urlencoded",
-                                "Cookie": csrf_cookie,
+                                "Cookie": att_cookie,
+                                "X-Forwarded-For": "203.0.113.99",
                             },
                         )
                     )
-                self.assertEqual(bad_code_ctx.exception.code, 400)
+                self.assertEqual(bad_ctx.exception.code, 400)
+                if idx == 2:
+                    self.assertEqual(bad_ctx.exception.headers.get("Retry-After"), "2")
+                att_cookie, att_token = self._extract_verify_csrf(
+                    bad_ctx.exception.headers,
+                    bad_ctx.exception.read().decode("utf-8"),
+                )
 
-            # 5th invalid userCode attempt -> locks out session with 429
-            with self.assertRaises(HTTPError) as lock_ctx:
+            # Immediate 4th attempt from attacker IP is rejected by per-IP backoff (429 + Retry-After)
+            with self.assertRaises(HTTPError) as backoff_ctx:
                 opener.open(
                     Request(
                         f"{base}/auth/github/native/verify",
                         data=urlencode(
-                            {"csrf_token": csrf_token, "user_code": "BAD0-0005"}
+                            {"csrf_token": att_token, "user_code": "BAD0-0003"}
                         ).encode("utf-8"),
                         method="POST",
                         headers={
                             "Content-Type": "application/x-www-form-urlencoded",
-                            "Cookie": csrf_cookie,
+                            "Cookie": att_cookie,
+                            "X-Forwarded-For": "203.0.113.99",
                         },
                     )
                 )
-            self.assertEqual(lock_ctx.exception.code, 429)
+            self.assertEqual(backoff_ctx.exception.code, 429)
+            self.assertEqual(backoff_ctx.exception.headers.get("Retry-After"), "2")
+            att_cookie, att_token = self._extract_verify_csrf(
+                backoff_ctx.exception.headers,
+                backoff_ctx.exception.read().decode("utf-8"),
+            )
 
-            # Valid userCode is now rejected because session was invalidated
-            with self.assertRaises(HTTPError) as after_lock_ctx:
+            # Advance clock past backoff: 4th miss -> 400 (4s backoff), advance -> 5th miss -> 429 (CSRF session locked)
+            fake_now[0] += 3.0
+            with self.assertRaises(HTTPError) as fourth_ctx:
                 opener.open(
                     Request(
                         f"{base}/auth/github/native/verify",
                         data=urlencode(
-                            {"csrf_token": csrf_token, "user_code": valid_code}
+                            {"csrf_token": att_token, "user_code": "BAD0-0004"}
                         ).encode("utf-8"),
                         method="POST",
                         headers={
                             "Content-Type": "application/x-www-form-urlencoded",
-                            "Cookie": csrf_cookie,
+                            "Cookie": att_cookie,
+                            "X-Forwarded-For": "203.0.113.99",
                         },
                     )
                 )
-            self.assertEqual(after_lock_ctx.exception.code, 400)
+            self.assertEqual(fourth_ctx.exception.code, 400)
+            self.assertEqual(fourth_ctx.exception.headers.get("Retry-After"), "4")
+            att_cookie, att_token = self._extract_verify_csrf(
+                fourth_ctx.exception.headers,
+                fourth_ctx.exception.read().decode("utf-8"),
+            )
 
-            # Polling the locked session reports error and consumes it
-            with urlopen(
-                Request(
-                    f"{base}/auth/github/native/poll",
-                    data=json.dumps(
-                        {"sessionId": session_id, "pollSecret": poll_secret}
-                    ).encode("utf-8"),
-                    method="POST",
-                    headers={"Content-Type": "application/json"},
+            fake_now[0] += 5.0
+            with self.assertRaises(HTTPError) as fifth_ctx:
+                opener.open(
+                    Request(
+                        f"{base}/auth/github/native/verify",
+                        data=urlencode(
+                            {"csrf_token": att_token, "user_code": "BAD0-0005"}
+                        ).encode("utf-8"),
+                        method="POST",
+                        headers={
+                            "Content-Type": "application/x-www-form-urlencoded",
+                            "Cookie": att_cookie,
+                            "X-Forwarded-For": "203.0.113.99",
+                        },
+                    )
                 )
-            ) as resp:
-                poll_res = json.loads(resp.read().decode("utf-8"))
-            self.assertFalse(poll_res["ok"])
-            self.assertEqual(poll_res["status"], "error")
-            self.assertIn("错误次数过多", poll_res["error"])
+            self.assertEqual(fifth_ctx.exception.code, 429)
+            att_cookie, att_token = self._extract_verify_csrf(
+                fifth_ctx.exception.headers,
+                fifth_ctx.exception.read().decode("utf-8"),
+            )
+
+            # Even after IP backoff expires, the locked CSRF session stays locked (429)
+            fake_now[0] += 30.0
+            with self.assertRaises(HTTPError) as csrf_locked_ctx:
+                opener.open(
+                    Request(
+                        f"{base}/auth/github/native/verify",
+                        data=urlencode(
+                            {"csrf_token": att_token, "user_code": victim_code}
+                        ).encode("utf-8"),
+                        method="POST",
+                        headers={
+                            "Content-Type": "application/x-www-form-urlencoded",
+                            "Cookie": att_cookie,
+                            "X-Forwarded-For": "203.0.113.99",
+                        },
+                    )
+                )
+            self.assertEqual(csrf_locked_ctx.exception.code, 429)
+
+            # CRITICAL ANTI-DOS CHECK: Victim's pending session on another IP is completely unaffected!
+            vic_cookie, vic_token = self._fetch_verify_csrf(
+                base, headers={"X-Forwarded-For": "198.51.100.7"}
+            )
+            with self.assertRaises(HTTPError) as vic_redir_ctx:
+                opener.open(
+                    Request(
+                        f"{base}/auth/github/native/verify",
+                        data=urlencode(
+                            {"csrf_token": vic_token, "user_code": victim_code}
+                        ).encode("utf-8"),
+                        method="POST",
+                        headers={
+                            "Content-Type": "application/x-www-form-urlencoded",
+                            "Cookie": vic_cookie,
+                            "X-Forwarded-For": "198.51.100.7",
+                        },
+                    )
+                )
+            self.assertEqual(vic_redir_ctx.exception.code, 302)
+            self.assertIn(
+                "https://github.com/login/oauth/authorize",
+                vic_redir_ctx.exception.headers.get("Location", ""),
+            )
         finally:
             server.shutdown()
             server.server_close()
