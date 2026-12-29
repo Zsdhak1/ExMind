@@ -9,6 +9,8 @@ import 'package:exmind/storage/storage_repository.dart';
 import 'package:exmind/theme/app_theme.dart';
 import 'package:exmind/ui/project_home_page.dart';
 import 'package:exmind/ui/project_preview_painter.dart';
+import 'package:exmind/ui/settings_page.dart';
+import 'package:exmind/ui/workbench_chrome.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -65,6 +67,28 @@ class _InMemoryStorage implements ProjectStorageRepository {
 
   @override
   Future<String> getStorageDescription() async => '内存测试存档';
+}
+
+class _TestSyncSettingsController extends MindMapController {
+  _TestSyncSettingsController({
+    required super.storage,
+    this.fakeSyncing = false,
+    this.fakeEphemeralStore = false,
+    this.fakeCredentialWarning,
+  }) : super(persistAppearance: false, enableLocalBridge: false);
+
+  final bool fakeSyncing;
+  final bool fakeEphemeralStore;
+  final String? fakeCredentialWarning;
+
+  @override
+  bool get isSyncingGitHub => fakeSyncing;
+
+  @override
+  bool get usesEphemeralCredentialStore => fakeEphemeralStore;
+
+  @override
+  String? get credentialStorageWarning => fakeCredentialWarning;
 }
 
 void main() {
@@ -522,6 +546,127 @@ void main() {
     // 标题保持单行紧凑高度，模型名位于标题下方而非右侧挤压
     expect(titleRect.height, lessThan(28));
     expect(modelRect.top, greaterThanOrEqualTo(titleRect.bottom - 2));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('pullGitHubProjectsWithToast 并发同步时展示 info 提示而非成功提示',
+      (tester) async {
+    final storage = _InMemoryStorage();
+    final ctrl = _TestSyncSettingsController(
+      storage: storage,
+      fakeSyncing: true,
+    );
+    await ctrl.initialize();
+    addTearDown(ctrl.dispose);
+
+    final aether = AppTheme.aetherData(
+      brightness: Brightness.light,
+      density: AetherDensity.standard,
+    );
+    final material = AppTheme.enhanceMaterialTheme(aether.toThemeData());
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: material,
+        home: AetherTheme(
+          data: aether,
+          child: AetherOverlayHost(
+            child: Scaffold(
+              body: Builder(
+                builder: (context) => AetherButton(
+                  key: const ValueKey('trigger_pull_btn'),
+                  label: '拉取',
+                  onPressed: () => pullGitHubProjectsWithToast(context, ctrl),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('trigger_pull_btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.text('正在同步中，请稍候'), findsOneWidget);
+    final toast = tester.widget<AetherToastBanner>(
+      find.byType(AetherToastBanner),
+    );
+    expect(toast.tone, AetherFeedbackTone.info);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('设置页渲染安全存储受限警告、临时凭证开关及强制全量拉取按钮', (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final storage = _InMemoryStorage();
+    final ctrl = _TestSyncSettingsController(
+      storage: storage,
+      fakeEphemeralStore: true,
+      fakeCredentialWarning: '系统钥匙串不可用，敏感凭证仅保留在当前会话。',
+    );
+    await ctrl.initialize();
+    addTearDown(ctrl.dispose);
+
+    final aether = AppTheme.aetherData(
+      brightness: Brightness.light,
+      density: AetherDensity.standard,
+    );
+    final material = AppTheme.enhanceMaterialTheme(aether.toThemeData());
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: material,
+        home: AetherTheme(
+          data: aether,
+          child: AetherOverlayHost(
+            child: Scaffold(
+              body: SettingsPage(controller: ctrl),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey('settings_credential_warning_alert')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('settings_web_ephemeral_credentials_switch')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+
+    // 切换至云端同步页验证强制全量拉取按钮渲染
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: material,
+        home: AetherTheme(
+          data: aether,
+          child: AetherOverlayHost(
+            child: Scaffold(
+              body: SettingsPage(
+                key: const ValueKey('settings_cloud_tab'),
+                controller: ctrl,
+                focusCloudSyncSection: true,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('gh_force_pull_btn')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

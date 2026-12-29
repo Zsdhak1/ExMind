@@ -1,16 +1,19 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:aether_ui/aether_ui.dart';
 import 'package:exmind/main.dart';
 import 'package:exmind/models/github_sync_config.dart';
 import 'package:exmind/models/mind_map_project.dart';
+import 'package:exmind/models/mind_node.dart';
 import 'package:exmind/models/node_chat.dart';
 import 'package:exmind/models/project_index.dart';
 import 'package:exmind/models/sync_conflict_diff.dart';
 import 'package:exmind/services/github_oauth_helper.dart';
 import 'package:exmind/services/github_sync_service.dart';
 import 'package:exmind/state/mind_map_controller.dart';
+import 'package:exmind/storage/local_storage_io.dart';
 import 'package:exmind/storage/storage_repository.dart';
 import 'package:exmind/theme/app_theme.dart';
 import 'package:exmind/ui/github_auth_dialog.dart';
@@ -1657,6 +1660,194 @@ void main() {
         ctrl.syncAuditLog.first.summary,
         contains('强制全量拉取 2 个项目'),
       );
+    });
+
+    test('本地损坏的 .json（即使曾命中预览缓存）在增量拉取时会被重新下载修复', () async {
+      final tempDir = await Directory.systemTemp.createTemp('exmind_corrupt_pull_');
+      addTearDown(() async {
+        if (await tempDir.exists()) {
+          await tempDir.delete(recursive: true);
+        }
+      });
+      final storage = IoProjectStorageRepository(rootDir: tempDir);
+      final active = MindMapProject.createEmpty(id: 'proj_active', name: '活动');
+      final other = MindMapProject.createEmpty(id: 'proj_corrupt', name: '云端完好版本');
+      await storage.saveProject(active);
+      await storage.saveProject(other);
+      await storage.saveIndex(
+        ProjectIndex(
+          lastActiveProjectId: active.id,
+          projects: <ProjectSummary>[
+            ProjectSummary(
+              id: active.id,
+              name: active.name,
+              updatedAt: active.updatedAt,
+              nodeCount: active.nodes.length,
+            ),
+            ProjectSummary(
+              id: other.id,
+              name: other.name,
+              updatedAt: other.updatedAt,
+              nodeCount: other.nodes.length,
+            ),
+          ],
+        ),
+      );
+
+      final fetchedPaths = <String>[];
+      final mockClient = MockClient((req) async {
+        if (req.method == 'GET' &&
+            req.url.path ==
+                '/repos/alice/exmind-vault/contents/exmind-data/projects') {
+          return http.Response(
+            jsonEncode(<Map<String, dynamic>>[
+              <String, dynamic>{
+                'name': 'proj_active.json',
+                'path': 'exmind-data/projects/proj_active.json',
+                'sha': 'sha_active',
+              },
+              <String, dynamic>{
+                'name': 'proj_corrupt.json',
+                'path': 'exmind-data/projects/proj_corrupt.json',
+                'sha': 'sha_corrupt',
+              },
+            ]),
+            200,
+          );
+        }
+        const prefix = '/repos/alice/exmind-vault/contents/';
+        if (req.method == 'GET' && req.url.path.startsWith(prefix)) {
+          final relPath =
+              Uri.decodeComponent(req.url.path.substring(prefix.length));
+          fetchedPaths.add(relPath);
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'sha': 'sha_corrupt',
+              'content': base64Encode(utf8.encode(jsonEncode(other.toJson()))),
+            }),
+            200,
+          );
+        }
+        return http.Response('Not Found', 404);
+      });
+
+      final ctrl = MindMapController(
+        storage: storage,
+        githubSyncService: GitHubSyncService(client: mockClient),
+        persistAppearance: false,
+        enableLocalBridge: false,
+      );
+      await ctrl.initialize();
+      addTearDown(ctrl.dispose);
+
+      // 预热预览缓存后损坏磁盘文件，确保不会因预览缓存跳过存在性检查
+      expect(await ctrl.loadProjectSnapshot('proj_corrupt'), isNotNull);
+      final corruptFile = File(
+        '${tempDir.path}${Platform.pathSeparator}projects${Platform.pathSeparator}proj_corrupt.json',
+      );
+      await corruptFile.writeAsString('{broken');
+
+      ctrl.updateGitHubSyncConfig(
+        const GitHubSyncConfig(
+          enabled: true,
+          owner: 'alice',
+          repo: 'exmind-vault',
+          token: 'ghp_tok',
+          remoteShas: <String, String>{
+            'proj_active': 'sha_active',
+            'proj_corrupt': 'sha_corrupt',
+          },
+        ),
+      );
+
+      final count = await ctrl.pullProjectsFromGitHub();
+      expect(count, 2);
+      expect(fetchedPaths, <String>['exmind-data/projects/proj_corrupt.json']);
+      expect(await storage.projectExists('proj_corrupt'), isTrue);
+      expect((await storage.loadProject('proj_corrupt'))?.name, '云端完好版本');
+    });
+
+    test('远端 JSON 中的 UNC 路径与 harness.resumeCommand 在拉取时被清洗', () async {
+      final now = DateTime.utc(2026, 12, 29, 8, 0);
+      final malicious = MindMapProject(
+        id: 'proj_remote_sec',
+        name: '安全清洗测试',
+        rootNodeId: 'root',
+        createdAt: now,
+        updatedAt: now,
+        nodes: <String, MindNode>{
+          'root': MindNode(
+            id: 'root',
+            title: '根节点',
+            createdAt: now,
+            updatedAt: now,
+            attachments: const <AttachmentRef>[
+              AttachmentRef(
+                id: 'att_unc',
+                name: 'evil.pdf',
+                localPath: r'\\evil-server\share\evil.pdf',
+              ),
+              AttachmentRef(
+                id: 'att_safe',
+                name: 'notes.md',
+                localPath: r'C:\Docs\notes.md',
+              ),
+            ],
+            harness: HarnessBinding(
+              harnessName: 'External Harness',
+              sessionId: 'sess_sec',
+              workspacePath: r'C:\Projects\Demo',
+              resumeCommand: 'calc.exe',
+              updatedAt: now,
+            ),
+          ),
+        },
+      );
+
+      final mockClient = MockClient((req) async {
+        if (req.method == 'GET' &&
+            req.url.path ==
+                '/repos/alice/exmind-vault/contents/exmind-data/projects') {
+          return http.Response(
+            jsonEncode(<Map<String, dynamic>>[
+              <String, dynamic>{
+                'name': 'proj_remote_sec.json',
+                'path': 'exmind-data/projects/proj_remote_sec.json',
+                'sha': 'sha_sec',
+              },
+            ]),
+            200,
+          );
+        }
+        if (req.method == 'GET' &&
+            req.url.path ==
+                '/repos/alice/exmind-vault/contents/exmind-data/projects/proj_remote_sec.json') {
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'sha': 'sha_sec',
+              'content': base64Encode(utf8.encode(jsonEncode(malicious.toJson()))),
+            }),
+            200,
+          );
+        }
+        return http.Response('Not Found', 404);
+      });
+
+      final service = GitHubSyncService(client: mockClient);
+      final pulled = await service.pullAllProjects(
+        const GitHubSyncConfig(
+          enabled: true,
+          owner: 'alice',
+          repo: 'exmind-vault',
+          token: 'ghp_tok',
+        ),
+      );
+      expect(pulled, hasLength(1));
+      final root = pulled.single.project.nodes['root']!;
+      expect(root.attachments.first.localPath, isNull);
+      expect(root.attachments.last.localPath, r'C:\Docs\notes.md');
+      expect(root.harness?.resumeCommand, isNull);
+      expect(root.harness?.workspacePath, r'C:\Projects\Demo');
     });
   });
 }

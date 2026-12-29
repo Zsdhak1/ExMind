@@ -1,5 +1,6 @@
 #include "win32_window.h"
 
+#include <cmath>
 #include <dwmapi.h>
 #include <flutter_windows.h>
 
@@ -34,7 +35,7 @@ using EnableNonClientDpiScaling = BOOL __stdcall(HWND hwnd);
 // Scale helper to convert logical scaler values to physical using passed in
 // scale factor
 int Scale(int source, double scale_factor) {
-  return static_cast<int>(source * scale_factor);
+  return static_cast<int>(std::lround(source * scale_factor));
 }
 
 // Dynamically loads the |EnableNonClientDpiScaling| from the User32 module.
@@ -164,30 +165,37 @@ bool Win32Window::CreateCentered(const std::wstring& title,
   HMONITOR monitor = GetCursorPos(&cursor_pos)
                          ? MonitorFromPoint(cursor_pos, MONITOR_DEFAULTTONEAREST)
                          : MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+  if (monitor == nullptr) {
+    return Create(title, Point(10, 10), size);
+  }
+
+  MONITORINFO monitor_info{};
+  monitor_info.cbSize = sizeof(monitor_info);
+  if (!GetMonitorInfo(monitor, &monitor_info)) {
+    return Create(title, Point(10, 10), size);
+  }
+  int work_width = monitor_info.rcWork.right - monitor_info.rcWork.left;
+  int work_height = monitor_info.rcWork.bottom - monitor_info.rcWork.top;
+  if (work_width <= 0 || work_height <= 0) {
+    return Create(title, Point(10, 10), size);
+  }
+
   UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
   double scale_factor = dpi / 96.0;
 
   int window_width = Scale(size.width, scale_factor);
   int window_height = Scale(size.height, scale_factor);
 
-  MONITORINFO monitor_info{};
-  monitor_info.cbSize = sizeof(monitor_info);
-  if (GetMonitorInfo(monitor, &monitor_info)) {
-    int work_width = monitor_info.rcWork.right - monitor_info.rcWork.left;
-    int work_height = monitor_info.rcWork.bottom - monitor_info.rcWork.top;
-    if (work_width > 0 && window_width > work_width) {
-      window_width = work_width;
-    }
-    if (work_height > 0 && window_height > work_height) {
-      window_height = work_height;
-    }
-    int pos_x = monitor_info.rcWork.left + (work_width - window_width) / 2;
-    int pos_y = monitor_info.rcWork.top + (work_height - window_height) / 2;
-    return CreateAtPhysicalBounds(title, pos_x, pos_y, window_width,
-                                  window_height);
+  if (window_width > work_width) {
+    window_width = work_width;
   }
-
-  return Create(title, Point(10, 10), size);
+  if (window_height > work_height) {
+    window_height = work_height;
+  }
+  int pos_x = monitor_info.rcWork.left + (work_width - window_width) / 2;
+  int pos_y = monitor_info.rcWork.top + (work_height - window_height) / 2;
+  return CreateAtPhysicalBounds(title, pos_x, pos_y, window_width,
+                                window_height);
 }
 
 bool Win32Window::Show() {

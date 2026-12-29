@@ -469,13 +469,15 @@ class DrillDownBreadcrumbBar extends StatelessWidget {
                   ),
                 ),
               ),
-              AetherButton(
-                key: const ValueKey('exit_drill_down_btn'),
-                label: compact ? '返回全图' : '返回全图 (Esc)',
-                variant: AetherButtonVariant.tonal,
-                tone: AetherTone.neutral,
-                size: AetherControlSize.small,
-                onPressed: onExit,
+              Flexible(
+                child: AetherButton(
+                  key: const ValueKey('exit_drill_down_btn'),
+                  label: compact ? '返回全图' : '返回全图 (Esc)',
+                  variant: AetherButtonVariant.tonal,
+                  tone: AetherTone.neutral,
+                  size: AetherControlSize.small,
+                  onPressed: onExit,
+                ),
               ),
             ],
           ),

@@ -389,12 +389,16 @@ class _ProjectTodoFloatingSidebarState extends State<ProjectTodoFloatingSidebar>
                 color: scheme.primary,
               ),
               const SizedBox(width: 6),
-              Text(
-                '项目待办',
-                style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w600,
-                  color: colors.onSurface,
+              Flexible(
+                child: Text(
+                  '项目待办',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: colors.onSurface,
+                  ),
                 ),
               ),
               const SizedBox(width: 6),
@@ -832,9 +836,83 @@ class _TodoPillContentState extends State<_TodoPillContent> {
               child: Center(
                 child: LayoutBuilder(
                   builder: (context, constraints) {
-                    final maxBadgeWidth = constraints.hasBoundedWidth
-                        ? math.max(16.0, constraints.maxWidth - 50.0)
+                    final textScaler = MediaQuery.textScalerOf(context);
+                    final textDirection = Directionality.of(context);
+                    final baseStyle = DefaultTextStyle.of(context).style;
+                    final labelStyle = baseStyle.merge(
+                      TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: colors.onSurface,
+                      ),
+                    );
+                    final badgeText = '${widget.doneCount}/${widget.totalCount}';
+                    final badgeInk = AetherTone.neutral.resolve(colors);
+                    final badgeStyle = AetherTheme.typographyOf(context)
+                        .style(
+                          AetherTypeRole.labelSmall,
+                          emphasized: true,
+                          tabularNumbers: true,
+                        )
+                        .copyWith(color: badgeInk.onBase);
+                    final labelPainter = TextPainter(
+                      text: TextSpan(text: '待办', style: labelStyle),
+                      maxLines: 1,
+                      textDirection: textDirection,
+                      textScaler: textScaler,
+                    )..layout();
+                    final badgePainter = TextPainter(
+                      text: TextSpan(text: badgeText, style: badgeStyle),
+                      maxLines: 1,
+                      textDirection: textDirection,
+                      textScaler: textScaler,
+                    )..layout();
+                    final availContentW = constraints.hasBoundedWidth
+                        ? math.max(0.0, constraints.maxWidth - 50.0)
                         : double.infinity;
+                    final minLabelWidth = constraints.hasBoundedWidth
+                        ? math.min(
+                            labelPainter.width,
+                            math.max(24.0, availContentW * 0.5),
+                          )
+                        : labelPainter.width;
+                    final maxBadgeWidth = constraints.hasBoundedWidth
+                        ? math.max(16.0, availContentW - minLabelWidth)
+                        : double.infinity;
+                    final badgeNaturalWidth = math.max(
+                      16.0,
+                      badgePainter.width + 8.0,
+                    );
+                    final useCompactBadge =
+                        badgeNaturalWidth > maxBadgeWidth ||
+                        badgePainter.height > 16.0;
+                    final badgeWidget = useCompactBadge
+                        ? AetherSurfaceBox(
+                            lab: AetherSurfaceLab.maybeOf(context),
+                            borderRadius: BorderRadius.circular(8),
+                            fill: badgeInk.base,
+                            borderWidth: 0,
+                            height: .5,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                                vertical: 1,
+                              ),
+                              child: Text(
+                                badgeText,
+                                maxLines: 1,
+                                softWrap: false,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                                style: badgeStyle,
+                              ),
+                            ),
+                          )
+                        : AetherBadge(
+                            label: badgeText,
+                            tone: AetherTone.neutral,
+                            bordered: false,
+                          );
                     return Padding(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 12,
@@ -867,11 +945,7 @@ class _TodoPillContentState extends State<_TodoPillContent> {
                             constraints: BoxConstraints(
                               maxWidth: maxBadgeWidth,
                             ),
-                            child: AetherBadge(
-                              label: '${widget.doneCount}/${widget.totalCount}',
-                              tone: AetherTone.neutral,
-                              bordered: false,
-                            ),
+                            child: badgeWidget,
                           ),
                         ],
                       ),

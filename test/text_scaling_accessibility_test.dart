@@ -8,6 +8,7 @@ import 'package:exmind/storage/storage_repository.dart';
 import 'package:exmind/ui/canvas_find_bar.dart';
 import 'package:exmind/ui/floating_pdf_pip_window.dart';
 import 'package:exmind/ui/project_todo_floating_sidebar.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -476,6 +477,260 @@ void main() {
           expect(exited, isTrue);
         }
       }
+    },
+  );
+
+  testWidgets(
+    'ProjectTodoFloatingSidebar handles 12/100 tasks at 2x scale in expanded 220dp panel and clamped 120dp pill without overflow or wrapped badge',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(360, 640));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final storage = _MemStorage();
+      final childIds = List<String>.generate(100, (i) => 't$i');
+      final nodes = <String, MindNode>{
+        'root': MindNode(
+          id: 'root',
+          title: '百项待办测试',
+          childrenIds: childIds,
+        ),
+        for (var i = 0; i < 100; i++)
+          't$i': MindNode(
+            id: 't$i',
+            parentId: 'root',
+            title: '待办事项 $i',
+            isTask: true,
+            isDone: i < 12,
+          ),
+      };
+      final proj = MindMapProject(
+        id: 'proj_todo_100',
+        name: '百项待办测试',
+        rootNodeId: 'root',
+        nodes: nodes,
+      );
+      await storage.saveProject(proj);
+      await storage.saveIndex(
+        ProjectIndex(
+          lastActiveProjectId: proj.id,
+          projects: <ProjectSummary>[
+            ProjectSummary(
+              id: proj.id,
+              name: proj.name,
+              updatedAt: proj.updatedAt,
+              nodeCount: proj.nodes.length,
+            ),
+          ],
+        ),
+      );
+      final controller = MindMapController(
+        storage: storage,
+        persistAppearance: false,
+        enableLocalBridge: false,
+      );
+      await controller.initialize();
+      addTearDown(controller.dispose);
+
+      Widget buildSidebar({
+        required bool expanded,
+        required double maxWidth,
+      }) => Stack(
+        children: [
+          Positioned(
+            left: 16,
+            top: 56,
+            child: ProjectTodoFloatingSidebar(
+              controller: controller,
+              expanded: expanded,
+              maxExpandedWidth: maxWidth,
+              maxExpandedHeight: 420.0,
+              onToggleExpanded: () {},
+              onFocusNode: (_) {},
+            ),
+          ),
+        ],
+      );
+
+      // (a) Expanded panel at 220dp width + 2.0x text scale with 12/100 tasks
+      await tester.pumpWidget(
+        _wrapScaled(
+          buildSidebar(expanded: true, maxWidth: 220.0),
+          textScaler: const TextScaler.linear(2.0),
+        ),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(
+        tester
+            .getSize(find.byKey(const ValueKey('project_todo_floating_surface')))
+            .width,
+        lessThanOrEqualTo(220.0 + 0.5),
+      );
+
+      // (b) Collapsed pill clamped to 120dp width + 2.0x text scale with 12/100 tasks
+      await tester.pumpWidget(
+        _wrapScaled(
+          buildSidebar(expanded: false, maxWidth: 120.0),
+          textScaler: const TextScaler.linear(2.0),
+        ),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+
+      final pillFinder = find.byKey(
+        const ValueKey('project_todo_floating_pill'),
+      );
+      final pillRect = tester.getRect(pillFinder);
+      expect(pillRect.width, lessThanOrEqualTo(120.0 + 0.5));
+
+      final labelFinder = find.descendant(
+        of: pillFinder,
+        matching: find.text('待办'),
+      );
+      final badgeTextFinder = find.descendant(
+        of: pillFinder,
+        matching: find.text('12/100'),
+      );
+      expect(labelFinder, findsOneWidget);
+      expect(badgeTextFinder, findsOneWidget);
+      expect(tester.getSize(labelFinder).width, greaterThan(0));
+
+      final badgeTextWidget = tester.widget<Text>(badgeTextFinder);
+      expect(badgeTextWidget.maxLines, 1);
+      final badgeTextRect = tester.getRect(badgeTextFinder);
+      expect(badgeTextRect.height, lessThanOrEqualTo(pillRect.height));
+      _expectRectInside(badgeTextRect, pillRect, reason: 'badge fits in pill');
+    },
+  );
+
+  testWidgets(
+    'FloatingPdfPipWindow compact header supports Tab + Enter/Space keyboard activation and keeps title visible with 100/200 at 2x scale',
+    (tester) async {
+      const viewport = Size(360, 640);
+      await tester.binding.setSurfaceSize(viewport);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final node = MindNode(
+        id: 'pdf_compact_kb',
+        kind: NodeKind.file,
+        title: 'Long_Report_Title_For_Compact_PiP.pdf',
+        payload: NodePayload(
+          pageCount: 200,
+          previewPage: 100,
+          onlineViewable: true,
+        ),
+      );
+
+      await tester.pumpWidget(
+        _wrapScaled(
+          Stack(
+            children: [
+              FloatingPdfPipWindow(
+                node: node,
+                viewportSize: viewport,
+                pdfStrokes: const [],
+                onChangePage: (_, {pageCount, aspectRatio}) {},
+                onAddStroke: (_) {},
+                onEraseStrokes: (_) {},
+                onCreateNodeFromPage: (_) {},
+                onExpandLightbox: () {},
+                onClose: () {},
+                onResolveOnlineFileBytes: (_) async => null,
+              ),
+            ],
+          ),
+          textScaler: const TextScaler.linear(2.0),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      final titleFinder = find.text('Long_Report_Title_For_Compact_PiP.pdf');
+      expect(titleFinder, findsOneWidget);
+      expect(tester.getSize(titleFinder).width, greaterThan(0));
+
+      final controlsBtn = find.byKey(const ValueKey('pip_window_controls_btn'));
+      expect(controlsBtn, findsOneWidget);
+
+      // Focus compact header controls trigger via Tab traversal
+      var focused = false;
+      for (var i = 0; i < 6; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+        final primary = FocusManager.instance.primaryFocus;
+        if (primary?.context != null &&
+            find
+                .descendant(
+                  of: controlsBtn,
+                  matching: find.byWidgetPredicate(
+                    (w) => w == primary!.context!.widget,
+                  ),
+                )
+                .evaluate()
+                .isNotEmpty) {
+          focused = true;
+          break;
+        }
+      }
+      expect(focused, isTrue, reason: 'Tab should focus compact PiP controls');
+
+      // Enter opens the window controls menu
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.text('移至左上角'), findsOneWidget);
+
+      // Dismiss with Escape and verify Space also opens the menu
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('移至左上角'), findsNothing);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pumpAndSettle();
+      expect(find.text('移至左上角'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'DrillDownBreadcrumbBar avoids overflow at 146dp width with 2x text scale',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(320, 640));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final nodes = <MindNode>[
+        MindNode(id: 'n1', title: '根节点项目架构总览'),
+        MindNode(id: 'n2', title: '窄视口下钻验证分支'),
+      ];
+      var exited = false;
+
+      await tester.pumpWidget(
+        _wrapScaled(
+          Align(
+            alignment: Alignment.topCenter,
+            child: SizedBox(
+              width: 146.0,
+              child: DrillDownBreadcrumbBar(
+                breadcrumb: nodes,
+                onSelectAncestor: (_) {},
+                onExit: () => exited = true,
+              ),
+            ),
+          ),
+          textScaler: const TextScaler.linear(2.0),
+        ),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+
+      final barRect = tester.getRect(
+        find.byKey(const ValueKey('drill_down_banner')),
+      );
+      final exitBtn = find.byKey(const ValueKey('exit_drill_down_btn'));
+      expect(barRect.width, lessThanOrEqualTo(146.0 + 0.5));
+      _expectRectInside(tester.getRect(exitBtn), barRect);
+
+      await tester.tap(exitBtn);
+      await tester.pump();
+      expect(exited, isTrue);
     },
   );
 }

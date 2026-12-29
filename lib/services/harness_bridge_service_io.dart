@@ -251,8 +251,10 @@ class IoHarnessBridgeService implements HarnessBridgeService {
   }
 
   bool _isAllowedLocalHost(HttpRequest request) {
-    final raw = request.headers.value('host')?.trim();
-    if (raw == null || raw.isEmpty) return false;
+    final values = request.headers['host'];
+    if (values == null || values.length != 1) return false;
+    final raw = values.single.trim();
+    if (raw.isEmpty) return false;
     String host;
     if (raw.startsWith('[')) {
       final closeBracket = raw.indexOf(']');
@@ -282,8 +284,11 @@ class IoHarnessBridgeService implements HarnessBridgeService {
   }
 
   bool _isAllowedLocalOrigin(HttpRequest request) {
-    final origin = request.headers.value('origin')?.trim();
-    if (origin == null || origin.isEmpty) return true;
+    final values = request.headers['origin'];
+    if (values == null || values.isEmpty) return true;
+    if (values.length > 1) return false;
+    final origin = values.single.trim();
+    if (origin.isEmpty) return true;
     if (_allowedOrigins.isEmpty) return false;
     final normalized = _normalizeOrigin(origin);
     if (normalized == null) return false;
@@ -309,7 +314,10 @@ class IoHarnessBridgeService implements HarnessBridgeService {
       return;
     }
 
-    final origin = request.headers.value('origin')?.trim();
+    final originValues = request.headers['origin'];
+    final origin = (originValues != null && originValues.length == 1)
+        ? originValues.single.trim()
+        : null;
     if (origin != null && origin.isNotEmpty) {
       response.headers.set('Access-Control-Allow-Origin', origin);
       response.headers.set('Vary', 'Origin');
