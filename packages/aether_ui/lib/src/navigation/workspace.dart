@@ -1875,10 +1875,31 @@ class _AppShellState extends State<AetherAppShell> {
   late bool _localInspectorVisible =
       widget.inspectorVisible ?? widget.inspector != null;
   AetherWindowSizeClass? _lastSizeClass;
+  final _inspectorOverlay = AetherOverlayController();
+  bool _inspectorOverlaySyncScheduled = false;
+  bool _targetInspectorOverlayOpen = false;
 
   bool get _effectiveInspectorVisible =>
       widget.inspector != null &&
       (widget.inspectorVisible ?? _localInspectorVisible);
+
+  void _scheduleInspectorOverlaySync(bool shouldOpen) {
+    _targetInspectorOverlayOpen = shouldOpen;
+    if (_inspectorOverlay.isOpen == shouldOpen ||
+        _inspectorOverlaySyncScheduled) {
+      return;
+    }
+    _inspectorOverlaySyncScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _inspectorOverlaySyncScheduled = false;
+      if (!mounted) return;
+      if (_targetInspectorOverlayOpen && !_inspectorOverlay.isOpen) {
+        _inspectorOverlay.open();
+      } else if (!_targetInspectorOverlayOpen && _inspectorOverlay.isOpen) {
+        _inspectorOverlay.close();
+      }
+    });
+  }
 
   void _setInspectorVisible(bool next) {
     setState(() => _localInspectorVisible = next);
@@ -1970,7 +1991,6 @@ class _AppShellState extends State<AetherAppShell> {
   @override
   Widget build(BuildContext context) {
     final c = AetherTheme.colorsOf(context);
-    final dark = c.scheme.brightness == Brightness.dark;
     return LayoutBuilder(
       builder: (context, box) {
         final layout = AetherLayoutMetrics(width: box.maxWidth);
@@ -2038,41 +2058,23 @@ class _AppShellState extends State<AetherAppShell> {
                 ],
               );
 
-        final bodyArea = compact
-            ? Stack(
-                fit: StackFit.expand,
-                children: [
-                  widget.body,
-                  if (showInspector && inspectorPane != null) ...[
-                    GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () => _setInspectorVisible(false),
-                      child: ColoredBox(
-                        color: c.scrim.withValues(alpha: dark ? 0.46 : 0.32),
-                      ),
-                    ),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: SizedBox(
-                        width: math
-                            .max(200.0, box.maxWidth * 0.85)
-                            .clamp(
-                              math.min(
-                                200.0,
-                                math.max(120.0, box.maxWidth - 48),
-                              ),
-                              widget.maxInspectorWidth,
-                            )
-                            .toDouble(),
-                        child: inspectorPane,
-                      ),
-                    ),
-                  ],
-                ],
-              )
-            : (inspectorPane == null ||
-                      layout.sizeClass.index <
-                          AetherWindowSizeClass.expanded.index
+        final overlayInspector =
+            layout.sizeClass.index < AetherWindowSizeClass.expanded.index;
+        final upperInspW = math.min(widget.maxInspectorWidth, box.maxWidth);
+        final lowerInspW = math.min(
+          upperInspW,
+          math.min(200.0, math.max(120.0, box.maxWidth - 48)),
+        );
+        final shouldOpenInspectorOverlay =
+            overlayInspector && showInspector && inspectorPane != null;
+        _scheduleInspectorOverlaySync(shouldOpenInspectorOverlay);
+        final inspectorOverlayWidth = math
+            .max(lowerInspW, box.maxWidth * 0.85)
+            .clamp(lowerInspW, upperInspW)
+            .toDouble();
+        final innerBody = overlayInspector
+            ? widget.body
+            : (inspectorPane == null
                   ? widget.body
                   : AetherSplitView(
                       tone: widget.tone,
@@ -2091,11 +2093,46 @@ class _AppShellState extends State<AetherAppShell> {
                         ),
                       ],
                     ));
+        final bodyArea = AetherOverlayAnchor(
+          controller: _inspectorOverlay,
+          layer: AetherOverlayLayer.drawer,
+          modal: true,
+          dismissible: true,
+          dismissOnOutsideClick: true,
+          morphEnabled: false,
+          onCancel: () {
+            if (_effectiveInspectorVisible) {
+              _setInspectorVisible(false);
+            }
+          },
+          builder: (context, anchor, viewport, controller) {
+            if (!overlayInspector || inspectorPane == null) {
+              return const SizedBox.shrink();
+            }
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                Positioned.fromRect(
+                  rect: anchor,
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: SizedBox(
+                      width: inspectorOverlayWidth,
+                      child: inspectorPane,
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+          child: innerBody,
+        );
 
         final content = Column(
           children: [
             ?topArea,
             Expanded(
+              key: const ValueKey('aether_app_shell_main_row'),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -2114,7 +2151,10 @@ class _AppShellState extends State<AetherAppShell> {
                       header: widget.railHeader,
                       footer: widget.railFooter,
                     ),
-                  Expanded(child: bodyArea),
+                  Expanded(
+                    key: const ValueKey('aether_app_shell_body_slot'),
+                    child: bodyArea,
+                  ),
                 ],
               ),
             ),

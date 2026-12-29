@@ -326,6 +326,61 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   bool _reduceMotion = false;
   bool _showHomePage = false;
   bool _renderedHomePage = false;
+  static final ValueNotifier<double> _zeroScrim = ValueNotifier<double>(0.0);
+  final AetherOverlayController _mobileDrawerOverlayController =
+      AetherOverlayController();
+  bool _mobileDrawerSyncScheduled = false;
+  bool _targetMobileDrawerOpen = false;
+  final AetherOverlayController _homePageOverlayController =
+      AetherOverlayController();
+  bool _homePageSyncScheduled = false;
+  bool _targetHomePageOpen = false;
+
+  void _scheduleMobileDrawerOverlaySync(bool shouldOpen) {
+    _targetMobileDrawerOpen = shouldOpen;
+    if (_mobileDrawerOverlayController.isOpen == shouldOpen ||
+        _mobileDrawerSyncScheduled) {
+      return;
+    }
+    _mobileDrawerSyncScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _mobileDrawerSyncScheduled = false;
+      if (!mounted) return;
+      if (_targetMobileDrawerOpen && !_mobileDrawerOverlayController.isOpen) {
+        _mobileDrawerOverlayController.open();
+      } else if (!_targetMobileDrawerOpen &&
+          _mobileDrawerOverlayController.isOpen) {
+        _mobileDrawerOverlayController.close();
+      }
+    });
+  }
+
+  void _scheduleHomePageOverlaySync(bool shouldOpen) {
+    _targetHomePageOpen = shouldOpen;
+    if (_homePageOverlayController.isOpen == shouldOpen ||
+        _homePageSyncScheduled) {
+      return;
+    }
+    _homePageSyncScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _homePageSyncScheduled = false;
+      if (!mounted) return;
+      if (_targetHomePageOpen && !_homePageOverlayController.isOpen) {
+        _homePageOverlayController.open();
+      } else if (!_targetHomePageOpen && _homePageOverlayController.isOpen) {
+        _homePageOverlayController.close();
+      }
+    });
+  }
+
+  void _dismissMobileDrawers() {
+    if (_showInspector) {
+      _setInspectorVisible(false);
+    }
+    if (_showLeftSidebar) {
+      _setLeftSidebarVisible(false);
+    }
+  }
   double _lastWorkbenchWidth = 1280.0;
   bool _wasKeyboardOpen = false;
 
@@ -637,9 +692,10 @@ class _WorkbenchPageState extends State<WorkbenchPage>
 
   void _setHomePageVisible(bool visible) {
     if (_showHomePage == visible) return;
-    FocusManager.instance.primaryFocus?.unfocus();
     if (visible) {
-      widget.controller.stopEditing();
+      if (widget.controller.isEditing) {
+        widget.controller.stopEditing();
+      }
       unawaited(widget.controller.flushSave());
       setState(() {
         _showHomePage = true;
@@ -1147,10 +1203,10 @@ class _WorkbenchPageState extends State<WorkbenchPage>
 
   void _closeCenterOverlay({bool forceDismissAll = false}) {
     if (_activeCenterOverlay == null) return;
-    FocusManager.instance.primaryFocus?.unfocus();
     if (!forceDismissAll &&
         _activeCenterOverlay == _CenterOverlayKind.settings &&
         _returnToDeliverablesAfterSettings) {
+      FocusManager.instance.primaryFocus?.unfocus();
       setState(() {
         _returnToDeliverablesAfterSettings = false;
         _activeCenterOverlay = _CenterOverlayKind.deliverables;
@@ -3427,29 +3483,136 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                               ),
                             ),
                           ),
-                          // 5.5 窄屏移动端侧栏半透明点击收起遮罩（覆盖式抽屉模式下轻触画布空白自动收起侧栏）
-                          if (isMobileDrawerScreen &&
-                              !_immersiveMode &&
-                              (_showLeftSidebar || _showInspector))
-                            Positioned.fill(
-                              child: GestureDetector(
-                                key: const ValueKey('mobile_side_panel_scrim'),
-                                behavior: HitTestBehavior.opaque,
-                                onTap: () {
-                                  if (_showInspector) {
-                                    _setInspectorVisible(false);
-                                  }
-                                  if (_showLeftSidebar) {
-                                    _setLeftSidebarVisible(false);
-                                  }
+                          // 5.5 窄屏移动端侧栏半透明点击收起遮罩与覆盖式抽屉（统一走 AetherOverlayAnchor 模态焦点与语义隔离）
+                          Positioned.fill(
+                            key: const ValueKey(
+                              'workbench_mobile_drawer_anchor_slot',
+                            ),
+                            child: IgnorePointer(
+                              child: Builder(
+                                builder: (context) {
+                                  final showMobileDrawerModal =
+                                      isMobileDrawerScreen &&
+                                      !_immersiveMode &&
+                                      (_showLeftSidebar || _showInspector);
+                                  _scheduleMobileDrawerOverlaySync(
+                                    showMobileDrawerModal,
+                                  );
+                                  return AetherOverlayAnchor(
+                                    controller: _mobileDrawerOverlayController,
+                                    layer: AetherOverlayLayer.drawer,
+                                    modal: true,
+                                    dismissible: true,
+                                    dismissOnOutsideClick: true,
+                                    morphEnabled: false,
+                                    scrimFactor: _zeroScrim,
+                                    onCancel: _dismissMobileDrawers,
+                                    builder:
+                                        (context, anchor, viewport, controller) {
+                                      if (!showMobileDrawerModal) {
+                                        return const SizedBox.shrink();
+                                      }
+                                      return Stack(
+                                        fit: StackFit.expand,
+                                        children: [
+                                          Positioned.fromRect(
+                                            rect: anchor,
+                                            child: Stack(
+                                              fit: StackFit.expand,
+                                              children: [
+                                                Positioned.fill(
+                                                  child: GestureDetector(
+                                                    key: const ValueKey(
+                                                      'mobile_side_panel_scrim',
+                                                    ),
+                                                    behavior:
+                                                        HitTestBehavior.opaque,
+                                                    onTap:
+                                                        _dismissMobileDrawers,
+                                                    child: ColoredBox(
+                                                      color: Colors.black
+                                                          .withValues(
+                                                        alpha: 0.34,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                                if (_showLeftSidebar)
+                                                  Positioned(
+                                                    top: 0,
+                                                    bottom: 0,
+                                                    left: 0,
+                                                    child: AetherSidePanel(
+                                                      open: true,
+                                                      edge:
+                                                          AetherSidePanelEdge
+                                                              .left,
+                                                      width: leftPanelWidth,
+                                                      resizable: false,
+                                                      minWidth:
+                                                          _minLeftSidebarWidth,
+                                                      maxWidth:
+                                                          _maxLeftSidebarWidth,
+                                                      minContentHeight: 96,
+                                                      slideOnly: true,
+                                                      controller:
+                                                          _leftPanelController,
+                                                      onWidthChanged: (_) =>
+                                                          _scheduleDebouncedHitRegionsReport(),
+                                                      child:
+                                                          buildLeftSidebarContent(
+                                                        isMobileSheet: false,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                if (_showInspector)
+                                                  Positioned(
+                                                    top: 0,
+                                                    bottom: 0,
+                                                    right: 0,
+                                                    child: AetherSidePanel(
+                                                      open: true,
+                                                      edge:
+                                                          AetherSidePanelEdge
+                                                              .right,
+                                                      width: rightPanelWidth,
+                                                      resizable: false,
+                                                      minWidth:
+                                                          _minInspectorWidth,
+                                                      maxWidth:
+                                                          _maxInspectorWidth,
+                                                      minContentHeight: 96,
+                                                      slideOnly: true,
+                                                      controller:
+                                                          _rightPanelController,
+                                                      onWidthChanged: (_) {
+                                                        _syncMinimapState();
+                                                        _scheduleDebouncedHitRegionsReport();
+                                                      },
+                                                      child: KeyedSubtree(
+                                                        key:
+                                                            _anchorRightInspectorKey,
+                                                        child:
+                                                            buildRightPanelContent(
+                                                          isMobileSheet: false,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                              ],
+                                            ),
+                                          ),
+                                        ],
+                                      );
+                                    },
+                                    child: const SizedBox.expand(),
+                                  );
                                 },
-                                child: ColoredBox(
-                                  color: Colors.black.withValues(alpha: 0.34),
-                                ),
                               ),
                             ),
-                          // 6. 左侧滑入全局导航栏（平板/桌面走 AetherSidePanel；手机端 < 600dp 走 AetherPersistentBottomSheet 非模态底部抽屉）
-                          if (!isMobilePhoneScreen)
+                          ),
+                          // 6. 左侧滑入全局导航栏（宽屏桌面走非模态 AetherSidePanel；手机端 < 600dp 走 AetherPersistentBottomSheet 非模态底部抽屉）
+                          if (!isMobileDrawerScreen && !isMobilePhoneScreen)
                             Positioned(
                               top: 0,
                               bottom: 0,
@@ -3458,7 +3621,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                 open: _showLeftSidebar && !_immersiveMode,
                                 edge: AetherSidePanelEdge.left,
                                 width: leftPanelWidth,
-                                resizable: !isMobileDrawerScreen,
+                                resizable: true,
                                 minWidth: _minLeftSidebarWidth,
                                 maxWidth: _maxLeftSidebarWidth,
                                 minContentHeight: 96,
@@ -3471,7 +3634,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                 ),
                               ),
                             )
-                          else
+                          else if (isMobilePhoneScreen)
                             Positioned.fill(
                               child: AetherPersistentBottomSheet(
                                 key: const ValueKey('mobile_left_bottom_sheet'),
@@ -3490,8 +3653,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                 ),
                               ),
                             ),
-                          // 7. 右侧滑入检视面板（平板/桌面走 AetherSidePanel；手机端 < 600dp 走 AetherPersistentBottomSheet 非模态三段底栏，样式/画布半屏可穿透点画布，详情/AI 自动全屏）
-                          if (!isMobilePhoneScreen)
+                          // 7. 右侧滑入检视面板（宽屏桌面走非模态 AetherSidePanel；手机端 < 600dp 走 AetherPersistentBottomSheet 非模态三段底栏）
+                          if (!isMobileDrawerScreen && !isMobilePhoneScreen)
                             Positioned(
                               top: 0,
                               bottom: 0,
@@ -3500,7 +3663,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                 open: _showInspector && !_immersiveMode,
                                 edge: AetherSidePanelEdge.right,
                                 width: rightPanelWidth,
-                                resizable: !isMobileDrawerScreen,
+                                resizable: true,
                                 minWidth: _minInspectorWidth,
                                 maxWidth: _maxInspectorWidth,
                                 minContentHeight: 96,
@@ -3518,7 +3681,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                 ),
                               ),
                             )
-                          else
+                          else if (isMobilePhoneScreen)
                             Positioned.fill(
                               child: AetherPersistentBottomSheet(
                                 key: const ValueKey(
@@ -3578,88 +3741,160 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                 ),
                               ),
                             ),
-                          // 7.5 项目统一管理主页层（保留底层画布状态不卸载，切回零重置）
-                          if (_renderedHomePage)
-                            Positioned.fill(
-                              child: IgnorePointer(
-                                ignoring: !_showHomePage,
-                                child: FadeTransition(
-                                  opacity: _homeTransitionCurve,
-                                  child: ScaleTransition(
-                                    scale: Tween<double>(
-                                      begin: 0.985,
-                                      end: 1.0,
-                                    ).animate(_homeTransitionCurve),
-                                    child: ProjectHomePage(
-                                      controller: ctrl,
-                                      hasCustomWindowControls: window != null,
-                                      interactiveWindowChrome:
-                                          _showHomePage &&
-                                          _renderedCenterOverlay == null,
-                                      onOpenProject: _openProjectFromHome,
-                                      onOpenGlobalSearch: (query) =>
-                                          _openGlobalSearch(initialQuery: query),
-                                      onReturnToCanvas: () =>
-                                          _setHomePageVisible(false),
-                                      onCreateProject: () =>
-                                          _promptCreateProject(
-                                        exitHomeOnCreate: true,
-                                      ),
-                                      onAiGenerateProject: () async {
-                                        final prevId = ctrl.activeProject?.id;
-                                        await _promptAiGenerateProject();
-                                        if (mounted &&
-                                            _showHomePage &&
-                                            ctrl.activeProject?.id != prevId) {
-                                          _setHomePageVisible(false);
-                                        }
-                                      },
-                                      onImportLocalFile: () async {
-                                        final prevId = ctrl.activeProject?.id;
-                                        await _runImportExportAction(
-                                          ImportExportAction.importFile,
-                                        );
-                                        if (mounted &&
-                                            _showHomePage &&
-                                            ctrl.activeProject?.id != prevId) {
-                                          _setHomePageVisible(false);
-                                        }
-                                      },
-                                      onExportProject: _exportProjectFromHome,
-                                      onShareProject: _shareProjectFromHome,
-                                      onOpenSharedLink:
-                                          _openSharedLinkFromDialog,
-                                      onOpenShareLinksManager: () =>
-                                          _openShareLinksManager(),
-                                      onOpenDeliverablesHub:
-                                          _openDeliverablesHub,
-                                      onOpenSettings: _openSettings,
-                                      onOpenAiSettings: () => _openSettings(
-                                        focusAiSection: true,
-                                      ),
-                                      onOpenCloudSyncSettings: () =>
-                                          _openSettings(
-                                        focusCloudSyncSection: true,
-                                      ),
-                                      onOpenGitHubAuth: () =>
-                                          unawaited(_openGitHubAuthWizard()),
-                                      onCheckForUpdate: () =>
-                                          unawaited(_handleCheckForUpdate()),
-                                      onOpenAbout: () =>
-                                          unawaited(_showAboutExMindDialog()),
-                                      onStartTutorialProject: () => unawaited(
-                                        _startInteractiveTutorial(
-                                          startWithTour: true,
-                                        ),
-                                      ),
-                                      returnToCanvasButtonKey:
-                                          _anchorHomeReturnCanvasKey,
-                                      projectGridKey: _anchorHomeProjectGridKey,
-                                    ),
-                                  ),
-                                ),
+                          // 7.5 项目统一管理主页层（保留底层画布状态不卸载，切回零重置，走 AetherOverlayAnchor 模态隔离）
+                          Positioned.fill(
+                            key: const ValueKey(
+                              'workbench_home_page_anchor_slot',
+                            ),
+                            child: IgnorePointer(
+                              child: Builder(
+                                builder: (context) {
+                                  _scheduleHomePageOverlaySync(_showHomePage);
+                                  return AetherOverlayAnchor(
+                                    controller: _homePageOverlayController,
+                                    layer: AetherOverlayLayer.drawer,
+                                    modal: true,
+                                    dismissible: true,
+                                    dismissOnOutsideClick: false,
+                                    morphEnabled: false,
+                                    scrimFactor: _zeroScrim,
+                                    onCancel: () {
+                                      if (_showHomePage) {
+                                        _setHomePageVisible(false);
+                                      }
+                                    },
+                                    builder:
+                                        (context, anchor, viewport, controller) {
+                                      if (!_renderedHomePage) {
+                                        return const SizedBox.shrink();
+                                      }
+                                      return Stack(
+                                        fit: StackFit.expand,
+                                        children: [
+                                          Positioned.fromRect(
+                                            rect: anchor,
+                                            child: IgnorePointer(
+                                              ignoring: !_showHomePage,
+                                              child: FadeTransition(
+                                                opacity: _homeTransitionCurve,
+                                                child: ScaleTransition(
+                                                  scale: Tween<double>(
+                                                    begin: 0.985,
+                                                    end: 1.0,
+                                                  ).animate(
+                                                    _homeTransitionCurve,
+                                                  ),
+                                                  child: ProjectHomePage(
+                                                    controller: ctrl,
+                                                    hasCustomWindowControls:
+                                                        window != null,
+                                                    interactiveWindowChrome:
+                                                        _showHomePage &&
+                                                        _renderedCenterOverlay ==
+                                                            null,
+                                                    onOpenProject:
+                                                        _openProjectFromHome,
+                                                    onOpenGlobalSearch: (query) =>
+                                                        _openGlobalSearch(
+                                                      initialQuery: query,
+                                                    ),
+                                                    onReturnToCanvas: () =>
+                                                        _setHomePageVisible(
+                                                      false,
+                                                    ),
+                                                    onCreateProject: () =>
+                                                        _promptCreateProject(
+                                                      exitHomeOnCreate: true,
+                                                    ),
+                                                    onAiGenerateProject:
+                                                        () async {
+                                                      final prevId =
+                                                          ctrl.activeProject?.id;
+                                                      await _promptAiGenerateProject();
+                                                      if (mounted &&
+                                                          _showHomePage &&
+                                                          ctrl.activeProject
+                                                                  ?.id !=
+                                                              prevId) {
+                                                        _setHomePageVisible(
+                                                          false,
+                                                        );
+                                                      }
+                                                    },
+                                                    onImportLocalFile: () async {
+                                                      final prevId =
+                                                          ctrl.activeProject?.id;
+                                                      await _runImportExportAction(
+                                                        ImportExportAction
+                                                            .importFile,
+                                                      );
+                                                      if (mounted &&
+                                                          _showHomePage &&
+                                                          ctrl.activeProject
+                                                                  ?.id !=
+                                                              prevId) {
+                                                        _setHomePageVisible(
+                                                          false,
+                                                        );
+                                                      }
+                                                    },
+                                                    onExportProject:
+                                                        _exportProjectFromHome,
+                                                    onShareProject:
+                                                        _shareProjectFromHome,
+                                                    onOpenSharedLink:
+                                                        _openSharedLinkFromDialog,
+                                                    onOpenShareLinksManager:
+                                                        () =>
+                                                            _openShareLinksManager(),
+                                                    onOpenDeliverablesHub:
+                                                        _openDeliverablesHub,
+                                                    onOpenSettings:
+                                                        _openSettings,
+                                                    onOpenAiSettings: () =>
+                                                        _openSettings(
+                                                      focusAiSection: true,
+                                                    ),
+                                                    onOpenCloudSyncSettings:
+                                                        () => _openSettings(
+                                                      focusCloudSyncSection:
+                                                          true,
+                                                    ),
+                                                    onOpenGitHubAuth: () =>
+                                                        unawaited(
+                                                      _openGitHubAuthWizard(),
+                                                    ),
+                                                    onCheckForUpdate: () =>
+                                                        unawaited(
+                                                      _handleCheckForUpdate(),
+                                                    ),
+                                                    onOpenAbout: () => unawaited(
+                                                      _showAboutExMindDialog(),
+                                                    ),
+                                                    onStartTutorialProject: () =>
+                                                        unawaited(
+                                                      _startInteractiveTutorial(
+                                                        startWithTour: true,
+                                                      ),
+                                                    ),
+                                                    returnToCanvasButtonKey:
+                                                        _anchorHomeReturnCanvasKey,
+                                                    projectGridKey:
+                                                        _anchorHomeProjectGridKey,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      );
+                                    },
+                                    child: const SizedBox.expand(),
+                                  );
+                                },
                               ),
                             ),
+                          ),
                           // 8. 画布中央悬浮层（设置 / 跨项目成果汇总）：保留底层画布上下文不切页
                           if (_renderedCenterOverlay != null)
                             Positioned.fill(

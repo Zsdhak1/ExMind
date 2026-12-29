@@ -250,6 +250,50 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
     with SingleTickerProviderStateMixin {
   final GlobalKey _overlayStackKey = GlobalKey();
   final GlobalKey _walkthroughBannerKey = GlobalKey();
+  static final ValueNotifier<double> _zeroScrim = ValueNotifier<double>(0.0);
+  final AetherOverlayController _tourOverlayController =
+      AetherOverlayController();
+  final AetherOverlayController _spotlightOverlayController =
+      AetherOverlayController();
+  bool _tourSyncScheduled = false;
+  bool _targetTourOpen = false;
+  bool _spotlightSyncScheduled = false;
+  bool _targetSpotlightOpen = false;
+
+  void _scheduleTourOverlaySync(bool shouldOpen) {
+    _targetTourOpen = shouldOpen;
+    if (_tourOverlayController.isOpen == shouldOpen || _tourSyncScheduled) {
+      return;
+    }
+    _tourSyncScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _tourSyncScheduled = false;
+      if (!mounted) return;
+      if (_targetTourOpen && !_tourOverlayController.isOpen) {
+        _tourOverlayController.open();
+      } else if (!_targetTourOpen && _tourOverlayController.isOpen) {
+        _tourOverlayController.close();
+      }
+    });
+  }
+
+  void _scheduleSpotlightOverlaySync(bool shouldOpen) {
+    _targetSpotlightOpen = shouldOpen;
+    if (_spotlightOverlayController.isOpen == shouldOpen ||
+        _spotlightSyncScheduled) {
+      return;
+    }
+    _spotlightSyncScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _spotlightSyncScheduled = false;
+      if (!mounted) return;
+      if (_targetSpotlightOpen && !_spotlightOverlayController.isOpen) {
+        _spotlightOverlayController.open();
+      } else if (!_targetSpotlightOpen && _spotlightOverlayController.isOpen) {
+        _spotlightOverlayController.close();
+      }
+    });
+  }
 
   late Listenable _mergedListenable;
   late final AnimationController _pulseController;
@@ -786,60 +830,116 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
             }
 
             // 5. Mode 1 — Product Tour (modal scrim with cutout + smart-positioned card).
-            if (!suppress && c.activeMode == OnboardingMode.productTour) {
-              final step = c.currentTourStep;
-              if (step != null) {
-                final rawAnchor = _resolveLocalRect(
-                  step.anchor,
-                  step.focusNodeId,
-                );
-                if (rawAnchor == null) {
-                  _schedulePostFrameRemeasure(force: false);
-                }
-                children.add(
-                  _buildProductTourOverlay(
-                    controller: c,
-                    step: step,
-                    rawAnchorRect: rawAnchor,
-                    viewport: viewport,
-                    safeRect: safeRect,
-                    colors: colors,
-                    isDark: isDark,
-                  ),
-                );
+            final tourStep =
+                (!suppress && c.activeMode == OnboardingMode.productTour)
+                ? c.currentTourStep
+                : null;
+            final showTourOverlay = tourStep != null;
+            Rect? tourRawAnchor;
+            if (showTourOverlay) {
+              tourRawAnchor = _resolveLocalRect(
+                tourStep.anchor,
+                tourStep.focusNodeId,
+              );
+              if (tourRawAnchor == null) {
+                _schedulePostFrameRemeasure(force: false);
               }
             }
+            _scheduleTourOverlaySync(showTourOverlay);
 
             // 6. Mode 4 — Feature Spotlight (topmost; still rendered when suppressOverlays == true).
-            if (c.activeMode == OnboardingMode.featureSpotlight) {
-              final lesson = c.currentSpotlightLesson;
-              if (lesson != null) {
-                final rawAnchor = _resolveLocalRect(
-                  lesson.anchor,
-                  lesson.focusNodeId,
-                );
-                if (rawAnchor == null) {
-                  _schedulePostFrameRemeasure(force: false);
-                }
-                children.add(
-                  _buildSpotlightOverlay(
-                    controller: c,
-                    lesson: lesson,
-                    rawAnchorRect: rawAnchor,
-                    viewport: viewport,
-                    safeRect: safeRect,
-                    colors: colors,
-                    isDark: isDark,
-                  ),
-                );
+            final spotlightLesson =
+                c.activeMode == OnboardingMode.featureSpotlight
+                ? c.currentSpotlightLesson
+                : null;
+            final showSpotlightOverlay = spotlightLesson != null;
+            Rect? spotlightRawAnchor;
+            if (showSpotlightOverlay) {
+              spotlightRawAnchor = _resolveLocalRect(
+                spotlightLesson.anchor,
+                spotlightLesson.focusNodeId,
+              );
+              if (spotlightRawAnchor == null) {
+                _schedulePostFrameRemeasure(force: false);
               }
             }
+            _scheduleSpotlightOverlaySync(showSpotlightOverlay);
 
-            return Stack(
-              key: _overlayStackKey,
-              fit: StackFit.expand,
-              clipBehavior: Clip.none,
-              children: children,
+            return AetherOverlayAnchor(
+              controller: _tourOverlayController,
+              layer: AetherOverlayLayer.dialog,
+              modal: true,
+              dismissible: true,
+              dismissOnOutsideClick: false,
+              morphEnabled: false,
+              scrimFactor: _zeroScrim,
+              onCancel: () => c.skipProductTour(enterWalkthrough: false),
+              builder: (context, anchor, overlayViewport, controller) {
+                if (!showTourOverlay) return const SizedBox.shrink();
+                return Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Positioned.fromRect(
+                      rect: anchor,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          _buildProductTourOverlay(
+                            controller: c,
+                            step: tourStep,
+                            rawAnchorRect: tourRawAnchor,
+                            viewport: viewport,
+                            safeRect: safeRect,
+                            colors: colors,
+                            isDark: isDark,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+              },
+              child: AetherOverlayAnchor(
+                controller: _spotlightOverlayController,
+                layer: AetherOverlayLayer.dialog,
+                modal: true,
+                dismissible: true,
+                dismissOnOutsideClick: false,
+                morphEnabled: false,
+                scrimFactor: _zeroScrim,
+                onCancel: c.dismissSpotlight,
+                builder: (context, anchor, overlayViewport, controller) {
+                  if (!showSpotlightOverlay) return const SizedBox.shrink();
+                  return Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Positioned.fromRect(
+                        rect: anchor,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            _buildSpotlightOverlay(
+                              controller: c,
+                              lesson: spotlightLesson,
+                              rawAnchorRect: spotlightRawAnchor,
+                              viewport: viewport,
+                              safeRect: safeRect,
+                              colors: colors,
+                              isDark: isDark,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  );
+                },
+                child: Stack(
+                  key: _overlayStackKey,
+                  fit: StackFit.expand,
+                  clipBehavior: Clip.none,
+                  children: children,
+                ),
+              ),
             );
           },
         );

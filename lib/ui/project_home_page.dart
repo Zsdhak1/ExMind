@@ -93,6 +93,28 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
   bool _workspaceExpanded = true;
   bool _searchExpanded = false;
   bool _mobileDrawerOpen = false;
+  static final ValueNotifier<double> _zeroScrim = ValueNotifier<double>(0.0);
+  final AetherOverlayController _drawerOverlayController =
+      AetherOverlayController();
+  bool _drawerSyncScheduled = false;
+  bool _targetDrawerOpen = false;
+
+  void _scheduleDrawerOverlaySync(bool shouldOpen) {
+    _targetDrawerOpen = shouldOpen;
+    if (_drawerOverlayController.isOpen == shouldOpen || _drawerSyncScheduled) {
+      return;
+    }
+    _drawerSyncScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _drawerSyncScheduled = false;
+      if (!mounted) return;
+      if (_targetDrawerOpen && !_drawerOverlayController.isOpen) {
+        _drawerOverlayController.open();
+      } else if (!_targetDrawerOpen && _drawerOverlayController.isOpen) {
+        _drawerOverlayController.close();
+      }
+    });
+  }
   String _searchQuery = '';
 
   final AetherTextFieldController _searchController =
@@ -1490,68 +1512,98 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
     return Material(
       key: const ValueKey('project_home_page'),
       color: colors.surface,
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final isMobilePhone = constraints.maxWidth < 600.0;
-          if (isMobilePhone) {
-            return _buildMobilePhoneLayout(context, ctrl, visibleItems);
+      child: AetherOverlayAnchor(
+        controller: _drawerOverlayController,
+        layer: AetherOverlayLayer.drawer,
+        modal: true,
+        dismissible: true,
+        dismissOnOutsideClick: true,
+        morphEnabled: false,
+        scrimFactor: _zeroScrim,
+        onCancel: () {
+          if (_mobileDrawerOpen) {
+            setState(() => _mobileDrawerOpen = false);
           }
-
-          final isNarrow = constraints.maxWidth < 760.0;
-          return SafeArea(
-            child: Stack(
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (!isNarrow) _buildSidebar(context, ctrl),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          _buildHeaderBar(
-                            context,
-                            ctrl,
-                            isNarrow: isNarrow,
-                            visibleCount: visibleItems.length,
+        },
+        builder: (context, anchor, viewport, controller) {
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              Positioned.fromRect(
+                rect: anchor,
+                child: SafeArea(
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Positioned.fill(
+                        child: GestureDetector(
+                          key: const ValueKey('project_home_drawer_scrim'),
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () =>
+                              setState(() => _mobileDrawerOpen = false),
+                          child: ColoredBox(
+                            color: Colors.black.withValues(alpha: 0.36),
                           ),
-                          if (isNarrow) _buildMobileQuickBar(context, ctrl),
-                          Expanded(
-                            child: KeyedSubtree(
-                              key: widget.projectGridKey,
-                              child: _buildProjectGrid(
-                                context,
-                                ctrl,
-                                visibleItems,
-                                isNarrow: isNarrow,
-                              ),
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
-                    ),
-                  ],
+                      Positioned(
+                        top: 0,
+                        bottom: 0,
+                        left: 0,
+                        child: _buildSidebar(context, ctrl, isDrawer: true),
+                      ),
+                    ],
+                  ),
                 ),
-                if (isNarrow && _mobileDrawerOpen) ...[
-                  Positioned.fill(
-                    child: GestureDetector(
-                      onTap: () => setState(() => _mobileDrawerOpen = false),
-                      child: ColoredBox(
-                        color: Colors.black.withValues(alpha: 0.36),
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    top: 0,
-                    bottom: 0,
-                    left: 0,
-                    child: _buildSidebar(context, ctrl, isDrawer: true),
-                  ),
-                ],
-              ],
-            ),
+              ),
+            ],
           );
         },
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final isMobilePhone = constraints.maxWidth < 600.0;
+            if (isMobilePhone) {
+              _scheduleDrawerOverlaySync(false);
+              return _buildMobilePhoneLayout(context, ctrl, visibleItems);
+            }
+
+            final isNarrow = constraints.maxWidth < 760.0;
+            _scheduleDrawerOverlaySync(isNarrow && _mobileDrawerOpen);
+            return SafeArea(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (!isNarrow) _buildSidebar(context, ctrl),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _buildHeaderBar(
+                          context,
+                          ctrl,
+                          isNarrow: isNarrow,
+                          visibleCount: visibleItems.length,
+                        ),
+                        if (isNarrow) _buildMobileQuickBar(context, ctrl),
+                        Expanded(
+                          child: KeyedSubtree(
+                            key: widget.projectGridKey,
+                            child: _buildProjectGrid(
+                              context,
+                              ctrl,
+                              visibleItems,
+                              isNarrow: isNarrow,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
       ),
     );
   }

@@ -78,6 +78,7 @@ class _Host extends State<AetherOverlayHost> {
 
   final entries = <_Anchor>[];
   void insert(_Anchor entry) {
+    entries.remove(entry);
     // Portal.show raises an existing portal without remounting its subtree.
     final higher = entries
         .where((e) => e.widget.layer.z > entry.widget.layer.z)
@@ -321,7 +322,7 @@ class _Anchor extends State<AetherOverlayAnchor>
   }
 
   void open([Offset? position]) {
-    if (!widget.enabled || isOpen) return;
+    if (!widget.enabled || (portal.isShowing && !closing)) return;
     _closeTimer?.cancel();
     _closeTimer = null;
     if (closing) setState(() => closing = false);
@@ -330,7 +331,11 @@ class _Anchor extends State<AetherOverlayAnchor>
     point = position == null || overlay == null
         ? null
         : overlay.globalToLocal(position);
-    previous = FocusManager.instance.primaryFocus;
+    final currentFocus = FocusManager.instance.primaryFocus;
+    if (currentFocus == null ||
+        (currentFocus != scope && currentFocus.enclosingScope != scope)) {
+      previous = currentFocus;
+    }
     final overlayHost = host;
     if (overlayHost != null) {
       overlayHost.insert(this);
@@ -344,10 +349,14 @@ class _Anchor extends State<AetherOverlayAnchor>
         (overlayHost == null || overlayHost.active == this)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted &&
+            portal.isShowing &&
             (overlayHost == null || overlayHost.active == this) &&
             !closing &&
             !scope.hasFocus) {
           scope.requestFocus();
+          if (widget.modal && scope.focusedChild == null) {
+            scope.nextFocus();
+          }
         }
       });
     }
@@ -401,11 +410,14 @@ class _Anchor extends State<AetherOverlayAnchor>
     overlayHost?.entries.remove(this);
     if (restore) {
       final node = previous;
+      previous = null;
       if (node != null && node.context != null && node.canRequestFocus) {
         node.requestFocus();
       } else {
         overlayHost?.active?.scope.requestFocus();
       }
+    } else {
+      previous = null;
     }
     widget.onChanged?.call(false);
   }
@@ -430,7 +442,21 @@ class _Anchor extends State<AetherOverlayAnchor>
   @override
   void dispose() {
     _closeTimer?.cancel();
-    host?.entries.remove(this);
+    final restoreOnDispose = portal.isShowing && !widget.passive && !isDropdown;
+    final overlayHost = host;
+    final wasActive = overlayHost == null || overlayHost.active == this;
+    overlayHost?.entries.remove(this);
+    if (restoreOnDispose && wasActive) {
+      final node = previous;
+      previous = null;
+      if (node != null && node.context != null && node.canRequestFocus) {
+        node.requestFocus();
+      } else {
+        overlayHost?.active?.scope.requestFocus();
+      }
+    } else {
+      previous = null;
+    }
     control._owner = null;
     timed?.dispose();
     scope.dispose();
@@ -465,75 +491,96 @@ class _Anchor extends State<AetherOverlayAnchor>
       final scrimListenable = widget.scrimFactor == null
           ? width
           : Listenable.merge([width, widget.scrimFactor!]);
-      final overlay = FocusScope(
-        node: scope,
-
-        // Clip the barrier and sliding panels together at the overlay bounds.
-        child: ClipRect(
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              if (isDropdown) ...[
-                // Observe outside downs without taking the gesture away from
-                // the destination. The trigger itself only dismisses this menu.
-                Listener(
-                  behavior: HitTestBehavior.translucent,
-                  onPointerDown: (_) => _dismissByUser(),
-                ),
-                if (!rect.isEmpty)
-                  Positioned.fromRect(
-                    rect: rect,
-                    child: Listener(
-                      behavior: HitTestBehavior.opaque,
-                      onPointerDown: (_) => _dismissByUser(),
-                    ),
-                  ),
-              ] else if (widget.modal || canDismissOutside) ...[
-                ListenableBuilder(
-                  listenable: scrimListenable,
-                  builder: (_, _) => ModalBarrier(
-                    color: widget.modal
-                        ? scrim.withValues(
-                            alpha:
-                                baseScrim *
-                                width.value.clamp(0.0, 1.0) *
-                                (widget.scrimFactor?.value ?? 1.0).clamp(
-                                  0.0,
-                                  1.0,
-                                ),
-                          )
-                        : null,
-                    dismissible: canDismissOutside,
-                    onDismiss: _dismissByUser,
-                  ),
-                ),
-                if (widget.modal &&
-                    !canDismissOutside &&
-                    widget.onDismissBlocked != null)
-                  Positioned.fill(
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.translucent,
-                      onTap: widget.onDismissBlocked,
-                    ),
-                  ),
-              ],
+      // Clip the barrier and sliding panels together at the overlay bounds.
+      Widget overlayBody = ClipRect(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (isDropdown) ...[
+              // Observe outside downs without taking the gesture away from
+              // the destination. The trigger itself only dismisses this menu.
               Listener(
-                onPointerDown: input.handlePointer,
-                onPointerHover: input.handlePointer,
-                onPointerMove: input.handlePointer,
-                onPointerSignal: input.handlePointer,
-                child: AbsorbPointer(
-                  absorbing: closing && !isDropdown,
-                  child: Material(
-                    type: MaterialType.transparency,
-                    child: content,
+                behavior: HitTestBehavior.translucent,
+                onPointerDown: (_) => _dismissByUser(),
+              ),
+              if (!rect.isEmpty)
+                Positioned.fromRect(
+                  rect: rect,
+                  child: Listener(
+                    behavior: HitTestBehavior.opaque,
+                    onPointerDown: (_) => _dismissByUser(),
                   ),
+                ),
+            ] else if (widget.modal || canDismissOutside) ...[
+              ListenableBuilder(
+                listenable: scrimListenable,
+                builder: (_, _) => ModalBarrier(
+                  color: widget.modal
+                      ? scrim.withValues(
+                          alpha:
+                              baseScrim *
+                              width.value.clamp(0.0, 1.0) *
+                              (widget.scrimFactor?.value ?? 1.0).clamp(
+                                0.0,
+                                1.0,
+                              ),
+                        )
+                      : null,
+                  dismissible: canDismissOutside,
+                  onDismiss: _dismissByUser,
                 ),
               ),
+              if (widget.modal &&
+                  !canDismissOutside &&
+                  widget.onDismissBlocked != null)
+                Positioned.fill(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onTap: widget.onDismissBlocked,
+                  ),
+                ),
             ],
-          ),
+            Listener(
+              onPointerDown: input.handlePointer,
+              onPointerHover: input.handlePointer,
+              onPointerMove: input.handlePointer,
+              onPointerSignal: input.handlePointer,
+              child: AbsorbPointer(
+                absorbing: closing && !isDropdown,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: content,
+                ),
+              ),
+            ),
+          ],
         ),
       );
+      if (widget.modal && host == null) {
+        overlayBody = CallbackShortcuts(
+          bindings: <ShortcutActivator, VoidCallback>{
+            const SingleActivator(LogicalKeyboardKey.escape): () {
+              if (widget.dismissible) {
+                _dismissByUser();
+              } else {
+                widget.onDismissBlocked?.call();
+              }
+            },
+          },
+          child: overlayBody,
+        );
+      }
+      Widget overlay = FocusScope(node: scope, child: overlayBody);
+      if (widget.modal) {
+        overlay = BlockSemantics(
+          child: Semantics(
+            scopesRoute: true,
+            explicitChildNodes: true,
+            namesRoute: true,
+            child: overlay,
+          ),
+        );
+      }
       if (!isDropdown) return overlay;
       return IgnorePointer(
         ignoring: closing,
