@@ -126,8 +126,19 @@ abstract interface class EnhancedAiService implements AiService {
   });
 }
 
+/// 支持基于文档文本或视觉图片生成完整项目导图的扩展接口。
+/// 独立于 [AiService] 以确保既有测试替身（`implements AiService`）100% 兼容。
+abstract interface class DocumentMindMapAiService {
+  Future<AiDraftNode> generateMindMap(
+    AiConfig config, {
+    required String prompt,
+    String? documentContext,
+    List<AiImageAttachment> images = const <AiImageAttachment>[],
+  });
+}
+
 /// 基于 OpenAI 兼容协议（Chat Completions）的跨平台 HTTP 实现（Windows、Android 与 Web 通用）。
-class HttpAiService implements EnhancedAiService {
+class HttpAiService implements EnhancedAiService, DocumentMindMapAiService {
   HttpAiService({http.Client? client})
       : _client = client ?? http.Client(),
         _ownsClient = client == null;
@@ -415,10 +426,38 @@ class HttpAiService implements EnhancedAiService {
   Future<AiDraftNode> generateMindMap(
     AiConfig config, {
     required String prompt,
+    String? documentContext,
+    List<AiImageAttachment> images = const <AiImageAttachment>[],
   }) async {
     final cleaned = prompt.trim();
-    if (cleaned.isEmpty) {
-      throw const AiServiceException('请先输入你想规划的项目或主题描述');
+    final cleanedDoc = (documentContext ?? '').trim();
+    if (cleaned.isEmpty && cleanedDoc.isEmpty && images.isEmpty) {
+      throw const AiServiceException('请先输入项目描述、选择本地文档或填写网页链接');
+    }
+
+    final hasSource = cleanedDoc.isNotEmpty || images.isNotEmpty;
+    final systemPrompt = hasSource
+        ? '你是专业的项目管理与知识建模架构师。请忠实依据用户提供的文档、网页或图片内容，'
+            '结合用户的可选指令，提炼并输出结构清晰、可直接落地的 3 层中文思维导图 JSON。'
+            '严格输出纯 JSON 对象，不要包含额外解释文字，结构如下：\n'
+            '{"title":"中心主题","note":"一句话定位","children":[{"title":"阶段或模块","isTask":false,"children":[{"title":"具体可执行动作或要点","isTask":true,"note":"关键依据或交付标准"}]}]}\n'
+            '要求：一级分支 3~5 个，每个一级分支下 2~4 个二级节点，标题简明有力（不超过 18 字），禁止编造原文不存在的事实或数据。'
+        : '你是专业的项目管理与思维导图架构师。请根据用户的一句话目标，输出结构清晰、可直接落地的 3 层中文思维导图 JSON。'
+            '严格输出纯 JSON 对象，不要包含额外解释文字，结构如下：\n'
+            '{"title":"中心主题","note":"一句话定位","children":[{"title":"阶段或模块","isTask":false,"children":[{"title":"具体可执行动作","isTask":true,"note":"关键交付标准"}]}]}\n'
+            '要求：一级分支 3~5 个，每个一级分支下 2~4 个二级叶子任务（isTask 为 true），标题简明有力（不超过 18 字）。';
+
+    final userBuf = StringBuffer();
+    if (hasSource) {
+      userBuf.writeln('请根据以下资料生成 3 层思维导图项目框架：');
+      if (cleaned.isNotEmpty) {
+        userBuf.writeln('\n【用户要求】\n$cleaned');
+      }
+      if (cleanedDoc.isNotEmpty) {
+        userBuf.writeln('\n【提取的文档/网页资料】\n$cleanedDoc');
+      }
+    } else {
+      userBuf.write('请为以下项目/目标生成思维导图框架：\n$cleaned');
     }
 
     final raw = await _requestChatCompletion(
@@ -426,26 +465,27 @@ class HttpAiService implements EnhancedAiService {
       messages: <Map<String, dynamic>>[
         <String, dynamic>{
           'role': 'system',
-          'content': _appendCustomSystemPrompt(
-            '你是专业的项目管理与思维导图架构师。请根据用户的一句话目标，输出结构清晰、可直接落地的 3 层中文思维导图 JSON。'
-            '严格输出纯 JSON 对象，不要包含额外解释文字，结构如下：\n'
-            '{"title":"中心主题","note":"一句话定位","children":[{"title":"阶段或模块","isTask":false,"children":[{"title":"具体可执行动作","isTask":true,"note":"关键交付标准"}]}]}\n'
-            '要求：一级分支 3~5 个，每个一级分支下 2~4 个二级叶子任务（isTask 为 true），标题简明有力（不超过 18 字）。',
-            config,
-          ),
+          'content': _appendCustomSystemPrompt(systemPrompt, config),
         },
         <String, dynamic>{
           'role': 'user',
-          'content': '请为以下项目/目标生成思维导图框架：\n$cleaned',
+          'content': _buildUserContent(
+            userBuf.toString().trim(),
+            images,
+            config,
+          ),
         },
       ],
       temperature: config.temperature,
       maxTokens: 1800,
     );
 
+    final fallback = cleaned.isNotEmpty
+        ? (cleaned.length > 20 ? cleaned.substring(0, 20) : cleaned)
+        : '文档导图';
     return parseAiOutlineDraft(
       raw,
-      fallbackTitle: cleaned.length > 20 ? cleaned.substring(0, 20) : cleaned,
+      fallbackTitle: fallback,
     );
   }
 
@@ -549,12 +589,12 @@ class HttpAiService implements EnhancedAiService {
         '请结合下面的节点上下文给出务实、结构化、可直接落地的中文建议；'
         '当提供行动清单或拆解方案时，优先使用清晰的 Markdown 列表（`- 条目`），方便用户一键转为子节点。';
     if (requestStructuredProposal) {
-      sysPrompt += '\n当你明确建议修改当前导图（例如新增子节点、修改标题、追加备注或补充属性）时，'
-          '可在回复末尾附带一个可选的变更提案代码块：\n'
+      sysPrompt += '\n当你明确建议修改当前活动画布（例如新增子节点、修改标题、追加备注、补充属性、移动已有节点、添加跨分支联系线、外框分组或同级概要）时，'
+          '可在回复末尾附带一个可选的变更提案代码块（所有节点 ID 仅限引用当前画布上下文中标注的 `[id:...]`，禁止修改其他只读画布）：\n'
           '```exmind-action\n'
-          '{"summary":"简短说明本次变更","addChildren":[{"title":"子节点","isTask":true,"note":""}],"updateTitle":null,"appendNote":null,"upsertProps":{}}\n'
+          '{"summary":"简短说明本次变更","addChildren":[{"title":"子节点","isTask":true,"note":""}],"updateTitle":null,"appendNote":null,"upsertProps":{},"moveNodes":[{"nodeId":"已有节点ID","targetParentId":"目标父节点ID","index":0}],"addRelationships":[{"sourceNodeId":"源节点ID","targetNodeId":"目标节点ID","label":"关联说明"}],"addBoundary":[{"nodeIds":["节点ID1","节点ID2"],"title":"分组名称"}],"addSummary":[{"nodeIds":["同级节点ID1","同级节点ID2"],"title":"概要总结"}]}\n'
           '```\n'
-          '若仅解答问题无需修改导图，则不要输出该代码块。';
+          '不需要的字段可省略；若仅解答问题无需修改导图，则不要输出该代码块。';
     }
     sysPrompt = _appendCustomSystemPrompt(sysPrompt, config);
     sysPrompt += '\n\n【当前节点上下文】\n$contextSummary';

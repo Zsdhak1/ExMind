@@ -75,7 +75,7 @@ enum NodeAlignment {
   distributeVertical,
 }
 
-/// 待用户审阅的 AI 新增节点批次（支持画布上全部接受 / 仅保留选中 / 全部拒绝）。
+/// 待用户审阅的 AI 改动批次（支持新增节点、结构重排与标注添加，画布上全部接受 / 仅保留选中 / 全部拒绝）。
 class AiPendingReviewSession {
   AiPendingReviewSession({
     required this.projectId,
@@ -85,8 +85,16 @@ class AiPendingReviewSession {
     required Set<String> pendingNodeIds,
     required Set<String> keptNodeIds,
     required this.preSnapshot,
+    Set<String> movedNodeIds = const <String>{},
+    Set<String> addedRelationshipIds = const <String>{},
+    Set<String> addedBoundaryIds = const <String>{},
+    Set<String> addedSummaryIds = const <String>{},
   })  : pendingNodeIds = Set<String>.unmodifiable(pendingNodeIds),
-        keptNodeIds = Set<String>.unmodifiable(keptNodeIds);
+        keptNodeIds = Set<String>.unmodifiable(keptNodeIds),
+        movedNodeIds = Set<String>.unmodifiable(movedNodeIds),
+        addedRelationshipIds = Set<String>.unmodifiable(addedRelationshipIds),
+        addedBoundaryIds = Set<String>.unmodifiable(addedBoundaryIds),
+        addedSummaryIds = Set<String>.unmodifiable(addedSummaryIds);
 
   final String projectId;
   final String sheetId;
@@ -95,9 +103,25 @@ class AiPendingReviewSession {
   final Set<String> pendingNodeIds;
   final Set<String> keptNodeIds;
   final MindMapProject preSnapshot;
+  final Set<String> movedNodeIds;
+  final Set<String> addedRelationshipIds;
+  final Set<String> addedBoundaryIds;
+  final Set<String> addedSummaryIds;
 
   int get totalCount => pendingNodeIds.length;
   int get keptCount => keptNodeIds.length;
+
+  bool get hasStructuralOrAnnotationEdits =>
+      movedNodeIds.isNotEmpty ||
+      addedRelationshipIds.isNotEmpty ||
+      addedBoundaryIds.isNotEmpty ||
+      addedSummaryIds.isNotEmpty;
+
+  int get structuralEditCount =>
+      movedNodeIds.length +
+      addedRelationshipIds.length +
+      addedBoundaryIds.length +
+      addedSummaryIds.length;
 
   AiPendingReviewSession copyWith({
     String? summary,
@@ -111,6 +135,10 @@ class AiPendingReviewSession {
       pendingNodeIds: pendingNodeIds,
       keptNodeIds: keptNodeIds ?? this.keptNodeIds,
       preSnapshot: preSnapshot,
+      movedNodeIds: movedNodeIds,
+      addedRelationshipIds: addedRelationshipIds,
+      addedBoundaryIds: addedBoundaryIds,
+      addedSummaryIds: addedSummaryIds,
     );
   }
 }

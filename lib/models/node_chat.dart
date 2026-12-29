@@ -1,5 +1,159 @@
 import 'ai_config.dart';
 
+/// AI 提案中的单条节点移动/重挂操作（仅作用于当前活动画布）。
+class AiMoveNodeAction {
+  const AiMoveNodeAction({
+    required this.nodeId,
+    required this.targetParentId,
+    this.index,
+  });
+
+  final String nodeId;
+  final String targetParentId;
+  final int? index;
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'nodeId': nodeId,
+      'targetParentId': targetParentId,
+      if (index != null) 'index': index,
+    };
+  }
+
+  factory AiMoveNodeAction.fromJson(Map<String, dynamic> json) {
+    final rawNodeId = (json['nodeId'] as String?)?.trim() ?? '';
+    final rawParentId =
+        ((json['targetParentId'] ?? json['parentId']) as String?)?.trim() ?? '';
+    final rawIndex = json['index'];
+    return AiMoveNodeAction(
+      nodeId: rawNodeId,
+      targetParentId: rawParentId,
+      index: rawIndex is int
+          ? rawIndex
+          : (rawIndex is num ? rawIndex.toInt() : null),
+    );
+  }
+}
+
+/// AI 提案中的单条跨分支联系线创建操作。
+class AiRelationshipAction {
+  const AiRelationshipAction({
+    required this.sourceNodeId,
+    required this.targetNodeId,
+    this.label = '',
+    this.colorHex,
+    this.dashed = true,
+  });
+
+  final String sourceNodeId;
+  final String targetNodeId;
+  final String label;
+  final String? colorHex;
+  final bool dashed;
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'sourceNodeId': sourceNodeId,
+      'targetNodeId': targetNodeId,
+      if (label.trim().isNotEmpty) 'label': label.trim(),
+      if (colorHex != null && colorHex!.trim().isNotEmpty)
+        'colorHex': colorHex!.trim(),
+      if (!dashed) 'dashed': dashed,
+    };
+  }
+
+  factory AiRelationshipAction.fromJson(Map<String, dynamic> json) {
+    final rawColor = (json['colorHex'] as String?)?.trim();
+    return AiRelationshipAction(
+      sourceNodeId: (json['sourceNodeId'] as String?)?.trim() ?? '',
+      targetNodeId: (json['targetNodeId'] as String?)?.trim() ?? '',
+      label: (json['label'] as String?)?.trim() ?? '',
+      colorHex: (rawColor != null && rawColor.isNotEmpty) ? rawColor : null,
+      dashed: json['dashed'] is bool ? json['dashed'] as bool : true,
+    );
+  }
+}
+
+/// AI 提案中的单条节点外框创建操作。
+class AiBoundaryAction {
+  AiBoundaryAction({
+    required List<String> nodeIds,
+    this.title = '外框分组',
+    this.colorHex,
+  }) : nodeIds = List<String>.unmodifiable(nodeIds);
+
+  final List<String> nodeIds;
+  final String title;
+  final String? colorHex;
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'nodeIds': nodeIds,
+      if (title.trim().isNotEmpty) 'title': title.trim(),
+      if (colorHex != null && colorHex!.trim().isNotEmpty)
+        'colorHex': colorHex!.trim(),
+    };
+  }
+
+  factory AiBoundaryAction.fromJson(Map<String, dynamic> json) {
+    final rawIds = json['nodeIds'];
+    final ids = rawIds is List
+        ? rawIds
+            .map((e) => e.toString().trim())
+            .where((e) => e.isNotEmpty)
+            .toSet()
+            .toList()
+        : const <String>[];
+    final rawTitle = (json['title'] as String?)?.trim() ?? '';
+    final rawColor = (json['colorHex'] as String?)?.trim();
+    return AiBoundaryAction(
+      nodeIds: ids,
+      title: rawTitle.isEmpty ? '外框分组' : rawTitle,
+      colorHex: (rawColor != null && rawColor.isNotEmpty) ? rawColor : null,
+    );
+  }
+}
+
+/// AI 提案中的单条同级节点概要创建操作。
+class AiSummaryAction {
+  AiSummaryAction({
+    required List<String> nodeIds,
+    this.title = '概要',
+    this.colorHex,
+  }) : nodeIds = List<String>.unmodifiable(nodeIds);
+
+  final List<String> nodeIds;
+  final String title;
+  final String? colorHex;
+
+  Map<String, dynamic> toJson() {
+    return <String, dynamic>{
+      'nodeIds': nodeIds,
+      if (title.trim().isNotEmpty) 'title': title.trim(),
+      if (colorHex != null && colorHex!.trim().isNotEmpty)
+        'colorHex': colorHex!.trim(),
+    };
+  }
+
+  factory AiSummaryAction.fromJson(Map<String, dynamic> json) {
+    final rawIds = json['nodeIds'] ?? json['childIds'];
+    final ids = rawIds is List
+        ? rawIds
+            .map((e) => e.toString().trim())
+            .where((e) => e.isNotEmpty)
+            .toSet()
+            .toList()
+        : const <String>[];
+    final rawTitle = (json['title'] as String?)?.trim() ?? '';
+    final rawColor = (json['colorHex'] as String?)?.trim();
+    return AiSummaryAction(
+      nodeIds: ids,
+      title: rawTitle.isEmpty ? '概要' : rawTitle,
+      colorHex: (rawColor != null && rawColor.isNotEmpty) ? rawColor : null,
+    );
+  }
+}
+
 /// 附着在 AI 助手回复上的结构化导图改动提案，支持前端预览与一键应用。
 class AiActionProposal {
   const AiActionProposal({
@@ -9,6 +163,10 @@ class AiActionProposal {
     this.updateTitle,
     this.appendNote,
     this.upsertProps = const <String, String>{},
+    this.moveNodes = const <AiMoveNodeAction>[],
+    this.addRelationships = const <AiRelationshipAction>[],
+    this.addBoundary = const <AiBoundaryAction>[],
+    this.addSummary = const <AiSummaryAction>[],
     this.applied = false,
   });
 
@@ -18,13 +176,24 @@ class AiActionProposal {
   final String? updateTitle;
   final String? appendNote;
   final Map<String, String> upsertProps;
+  final List<AiMoveNodeAction> moveNodes;
+  final List<AiRelationshipAction> addRelationships;
+  final List<AiBoundaryAction> addBoundary;
+  final List<AiSummaryAction> addSummary;
   final bool applied;
+
+  bool get hasStructuralOrAnnotationActions =>
+      moveNodes.isNotEmpty ||
+      addRelationships.isNotEmpty ||
+      addBoundary.isNotEmpty ||
+      addSummary.isNotEmpty;
 
   bool get hasActions =>
       addChildren.isNotEmpty ||
       (updateTitle?.trim().isNotEmpty ?? false) ||
       (appendNote?.trim().isNotEmpty ?? false) ||
-      upsertProps.isNotEmpty;
+      upsertProps.isNotEmpty ||
+      hasStructuralOrAnnotationActions;
 
   AiActionProposal copyWith({
     String? id,
@@ -33,6 +202,10 @@ class AiActionProposal {
     String? updateTitle,
     String? appendNote,
     Map<String, String>? upsertProps,
+    List<AiMoveNodeAction>? moveNodes,
+    List<AiRelationshipAction>? addRelationships,
+    List<AiBoundaryAction>? addBoundary,
+    List<AiSummaryAction>? addSummary,
     bool? applied,
   }) {
     return AiActionProposal(
@@ -42,6 +215,10 @@ class AiActionProposal {
       updateTitle: updateTitle ?? this.updateTitle,
       appendNote: appendNote ?? this.appendNote,
       upsertProps: upsertProps ?? this.upsertProps,
+      moveNodes: moveNodes ?? this.moveNodes,
+      addRelationships: addRelationships ?? this.addRelationships,
+      addBoundary: addBoundary ?? this.addBoundary,
+      addSummary: addSummary ?? this.addSummary,
       applied: applied ?? this.applied,
     );
   }
@@ -57,6 +234,14 @@ class AiActionProposal {
       if (appendNote != null && appendNote!.trim().isNotEmpty)
         'appendNote': appendNote!.trim(),
       if (upsertProps.isNotEmpty) 'upsertProps': upsertProps,
+      if (moveNodes.isNotEmpty)
+        'moveNodes': moveNodes.map((m) => m.toJson()).toList(),
+      if (addRelationships.isNotEmpty)
+        'addRelationships': addRelationships.map((r) => r.toJson()).toList(),
+      if (addBoundary.isNotEmpty)
+        'addBoundary': addBoundary.map((b) => b.toJson()).toList(),
+      if (addSummary.isNotEmpty)
+        'addSummary': addSummary.map((s) => s.toJson()).toList(),
       if (applied) 'applied': applied,
     };
   }
@@ -87,6 +272,61 @@ class AiActionProposal {
       }
     }
 
+    final rawMoves = json['moveNodes'];
+    final moves = <AiMoveNodeAction>[];
+    if (rawMoves is List) {
+      for (final item in rawMoves) {
+        if (item is Map<String, dynamic>) {
+          final action = AiMoveNodeAction.fromJson(item);
+          if (action.nodeId.isNotEmpty && action.targetParentId.isNotEmpty) {
+            moves.add(action);
+          }
+        }
+      }
+    }
+
+    final rawRels = json['addRelationships'];
+    final rels = <AiRelationshipAction>[];
+    if (rawRels is List) {
+      for (final item in rawRels) {
+        if (item is Map<String, dynamic>) {
+          final action = AiRelationshipAction.fromJson(item);
+          if (action.sourceNodeId.isNotEmpty &&
+              action.targetNodeId.isNotEmpty) {
+            rels.add(action);
+          }
+        }
+      }
+    }
+
+    final rawBoundaries = json['addBoundary'] ?? json['addBoundaries'];
+    final boundaries = <AiBoundaryAction>[];
+    if (rawBoundaries is Map<String, dynamic>) {
+      final action = AiBoundaryAction.fromJson(rawBoundaries);
+      if (action.nodeIds.isNotEmpty) boundaries.add(action);
+    } else if (rawBoundaries is List) {
+      for (final item in rawBoundaries) {
+        if (item is Map<String, dynamic>) {
+          final action = AiBoundaryAction.fromJson(item);
+          if (action.nodeIds.isNotEmpty) boundaries.add(action);
+        }
+      }
+    }
+
+    final rawSummaries = json['addSummary'] ?? json['addSummaries'];
+    final summaries = <AiSummaryAction>[];
+    if (rawSummaries is Map<String, dynamic>) {
+      final action = AiSummaryAction.fromJson(rawSummaries);
+      if (action.nodeIds.isNotEmpty) summaries.add(action);
+    } else if (rawSummaries is List) {
+      for (final item in rawSummaries) {
+        if (item is Map<String, dynamic>) {
+          final action = AiSummaryAction.fromJson(item);
+          if (action.nodeIds.isNotEmpty) summaries.add(action);
+        }
+      }
+    }
+
     String? optStr(String key) {
       final value = json[key];
       if (value == null) return null;
@@ -104,6 +344,10 @@ class AiActionProposal {
       updateTitle: optStr('updateTitle'),
       appendNote: optStr('appendNote'),
       upsertProps: Map<String, String>.unmodifiable(props),
+      moveNodes: List<AiMoveNodeAction>.unmodifiable(moves),
+      addRelationships: List<AiRelationshipAction>.unmodifiable(rels),
+      addBoundary: List<AiBoundaryAction>.unmodifiable(boundaries),
+      addSummary: List<AiSummaryAction>.unmodifiable(summaries),
       applied: json['applied'] is bool ? json['applied'] as bool : false,
     );
   }

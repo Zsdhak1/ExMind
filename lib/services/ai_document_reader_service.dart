@@ -12,6 +12,7 @@ enum AiContextScope {
   nodeOnly,
   branchSubtree,
   wholeMap,
+  allSheets,
 }
 
 extension AiContextScopeX on AiContextScope {
@@ -19,6 +20,7 @@ extension AiContextScopeX on AiContextScope {
         AiContextScope.nodeOnly => '当前节点',
         AiContextScope.branchSubtree => '当前分支',
         AiContextScope.wholeMap => '整张导图',
+        AiContextScope.allSheets => '全部画布',
       };
 }
 

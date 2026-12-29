@@ -260,7 +260,7 @@ extension MindMapControllerAi on MindMapController {
     final buffer = StringBuffer()
       ..writeln('项目名称：${project.name}')
       ..writeln('节点路径：${path.join(' > ')}')
-      ..writeln('当前节点：${node.title.trim()}');
+      ..writeln('当前节点：${node.title.trim()} [id:${node.id}]');
 
     if (node.isTask) {
       buffer.writeln('任务状态：${node.isDone ? '已完成' : '待完成'}');
@@ -411,7 +411,9 @@ extension MindMapControllerAi on MindMapController {
           final taskTag = n.isTask ? (n.isDone ? '[✓] ' : '[ ] ') : '';
           final starTag = n.isDeliverable ? '★ ' : '';
           final lineBuf = StringBuffer()
-            ..writeln('$indent- $starTag$taskTag${extractPlainFirstLine(n.title)}');
+            ..writeln(
+              '$indent- $starTag$taskTag${extractPlainFirstLine(n.title)} [id:${n.id}]',
+            );
           if (n.kind != NodeKind.topic) {
             final richBuf = StringBuffer();
             _appendRichNodePayload(
@@ -457,7 +459,7 @@ extension MindMapControllerAi on MindMapController {
         final starTag = n.isDeliverable ? '★ ' : '';
         final kindTag = n.kind != NodeKind.topic ? ' [${n.kind.label}]' : '';
         final line =
-            '$indent- $starTag$taskTag${extractPlainFirstLine(n.title)}$kindTag\n';
+            '$indent- $starTag$taskTag${extractPlainFirstLine(n.title)}$kindTag [id:${n.id}]\n';
         if (outlineBuf.length + line.length > outlineBudget) {
           outlineBuf.writeln('$indent...（其余节点已省略）');
           outlineTruncated = true;
@@ -474,6 +476,88 @@ extension MindMapControllerAi on MindMapController {
       walkOutline(project.rootNodeId, 0);
       if (outlineCount > includedNodeCount) {
         includedNodeCount = outlineCount;
+      }
+      textBuf.write(outlineBuf.toString());
+    } else if (effectiveScope == AiContextScope.allSheets) {
+      final outlineBudget = math.max(
+        1000,
+        math.min((budget * 0.5).round(), budget - textBuf.length),
+      );
+      final outlineBuf = StringBuffer();
+      var totalOutlinedNodes = 0;
+      var budgetExhausted = false;
+
+      void appendSheetOutline(
+        MindCanvasSheet sheet, {
+        required bool isActiveSheet,
+      }) {
+        if (budgetExhausted) return;
+        final header = isActiveSheet
+            ? '\n\n【当前画布大纲：${sheet.title}（可编辑）】\n'
+            : '\n\n【其他画布大纲：${sheet.title}（只读）】\n';
+        if (outlineBuf.length + header.length > outlineBudget) {
+          budgetExhausted = true;
+          return;
+        }
+        outlineBuf.write(header);
+        final visited = <String>{};
+        var sheetTruncated = false;
+
+        void walkSheet(String id, int depth) {
+          if (sheetTruncated || budgetExhausted || !visited.add(id)) return;
+          final n = sheet.nodes[id];
+          if (n == null) return;
+          final indent = '  ' * depth.clamp(0, 8);
+          final taskTag = n.isTask ? (n.isDone ? '[✓] ' : '[ ] ') : '';
+          final starTag = n.isDeliverable ? '★ ' : '';
+          final kindTag = n.kind != NodeKind.topic ? ' [${n.kind.label}]' : '';
+          final idTag = isActiveSheet ? ' [id:${n.id}]' : '';
+          final line =
+              '$indent- $starTag$taskTag${extractPlainFirstLine(n.title)}$kindTag$idTag\n';
+          final suffix = '$indent...（其余节点已按预算省略）\n';
+          if (outlineBuf.length + line.length + suffix.length > outlineBudget) {
+            if (outlineBuf.length + suffix.length <= outlineBudget) {
+              outlineBuf.write(suffix);
+            }
+            sheetTruncated = true;
+            budgetExhausted = true;
+            return;
+          }
+          outlineBuf.write(line);
+          totalOutlinedNodes++;
+          for (final cid in n.childrenIds) {
+            walkSheet(cid, depth + 1);
+            if (sheetTruncated || budgetExhausted) return;
+          }
+        }
+
+        walkSheet(sheet.rootNodeId, 0);
+      }
+
+      final sheets = project.resolvedSheets;
+      final activeSheet = sheets.firstWhere(
+        (s) => s.id == project.activeSheetId,
+        orElse: () => MindCanvasSheet(
+          id: project.activeSheetId,
+          title: '画布 1',
+          rootNodeId: project.rootNodeId,
+          nodes: project.nodes,
+          relationships: project.relationships,
+          boundaries: project.boundaries,
+          summaries: project.summaries,
+          canvasStyle: project.canvasStyle,
+          inkStrokes: project.inkStrokes,
+        ),
+      );
+      appendSheetOutline(activeSheet, isActiveSheet: true);
+      for (final sheet in sheets) {
+        if (sheet.id == activeSheet.id) continue;
+        appendSheetOutline(sheet, isActiveSheet: false);
+        if (budgetExhausted) break;
+      }
+
+      if (totalOutlinedNodes > includedNodeCount) {
+        includedNodeCount = totalOutlinedNodes;
       }
       textBuf.write(outlineBuf.toString());
     }
@@ -686,29 +770,189 @@ extension MindMapControllerAi on MindMapController {
         _aiConfig,
         prompt: prompt,
       );
-      final project = _buildProjectFromDraft(draft);
-      await flushSave();
-      await _persistNewProject(project, switchToIt: true);
-      _safeNotify();
-      final childIds = project.nodes.keys
-          .where((id) => id != project.rootNodeId)
-          .toList(growable: false);
-      if (childIds.isNotEmpty) {
-        emitAiCanvasEffect(
-          kind: AiCanvasEffectKind.nodesInserted,
-          projectId: project.id,
-          sheetId: project.activeSheetId,
-          parentNodeId: project.rootNodeId,
-          nodeIds: childIds,
-          sourceLabel: 'AI 助手',
-          actionSummary: '生成 ${childIds.length} 项',
-        );
-      }
-      return project;
+      return await _finalizeGeneratedProject(draft);
     } finally {
       _isAiGeneratingMap = false;
       _safeNotify();
     }
+  }
+
+  /// 基于本地文档（PDF/DOCX/PPTX/XLSX/文本）、图片、内存上传字节或公开网页链接生成全新项目导图。
+  /// 任何路径安全拦截、SSRF 防护拦截或文档读取失败都会立即抛出可读错误，绝不调用 AI 服务。
+  Future<MindMapProject> generateProjectFromDocumentOrUrl({
+    String prompt = '',
+    String? localFilePath,
+    String? fileName,
+    Uint8List? fileBytes,
+    String? webUrl,
+    AiDocumentReaderService? documentReader,
+  }) async {
+    if (_isAiGeneratingMap) {
+      throw const AiServiceException('正在生成导图，请稍候...');
+    }
+    _isAiGeneratingMap = true;
+    _safeNotify();
+    try {
+      final reader = documentReader ?? AiDocumentReaderService.instance;
+      final budget = _aiConfig.contextCharBudget.clamp(4000, 120000);
+      final sourceMaxChars = math.min(20000, (budget * 0.7).round());
+      final docSections = <String>[];
+      final images = <AiImageAttachment>[];
+
+      void collectSource(AiExtractedSource source, String fallbackErr) {
+        final blockedOrFailed = source.status == AiReadSourceStatus.error ||
+            source.status == AiReadSourceStatus.missing ||
+            source.status == AiReadSourceStatus.unsupported ||
+            source.status == AiReadSourceStatus.unavailableOnWeb ||
+            !source.hasUsableContent;
+        if (blockedOrFailed) {
+          final reason = (source.note ?? '').trim();
+          throw AiServiceException(reason.isNotEmpty ? reason : fallbackErr);
+        }
+        if (source.kind == 'image' &&
+            source.imageDataUrl != null &&
+            source.imageDataUrl!.trim().isNotEmpty) {
+          images.add(
+            AiImageAttachment(
+              label: source.label,
+              dataUrl: source.imageDataUrl!.trim(),
+              nodeId: source.nodeId,
+            ),
+          );
+          if (source.textContent.trim().isNotEmpty) {
+            docSections.add('【来源：${source.label}】\n${source.textContent.trim()}');
+          }
+          return;
+        }
+        final text = source.textContent.trim();
+        if (text.isNotEmpty) {
+          docSections.add('【来源：${source.label}】\n$text');
+        }
+      }
+
+      if (fileBytes != null && fileBytes.isNotEmpty) {
+        final resolvedName =
+            (fileName ?? '').trim().isNotEmpty ? fileName!.trim() : '上传文档';
+        final extracted = await reader.readUploadedBytes(
+          sourceId: 'project_import_bytes',
+          nodeId: 'root',
+          fileName: resolvedName,
+          bytes: fileBytes,
+          maxChars: sourceMaxChars,
+        );
+        if (extracted == null) {
+          throw const AiServiceException(
+            '暂不支持解析该文件格式，请选择 PDF、DOCX、PPTX、XLSX、图片或文本文件',
+          );
+        }
+        collectSource(extracted, '未能从所选文件中提取可用内容');
+      } else if (localFilePath != null && localFilePath.trim().isNotEmpty) {
+        final trimmedPath = localFilePath.trim();
+        if (!reader.supportsLocalDiskFiles) {
+          throw const AiServiceException(
+            '当前平台不支持直接读取本地磁盘路径，请重新选择文件上传',
+          );
+        }
+        final normalizedPath = trimmedPath.replaceAll('\\', '/');
+        final pathBaseName = normalizedPath.contains('/')
+            ? normalizedPath.substring(normalizedPath.lastIndexOf('/') + 1)
+            : normalizedPath;
+        final resolvedName = (fileName ?? '').trim().isNotEmpty
+            ? fileName!.trim()
+            : (pathBaseName.isNotEmpty ? pathBaseName : '本地文档');
+        final ext = normalizeFileExtension(resolvedName);
+        final isImage = const <String>{
+          'png',
+          'jpg',
+          'jpeg',
+          'webp',
+          'gif',
+          'bmp',
+        }.contains(ext);
+        final extracted = isImage
+            ? await reader.readImageNodeSource(
+                sourceId: 'project_import_image',
+                nodeId: 'root',
+                displayName: resolvedName,
+                localPath: trimmedPath,
+              )
+            : await reader.readFileNodeSource(
+                sourceId: 'project_import_file',
+                nodeId: 'root',
+                displayName: resolvedName,
+                localPath: trimmedPath,
+                maxChars: sourceMaxChars,
+              );
+        collectSource(extracted, '读取本地文件失败');
+      }
+
+      if (webUrl != null && webUrl.trim().isNotEmpty) {
+        final extracted = await reader.readWebLinkText(
+          sourceId: 'project_import_url',
+          nodeId: 'root',
+          url: webUrl.trim(),
+          maxChars: math.min(12000, sourceMaxChars),
+        );
+        collectSource(extracted, '读取网页内容失败');
+      }
+
+      final trimmedPrompt = prompt.trim();
+      var documentContext = docSections.join('\n\n').trim();
+      if (documentContext.length > budget) {
+        const suffix = '\n...[已按上下文预算截断]';
+        final keep = math.max(0, budget - suffix.length);
+        documentContext = '${documentContext.substring(0, keep)}$suffix';
+      }
+
+      if (trimmedPrompt.isEmpty && documentContext.isEmpty && images.isEmpty) {
+        throw const AiServiceException('请先输入项目描述、选择本地文档或填写网页链接');
+      }
+
+      final AiDraftNode draft;
+      if (_aiService case final DocumentMindMapAiService docAi) {
+        draft = await docAi.generateMindMap(
+          _aiConfig,
+          prompt: trimmedPrompt,
+          documentContext: documentContext.isEmpty ? null : documentContext,
+          images: images,
+        );
+      } else {
+        final combined = [
+          if (trimmedPrompt.isNotEmpty) trimmedPrompt,
+          if (documentContext.isNotEmpty) documentContext,
+        ].join('\n\n');
+        draft = await _aiService.generateMindMap(
+          _aiConfig,
+          prompt: combined.isNotEmpty ? combined : '文档导图',
+        );
+      }
+      return await _finalizeGeneratedProject(draft);
+    } finally {
+      _isAiGeneratingMap = false;
+      _safeNotify();
+    }
+  }
+
+  Future<MindMapProject> _finalizeGeneratedProject(AiDraftNode draft) async {
+    final project = _buildProjectFromDraft(draft);
+    await flushSave();
+    await _persistNewProject(project, switchToIt: true);
+    _safeNotify();
+    final childIds = project.nodes.keys
+        .where((id) => id != project.rootNodeId)
+        .toList(growable: false);
+    if (childIds.isNotEmpty) {
+      emitAiCanvasEffect(
+        kind: AiCanvasEffectKind.nodesInserted,
+        projectId: project.id,
+        sheetId: project.activeSheetId,
+        parentNodeId: project.rootNodeId,
+        nodeIds: childIds,
+        sourceLabel: 'AI 助手',
+        actionSummary: '生成 ${childIds.length} 项',
+      );
+    }
+    return project;
   }
 
   ({NodeKind kind, NodePayload? payload}) _buildRichContentFromDraft(
@@ -1246,6 +1490,21 @@ extension MindMapControllerAi on MindMapController {
       }
     }
     final pruned = _pruneAnnotationsForRemovedNodes(project, expandedRemove);
+    final nextRelationships = review.addedRelationshipIds.isEmpty
+        ? pruned.relationships
+        : pruned.relationships
+            .where((r) => !review.addedRelationshipIds.contains(r.id))
+            .toList();
+    final nextBoundaries = review.addedBoundaryIds.isEmpty
+        ? pruned.boundaries
+        : pruned.boundaries
+            .where((b) => !review.addedBoundaryIds.contains(b.id))
+            .toList();
+    final nextSummaries = review.addedSummaryIds.isEmpty
+        ? pruned.summaries
+        : pruned.summaries
+            .where((s) => !review.addedSummaryIds.contains(s.id))
+            .toList();
 
     if (editingNodeId != null && expandedRemove.contains(editingNodeId)) {
       editingNodeId = null;
@@ -1268,9 +1527,9 @@ extension MindMapControllerAi on MindMapController {
     _commitMutation(
       project.copyWith(
         nodes: updatedNodes,
-        relationships: pruned.relationships,
-        boundaries: pruned.boundaries,
-        summaries: pruned.summaries,
+        relationships: nextRelationships,
+        boundaries: nextBoundaries,
+        summaries: nextSummaries,
         updatedAt: now,
       ),
     );
@@ -1633,8 +1892,10 @@ extension MindMapControllerAi on MindMapController {
     }
   }
 
-  /// 将某条 AI 消息附带的结构化导图变更提案一键应用到目标节点。
-  /// 若提案包含新增子节点，将自动进入待审阅批次。
+  /// 将某条 AI 消息附带的结构化导图变更提案原子化应用到当前活动画布。
+  /// 支持更新标题/备注/属性、新增子节点、移动已有节点、添加联系线/外框/概要；
+  /// 若任意 `moveNodes` 非法（移动根节点、成环、未知节点或越界索引），整批安全中止且零部分写入；
+  /// 任何新增子节点或结构/标注变更均自动进入待审阅状态，支持一键恢复 `preSnapshot`。
   int applyAiActionProposal(String nodeId, String messageId) {
     final project = _activeProject;
     final target = project?.nodes[nodeId];
@@ -1653,11 +1914,87 @@ extension MindMapControllerAi on MindMapController {
     final preSnapshot = project;
     final now = DateTime.now().toUtc();
     final updatedNodes = Map<String, MindNode>.from(project.nodes);
-    var updatedTarget = target;
+    final updatedRelationships = List<MindRelationship>.from(
+      project.relationships,
+    );
+    final updatedBoundaries = List<MindBoundary>.from(project.boundaries);
+    var updatedSummaries = List<MindSummary>.from(project.summaries);
+
+    // 1. 原子校验并执行 moveNodes（复用 _SheetEditBatch._move 的根/环/父/索引规则）
+    final movedNodeIds = <String>{};
+    final reparentedNodeIds = <String>{};
+    for (final move in proposal.moveNodes) {
+      final node = updatedNodes[move.nodeId];
+      if (node == null) return 0;
+      if (node.id == project.rootNodeId || node.parentId == null) return 0;
+      final oldParent = updatedNodes[node.parentId];
+      final newParent = updatedNodes[move.targetParentId];
+      if (newParent == null) return 0;
+      if (oldParent == null || !oldParent.childrenIds.contains(node.id)) {
+        return 0;
+      }
+      final same = oldParent.id == newParent.id;
+      if (!same) {
+        final visited = <String>{node.id};
+        MindNode? cursor = newParent;
+        while (cursor != null) {
+          if (!visited.add(cursor.id)) return 0;
+          cursor = updatedNodes[cursor.parentId];
+        }
+        if (newParent.childrenIds.contains(node.id)) return 0;
+      }
+      final previous = oldParent.childrenIds.indexOf(node.id);
+      final siblings = List<String>.of(oldParent.childrenIds)
+        ..removeAt(previous);
+      final destination =
+          same ? siblings : List<String>.of(newParent.childrenIds);
+      final at = move.index ?? (same ? previous : destination.length);
+      if (at < 0 || at > destination.length) return 0;
+      if (same && at == previous) continue;
+
+      destination.insert(at, node.id);
+      if (!same) {
+        updatedNodes[oldParent.id] = oldParent.copyWith(
+          childrenIds: siblings,
+          updatedAt: now,
+        );
+      }
+      updatedNodes[newParent.id] = newParent.copyWith(
+        childrenIds: destination,
+        updatedAt: now,
+      );
+      updatedNodes[node.id] = same
+          ? node.copyWith(updatedAt: now)
+          : node.copyWith(
+              parentId: newParent.id,
+              branchSide: null,
+              freePosition: null,
+              style: node.isFloating
+                  ? node.style.copyWith(edgeStyle: null)
+                  : node.style,
+              updatedAt: now,
+            );
+      movedNodeIds.add(node.id);
+      if (!same) {
+        reparentedNodeIds.add(node.id);
+      }
+    }
+
+    if (reparentedNodeIds.isNotEmpty) {
+      updatedSummaries = _pruneSummariesForReparentedNodes(
+        updatedSummaries,
+        reparentedNodeIds,
+      );
+    }
+
+    // 2. 应用目标节点标题/备注/属性更新及新增子节点
+    var updatedTarget = updatedNodes[nodeId]!;
+    var targetContentMutated = false;
 
     final nextTitle = proposal.updateTitle?.trim() ?? '';
     if (nextTitle.isNotEmpty) {
       updatedTarget = updatedTarget.copyWith(title: nextTitle, updatedAt: now);
+      targetContentMutated = true;
     }
 
     final appendedNote = proposal.appendNote?.trim() ?? '';
@@ -1666,6 +2003,7 @@ extension MindMapControllerAi on MindMapController {
           ? appendedNote
           : '${updatedTarget.note.trimRight()}\n\n$appendedNote';
       updatedTarget = updatedTarget.copyWith(note: mergedNote, updatedAt: now);
+      targetContentMutated = true;
     }
 
     if (proposal.upsertProps.isNotEmpty) {
@@ -1675,6 +2013,7 @@ extension MindMapControllerAi on MindMapController {
         customProps: mergedProps,
         updatedAt: now,
       );
+      targetContentMutated = true;
     }
 
     final newTopIds = <String>[];
@@ -1717,6 +2056,84 @@ extension MindMapControllerAi on MindMapController {
     }
     updatedNodes[nodeId] = updatedTarget;
 
+    // 3. 校验并应用联系线、外框与概要（非法或自引用条目跳过而不破坏图结构）
+    final addedRelationshipIds = <String>{};
+    for (final rel in proposal.addRelationships) {
+      if (rel.sourceNodeId == rel.targetNodeId) continue;
+      if (!updatedNodes.containsKey(rel.sourceNodeId) ||
+          !updatedNodes.containsKey(rel.targetNodeId)) {
+        continue;
+      }
+      final id = 'rel_${MindMapController._uuid.v4().substring(0, 8)}';
+      updatedRelationships.add(
+        MindRelationship(
+          id: id,
+          sourceNodeId: rel.sourceNodeId,
+          targetNodeId: rel.targetNodeId,
+          label: rel.label.trim(),
+          colorHex: rel.colorHex,
+          dashed: rel.dashed,
+        ),
+      );
+      addedRelationshipIds.add(id);
+    }
+
+    final addedBoundaryIds = <String>{};
+    for (final bnd in proposal.addBoundary) {
+      final valid = bnd.nodeIds
+          .where((id) => updatedNodes.containsKey(id))
+          .toSet()
+          .toList();
+      if (valid.isEmpty) continue;
+      final id = 'bnd_${MindMapController._uuid.v4().substring(0, 8)}';
+      updatedBoundaries.add(
+        MindBoundary(
+          id: id,
+          nodeIds: valid,
+          title: bnd.title.trim().isEmpty ? '外框分组' : bnd.title.trim(),
+          colorHex: bnd.colorHex,
+        ),
+      );
+      addedBoundaryIds.add(id);
+    }
+
+    final addedSummaryIds = <String>{};
+    for (final sum in proposal.addSummary) {
+      final validNodes = sum.nodeIds
+          .map((id) => updatedNodes[id])
+          .whereType<MindNode>()
+          .where((n) => !n.isRoot && n.parentId != null)
+          .toList();
+      if (validNodes.isEmpty) continue;
+      final parentId = validNodes.first.parentId!;
+      final parent = updatedNodes[parentId];
+      if (parent == null) continue;
+      final selectedSet = validNodes.map((n) => n.id).toSet();
+      final orderedSiblings =
+          parent.childrenIds.where(selectedSet.contains).toList();
+      if (orderedSiblings.isEmpty) continue;
+      final id = 'sum_${MindMapController._uuid.v4().substring(0, 8)}';
+      updatedSummaries.add(
+        MindSummary(
+          id: id,
+          parentId: parentId,
+          childIds: orderedSiblings,
+          title: sum.title.trim().isEmpty ? '概要' : sum.title.trim(),
+          colorHex: sum.colorHex,
+        ),
+      );
+      addedSummaryIds.add(id);
+    }
+
+    final hasStructuralOrAnnotationMutation = movedNodeIds.isNotEmpty ||
+        addedRelationshipIds.isNotEmpty ||
+        addedBoundaryIds.isNotEmpty ||
+        addedSummaryIds.isNotEmpty;
+    final didMutate = targetContentMutated ||
+        allInsertedIds.isNotEmpty ||
+        hasStructuralOrAnnotationMutation;
+    if (!didMutate) return 0;
+
     // 标记该提案已应用并同步落盘
     final updatedMessages = List<ChatMessage>.from(messages);
     updatedMessages[msgIdx] = message.copyWith(
@@ -1733,10 +2150,12 @@ extension MindMapControllerAi on MindMapController {
       ),
     );
 
-    if (allInsertedIds.isNotEmpty) {
+    if (allInsertedIds.isNotEmpty || hasStructuralOrAnnotationMutation) {
       final summary = proposal.summary.trim().isNotEmpty
           ? proposal.summary.trim()
-          : 'AI 提案新增 ${allInsertedIds.length} 个节点';
+          : (allInsertedIds.isNotEmpty
+              ? 'AI 提案新增 ${allInsertedIds.length} 个节点'
+              : 'AI 提案已应用结构/标注变更');
       _pendingAiReview = AiPendingReviewSession(
         projectId: project.id,
         sheetId: project.activeSheetId,
@@ -1745,13 +2164,28 @@ extension MindMapControllerAi on MindMapController {
         pendingNodeIds: allInsertedIds,
         keptNodeIds: Set<String>.from(allInsertedIds),
         preSnapshot: preSnapshot,
+        movedNodeIds: movedNodeIds,
+        addedRelationshipIds: addedRelationshipIds,
+        addedBoundaryIds: addedBoundaryIds,
+        addedSummaryIds: addedSummaryIds,
       );
     }
 
     _commitMutation(
-      project.copyWith(nodes: updatedNodes, updatedAt: now),
+      project.copyWith(
+        nodes: updatedNodes,
+        relationships: updatedRelationships,
+        boundaries: updatedBoundaries,
+        summaries: updatedSummaries,
+        updatedAt: now,
+      ),
     );
-    return newTopIds.isNotEmpty ? newTopIds.length : 1;
+    final appliedCount = newTopIds.length +
+        movedNodeIds.length +
+        addedRelationshipIds.length +
+        addedBoundaryIds.length +
+        addedSummaryIds.length;
+    return appliedCount > 0 ? appliedCount : 1;
   }
 
   /// 清空某个节点的 AI 对话记录并移除存储文件。
