@@ -658,14 +658,6 @@ class NativeOAuthSessionStore:
         ]
         for sid in expired:
             self._sessions.pop(sid, None)
-        if len(self._sessions) >= self._max_sessions:
-            ordered = sorted(
-                self._sessions.items(),
-                key=lambda kv: float(kv[1].get("createdAt", 0)),
-            )
-            drop_count = len(self._sessions) - self._max_sessions + 1
-            for sid, _ in ordered[:drop_count]:
-                self._sessions.pop(sid, None)
 
     def create_session(
         self,
@@ -684,6 +676,14 @@ class NativeOAuthSessionStore:
         user_code_hash = ""
         with self._lock:
             self._prune_locked(now)
+            if len(self._sessions) >= self._max_sessions:
+                ordered = sorted(
+                    self._sessions.items(),
+                    key=lambda kv: float(kv[1].get("createdAt", 0)),
+                )
+                drop_count = len(self._sessions) - self._max_sessions + 1
+                for sid, _ in ordered[:drop_count]:
+                    self._sessions.pop(sid, None)
             if require_user_code:
                 active_code_hashes = {
                     str(item.get("userCodeHash", ""))
@@ -946,6 +946,7 @@ class _VerifyFailureTracker:
         self._ip_state: dict[str, tuple[int, float, float]] = {}
         # csrf_sid -> (failure_count, last_failure_at)
         self._csrf_state: dict[str, tuple[int, float]] = {}
+        self._inflight_ips: set[str] = set()
         self._last_prune_at = 0.0
 
     def _prune_locked(self, now: float) -> None:
@@ -957,15 +958,41 @@ class _VerifyFailureTracker:
             self._ip_state.pop(ip, None)
         for sid in [k for k, (_, last_at) in self._csrf_state.items() if last_at < cutoff]:
             self._csrf_state.pop(sid, None)
-        while len(self._ip_state) >= 4096:
-            self._ip_state.pop(next(iter(self._ip_state)))
-        while len(self._csrf_state) >= 4096:
-            self._csrf_state.pop(next(iter(self._csrf_state)))
+        if len(self._ip_state) >= 4096:
+            drop_ip = len(self._ip_state) - 3840
+            for k in list(self._ip_state.keys())[:drop_ip]:
+                self._ip_state.pop(k, None)
+        if len(self._csrf_state) >= 4096:
+            drop_csrf = len(self._csrf_state) - 3840
+            for k in list(self._csrf_state.keys())[:drop_csrf]:
+                self._csrf_state.pop(k, None)
+
+    def acquire_ip_attempt(self, ip: str) -> int:
+        """Atomically check per-IP backoff and reserve an in-flight verify slot.
+
+        Returns 0 when acquired (caller must call release_ip_attempt(ip) in finally).
+        Returns >= 1 (Retry-After seconds) when blocked by backoff or a concurrent attempt.
+        """
+        now = self._clock()
+        with self._lock:
+            entry = self._ip_state.get(ip)
+            if entry is not None:
+                _, _, blocked_until = entry
+                remaining = blocked_until - now
+                if remaining > 0:
+                    return max(1, int(remaining + 0.999))
+            if ip in self._inflight_ips:
+                return 1
+            self._inflight_ips.add(ip)
+            return 0
+
+    def release_ip_attempt(self, ip: str) -> None:
+        with self._lock:
+            self._inflight_ips.discard(ip)
 
     def ip_retry_after(self, ip: str) -> int:
         now = self._clock()
         with self._lock:
-            self._prune_locked(now)
             entry = self._ip_state.get(ip)
             if entry is None:
                 return 0
@@ -980,7 +1007,6 @@ class _VerifyFailureTracker:
             return False
         now = self._clock()
         with self._lock:
-            self._prune_locked(now)
             entry = self._csrf_state.get(csrf_sid)
             if entry is None:
                 return False
@@ -1006,7 +1032,7 @@ class _VerifyFailureTracker:
                 ip_count = prev_ip[0] + 1
             backoff = 0.0
             if ip_count >= 3:
-                backoff = min(self._max_backoff_seconds, float(2 ** (ip_count - 2)))
+                backoff = min(self._max_backoff_seconds, float(1 << min(ip_count - 2, 10)))
             blocked_until = now + backoff
             self._ip_state[ip] = (ip_count, now, blocked_until)
 
@@ -1051,6 +1077,9 @@ class ShareStore:
         self._lock = threading.Lock()
         self._last_prune_at = 0.0
         self._indexed_dir: str | None = None
+        self._init_in_progress = False
+        self._init_event: threading.Event | None = None
+        self._deleted_during_init: set[str] = set()
         self._index: dict[str, tuple[float, int]] = {}
         self._total_bytes = 0
 
@@ -1122,30 +1151,56 @@ class ShareStore:
             pass
         return index, total_bytes
 
-    def _ensure_index_locked(self, directory: str) -> None:
-        if self._indexed_dir == directory:
-            return
-        index, total_bytes = self._scan_directory(directory)
-        self._index = index
-        self._total_bytes = total_bytes
-        self._indexed_dir = directory
-
     def _ensure_index(self, directory: str) -> None:
-        with self._lock:
-            if self._indexed_dir == directory:
-                return
-        scanned_index, _scanned_total = self._scan_directory(directory)
+        while True:
+            with self._lock:
+                if self._indexed_dir == directory:
+                    return
+                if self._init_in_progress:
+                    event = self._init_event
+                else:
+                    self._init_in_progress = True
+                    event = threading.Event()
+                    self._init_event = event
+                    self._deleted_during_init.clear()
+                    break
+            if event is not None:
+                event.wait()
+
+        try:
+            scanned_index, _scanned_total = self._scan_directory(directory)
+        except Exception:
+            with self._lock:
+                self._init_in_progress = False
+                done_event = self._init_event
+                self._init_event = None
+                self._deleted_during_init.clear()
+                if done_event is not None:
+                    done_event.set()
+            raise
+
         with self._lock:
             if self._indexed_dir != directory:
+                deleted = self._deleted_during_init
                 if self._indexed_dir is not None:
-                    self._index = dict(scanned_index)
+                    self._index = {
+                        sid: val
+                        for sid, val in scanned_index.items()
+                        if sid not in deleted
+                    }
                     self._total_bytes = sum(size for _, size in self._index.values())
                 else:
                     for sid, val in scanned_index.items():
-                        if sid not in self._index:
+                        if sid not in self._index and sid not in deleted:
                             self._index[sid] = val
                             self._total_bytes += val[1]
                 self._indexed_dir = directory
+            self._init_in_progress = False
+            done_event = self._init_event
+            self._init_event = None
+            self._deleted_during_init.clear()
+            if done_event is not None:
+                done_event.set()
 
     def _set_index_entry_locked(self, share_id: str, expires_epoch: float, size_bytes: int) -> None:
         prev = self._index.pop(share_id, None)
@@ -1155,6 +1210,8 @@ class ShareStore:
         self._total_bytes += size_bytes
 
     def _remove_from_index_locked(self, share_id: str) -> None:
+        if self._init_in_progress:
+            self._deleted_during_init.add(share_id)
         prev = self._index.pop(share_id, None)
         if prev is not None:
             self._total_bytes = max(0, self._total_bytes - prev[1])
@@ -1175,14 +1232,6 @@ class ShareStore:
                 paths.append(path)
             self._remove_from_index_locked(sid)
         return paths
-
-    def _prune_expired_locked(self, directory: str, now: float, *, force: bool = False) -> None:
-        self._ensure_index_locked(directory)
-        for path in self._collect_expired_locked(directory, now, force=force):
-            try:
-                os.unlink(path)
-            except OSError:
-                pass
 
     def create_share(
         self,
@@ -1496,6 +1545,10 @@ class ShareFileStore:
         self._index: dict[str, tuple[float, int]] = {}
         self._total_bytes = 0
         self._index_ready = False
+        self._init_in_progress = False
+        self._init_event: threading.Event | None = None
+        self._deleted_during_init: set[str] = set()
+        self._inflight: set[str] = set()
         self._last_prune_at = 0.0
 
     def _ensure_dir(self) -> str:
@@ -1542,26 +1595,48 @@ class ShareFileStore:
             pass
         return index, total_bytes
 
-    def _ensure_index_locked(self, target_dir: str) -> None:
-        if self._index_ready:
-            return
-        index, total_bytes = self._scan_directory(target_dir)
-        self._index = index
-        self._total_bytes = total_bytes
-        self._index_ready = True
-
     def _ensure_index(self, target_dir: str) -> None:
-        with self._lock:
-            if self._index_ready:
-                return
-        scanned_index, _scanned_total = self._scan_directory(target_dir)
+        while True:
+            with self._lock:
+                if self._index_ready:
+                    return
+                if self._init_in_progress:
+                    event = self._init_event
+                else:
+                    self._init_in_progress = True
+                    event = threading.Event()
+                    self._init_event = event
+                    self._deleted_during_init.clear()
+                    break
+            if event is not None:
+                event.wait()
+
+        try:
+            scanned_index, _scanned_total = self._scan_directory(target_dir)
+        except Exception:
+            with self._lock:
+                self._init_in_progress = False
+                done_event = self._init_event
+                self._init_event = None
+                self._deleted_during_init.clear()
+                if done_event is not None:
+                    done_event.set()
+            raise
+
         with self._lock:
             if not self._index_ready:
+                deleted = self._deleted_during_init
                 for fid, val in scanned_index.items():
-                    if fid not in self._index:
+                    if fid not in self._index and fid not in deleted:
                         self._index[fid] = val
                         self._total_bytes += val[1]
                 self._index_ready = True
+            self._init_in_progress = False
+            done_event = self._init_event
+            self._init_event = None
+            self._deleted_during_init.clear()
+            if done_event is not None:
+                done_event.set()
 
     def _set_index_locked(self, file_id: str, expires_epoch: float, size_bytes: int) -> None:
         prev = self._index.pop(file_id, None)
@@ -1572,6 +1647,8 @@ class ShareFileStore:
         self._total_bytes += safe_size
 
     def _remove_index_locked(self, file_id: str) -> None:
+        if self._init_in_progress:
+            self._deleted_during_init.add(file_id)
         prev = self._index.pop(file_id, None)
         if prev is not None:
             self._total_bytes = max(0, self._total_bytes - prev[1])
@@ -1590,14 +1667,14 @@ class ShareFileStore:
         if not force and now - self._last_prune_at < SHARE_PRUNE_INTERVAL_SECONDS:
             return []
         self._last_prune_at = now
-        expired = [fid for fid, (exp, _) in self._index.items() if exp <= now]
+        expired = [
+            fid
+            for fid, (exp, _) in self._index.items()
+            if exp <= now and fid not in self._inflight
+        ]
         for fid in expired:
             self._remove_index_locked(fid)
         return expired
-
-    def _prune_expired_locked(self, target_dir: str, now: float, *, force: bool = False) -> None:
-        for fid in self._collect_expired_locked(now, force=force):
-            self._unlink_pair(target_dir, fid)
 
     def create_file(
         self,
@@ -1622,40 +1699,57 @@ class ShareFileStore:
         self._ensure_index(target_dir)
 
         evict_ids: list[str] = []
+        quota_exceeded = False
         file_id = ""
         meta_path = ""
         bin_path = ""
 
         with self._lock:
             evict_ids.extend(self._collect_expired_locked(now))
-            if (
-                len(self._index) >= self._max_count
-                or self._total_bytes + size_bytes > self._max_total_bytes
-            ):
-                evict_ids.extend(self._collect_expired_locked(now, force=True))
+            if size_bytes > self._max_total_bytes:
+                quota_exceeded = True
+            else:
+                if (
+                    len(self._index) >= self._max_count
+                    or self._total_bytes + size_bytes > self._max_total_bytes
+                ):
+                    evict_ids.extend(self._collect_expired_locked(now, force=True))
 
-            while self._index and (
-                len(self._index) >= self._max_count
-                or self._total_bytes + size_bytes > self._max_total_bytes
-            ):
-                oldest_id = min(self._index.items(), key=lambda item: item[1][0])[0]
-                self._remove_index_locked(oldest_id)
-                evict_ids.append(oldest_id)
+                while (
+                    len(self._index) >= self._max_count
+                    or self._total_bytes + size_bytes > self._max_total_bytes
+                ):
+                    evictable = [
+                        item
+                        for item in self._index.items()
+                        if item[0] not in self._inflight
+                    ]
+                    if not evictable:
+                        quota_exceeded = True
+                        break
+                    oldest_id = min(evictable, key=lambda item: item[1][0])[0]
+                    self._remove_index_locked(oldest_id)
+                    evict_ids.append(oldest_id)
 
-            for _ in range(12):
-                candidate = _b64u_encode(secrets.token_bytes(9))
-                paths = self._paths_for_id(target_dir, candidate)
-                if paths is not None and candidate not in self._index:
-                    file_id = candidate
-                    meta_path, bin_path = paths
-                    break
-            if not file_id:
-                raise RuntimeError("failed to allocate file id")
+            if not quota_exceeded:
+                for _ in range(12):
+                    candidate = _b64u_encode(secrets.token_bytes(9))
+                    paths = self._paths_for_id(target_dir, candidate)
+                    if paths is not None and candidate not in self._index:
+                        file_id = candidate
+                        meta_path, bin_path = paths
+                        break
+                if not file_id:
+                    raise RuntimeError("failed to allocate file id")
 
-            self._set_index_locked(file_id, expires_epoch, size_bytes)
+                self._set_index_locked(file_id, expires_epoch, size_bytes)
+                self._inflight.add(file_id)
 
         for fid in evict_ids:
             self._unlink_pair(target_dir, fid)
+
+        if quota_exceeded:
+            raise ShareStorageFullError("Share file storage quota exceeded")
 
         meta = {
             "fileId": file_id,
@@ -1703,6 +1797,9 @@ class ShareFileStore:
             with self._lock:
                 self._remove_index_locked(file_id)
             raise
+        finally:
+            with self._lock:
+                self._inflight.discard(file_id)
 
         return {
             "fileId": file_id,
@@ -2224,9 +2321,9 @@ def build_handler_class(
             if peer in ("127.0.0.1", "::1"):
                 xff = self.headers.get("X-Forwarded-For", "").strip()
                 if xff:
-                    first = xff.split(",", 1)[0].strip()
-                    if first:
-                        return first
+                    last = xff.rsplit(",", 1)[-1].strip()
+                    if last:
+                        return last
             return peer or "unknown"
 
         def _send_share_cors_headers(self) -> None:
@@ -2628,6 +2725,17 @@ def build_handler_class(
                     mime_type=raw_mime,
                     ttl_hours=ttl_hours,
                 )
+            except ShareStorageFullError:
+                self._send_json(
+                    HTTPStatus.INSUFFICIENT_STORAGE,
+                    {
+                        "ok": False,
+                        "error": "storage_full",
+                        "message": "服务器临时文件存储空间已达上限，请稍后再试或撤销旧文件",
+                    },
+                    allow_share_cors=True,
+                )
+                return
             except Exception:
                 self._send_json(
                     HTTPStatus.INTERNAL_SERVER_ERROR,
@@ -3059,7 +3167,7 @@ def build_handler_class(
                 )
                 return
 
-            ip_wait = failure_tracker.ip_retry_after(client_ip)
+            ip_wait = failure_tracker.acquire_ip_attempt(client_ip)
             if ip_wait > 0:
                 self._send_verify_form(
                     HTTPStatus.TOO_MANY_REQUESTS,
@@ -3069,44 +3177,60 @@ def build_handler_class(
                 )
                 return
 
-            if failure_tracker.is_csrf_locked(csrf_sid):
-                self._send_verify_form(
-                    HTTPStatus.TOO_MANY_REQUESTS,
-                    error_message="当前验证页面错误次数过多，请刷新页面后重新输入授权码。",
-                    csrf_sid=csrf_sid,
-                )
-                return
-
-            raw_user_code = (form.get("user_code") or [""])[0]
-            outcome, pending = native_sessions.verify_and_consume_user_code(raw_user_code)
-            if outcome == "empty":
-                self._send_verify_form(
-                    HTTPStatus.BAD_REQUEST,
-                    error_message="请输入 ExMind 中显示的 8 位授权码。",
-                    csrf_sid=csrf_sid,
-                )
-                return
-            if outcome != "ok" or pending is None:
-                csrf_locked, retry_after = failure_tracker.record_failure(
-                    client_ip, csrf_sid
-                )
-                if csrf_locked:
-                    self._send_verify_form(
+            verify_error_response: tuple[int, str, int | None] | None = None
+            pending: dict[str, Any] | None = None
+            try:
+                if failure_tracker.is_csrf_locked(csrf_sid):
+                    verify_error_response = (
                         HTTPStatus.TOO_MANY_REQUESTS,
-                        error_message="当前验证页面错误次数过多，请刷新页面后重新输入授权码。",
-                        csrf_sid=csrf_sid,
-                        retry_after=retry_after or None,
+                        "当前验证页面错误次数过多，请刷新页面后重新输入授权码。",
+                        None,
                     )
-                    return
-                self._send_verify_form(
+                else:
+                    raw_user_code = (form.get("user_code") or [""])[0]
+                    outcome, pending = native_sessions.verify_and_consume_user_code(
+                        raw_user_code
+                    )
+                    if outcome == "empty":
+                        verify_error_response = (
+                            HTTPStatus.BAD_REQUEST,
+                            "请输入 ExMind 中显示的 8 位授权码。",
+                            None,
+                        )
+                    elif outcome != "ok" or pending is None:
+                        csrf_locked, retry_after = failure_tracker.record_failure(
+                            client_ip, csrf_sid
+                        )
+                        if csrf_locked:
+                            verify_error_response = (
+                                HTTPStatus.TOO_MANY_REQUESTS,
+                                "当前验证页面错误次数过多，请刷新页面后重新输入授权码。",
+                                retry_after or None,
+                            )
+                        else:
+                            verify_error_response = (
+                                HTTPStatus.BAD_REQUEST,
+                                "授权码无效或已过期，请核对 ExMind 中显示的授权码后重试。",
+                                retry_after or None,
+                            )
+                    else:
+                        failure_tracker.record_success(client_ip, csrf_sid)
+            finally:
+                failure_tracker.release_ip_attempt(client_ip)
+
+            if verify_error_response is not None or pending is None:
+                status, err_msg, retry_after = verify_error_response or (
                     HTTPStatus.BAD_REQUEST,
-                    error_message="授权码无效或已过期，请核对 ExMind 中显示的授权码后重试。",
+                    "授权码无效或已过期，请核对 ExMind 中显示的授权码后重试。",
+                    None,
+                )
+                self._send_verify_form(
+                    status,
+                    error_message=err_msg,
                     csrf_sid=csrf_sid,
-                    retry_after=retry_after or None,
+                    retry_after=retry_after,
                 )
                 return
-
-            failure_tracker.record_success(client_ip, csrf_sid)
 
             state = secrets.token_urlsafe(32)
             cookie_token = config.sign_state_cookie(

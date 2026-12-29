@@ -254,4 +254,44 @@ void main() {
       expect(reloaded.singleCharTypeToEditEnabled, isTrue);
     },
   );
+
+  testWidgets(
+    'clicking a task node releases focus from an inner MindMapCanvas button so Space toggles task completion',
+    (WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final ctrl = await _pumpWorkbench(tester);
+      final rootId = ctrl.activeProject!.rootNodeId;
+      final childId = ctrl.addChildNode(rootId, startEdit: false)!;
+      ctrl.renameNode(childId, '画布内焦点测试任务');
+      ctrl.toggleTask(childId);
+      ctrl.selectNode(childId);
+      await tester.pumpAndSettle();
+
+      // Focus an inner focusable button inside MindMapCanvas (e.g. node quick bar button).
+      final innerFocus = tester
+          .widgetList<Focus>(
+            find.descendant(
+              of: find.byKey(const ValueKey('node_quick_bar_layer')),
+              matching: find.byType(Focus),
+            ),
+          )
+          .firstWhere((f) => f.focusNode != null && f.focusNode!.canRequestFocus)
+          .focusNode!;
+      innerFocus.requestFocus();
+      await tester.pumpAndSettle();
+      expect(innerFocus.hasPrimaryFocus, isTrue);
+
+      final taskCard = find.ancestor(
+        of: find.text('画布内焦点测试任务'),
+        matching: find.byType(NodeCard),
+      );
+      expect(taskCard, findsOneWidget);
+      await tester.tap(taskCard);
+      await tester.pumpAndSettle();
+      expect(innerFocus.hasPrimaryFocus, isFalse);
+
+      await _sendCombo(tester, LogicalKeyboardKey.space, character: ' ');
+      expect(ctrl.activeProject!.nodes[childId]!.isDone, isTrue);
+    },
+  );
 }

@@ -3729,24 +3729,14 @@ class _SettingsPageState extends State<SettingsPage> {
                               size: AetherControlSize.small,
                               onPressed: isSyncing
                                   ? null
-                                  : () async {
+                                  : () {
                                       _syncGitHubConfig();
-                                      try {
-                                        final n =
-                                            await ctrl.pullProjectsFromGitHub();
-                                        if (!toastCtx.mounted) return;
-                                        AetherToastManager.of(toastCtx).show(
-                                          ctrl.githubSyncConfig.lastSyncMessage ??
-                                              '已从 GitHub 拉取 $n 个项目',
-                                          tone: AetherFeedbackTone.success,
-                                        );
-                                      } catch (e) {
-                                        if (!toastCtx.mounted) return;
-                                        AetherToastManager.of(toastCtx).show(
-                                          '拉取失败：$e',
-                                          tone: AetherFeedbackTone.danger,
-                                        );
-                                      }
+                                      unawaited(
+                                        pullGitHubProjectsWithToast(
+                                          toastCtx,
+                                          ctrl,
+                                        ),
+                                      );
                                     },
                             ),
                             AetherButton(
@@ -3758,26 +3748,15 @@ class _SettingsPageState extends State<SettingsPage> {
                               size: AetherControlSize.small,
                               onPressed: isSyncing
                                   ? null
-                                  : () async {
+                                  : () {
                                       _syncGitHubConfig();
-                                      try {
-                                        final n = await ctrl
-                                            .pullProjectsFromGitHub(
+                                      unawaited(
+                                        pullGitHubProjectsWithToast(
+                                          toastCtx,
+                                          ctrl,
                                           forceFullPull: true,
-                                        );
-                                        if (!toastCtx.mounted) return;
-                                        AetherToastManager.of(toastCtx).show(
-                                          ctrl.githubSyncConfig.lastSyncMessage ??
-                                              '已从 GitHub 强制全量拉取 $n 个项目',
-                                          tone: AetherFeedbackTone.success,
-                                        );
-                                      } catch (e) {
-                                        if (!toastCtx.mounted) return;
-                                        AetherToastManager.of(toastCtx).show(
-                                          '拉取失败：$e',
-                                          tone: AetherFeedbackTone.danger,
-                                        );
-                                      }
+                                        ),
+                                      );
                                     },
                             ),
                             AetherButton(
