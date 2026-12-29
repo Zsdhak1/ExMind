@@ -951,7 +951,10 @@ extension MindMapControllerGitHubSync on MindMapController {
   }
 
   /// 从 GitHub 私有库拉取全部云端项目并合并入本地工作空间。
-  Future<int> pullProjectsFromGitHub() async {
+  ///
+  /// 默认启用增量 SHA 过滤（仅下载远端 SHA 变更或本地缺失的项目，避免静默覆盖本地改动）；
+  /// 将 [forceFullPull] 设为 `true` 时会跳过 SHA 过滤并强制全量下载云端项目（覆盖前仍会自动留存快照）。
+  Future<int> pullProjectsFromGitHub({bool forceFullPull = false}) async {
     if (_isSyncingGitHub) return 0;
     _setSyncingGitHub(true);
     try {
@@ -959,9 +962,44 @@ extension MindMapControllerGitHubSync on MindMapController {
       final activeBeforeId = _activeProject?.id;
       final activeBeforeUpdatedAt = _activeProject?.updatedAt;
       final previousConflict = _pendingSyncConflict;
+      final knownRemoteShas = <String, String>{};
+      if (!forceFullPull) {
+        final indexProjectIds = _index.projects.map((s) => s.id).toSet();
+        final uncachedCandidates = <({String id, String sha})>[];
+        for (final entry in _githubSyncConfig.remoteShas.entries) {
+          final projectId = entry.key;
+          final sha = entry.value.trim();
+          if (sha.isEmpty || !indexProjectIds.contains(projectId)) continue;
+          if (_activeProject?.id == projectId ||
+              _projectPreviewCache.get(projectId) != null) {
+            knownRemoteShas[projectId] = sha;
+            continue;
+          }
+          uncachedCandidates.add((id: projectId, sha: sha));
+        }
+        const existenceBatchSize = 8;
+        for (var i = 0; i < uncachedCandidates.length; i += existenceBatchSize) {
+          final slice = uncachedCandidates
+              .skip(i)
+              .take(existenceBatchSize)
+              .toList(growable: false);
+          final existsFlags = await Future.wait(
+            slice.map((c) => _storage.hasLocalProject(c.id)),
+          );
+          for (var j = 0; j < slice.length; j++) {
+            if (existsFlags[j]) {
+              knownRemoteShas[slice[j].id] = slice[j].sha;
+            }
+          }
+        }
+      }
+
       final warnings = <String>[];
+      final skippedProjectIds = <String>[];
       final pulled = await _githubSyncService.pullAllProjects(
         _githubSyncConfig,
+        knownRemoteShas: knownRemoteShas,
+        onSkippedUnchanged: skippedProjectIds.add,
         onWarning: warnings.add,
       );
       final nextShas = Map<String, String>.from(_githubSyncConfig.remoteShas);
@@ -1064,14 +1102,41 @@ extension MindMapControllerGitHubSync on MindMapController {
       await _saveIndexSerialized();
       _pendingSyncConflict = nextPendingConflict;
 
+      var localModifiedSkippedCount = 0;
+      if (!forceFullPull && skippedProjectIds.isNotEmpty) {
+        for (final skippedId in skippedProjectIds) {
+          final baselineHash = _githubSyncConfig.syncedContentHashes[skippedId];
+          if (baselineHash == null || baselineHash.isEmpty) continue;
+          final inMemoryProject = _activeProject?.id == skippedId
+              ? _activeProject
+              : _projectPreviewCache.get(skippedId)?.project;
+          if (inMemoryProject != null &&
+              computeProjectSemanticHash(inMemoryProject) != baselineHash) {
+            localModifiedSkippedCount++;
+          }
+        }
+      }
+
+      final downloadedCount = pulled.length;
+      final skippedCount = skippedProjectIds.length;
+      final totalSyncedCount = downloadedCount + skippedCount;
       final details = <String>[];
+      if (!forceFullPull && totalSyncedCount > 0) {
+        details.add('实际下载 $downloadedCount 个，跳过未变更 $skippedCount 个');
+      }
+      if (localModifiedSkippedCount > 0) {
+        details.add('保留 $localModifiedSkippedCount 个本地已修改项目');
+      }
       if (backupCount > 0) details.add('已备份 $backupCount 个本地冲突项目');
       if (nextPendingConflict != null) details.add('保留 1 个待处理冲突');
       if (warnings.isNotEmpty) details.add('跳过 ${warnings.length} 个异常文件');
       final suffix = details.isEmpty ? '' : '（${details.join('，')}）';
+      final summaryText = forceFullPull
+          ? '已从 GitHub 强制全量拉取 $downloadedCount 个项目$suffix'
+          : '已从 GitHub 拉取并同步 $totalSyncedCount 个项目$suffix';
       _githubSyncConfig = _githubSyncConfig.copyWith(
         lastSyncedAt: DateTime.now().toUtc(),
-        lastSyncMessage: '已从 GitHub 拉取并同步 ${pulled.length} 个项目$suffix',
+        lastSyncMessage: summaryText,
         remoteShas: Map<String, String>.unmodifiable(nextShas),
         syncedContentHashes: Map<String, String>.unmodifiable(nextHashes),
       );
@@ -1079,13 +1144,11 @@ extension MindMapControllerGitHubSync on MindMapController {
         action: SyncAuditAction.manualPull,
         projectId: _activeProject?.id,
         projectName: _activeProject?.name,
-        summary: '已从 GitHub 拉取并同步 ${pulled.length} 个项目$suffix',
+        summary: summaryText,
       );
       await _persistSyncStateImmediately();
-      if (pulled.isNotEmpty || _pendingSyncConflict != previousConflict) {
-        _safeNotify();
-      }
-      return pulled.length;
+      _safeNotify();
+      return totalSyncedCount;
     } catch (e) {
       _recordSyncAudit(
         action: SyncAuditAction.pullFailed,

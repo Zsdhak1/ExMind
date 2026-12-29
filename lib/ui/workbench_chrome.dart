@@ -1288,11 +1288,37 @@ class _TopBarGitHubSyncBadgeState extends State<_TopBarGitHubSyncBadge> {
           '从云端拉取全部项目',
           icon: AetherIcons.cloudDownload,
           onPressed: () async {
+            if (controller.isSyncingGitHub) return;
             try {
               final count = await controller.pullProjectsFromGitHub();
               if (!context.mounted) return;
               AetherToastManager.of(context).show(
-                '已从 GitHub 拉取 $count 个项目',
+                controller.githubSyncConfig.lastSyncMessage ??
+                    '已从 GitHub 拉取 $count 个项目',
+                tone: AetherFeedbackTone.success,
+              );
+            } catch (e) {
+              if (!context.mounted) return;
+              AetherToastManager.of(context).show(
+                '拉取失败：$e',
+                tone: AetherFeedbackTone.danger,
+              );
+            }
+          },
+        ),
+        AetherMenuItem(
+          '强制从云端全量拉取',
+          icon: AetherIcons.refresh,
+          onPressed: () async {
+            if (controller.isSyncingGitHub) return;
+            try {
+              final count = await controller.pullProjectsFromGitHub(
+                forceFullPull: true,
+              );
+              if (!context.mounted) return;
+              AetherToastManager.of(context).show(
+                controller.githubSyncConfig.lastSyncMessage ??
+                    '已从 GitHub 强制全量拉取 $count 个项目',
                 tone: AetherFeedbackTone.success,
               );
             } catch (e) {

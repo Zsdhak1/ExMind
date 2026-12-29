@@ -3878,7 +3878,39 @@ class _SettingsPageState extends State<SettingsPage> {
                                             await ctrl.pullProjectsFromGitHub();
                                         if (!toastCtx.mounted) return;
                                         AetherToastManager.of(toastCtx).show(
-                                          '已从 GitHub 拉取 $n 个项目',
+                                          ctrl.githubSyncConfig.lastSyncMessage ??
+                                              '已从 GitHub 拉取 $n 个项目',
+                                          tone: AetherFeedbackTone.success,
+                                        );
+                                      } catch (e) {
+                                        if (!toastCtx.mounted) return;
+                                        AetherToastManager.of(toastCtx).show(
+                                          '拉取失败：$e',
+                                          tone: AetherFeedbackTone.danger,
+                                        );
+                                      }
+                                    },
+                            ),
+                            AetherButton(
+                              key: const ValueKey('gh_force_pull_btn'),
+                              label: '强制全量拉取',
+                              leadingIcon: AetherIcons.refresh,
+                              variant: AetherButtonVariant.text,
+                              tone: AetherTone.neutral,
+                              size: AetherControlSize.small,
+                              onPressed: isSyncing
+                                  ? null
+                                  : () async {
+                                      _syncGitHubConfig();
+                                      try {
+                                        final n = await ctrl
+                                            .pullProjectsFromGitHub(
+                                          forceFullPull: true,
+                                        );
+                                        if (!toastCtx.mounted) return;
+                                        AetherToastManager.of(toastCtx).show(
+                                          ctrl.githubSyncConfig.lastSyncMessage ??
+                                              '已从 GitHub 强制全量拉取 $n 个项目',
                                           tone: AetherFeedbackTone.success,
                                         );
                                       } catch (e) {

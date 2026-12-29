@@ -11,7 +11,8 @@ ProjectStorageRepository createPlatformStorageRepository() =>
     WebProjectStorageRepository();
 
 /// 网页端本地存储实现：使用浏览器 LocalStorage（SharedPreferences）。
-class WebProjectStorageRepository implements ProjectStorageRepository {
+class WebProjectStorageRepository
+    implements ProjectStorageRepository, ProjectExistenceStorage {
   static const String _indexKey = 'exmind:index';
   static const String _projectPrefix = 'exmind:project:';
   static const String _chatPrefix = 'exmind:chat:';
@@ -40,6 +41,13 @@ class WebProjectStorageRepository implements ProjectStorageRepository {
   Future<void> saveIndex(ProjectIndex index) async {
     final prefs = await _prefs();
     await prefs.setString(_indexKey, jsonEncode(index.toJson()));
+  }
+
+  @override
+  Future<bool> projectExists(String projectId) async {
+    final prefs = await _prefs();
+    final raw = prefs.getString('$_projectPrefix$projectId');
+    return raw != null && raw.trim().isNotEmpty;
   }
 
   @override
