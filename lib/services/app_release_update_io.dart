@@ -30,16 +30,17 @@ class WindowsUpdaterLauncher {
     return '${base.path}$sep$updatesFolderName$sep$logFileName';
   }
 
-  /// 优先使用当前安装目录中已受信任的 `exmind_updater.exe`，仅在旧版安装缺失时回退到更新包内副本。
+  /// 优先使用已校验更新包内的新版 `exmind_updater.exe`（保障跨版本参数演进兼容），
+  /// 若更新包中未包含则回退到当前安装目录副本。
   static File? resolveUpdaterExecutable({
     required Directory payloadDir,
     required Directory installDir,
   }) {
     final sep = Platform.pathSeparator;
-    final fromInstall = File('${installDir.path}$sep$updaterExeName');
-    if (fromInstall.existsSync()) return fromInstall;
     final fromPayload = File('${payloadDir.path}$sep$updaterExeName');
     if (fromPayload.existsSync()) return fromPayload;
+    final fromInstall = File('${installDir.path}$sep$updaterExeName');
+    if (fromInstall.existsSync()) return fromInstall;
     return null;
   }
 

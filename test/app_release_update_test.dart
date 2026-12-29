@@ -854,7 +854,7 @@ void main() {
   });
 
   group('Windows 独立原生更新程序（WindowsUpdaterLauncher）测试', () {
-    test('优先定位已安装目录中的 exmind_updater.exe，缺失时回退更新包副本，均缺失返回 null', () async {
+    test('优先定位已校验更新包内的新版 exmind_updater.exe，缺失时回退当前安装目录副本，均缺失返回 null', () async {
       final root = await Directory.systemTemp.createTemp('exmind_upd_test_');
       addTearDown(() async {
         if (await root.exists()) await root.delete(recursive: true);
@@ -874,27 +874,27 @@ void main() {
         isNull,
       );
 
-      // 2. 仅更新包内存在 -> 回退更新包内副本
-      final payloadUpdater = File(
-        '${payloadDir.path}${Platform.pathSeparator}${WindowsUpdaterLauncher.updaterExeName}',
-      );
-      await payloadUpdater.writeAsString('new-updater');
-      final resolvedFallback = WindowsUpdaterLauncher.resolveUpdaterExecutable(
-        payloadDir: payloadDir,
-        installDir: installDir,
-      );
-      expect(resolvedFallback?.path, payloadUpdater.path);
-
-      // 3. 已安装目录存在受信任副本 -> 优先使用已安装目录副本，防止未受信任载荷抢先替换提权更新器
+      // 2. 仅旧安装目录存在 -> 回退安装目录副本
       final installUpdater = File(
         '${installDir.path}${Platform.pathSeparator}${WindowsUpdaterLauncher.updaterExeName}',
       );
       await installUpdater.writeAsString('installed-updater');
+      final resolvedFallback = WindowsUpdaterLauncher.resolveUpdaterExecutable(
+        payloadDir: payloadDir,
+        installDir: installDir,
+      );
+      expect(resolvedFallback?.path, installUpdater.path);
+
+      // 3. 已校验更新包内存在新版更新器 -> 优先使用新版更新器，保障跨版本参数演进兼容
+      final payloadUpdater = File(
+        '${payloadDir.path}${Platform.pathSeparator}${WindowsUpdaterLauncher.updaterExeName}',
+      );
+      await payloadUpdater.writeAsString('new-updater');
       final resolvedPreferred = WindowsUpdaterLauncher.resolveUpdaterExecutable(
         payloadDir: payloadDir,
         installDir: installDir,
       );
-      expect(resolvedPreferred?.path, installUpdater.path);
+      expect(resolvedPreferred?.path, payloadUpdater.path);
     });
 
     test('命令行参数构建完整透传中文与空格路径，不含任何 shell/PowerShell 包装', () {
@@ -1203,6 +1203,7 @@ void main() {
         () async {
       final payload = Uint8List.fromList(utf8.encode('beta-payload'));
       final expectedSha = AppReleaseUpdateService.sha256HexOfBytes(payload);
+      final beta1Sums = '$expectedSha  ExMind-v1.2.0-beta.1-windows-x64.zip\n';
       final downloadCompleter = Completer<String>();
       final verifyCompleter = Completer<String>();
 
@@ -1215,11 +1216,22 @@ void main() {
                   tag: 'v1.2.0-beta.1',
                   prerelease: true,
                   size: payload.length,
+                  extraAssets: <Map<String, Object?>>[
+                    <String, Object?>{
+                      'name': 'SHA256SUMS.txt',
+                      'browser_download_url':
+                          'https://github.com/Zsdhak1/ExMind/releases/download/v1.2.0-beta.1/SHA256SUMS.txt',
+                      'size': beta1Sums.length,
+                    },
+                  ],
                 ),
               ]),
             ),
             200,
           );
+        }
+        if (req.url.path.endsWith('SHA256SUMS.txt')) {
+          return http.Response(beta1Sums, 200);
         }
         return http.Response('not found', 404);
       });
@@ -1429,14 +1441,11 @@ void main() {
       expect(service.phase, AppUpdatePhase.readyToInstall);
       expect(delegate.deletedTempPaths, isEmpty);
 
-      // 2. SHA256SUMS.txt 缺少对应文件名 -> 拒绝并删除临时包
+      // 2. SHA256SUMS.txt 缺少对应文件名 -> 在下载安装包前即拒绝，不产生临时包
       checksumMode = 'missing_entry';
       expect(await service.downloadUpdate(), isFalse);
       expect(service.phase, AppUpdatePhase.error);
-      expect(
-        delegate.deletedTempPaths,
-        contains('/tmp/v1.4.0/ExMind-v1.4.0-windows-x64.zip'),
-      );
+      expect(delegate.deletedTempPaths, isEmpty);
 
       // 3. SHA256SUMS.txt 摘要不匹配 -> 拒绝并删除临时包
       delegate.deletedTempPaths.clear();
@@ -1920,7 +1929,21 @@ void main() {
         return http.Response('not found', 404);
       });
 
-      final delegate = _FakePlatformDelegate(fakePayload: payload);
+      var downloadInvoked = false;
+      final delegate = _FakePlatformDelegate(
+        fakePayload: payload,
+        onDownload: ({
+          required http.Client client,
+          required Uri url,
+          required String versionTag,
+          required String fileName,
+          required void Function(int received, int total) onProgress,
+          required bool Function() isCancelled,
+        }) async {
+          downloadInvoked = true;
+          return '/tmp/$versionTag/$fileName';
+        },
+      );
       final service = AppReleaseUpdateService(
         currentVersion: const AppVersionInfo(version: '1.0.0', buildId: 's1'),
         httpClient: client,
@@ -1932,13 +1955,10 @@ void main() {
 
       expect(await service.checkForUpdate(), isTrue);
       expect(await service.downloadUpdate(), isFalse);
+      expect(downloadInvoked, isFalse);
       expect(service.phase, AppUpdatePhase.error);
       expect(service.lastError, contains('SHA256SUMS.txt'));
       expect(service.isReadyToInstall, isFalse);
-      expect(
-        delegate.deletedTempPaths,
-        contains('/tmp/v2.0.0/ExMind-v2.0.0-windows-x64.zip'),
-      );
     });
 
     test('downloadUpdate 拒绝 http:// 或非白名单域名的下载地址且不触发文件下载', () async {
@@ -1951,7 +1971,7 @@ void main() {
       for (final badUrl in const <String>[
         'http://github.com/Zsdhak1/ExMind/releases/download/v2.0.1/ExMind-v2.0.1-windows-x64.zip',
         'https://evil.attacker.example/ExMind-v2.0.1-windows-x64.zip',
-        'https://exmind.hljup.cn/ExMind-v2.0.1-windows-x64.zip',
+        'https://github.com:8443/Zsdhak1/ExMind/releases/download/v2.0.1/ExMind-v2.0.1-windows-x64.zip',
         'https://github.com@evil.attacker.example/ExMind-v2.0.1-windows-x64.zip',
       ]) {
         var downloadInvoked = false;
@@ -2069,7 +2089,21 @@ void main() {
           }
           return http.Response('not found', 404);
         });
-        final delegate = _FakePlatformDelegate(fakePayload: payload);
+        var downloadInvoked = false;
+        final delegate = _FakePlatformDelegate(
+          fakePayload: payload,
+          onDownload: ({
+            required http.Client client,
+            required Uri url,
+            required String versionTag,
+            required String fileName,
+            required void Function(int received, int total) onProgress,
+            required bool Function() isCancelled,
+          }) async {
+            downloadInvoked = true;
+            return '/tmp/$versionTag/$fileName';
+          },
+        );
         final service = AppReleaseUpdateService(
           currentVersion: const AppVersionInfo(version: '1.0.0', buildId: 's1'),
           httpClient: client,
@@ -2079,13 +2113,13 @@ void main() {
         );
         expect(await service.checkForUpdate(), isTrue);
         expect(await service.downloadUpdate(), isFalse);
+        expect(downloadInvoked, isFalse);
         expect(service.phase, AppUpdatePhase.error);
         expect(service.lastError, contains('SHA256SUMS.txt.sig'));
-        expect(delegate.deletedTempPaths, isNotEmpty);
         service.dispose();
       }
 
-      // 2. 使用错误私钥签名的 SHA256SUMS.txt.sig -> 拒绝
+      // 2. 使用错误私钥签名的 SHA256SUMS.txt.sig -> 在下载安装包前即拒绝
       {
         final client = MockClient((req) async {
           if (req.url.path.endsWith('/releases/latest')) {
@@ -2126,7 +2160,21 @@ void main() {
           }
           return http.Response('not found', 404);
         });
-        final delegate = _FakePlatformDelegate(fakePayload: payload);
+        var downloadInvoked = false;
+        final delegate = _FakePlatformDelegate(
+          fakePayload: payload,
+          onDownload: ({
+            required http.Client client,
+            required Uri url,
+            required String versionTag,
+            required String fileName,
+            required void Function(int received, int total) onProgress,
+            required bool Function() isCancelled,
+          }) async {
+            downloadInvoked = true;
+            return '/tmp/$versionTag/$fileName';
+          },
+        );
         final service = AppReleaseUpdateService(
           currentVersion: const AppVersionInfo(version: '1.0.0', buildId: 's1'),
           httpClient: client,
@@ -2137,9 +2185,9 @@ void main() {
         expect(await service.checkForUpdate(), isTrue);
         expect(service.availableRelease?.matchedAsset?.sha256, isNull);
         expect(await service.downloadUpdate(), isFalse);
+        expect(downloadInvoked, isFalse);
         expect(service.phase, AppUpdatePhase.error);
         expect(service.lastError, contains('签名'));
-        expect(delegate.deletedTempPaths, isNotEmpty);
         service.dispose();
       }
 
@@ -2297,6 +2345,103 @@ void main() {
         isCancelled: () => false,
       );
       expect(await File(savedPath).readAsString(), 'trusted-zip-content');
+    });
+
+    test('未配置 Ed25519 公钥时兼容历史未签名版本（如 v1.0.1-beta.11）并放行 exmind.hljup.cn 默认白名单，配置损坏公钥时仍 fail-closed',
+        () async {
+      final payload = Uint8List.fromList(utf8.encode('legacy-beta-11-zip'));
+      final sha = AppReleaseUpdateService.sha256HexOfBytes(payload);
+      final sumsContent = '$sha  ExMind-v1.0.1-beta.11-windows-x64.zip\n';
+
+      final client = MockClient((req) async {
+        if (req.url.path.endsWith('/api/releases') ||
+            req.url.path.endsWith('/releases')) {
+          return http.Response.bytes(
+            utf8.encode(
+              jsonEncode(<Map<String, Object?>>[
+                <String, Object?>{
+                  'tag_name': 'v1.0.1-beta.11',
+                  'name': 'ExMind v1.0.1-beta.11',
+                  'prerelease': true,
+                  'assets': <Map<String, Object?>>[
+                    <String, Object?>{
+                      'name': 'ExMind-v1.0.1-beta.11-windows-x64.zip',
+                      'browser_download_url':
+                          'https://exmind.hljup.cn/releases/v1.0.1-beta.11/ExMind-v1.0.1-beta.11-windows-x64.zip',
+                      'size': payload.length,
+                    },
+                    <String, Object?>{
+                      'name': 'SHA256SUMS.txt',
+                      'browser_download_url':
+                          'https://exmind.hljup.cn/releases/v1.0.1-beta.11/SHA256SUMS.txt',
+                      'size': sumsContent.length,
+                    },
+                  ],
+                },
+              ]),
+            ),
+            200,
+          );
+        }
+        if (req.url.path.endsWith('SHA256SUMS.txt')) {
+          return http.Response(sumsContent, 200);
+        }
+        return http.Response('not found', 404);
+      });
+
+      // 1. 默认未配置公钥：兼容无 .sig 的历史版本，且默认允许 exmind.hljup.cn + 强制校验 SHA-256
+      final delegate = _FakePlatformDelegate(fakePayload: payload);
+      final service = AppReleaseUpdateService(
+        currentVersion: const AppVersionInfo(
+          version: '1.0.1-beta.10',
+          buildId: 'b10',
+        ),
+        httpClient: client,
+        platformDelegate: delegate,
+        initialIncludeBeta: true,
+        persistPreferences: false,
+      );
+      addTearDown(service.dispose);
+
+      expect(service.isSignatureVerificationEnabled, isFalse);
+      expect(await service.checkForUpdate(), isTrue);
+      expect(await service.downloadUpdate(), isTrue);
+      expect(service.phase, AppUpdatePhase.readyToInstall);
+
+      // 2. 若显式配置了格式损坏的公钥 -> fail-closed 且不触发下载
+      var badKeyDownloadInvoked = false;
+      final badKeyService = AppReleaseUpdateService(
+        currentVersion: const AppVersionInfo(
+          version: '1.0.1-beta.10',
+          buildId: 'b10',
+        ),
+        httpClient: client,
+        platformDelegate: _FakePlatformDelegate(
+          fakePayload: payload,
+          onDownload: ({
+            required http.Client client,
+            required Uri url,
+            required String versionTag,
+            required String fileName,
+            required void Function(int received, int total) onProgress,
+            required bool Function() isCancelled,
+          }) async {
+            badKeyDownloadInvoked = true;
+            return '/tmp/$versionTag/$fileName';
+          },
+        ),
+        initialIncludeBeta: true,
+        persistPreferences: false,
+        releaseSigningPublicKeyBase64: 'not-a-valid-32-byte-key',
+      );
+      addTearDown(badKeyService.dispose);
+
+      expect(badKeyService.isSignatureVerificationEnabled, isTrue);
+      expect(await badKeyService.checkForUpdate(), isTrue);
+      expect(await badKeyService.downloadUpdate(), isFalse);
+      expect(badKeyDownloadInvoked, isFalse);
+      expect(badKeyService.phase, AppUpdatePhase.error);
+      expect(badKeyService.lastError, contains('公钥无效'));
     });
   });
 }

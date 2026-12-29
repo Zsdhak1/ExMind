@@ -37,6 +37,7 @@ jobs:
       built_at: ${{ steps.meta.outputs.built_at }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
       draft: ${{ steps.meta.outputs.draft }}
+      release_public_key: ${{ steps.meta.outputs.release_public_key }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -48,6 +49,8 @@ jobs:
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_PRERELEASE: ${{ inputs.prerelease }}
           INPUT_DRAFT: ${{ inputs.draft }}
+          RELEASE_SIGNING_PRIVATE_KEY_B64: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY_BASE64 }}
+          CONFIGURED_RELEASE_PUBLIC_KEY_B64: ${{ vars.EXMIND_RELEASE_PUBLIC_KEY }}
         run: |
           set -euo pipefail
           if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
@@ -83,6 +86,23 @@ jobs:
           BUILD_NUMBER="${GITHUB_RUN_NUMBER}"
           CORE_VERSION="${VERSION%%-*}"
 
+          RELEASE_PUBLIC_KEY="${CONFIGURED_RELEASE_PUBLIC_KEY_B64//[[:space:]]/}"
+          if [[ -n "${RELEASE_SIGNING_PRIVATE_KEY_B64//[[:space:]]/}" ]]; then
+            umask 077
+            SIGNING_KEY="$(mktemp)"
+            trap 'rm -f "${SIGNING_KEY}"' EXIT
+            printf '%s' "${RELEASE_SIGNING_PRIVATE_KEY_B64}" | base64 --decode > "${SIGNING_KEY}"
+            DERIVED_PUBLIC_KEY="$(openssl pkey -in "${SIGNING_KEY}" -pubout -outform DER | tail -c 32 | base64 -w 0)"
+            rm -f "${SIGNING_KEY}"
+            if [[ -n "${RELEASE_PUBLIC_KEY}" && "${RELEASE_PUBLIC_KEY}" != "${DERIVED_PUBLIC_KEY}" ]]; then
+              echo "::error::vars.EXMIND_RELEASE_PUBLIC_KEY does not match secrets.RELEASE_SIGNING_PRIVATE_KEY_BASE64" >&2
+              exit 1
+            fi
+            RELEASE_PUBLIC_KEY="${DERIVED_PUBLIC_KEY}"
+          else
+            echo "::warning::RELEASE_SIGNING_PRIVATE_KEY_BASE64 is not configured; release will be published without Ed25519 signature."
+          fi
+
           echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
           echo "core_version=${CORE_VERSION}" >> "${GITHUB_OUTPUT}"
           echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
@@ -91,6 +111,7 @@ jobs:
           echo "built_at=${BUILT_AT}" >> "${GITHUB_OUTPUT}"
           echo "prerelease=${PRERELEASE}" >> "${GITHUB_OUTPUT}"
           echo "draft=${DRAFT}" >> "${GITHUB_OUTPUT}"
+          echo "release_public_key=${RELEASE_PUBLIC_KEY}" >> "${GITHUB_OUTPUT}"
 
           echo "Resolved release: tag=${TAG} version=${VERSION} build_id=${BUILD_ID} build_number=${BUILD_NUMBER}"
 
@@ -120,7 +141,8 @@ jobs:
             --build-number="${{ needs.prepare.outputs.build_number }}" `
             --dart-define="EXMIND_APP_VERSION=${{ needs.prepare.outputs.version }}" `
             --dart-define="EXMIND_BUILD_ID=${{ needs.prepare.outputs.build_id }}" `
-            --dart-define="EXMIND_BUILT_AT=${{ needs.prepare.outputs.built_at }}"
+            --dart-define="EXMIND_BUILT_AT=${{ needs.prepare.outputs.built_at }}" `
+            --dart-define="EXMIND_RELEASE_PUBLIC_KEY=${{ needs.prepare.outputs.release_public_key }}"
           if ($LASTEXITCODE -ne 0) { throw "flutter build windows --release failed with $LASTEXITCODE" }
 
       - name: Package Portable Auto-Update ZIP & Inno Setup Installer
@@ -214,7 +236,8 @@ jobs:
             --build-number="${{ needs.prepare.outputs.build_number }}" \
             --dart-define="EXMIND_APP_VERSION=${{ needs.prepare.outputs.version }}" \
             --dart-define="EXMIND_BUILD_ID=${{ needs.prepare.outputs.build_id }}" \
-            --dart-define="EXMIND_BUILT_AT=${{ needs.prepare.outputs.built_at }}"
+            --dart-define="EXMIND_BUILT_AT=${{ needs.prepare.outputs.built_at }}" \
+            --dart-define="EXMIND_RELEASE_PUBLIC_KEY=${{ needs.prepare.outputs.release_public_key }}"
 
       - name: Build Android Universal APK
         run: |
@@ -223,7 +246,8 @@ jobs:
             --build-number="${{ needs.prepare.outputs.build_number }}" \
             --dart-define="EXMIND_APP_VERSION=${{ needs.prepare.outputs.version }}" \
             --dart-define="EXMIND_BUILD_ID=${{ needs.prepare.outputs.build_id }}" \
-            --dart-define="EXMIND_BUILT_AT=${{ needs.prepare.outputs.built_at }}"
+            --dart-define="EXMIND_BUILT_AT=${{ needs.prepare.outputs.built_at }}" \
+            --dart-define="EXMIND_RELEASE_PUBLIC_KEY=${{ needs.prepare.outputs.release_public_key }}"
 
       - name: Build Android App Bundle (AAB)
         run: |
@@ -232,7 +256,8 @@ jobs:
             --build-number="${{ needs.prepare.outputs.build_number }}" \
             --dart-define="EXMIND_APP_VERSION=${{ needs.prepare.outputs.version }}" \
             --dart-define="EXMIND_BUILD_ID=${{ needs.prepare.outputs.build_id }}" \
-            --dart-define="EXMIND_BUILT_AT=${{ needs.prepare.outputs.built_at }}"
+            --dart-define="EXMIND_BUILT_AT=${{ needs.prepare.outputs.built_at }}" \
+            --dart-define="EXMIND_RELEASE_PUBLIC_KEY=${{ needs.prepare.outputs.release_public_key }}"
 
       - name: Collect and rename Android artifacts
         shell: bash
@@ -382,7 +407,6 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          : "${RELEASE_SIGNING_PRIVATE_KEY_B64:?Missing RELEASE_SIGNING_PRIVATE_KEY_BASE64}"
           cd release-staging
           FILES=()
           for f in ExMind-*; do
@@ -395,16 +419,20 @@ jobs:
           fi
           sha256sum "${FILES[@]}" > SHA256SUMS.txt
 
-          SIGNING_KEY="$(mktemp)"
-          VERIFY_PUB="$(mktemp)"
-          trap 'rm -f "${SIGNING_KEY}" "${VERIFY_PUB}" SHA256SUMS.txt.sig.bin' EXIT
-          printf '%s' "${RELEASE_SIGNING_PRIVATE_KEY_B64}" | base64 --decode > "${SIGNING_KEY}"
-          openssl pkeyutl -sign -inkey "${SIGNING_KEY}" -rawin -in SHA256SUMS.txt -out SHA256SUMS.txt.sig.bin
-          openssl pkey -in "${SIGNING_KEY}" -pubout -out "${VERIFY_PUB}"
-          openssl pkeyutl -verify -pubin -inkey "${VERIFY_PUB}" -rawin -in SHA256SUMS.txt -sigfile SHA256SUMS.txt.sig.bin
-          base64 -w 0 SHA256SUMS.txt.sig.bin > SHA256SUMS.txt.sig
-          printf '\n' >> SHA256SUMS.txt.sig
-          rm -f SHA256SUMS.txt.sig.bin
+          if [[ -n "${RELEASE_SIGNING_PRIVATE_KEY_B64//[[:space:]]/}" ]]; then
+            SIGNING_KEY="$(mktemp)"
+            VERIFY_PUB="$(mktemp)"
+            trap 'rm -f "${SIGNING_KEY}" "${VERIFY_PUB}" SHA256SUMS.txt.sig.bin' EXIT
+            printf '%s' "${RELEASE_SIGNING_PRIVATE_KEY_B64}" | base64 --decode > "${SIGNING_KEY}"
+            openssl pkeyutl -sign -inkey "${SIGNING_KEY}" -rawin -in SHA256SUMS.txt -out SHA256SUMS.txt.sig.bin
+            openssl pkey -in "${SIGNING_KEY}" -pubout -out "${VERIFY_PUB}"
+            openssl pkeyutl -verify -pubin -inkey "${VERIFY_PUB}" -rawin -in SHA256SUMS.txt -sigfile SHA256SUMS.txt.sig.bin
+            base64 -w 0 SHA256SUMS.txt.sig.bin > SHA256SUMS.txt.sig
+            printf '\n' >> SHA256SUMS.txt.sig
+            rm -f SHA256SUMS.txt.sig.bin
+          else
+            echo "::warning::RELEASE_SIGNING_PRIVATE_KEY_BASE64 is not configured; skipping SHA256SUMS.txt.sig generation."
+          fi
 
           python3 - <<'PY'
           import hashlib, json, os, pathlib
@@ -429,6 +457,8 @@ jobs:
 
           for extra_name in ("SHA256SUMS.txt", "SHA256SUMS.txt.sig"):
               extra_path = pathlib.Path(extra_name)
+              if not extra_path.is_file():
+                  continue
               assets.append({
                   "name": extra_name,
                   "size": extra_path.stat().st_size,
@@ -463,6 +493,5 @@ jobs:
           generate_release_notes: true
           files: |
             release-staging/ExMind-*
-            release-staging/SHA256SUMS.txt
-            release-staging/SHA256SUMS.txt.sig
+            release-staging/SHA256SUMS.txt*
             release-staging/latest.json

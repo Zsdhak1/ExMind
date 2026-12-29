@@ -255,6 +255,7 @@ class AppReleaseUpdateService extends ChangeNotifier {
     'github.com',
     'objects.githubusercontent.com',
     'release-assets.githubusercontent.com',
+    'exmind.hljup.cn',
   };
 
   /// 可选逗号分隔的受信任镜像下载域名（通过 `--dart-define=EXMIND_UPDATE_ALLOWED_HOSTS=...` 注入）。
@@ -263,12 +264,13 @@ class AppReleaseUpdateService extends ChangeNotifier {
     defaultValue: '',
   );
 
-  /// 内置离线 Ed25519 发布签名公钥（32 字节 Base64）。
+  /// 可选内置离线 Ed25519 发布签名公钥（32 字节 Base64）。
   ///
-  /// 正式发版流水线需在 GitHub Secrets 配置对应的 `RELEASE_SIGNING_PRIVATE_KEY_BASE64`，
-  /// 也可在构建时通过 `--dart-define=EXMIND_RELEASE_PUBLIC_KEY=<base64>` 轮换公钥。
-  static const String defaultReleaseSigningPublicKeyBase64 =
-      'ReUYW71E//RkpUkCNBsW9bdwUaS6l0aYpdI+K2tpoPw=';
+  /// 默认留空以兼容尚未配置 `RELEASE_SIGNING_PRIVATE_KEY_BASE64` Secret 及历史未签名版本（如 `v1.0.1-beta.11`）；
+  /// 维护者离线生成 Ed25519 密钥对并配置 GitHub Secret 后，CI 会自动通过
+  /// `--dart-define=EXMIND_RELEASE_PUBLIC_KEY=<base64>` 透传真实公钥（也可同步写入此默认值），
+  /// 客户端随后自动启用强制 Ed25519 分离签名校验。
+  static const String defaultReleaseSigningPublicKeyBase64 = '';
 
   static const String configuredReleaseSigningPublicKeyBase64 =
       String.fromEnvironment(
@@ -319,8 +321,16 @@ class AppReleaseUpdateService extends ChangeNotifier {
               (customManifestUrl.trim().isNotEmpty
                   ? Uri.tryParse(customManifestUrl.trim())
                   : null),
+          proxyBaseUri: disableProxy
+              ? null
+              : (proxyBaseUri ??
+                  ((releaseApiUri == null &&
+                          customManifestUrl.trim().isEmpty &&
+                          (repository ?? defaultRepo).trim() == defaultRepo)
+                      ? Uri.tryParse(defaultProxyBaseUrl.trim())
+                      : null)),
         ),
-        _releaseSigningPublicKey = _resolveSigningPublicKey(
+        _signingKeyConfig = _resolveSigningPublicKey(
           rawKey: releaseSigningPublicKey,
           base64Key: releaseSigningPublicKeyBase64,
         ),
@@ -336,15 +346,19 @@ class AppReleaseUpdateService extends ChangeNotifier {
   final Uri? _customUri;
   final Uri? _proxyBaseUri;
   final Set<String> _allowedDownloadHosts;
-  final Uint8List? _releaseSigningPublicKey;
+  final ({bool configured, Uint8List? publicKey}) _signingKeyConfig;
   String? Function()? _authTokenProvider;
   final bool _persistPreferences;
   final Duration checkInterval;
   final Duration initialDelay;
 
+  /// 当前客户端是否已配置 Ed25519 发布签名公钥（配置后强制验证 `SHA256SUMS.txt.sig`）。
+  bool get isSignatureVerificationEnabled => _signingKeyConfig.configured;
+
   static Set<String> _buildAllowedDownloadHosts({
     Iterable<String>? extraHosts,
     Uri? customManifestUri,
+    Uri? proxyBaseUri,
   }) {
     final hosts = <String>{...defaultAllowedDownloadHosts};
     for (final raw in extraAllowedDownloadHostsEnv.split(',')) {
@@ -366,22 +380,46 @@ class AppReleaseUpdateService extends ChangeNotifier {
         customManifestUri.host.isNotEmpty) {
       hosts.add(customManifestUri.host.toLowerCase());
     }
+    if (proxyBaseUri != null &&
+        proxyBaseUri.scheme.toLowerCase() == 'https' &&
+        proxyBaseUri.host.isNotEmpty) {
+      hosts.add(proxyBaseUri.host.toLowerCase());
+    }
     return Set<String>.unmodifiable(hosts);
   }
 
-  static Uint8List? _resolveSigningPublicKey({
+  static ({bool configured, Uint8List? publicKey}) _resolveSigningPublicKey({
     List<int>? rawKey,
     String? base64Key,
   }) {
     if (rawKey != null) {
-      return rawKey.length == 32 ? Uint8List.fromList(rawKey) : null;
+      return (
+        configured: true,
+        publicKey: rawKey.length == 32 ? Uint8List.fromList(rawKey) : null,
+      );
     }
-    final candidate = (base64Key ?? '').trim().isNotEmpty
-        ? base64Key!.trim()
-        : (configuredReleaseSigningPublicKeyBase64.trim().isNotEmpty
-            ? configuredReleaseSigningPublicKeyBase64.trim()
-            : defaultReleaseSigningPublicKeyBase64);
-    return decodeEd25519PublicKey(candidate);
+    final explicitBase64 = base64Key?.trim() ?? '';
+    if (explicitBase64.isNotEmpty) {
+      return (
+        configured: true,
+        publicKey: decodeEd25519PublicKey(explicitBase64),
+      );
+    }
+    final envBase64 = configuredReleaseSigningPublicKeyBase64.trim();
+    if (envBase64.isNotEmpty) {
+      return (
+        configured: true,
+        publicKey: decodeEd25519PublicKey(envBase64),
+      );
+    }
+    final defaultBase64 = defaultReleaseSigningPublicKeyBase64.trim();
+    if (defaultBase64.isNotEmpty) {
+      return (
+        configured: true,
+        publicKey: decodeEd25519PublicKey(defaultBase64),
+      );
+    }
+    return (configured: false, publicKey: null);
   }
 
   /// 校验下载/校验文件 URI 是否为受信任的 HTTPS 域名白名单地址。
@@ -857,11 +895,12 @@ class AppReleaseUpdateService extends ChangeNotifier {
     throw FormatException('下载重定向次数过多');
   }
 
-  /// 下载并校验 `SHA256SUMS.txt` 与 `SHA256SUMS.txt.sig`（强制 HTTPS 白名单 + Ed25519 签名验证）。
+  /// 下载并校验 `SHA256SUMS.txt`（强制 HTTPS 白名单；当客户端已配置 Ed25519 公钥时，同步强制校验 `SHA256SUMS.txt.sig`）。
   Future<({Map<String, String>? sums, String? error})>
-      _fetchAndVerifySignedChecksums(AppReleaseInfo release) async {
-    final publicKey = _releaseSigningPublicKey;
-    if (publicKey == null || publicKey.length != 32) {
+      _fetchAndVerifyChecksums(AppReleaseInfo release) async {
+    final requireSignature = _signingKeyConfig.configured;
+    final publicKey = _signingKeyConfig.publicKey;
+    if (requireSignature && (publicKey == null || publicKey.length != 32)) {
       return (sums: null, error: '内置发布签名公钥无效，已拒绝安装以保障安全');
     }
 
@@ -873,25 +912,33 @@ class AppReleaseUpdateService extends ChangeNotifier {
       return (sums: null, error: '发布版本缺少 SHA256SUMS.txt 校验清单，已拒绝安装以保障安全');
     }
 
-    final signatureAsset = release.assets.cast<ReleaseAssetInfo?>().firstWhere(
-          (a) => a != null && a.name.toUpperCase() == 'SHA256SUMS.TXT.SIG',
-          orElse: () => null,
-        );
-    if (signatureAsset == null || signatureAsset.downloadUrl.isEmpty) {
+    final checksumUri = Uri.tryParse(checksumAsset.downloadUrl);
+    if (!isTrustedDownloadUri(checksumUri)) {
       return (
         sums: null,
-        error: '发布版本缺少 SHA256SUMS.txt.sig 数字签名文件，已拒绝安装以保障安全',
+        error: '校验清单下载地址不受信任（仅允许受信任 HTTPS 发布源）',
       );
     }
 
-    final checksumUri = Uri.tryParse(checksumAsset.downloadUrl);
-    final signatureUri = Uri.tryParse(signatureAsset.downloadUrl);
-    if (!isTrustedDownloadUri(checksumUri) ||
-        !isTrustedDownloadUri(signatureUri)) {
-      return (
-        sums: null,
-        error: '校验清单或签名文件下载地址不受信任（仅允许受信任 HTTPS 发布源）',
-      );
+    Uri? signatureUri;
+    if (requireSignature) {
+      final signatureAsset = release.assets.cast<ReleaseAssetInfo?>().firstWhere(
+            (a) => a != null && a.name.toUpperCase() == 'SHA256SUMS.TXT.SIG',
+            orElse: () => null,
+          );
+      if (signatureAsset == null || signatureAsset.downloadUrl.isEmpty) {
+        return (
+          sums: null,
+          error: '发布版本缺少 SHA256SUMS.txt.sig 数字签名文件，已拒绝安装以保障安全',
+        );
+      }
+      signatureUri = Uri.tryParse(signatureAsset.downloadUrl);
+      if (!isTrustedDownloadUri(signatureUri)) {
+        return (
+          sums: null,
+          error: '签名文件下载地址不受信任（仅允许受信任 HTTPS 发布源）',
+        );
+      }
     }
 
     try {
@@ -902,21 +949,24 @@ class AppReleaseUpdateService extends ChangeNotifier {
           error: '未能获取安装包 SHA-256 校验清单（HTTP ${sumRes.statusCode}），已拒绝安装以保障安全',
         );
       }
-      final sigRes = await _getValidatedDownloadResource(signatureUri!);
-      if (sigRes.statusCode != 200) {
-        return (
-          sums: null,
-          error: '未能获取安装包数字签名文件（HTTP ${sigRes.statusCode}），已拒绝安装以保障安全',
-        );
-      }
 
-      final validSignature = await verifyDetachedSignature(
-        messageBytes: sumRes.bodyBytes,
-        signatureBytes: sigRes.bodyBytes,
-        publicKeyBytes: publicKey,
-      );
-      if (!validSignature) {
-        return (sums: null, error: 'SHA256SUMS.txt 数字签名验证失败，已拒绝安装以保障安全');
+      if (requireSignature) {
+        final sigRes = await _getValidatedDownloadResource(signatureUri!);
+        if (sigRes.statusCode != 200) {
+          return (
+            sums: null,
+            error: '未能获取安装包数字签名文件（HTTP ${sigRes.statusCode}），已拒绝安装以保障安全',
+          );
+        }
+
+        final validSignature = await verifyDetachedSignature(
+          messageBytes: sumRes.bodyBytes,
+          signatureBytes: sigRes.bodyBytes,
+          publicKeyBytes: publicKey!,
+        );
+        if (!validSignature) {
+          return (sums: null, error: 'SHA256SUMS.txt 数字签名验证失败，已拒绝安装以保障安全');
+        }
       }
 
       final parsed = parseSha256Sums(utf8.decode(sumRes.bodyBytes));
@@ -1207,10 +1257,10 @@ class AppReleaseUpdateService extends ChangeNotifier {
         architectures: archs,
       );
 
-      // 仅当安装包与校验/签名文件均来自受信任 HTTPS 发布源且通过 Ed25519 验签时，才预填充 SHA-256 摘要
+      // 仅当安装包与校验文件来自受信任 HTTPS 发布源（且已配置公钥时通过 Ed25519 验签），才预填充 SHA-256 摘要
       if (matched != null &&
           isTrustedDownloadUri(Uri.tryParse(matched.downloadUrl))) {
-        final verified = await _fetchAndVerifySignedChecksums(release);
+        final verified = await _fetchAndVerifyChecksums(release);
         if (_disposed || _channelEpoch != requestEpoch) {
           return false;
         }
@@ -1299,12 +1349,55 @@ class AppReleaseUpdateService extends ChangeNotifier {
     _totalBytes = asset.sizeBytes;
     _downloadedFilePath = null;
     _lastError = null;
-    _phase = AppUpdatePhase.downloading;
-    _statusMessage = '正在下载 ${asset.name}...';
+    _phase = AppUpdatePhase.verifying;
+    _statusMessage = _signingKeyConfig.configured
+        ? '正在验证数字签名并获取校验清单...'
+        : '正在获取安装包校验清单...';
     _safeNotify();
 
     String? downloadedPath;
     try {
+      // 1. 先验签校验清单（或拉取受信任 HTTPS 校验清单），再下载安装包，避免未通过校验时浪费流量与磁盘。
+      final verified = await _fetchAndVerifyChecksums(release);
+      if (_disposed || _channelEpoch != requestEpoch) {
+        return false;
+      }
+      if (_cancelRequested) {
+        _phase = _availableRelease != null
+            ? AppUpdatePhase.available
+            : AppUpdatePhase.idle;
+        _statusMessage = '已取消下载';
+        _safeNotify();
+        return false;
+      }
+      if (verified.sums == null) {
+        _lastError = verified.error ?? '未能验证安装包数字签名与校验清单，已拒绝下载以保障安全';
+        _phase = AppUpdatePhase.error;
+        _safeNotify();
+        return false;
+      }
+
+      final expectedSha = (verified.sums![asset.name] ?? '').trim().toLowerCase();
+      if (!isValidSha256Hex(expectedSha)) {
+        _lastError = '未能获取有效的安装包 SHA-256 校验值，已拒绝下载以保障安全';
+        _phase = AppUpdatePhase.error;
+        _safeNotify();
+        return false;
+      }
+
+      final manifestSha = asset.sha256?.trim().toLowerCase() ?? '';
+      if (manifestSha.isNotEmpty && manifestSha != expectedSha) {
+        _lastError = '安装包 SHA-256 校验值与签名清单不一致，已拒绝下载以保障安全';
+        _phase = AppUpdatePhase.error;
+        _safeNotify();
+        return false;
+      }
+
+      // 2. 校验清单通过后再流式下载安装包。
+      _phase = AppUpdatePhase.downloading;
+      _statusMessage = '正在下载 ${asset.name}...';
+      _safeNotify();
+
       final path = await _platform.downloadToTempFile(
         client: _httpClient,
         url: assetUri!,
@@ -1336,49 +1429,10 @@ class AppReleaseUpdateService extends ChangeNotifier {
         return false;
       }
 
+      // 3. 校验已下载安装包的 SHA-256 摘要。
       _phase = AppUpdatePhase.verifying;
-      _statusMessage = '正在验证数字签名并校验安装包完整性 (SHA-256)...';
+      _statusMessage = '正在校验安装包完整性 (SHA-256)...';
       _safeNotify();
-
-      final verified = await _fetchAndVerifySignedChecksums(release);
-      if (_disposed || _channelEpoch != requestEpoch) {
-        await _deleteTempFileSafely(path);
-        return false;
-      }
-      if (_cancelRequested) {
-        await _deleteTempFileSafely(path);
-        _phase = _availableRelease != null
-            ? AppUpdatePhase.available
-            : AppUpdatePhase.idle;
-        _statusMessage = '已取消下载';
-        _safeNotify();
-        return false;
-      }
-      if (verified.sums == null) {
-        await _deleteTempFileSafely(path);
-        _lastError = verified.error ?? '未能验证安装包数字签名与校验清单，已拒绝安装以保障安全';
-        _phase = AppUpdatePhase.error;
-        _safeNotify();
-        return false;
-      }
-
-      final expectedSha = (verified.sums![asset.name] ?? '').trim().toLowerCase();
-      if (!isValidSha256Hex(expectedSha)) {
-        await _deleteTempFileSafely(path);
-        _lastError = '未能获取有效的安装包 SHA-256 校验值，已拒绝安装以保障安全';
-        _phase = AppUpdatePhase.error;
-        _safeNotify();
-        return false;
-      }
-
-      final manifestSha = asset.sha256?.trim().toLowerCase() ?? '';
-      if (manifestSha.isNotEmpty && manifestSha != expectedSha) {
-        await _deleteTempFileSafely(path);
-        _lastError = '安装包 SHA-256 校验值与签名清单不一致，已拒绝安装以保障安全';
-        _phase = AppUpdatePhase.error;
-        _safeNotify();
-        return false;
-      }
 
       final actualSha =
           (await _platform.computeFileSha256(path)).trim().toLowerCase();
