@@ -10,7 +10,9 @@ import 'package:exmind/models/node_chat.dart';
 import 'package:exmind/models/project_index.dart';
 import 'package:exmind/services/github_sync_service.dart';
 import 'package:exmind/services/media_preview_service.dart';
+import 'package:exmind/services/online_file_service.dart';
 import 'package:exmind/services/share_relay_service.dart';
+import 'package:exmind/services/ssrf_guard.dart';
 import 'package:exmind/state/mind_map_controller.dart';
 import 'package:exmind/storage/storage_repository.dart';
 import 'package:exmind/theme/app_theme.dart';
@@ -495,5 +497,216 @@ void main() {
 
     expect(find.byKey(const ValueKey('file_open_online_btn')), findsOneWidget);
     expect(find.byKey(const ValueKey('file_copy_online_url_btn')), findsOneWidget);
+  });
+
+  group('OnlineFileService SSRF 与重定向防护测试', () {
+    setUp(() {
+      OnlineFileService.instance.clearCaches();
+    });
+
+    test('拦截 localhost、回环、私网、元数据及 IPv4 映射 IPv6 地址且不发起出站请求', () async {
+      final blockedUrls = <String>[
+        'http://localhost/secret.pdf',
+        'http://localhost./secret.pdf',
+        'http://api.localhost./secret.pdf',
+        'http://127.0.0.1:47831/secret.pdf',
+        'http://[::1]/secret.pdf',
+        'http://[::ffff:127.0.0.1]/secret.pdf',
+        'http://10.0.0.1/internal.pdf',
+        'http://192.168.1.1/lan.pdf',
+        'http://169.254.169.254/latest/meta-data/',
+      ];
+
+      var outboundCalls = 0;
+      final client = MockClient((req) async {
+        outboundCalls++;
+        return http.Response.bytes(
+          utf8.encode('should-not-be-fetched'),
+          200,
+          headers: const {'content-type': 'application/pdf'},
+        );
+      });
+
+      for (final url in blockedUrls) {
+        expect(
+          OnlineFileService.isSafeHttpUrl(url),
+          isFalse,
+          reason: 'isSafeHttpUrl should reject $url',
+        );
+        final bytes = await OnlineFileService.instance.fetchRemoteFileBytes(
+          payload: NodePayload(
+            fileRef: const AttachmentRef(id: 'f_ssrf', name: 'doc.pdf'),
+            onlineDownloadUrl: url,
+          ),
+          httpClient: client,
+          allowGitHubFallback: false,
+        );
+        expect(bytes, isNull, reason: 'fetchRemoteFileBytes should reject $url');
+      }
+      expect(outboundCalls, 0);
+    });
+
+    test('拦截外网 302 重定向到回环/私网/元数据地址，并强制禁用自动重定向', () async {
+      final redirectTargets = <String>[
+        'http://127.0.0.1:47831/health',
+        'http://localhost./secret',
+        'http://[::1]/secret',
+        'http://[::ffff:127.0.0.1]/secret',
+        'http://10.0.0.1/internal',
+        'http://192.168.1.1/lan',
+        'http://169.254.169.254/latest/meta-data/',
+        'file:///etc/passwd',
+      ];
+
+      for (var i = 0; i < redirectTargets.length; i++) {
+        final target = redirectTargets[i];
+        final requestedUris = <Uri>[];
+        final client = MockClient((req) async {
+          expect(req.followRedirects, isFalse);
+          requestedUris.add(req.url);
+          if (req.url.host == '93.184.216.34') {
+            return http.Response(
+              '',
+              302,
+              headers: {'location': target},
+            );
+          }
+          return http.Response.bytes(
+            utf8.encode('leaked-secret'),
+            200,
+            headers: const {'content-type': 'application/octet-stream'},
+          );
+        });
+
+        final bytes = await OnlineFileService.instance.fetchRemoteFileBytes(
+          payload: NodePayload(
+            fileRef: AttachmentRef(id: 'f_redir_$i', name: 'doc.pdf'),
+            onlineDownloadUrl: 'https://93.184.216.34/redirect/$i',
+          ),
+          httpClient: client,
+          allowGitHubFallback: false,
+        );
+
+        expect(
+          bytes,
+          isNull,
+          reason: 'redirect to $target must be blocked',
+        );
+        expect(
+          requestedUris,
+          hasLength(1),
+          reason: 'must not follow redirect to blocked target $target',
+        );
+        expect(requestedUris.single.host, '93.184.216.34');
+      }
+    });
+
+    test('超过最大 3 次重定向跳数时拒绝拉取', () async {
+      var calls = 0;
+      final client = MockClient((req) async {
+        calls++;
+        return http.Response(
+          '',
+          302,
+          headers: {'location': 'https://93.184.216.34/hop/$calls'},
+        );
+      });
+
+      final bytes = await OnlineFileService.instance.fetchRemoteFileBytes(
+        payload: NodePayload(
+          fileRef: const AttachmentRef(id: 'f_loop', name: 'doc.pdf'),
+          onlineDownloadUrl: 'https://93.184.216.34/hop/0',
+        ),
+        httpClient: client,
+        allowGitHubFallback: false,
+      );
+
+      expect(bytes, isNull);
+      expect(calls, 4); // 初始请求 + 3 次重定向跳数上限
+    });
+
+    test('正常放行公网直链与公网合法重定向，并支持注入自定义校验器', () async {
+      final expectedBytes = Uint8List.fromList(utf8.encode('%PDF-1.7 public ok'));
+      final client = MockClient((req) async {
+        expect(req.followRedirects, isFalse);
+        if (req.url.toString() == 'https://93.184.216.34/start.pdf') {
+          return http.Response(
+            '',
+            302,
+            headers: const {'location': '/final.pdf'},
+          );
+        }
+        if (req.url.toString() == 'https://93.184.216.34/final.pdf') {
+          return http.Response.bytes(
+            expectedBytes,
+            200,
+            headers: const {'content-type': 'application/pdf'},
+          );
+        }
+        if (req.url.toString() ==
+            'https://files.example.test/api/share/files/demo') {
+          return http.Response.bytes(
+            expectedBytes,
+            200,
+            headers: const {'content-type': 'application/pdf'},
+          );
+        }
+        return http.Response('not found', 404);
+      });
+
+      final directResult = await OnlineFileService.instance.fetchRemoteFileBytes(
+        payload: NodePayload(
+          fileRef: const AttachmentRef(id: 'f_pub_1', name: 'doc.pdf'),
+          onlineDownloadUrl: 'https://93.184.216.34/start.pdf',
+        ),
+        httpClient: client,
+        allowGitHubFallback: false,
+      );
+      expect(directResult, expectedBytes);
+
+      final customValidatedResult =
+          await OnlineFileService.instance.fetchRemoteFileBytes(
+        payload: NodePayload(
+          fileRef: const AttachmentRef(id: 'f_pub_2', name: 'doc.pdf'),
+          onlineViewUrl: 'https://files.example.test/api/share/files/demo',
+        ),
+        httpClient: client,
+        uriValidator: (uri) async => SsrfGuard.validateHttpUriSync(uri),
+        allowGitHubFallback: false,
+      );
+      expect(customValidatedResult, expectedBytes);
+    });
+
+    test('流式响应超过 maxOnlineFileBytes 时提前截断拒绝且不无限缓冲', () async {
+      var chunksYielded = 0;
+      final client = MockClient.streaming((req, bodyStream) async {
+        Stream<List<int>> oversizedStream() async* {
+          final oneMb = Uint8List(1024 * 1024);
+          for (var i = 0; i < 30; i++) {
+            chunksYielded++;
+            yield oneMb;
+          }
+        }
+
+        return http.StreamedResponse(
+          oversizedStream(),
+          200,
+          headers: const {'content-type': 'application/pdf'},
+        );
+      });
+
+      final bytes = await OnlineFileService.instance.fetchRemoteFileBytes(
+        payload: NodePayload(
+          fileRef: const AttachmentRef(id: 'f_big', name: 'huge.pdf'),
+          onlineDownloadUrl: 'https://93.184.216.34/huge.pdf',
+        ),
+        httpClient: client,
+        allowGitHubFallback: false,
+      );
+
+      expect(bytes, isNull);
+      // 20MB 上限在第 21 个 1MB 块到达时即刻中止流，不会读完 30 个块
+      expect(chunksYielded, lessThan(25));
+    });
   });
 }
