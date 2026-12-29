@@ -902,126 +902,13 @@ class TreeLayoutEngine {
       return built;
     }
 
-    // 维护按主轴起点排序的兄弟包围盒索引，便于步骤 B 快速查找重叠兄弟。
-    final sortedSiblings = Int32List(k);
-    final sortedStarts = Float64List(k);
-    final sortedPrefixMaxEnds = Float64List(k);
-    final posOfSibling = Int32List(k);
-
-    {
-      final order = List<int>.generate(k, (i) => i);
-      order.sort((a, b) {
-        final ba = boundsList[a];
-        final bb = boundsList[b];
-        final sa = verticalStack ? ba.top : ba.left;
-        final sb = verticalStack ? bb.top : bb.left;
-        return sa.compareTo(sb);
-      });
-      var maxEnd = double.negativeInfinity;
-      for (var p = 0; p < k; p++) {
-        final idx = order[p];
-        final b = boundsList[idx];
-        sortedSiblings[p] = idx;
-        posOfSibling[idx] = p;
-        sortedStarts[p] = verticalStack ? b.top : b.left;
-        final end = verticalStack ? b.bottom : b.right;
-        if (end > maxEnd) maxEnd = end;
-        sortedPrefixMaxEnds[p] = maxEnd;
-      }
-    }
-
     void updateSiblingAnchor(int idx, Offset newAnchor) {
       anchors[idx] = newAnchor;
       autoAnchor[autoChildren[idx]] = newAnchor;
-      final b = layouts[idx].allBounds.shift(newAnchor);
-      boundsList[idx] = b;
-
-      final newStart = verticalStack ? b.top : b.left;
-      final oldPos = posOfSibling[idx];
-      var pos = oldPos;
-      while (pos > 0 && sortedStarts[pos - 1] > newStart) {
-        final prevIdx = sortedSiblings[pos - 1];
-        sortedSiblings[pos] = prevIdx;
-        sortedStarts[pos] = sortedStarts[pos - 1];
-        posOfSibling[prevIdx] = pos;
-        pos--;
-      }
-      while (pos + 1 < k && sortedStarts[pos + 1] < newStart) {
-        final nextIdx = sortedSiblings[pos + 1];
-        sortedSiblings[pos] = nextIdx;
-        sortedStarts[pos] = sortedStarts[pos + 1];
-        posOfSibling[nextIdx] = pos;
-        pos++;
-      }
-      sortedSiblings[pos] = idx;
-      sortedStarts[pos] = newStart;
-      posOfSibling[idx] = pos;
-
-      final rangeStart = oldPos < pos ? oldPos : pos;
-      final rangeEnd = oldPos > pos ? oldPos : pos;
-      var maxEnd = rangeStart > 0
-          ? sortedPrefixMaxEnds[rangeStart - 1]
-          : double.negativeInfinity;
-      for (var p = rangeStart; p < k; p++) {
-        final sb = boundsList[sortedSiblings[p]];
-        final end = verticalStack ? sb.bottom : sb.right;
-        if (end > maxEnd) maxEnd = end;
-        if (p > rangeEnd && sortedPrefixMaxEnds[p] == maxEnd) {
-          break;
-        }
-        sortedPrefixMaxEnds[p] = maxEnd;
-      }
+      boundsList[idx] = layouts[idx].allBounds.shift(newAnchor);
     }
 
     final padPrimary = verticalStack ? _autoPadY : _autoPadX;
-    final candidateJs = <int>[];
-
-    void queryOverlappingSiblings(int idx, int minJ) {
-      candidateJs.clear();
-      final ba = boundsList[idx];
-      final baStart = verticalStack ? ba.top : ba.left;
-      final baEnd = verticalStack ? ba.bottom : ba.right;
-
-      var lo = 0;
-      var hi = k;
-      while (lo < hi) {
-        final mid = (lo + hi) >> 1;
-        if (sortedPrefixMaxEnds[mid] + padPrimary <= baStart) {
-          lo = mid + 1;
-        } else {
-          hi = mid;
-        }
-      }
-      final startPos = lo;
-
-      lo = startPos;
-      hi = k;
-      final endThreshold = baEnd + padPrimary;
-      while (lo < hi) {
-        final mid = (lo + hi) >> 1;
-        if (sortedStarts[mid] < endThreshold) {
-          lo = mid + 1;
-        } else {
-          hi = mid;
-        }
-      }
-      final endPos = lo;
-
-      for (var p = startPos; p < endPos; p++) {
-        final j = sortedSiblings[p];
-        if (j < minJ) continue;
-        final bb = boundsList[j];
-        if (ba.left < bb.right + _autoPadX &&
-            bb.left < ba.right + _autoPadX &&
-            ba.top < bb.bottom + _autoPadY &&
-            bb.top < ba.bottom + _autoPadY) {
-          candidateJs.add(j);
-        }
-      }
-      if (candidateJs.length > 1) {
-        candidateJs.sort();
-      }
-    }
 
     bool boundsOverlapsPaddedFree(Rect bounds, Rect freeBounds) {
       return bounds.left < freeBounds.right + _freePadX &&
@@ -1191,176 +1078,154 @@ class TreeLayoutEngine {
 
       // 步骤 B：相邻自动子树避让碰撞（优先保护含自由子节点的兄弟不跳动）
       for (var i = 0; i < k; i++) {
-        var minJ = i + 1;
-        while (minJ < k) {
-          queryOverlappingSiblings(i, minJ);
-          if (candidateJs.isEmpty) break;
+        for (var j = i + 1; j < k; j++) {
+          final ba = boundsList[i];
+          final bb = boundsList[j];
 
-          var restarted = false;
-          for (var c = 0; c < candidateJs.length; c++) {
-            final j = candidateJs[c];
-            final ba = boundsList[i];
-            final bb = boundsList[j];
+          final boundsOverlapX =
+              ba.left < bb.right + _autoPadX && bb.left < ba.right + _autoPadX;
+          final boundsOverlapY =
+              ba.top < bb.bottom + _autoPadY && bb.top < ba.bottom + _autoPadY;
+          if (!boundsOverlapX || !boundsOverlapY) continue;
 
-            final boundsOverlapX =
-                ba.left < bb.right + _autoPadX && bb.left < ba.right + _autoPadX;
-            final boundsOverlapY =
-                ba.top < bb.bottom + _autoPadY && bb.top < ba.bottom + _autoPadY;
-            if (!boundsOverlapX || !boundsOverlapY) continue;
-
-            int firstIdx;
-            int secondIdx;
-            final centerDiff = verticalStack
-                ? (ba.center.dy - bb.center.dy)
-                : (ba.center.dx - bb.center.dx);
-            if (centerDiff.abs() > 0.1) {
-              firstIdx = centerDiff < 0 ? i : j;
-              secondIdx = centerDiff < 0 ? j : i;
+          int firstIdx;
+          int secondIdx;
+          final centerDiff = verticalStack
+              ? (ba.center.dy - bb.center.dy)
+              : (ba.center.dx - bb.center.dx);
+          if (centerDiff.abs() > 0.1) {
+            firstIdx = centerDiff < 0 ? i : j;
+            secondIdx = centerDiff < 0 ? j : i;
+          } else {
+            final baseDiff = baseAnchorPrimary[i] - baseAnchorPrimary[j];
+            if (baseDiff.abs() > 0.1) {
+              firstIdx = baseDiff < 0 ? i : j;
+              secondIdx = baseDiff < 0 ? j : i;
             } else {
-              final baseDiff = baseAnchorPrimary[i] - baseAnchorPrimary[j];
-              if (baseDiff.abs() > 0.1) {
-                firstIdx = baseDiff < 0 ? i : j;
-                secondIdx = baseDiff < 0 ? j : i;
-              } else {
-                firstIdx = i <= j ? i : j;
-                secondIdx = i <= j ? j : i;
-              }
-            }
-
-            final idxF = indexedRectsOf(firstIdx);
-            final idxS = indexedRectsOf(secondIdx);
-            final af = anchors[firstIdx];
-            final as = anchors[secondIdx];
-            final fx = af.dx;
-            final fy = af.dy;
-            final sx = as.dx;
-            final sy = as.dy;
-            final bf = boundsList[firstIdx];
-            final bs = boundsList[secondIdx];
-            final fPrimary = verticalStack ? fy : fx;
-            final sPrimary = verticalStack ? sy : sx;
-            final bsStart = verticalStack ? bs.top : bs.left;
-            final bsEnd = verticalStack ? bs.bottom : bs.right;
-            final bfStart = verticalStack ? bf.top : bf.left;
-            final bfEnd = verticalStack ? bf.bottom : bf.right;
-
-            final fLo = idxF.lowerBoundPrefixMaxEndPadded(
-              bsStart,
-              fPrimary,
-              padPrimary,
-            );
-            final fHi = idxF.upperBoundStart(bsEnd + padPrimary, fPrimary);
-            final sLo = idxS.lowerBoundPrefixMaxEndPadded(
-              bfStart,
-              sPrimary,
-              padPrimary,
-            );
-            final sHi = idxS.upperBoundStart(bfEnd + padPrimary, sPrimary);
-
-            var needed = 0.0;
-            if (fLo < fHi && sLo < sHi) {
-              final fRects = idxF.rects;
-              final sRects = idxS.rects;
-              final sStarts = idxS.starts;
-              final sPrefixMaxEnds = idxS.prefixMaxEnds;
-              var sStart = sLo;
-              for (var p = fLo; p < fHi; p++) {
-                final rf = fRects[p];
-                final rfLeft = rf.left + fx;
-                final rfRight = rf.right + fx;
-                final rfTop = rf.top + fy;
-                final rfBottom = rf.bottom + fy;
-                if (verticalStack) {
-                  if (rfLeft >= bs.right + _autoPadX ||
-                      bs.left >= rfRight + _autoPadX) {
-                    continue;
-                  }
-                } else {
-                  if (rfTop >= bs.bottom + _autoPadY ||
-                      bs.top >= rfBottom + _autoPadY) {
-                    continue;
-                  }
-                }
-
-                final rfPrimaryStart = verticalStack ? rfTop : rfLeft;
-                final rfPrimaryEndPadded =
-                    (verticalStack ? rfBottom : rfRight) + padPrimary;
-
-                while (sStart < sHi &&
-                    (sPrefixMaxEnds[sStart] + sPrimary) + padPrimary <=
-                        rfPrimaryStart) {
-                  sStart++;
-                }
-
-                for (var q = sStart; q < sHi; q++) {
-                  if (sStarts[q] + sPrimary >= rfPrimaryEndPadded) break;
-                  final rs = sRects[q];
-                  final rsLeft = rs.left + sx;
-                  final rsRight = rs.right + sx;
-                  if (rfLeft >= rsRight + _autoPadX ||
-                      rsLeft >= rfRight + _autoPadX) {
-                    continue;
-                  }
-                  final rsTop = rs.top + sy;
-                  final rsBottom = rs.bottom + sy;
-                  if (rfTop >= rsBottom + _autoPadY ||
-                      rsTop >= rfBottom + _autoPadY) {
-                    continue;
-                  }
-                  final sep = verticalStack
-                      ? (rfBottom + _autoPadY) - rsTop
-                      : (rfRight + _autoPadX) - rsLeft;
-                  if (sep > needed) needed = sep;
-                }
-              }
-            }
-
-            if (needed <= 0.5) continue;
-
-            Offset delta(double amount) =>
-                verticalStack ? Offset(0, amount) : Offset(amount, 0);
-
-            final firstHasFree = layouts[firstIdx].hasFreeObstacles;
-            final secondHasFree = layouts[secondIdx].hasFreeObstacles;
-            var iMoved = false;
-
-            if (firstHasFree && !secondHasFree) {
-              updateSiblingAnchor(secondIdx, anchors[secondIdx] + delta(needed));
-              dodgeDir[secondIdx] = 1;
-              iMoved = secondIdx == i;
-            } else if (secondHasFree && !firstHasFree) {
-              updateSiblingAnchor(firstIdx, anchors[firstIdx] + delta(-needed));
-              dodgeDir[firstIdx] = -1;
-              iMoved = firstIdx == i;
-            } else if (dodgeDir[firstIdx] == 1 && dodgeDir[secondIdx] != -1) {
-              updateSiblingAnchor(secondIdx, anchors[secondIdx] + delta(needed));
-              dodgeDir[secondIdx] = 1;
-              iMoved = secondIdx == i;
-            } else if (dodgeDir[secondIdx] == -1 && dodgeDir[firstIdx] != 1) {
-              updateSiblingAnchor(firstIdx, anchors[firstIdx] + delta(-needed));
-              dodgeDir[firstIdx] = -1;
-              iMoved = firstIdx == i;
-            } else {
-              updateSiblingAnchor(
-                firstIdx,
-                anchors[firstIdx] + delta(-needed / 2),
-              );
-              updateSiblingAnchor(
-                secondIdx,
-                anchors[secondIdx] + delta(needed / 2),
-              );
-              iMoved = true;
-            }
-            anyMoved = true;
-
-            if (iMoved) {
-              minJ = j + 1;
-              restarted = true;
-              break;
+              firstIdx = i <= j ? i : j;
+              secondIdx = i <= j ? j : i;
             }
           }
 
-          if (!restarted) break;
+          final idxF = indexedRectsOf(firstIdx);
+          final idxS = indexedRectsOf(secondIdx);
+          final af = anchors[firstIdx];
+          final as = anchors[secondIdx];
+          final fx = af.dx;
+          final fy = af.dy;
+          final sx = as.dx;
+          final sy = as.dy;
+          final bf = boundsList[firstIdx];
+          final bs = boundsList[secondIdx];
+          final fPrimary = verticalStack ? fy : fx;
+          final sPrimary = verticalStack ? sy : sx;
+          final bsStart = verticalStack ? bs.top : bs.left;
+          final bsEnd = verticalStack ? bs.bottom : bs.right;
+          final bfStart = verticalStack ? bf.top : bf.left;
+          final bfEnd = verticalStack ? bf.bottom : bf.right;
+
+          final fLo = idxF.lowerBoundPrefixMaxEndPadded(
+            bsStart,
+            fPrimary,
+            padPrimary,
+          );
+          final fHi = idxF.upperBoundStart(bsEnd + padPrimary, fPrimary);
+          final sLo = idxS.lowerBoundPrefixMaxEndPadded(
+            bfStart,
+            sPrimary,
+            padPrimary,
+          );
+          final sHi = idxS.upperBoundStart(bfEnd + padPrimary, sPrimary);
+
+          var needed = 0.0;
+          if (fLo < fHi && sLo < sHi) {
+            final fRects = idxF.rects;
+            final sRects = idxS.rects;
+            final sStarts = idxS.starts;
+            final sPrefixMaxEnds = idxS.prefixMaxEnds;
+            var sStart = sLo;
+            for (var p = fLo; p < fHi; p++) {
+              final rf = fRects[p];
+              final rfLeft = rf.left + fx;
+              final rfRight = rf.right + fx;
+              final rfTop = rf.top + fy;
+              final rfBottom = rf.bottom + fy;
+              if (verticalStack) {
+                if (rfLeft >= bs.right + _autoPadX ||
+                    bs.left >= rfRight + _autoPadX) {
+                  continue;
+                }
+              } else {
+                if (rfTop >= bs.bottom + _autoPadY ||
+                    bs.top >= rfBottom + _autoPadY) {
+                  continue;
+                }
+              }
+
+              final rfPrimaryStart = verticalStack ? rfTop : rfLeft;
+              final rfPrimaryEndPadded =
+                  (verticalStack ? rfBottom : rfRight) + padPrimary;
+
+              while (sStart < sHi &&
+                  (sPrefixMaxEnds[sStart] + sPrimary) + padPrimary <=
+                      rfPrimaryStart) {
+                sStart++;
+              }
+
+              for (var q = sStart; q < sHi; q++) {
+                if (sStarts[q] + sPrimary >= rfPrimaryEndPadded) break;
+                final rs = sRects[q];
+                final rsLeft = rs.left + sx;
+                final rsRight = rs.right + sx;
+                if (rfLeft >= rsRight + _autoPadX ||
+                    rsLeft >= rfRight + _autoPadX) {
+                  continue;
+                }
+                final rsTop = rs.top + sy;
+                final rsBottom = rs.bottom + sy;
+                if (rfTop >= rsBottom + _autoPadY ||
+                    rsTop >= rfBottom + _autoPadY) {
+                  continue;
+                }
+                final sep = verticalStack
+                    ? (rfBottom + _autoPadY) - rsTop
+                    : (rfRight + _autoPadX) - rsLeft;
+                if (sep > needed) needed = sep;
+              }
+            }
+          }
+
+          if (needed <= 0.5) continue;
+
+          Offset delta(double amount) =>
+              verticalStack ? Offset(0, amount) : Offset(amount, 0);
+
+          final firstHasFree = layouts[firstIdx].hasFreeObstacles;
+          final secondHasFree = layouts[secondIdx].hasFreeObstacles;
+
+          if (firstHasFree && !secondHasFree) {
+            updateSiblingAnchor(secondIdx, anchors[secondIdx] + delta(needed));
+            dodgeDir[secondIdx] = 1;
+          } else if (secondHasFree && !firstHasFree) {
+            updateSiblingAnchor(firstIdx, anchors[firstIdx] + delta(-needed));
+            dodgeDir[firstIdx] = -1;
+          } else if (dodgeDir[firstIdx] == 1 && dodgeDir[secondIdx] != -1) {
+            updateSiblingAnchor(secondIdx, anchors[secondIdx] + delta(needed));
+            dodgeDir[secondIdx] = 1;
+          } else if (dodgeDir[secondIdx] == -1 && dodgeDir[firstIdx] != 1) {
+            updateSiblingAnchor(firstIdx, anchors[firstIdx] + delta(-needed));
+            dodgeDir[firstIdx] = -1;
+          } else {
+            updateSiblingAnchor(
+              firstIdx,
+              anchors[firstIdx] + delta(-needed / 2),
+            );
+            updateSiblingAnchor(
+              secondIdx,
+              anchors[secondIdx] + delta(needed / 2),
+            );
+          }
+          anyMoved = true;
         }
       }
 

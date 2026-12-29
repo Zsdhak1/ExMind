@@ -395,146 +395,869 @@ void main() {
     _expectNoOverlaps(layout);
   });
 
-  test('索引化碰撞求解器在水平、组织结构图与夹击场景下与基线坐标严格一致', () {
-    void expectExactRects(
-      Map<String, Rect> actual,
-      Map<String, Rect> expected,
-    ) {
-      expect(actual.length, expected.length);
+  test('固定宽度合成用例在五种结构与复杂碰撞下与朴素参考求解器坐标严格一致', () {
+    MindNode fixedNode(
+      String id,
+      String? parentId, {
+      List<String> childrenIds = const <String>[],
+      Offset? freePosition,
+      int? branchSide,
+      double width = 160.0,
+    }) {
+      return MindNode(
+        id: id,
+        parentId: parentId,
+        title: id,
+        childrenIds: childrenIds,
+        freePosition: freePosition,
+        branchSide: branchSide,
+        style: NodeStyle(fixedWidth: width),
+      );
+    }
+
+    // 朴素 O(S^2) 参考求解器（与优化前算法语义完全一致），用于无脆弱快照的等价性对拍。
+    Map<String, Rect> computeReferenceRects(MindMapProject project) {
+      const freePadX = 18.0;
+      const freePadY = 14.0;
+      const autoPadX = 14.0;
+      const autoPadY = 14.0;
+      const maxIters = 28;
+      const escapeIter = 14;
+
+      final cs = project.canvasStyle;
+      final structure = cs.structure;
+      final isOrgChart = structure == MapStructure.orgChart;
+      final hGap = structure == MapStructure.brace
+          ? (cs.compactLayout ? 44.0 : 62.0)
+          : (cs.compactLayout ? 48.0 : engine.horizontalGap);
+      final vGap = cs.compactLayout ? 10.0 : engine.verticalGap;
+      final orgVGap = cs.compactLayout ? 44.0 : 62.0;
+      final orgHGap = cs.compactLayout ? 14.0 : 24.0;
+      final supportsMirrorSide = structure == MapStructure.mindMap ||
+          structure == MapStructure.logicRight ||
+          structure == MapStructure.logicLeft;
+
+      final progressMap = project.computeAllTaskProgress();
+      final sizes = <String, Size>{};
+      final branchSide = <String, int>{};
+
+      void measure(String id, int depth) {
+        final node = project.nodes[id]!;
+        sizes[id] = engine.computeNodeSize(
+          node,
+          progressMap[id] ?? TaskProgress.empty,
+          isRoot: depth == 0,
+          canvasStyle: cs,
+        );
+        for (final cid in node.childrenIds) {
+          measure(cid, depth + 1);
+        }
+      }
+
+      measure(project.rootNodeId, 0);
+
+      void assignSides(String id, int depth, int side) {
+        branchSide[id] = side;
+        final children = project.nodes[id]!.childrenIds;
+        if (children.isEmpty) return;
+        final parentW = sizes[id]!.width;
+        if (depth == 0) {
+          final autoUnassigned = children.where((cid) {
+            final n = project.nodes[cid]!;
+            return !n.isFreePositioned && n.branchSide == null;
+          }).toList();
+          var explicitRight = 0;
+          var explicitLeft = 0;
+          for (final cid in children) {
+            final n = project.nodes[cid]!;
+            if (n.isFreePositioned || n.branchSide == null) continue;
+            if (n.branchSide! < 0) {
+              explicitLeft++;
+            } else {
+              explicitRight++;
+            }
+          }
+          final totalAuto = autoUnassigned.length + explicitRight + explicitLeft;
+          final desiredRight = (totalAuto + 1) ~/ 2;
+          final remainingRight =
+              desiredRight > explicitRight ? desiredRight - explicitRight : 0;
+          final rightAutoSet = autoUnassigned.take(remainingRight).toSet();
+
+          for (final cid in children) {
+            final child = project.nodes[cid]!;
+            final int nextSide;
+            if (isOrgChart) {
+              nextSide = 0;
+            } else if (supportsMirrorSide &&
+                child.isFreePositioned &&
+                !child.isFloating) {
+              final childCenterX =
+                  child.freePosition!.dx + sizes[cid]!.width * 0.5;
+              nextSide = childCenterX < parentW * 0.5 ? -1 : 1;
+            } else if (child.isFloating) {
+              nextSide = structure == MapStructure.logicLeft ? -1 : 1;
+            } else if (supportsMirrorSide && child.branchSide != null) {
+              nextSide = child.branchSide! < 0 ? -1 : 1;
+            } else if (structure == MapStructure.mindMap) {
+              nextSide = rightAutoSet.contains(cid) ? 1 : -1;
+            } else if (structure == MapStructure.logicLeft) {
+              nextSide = -1;
+            } else {
+              nextSide = 1;
+            }
+            assignSides(cid, depth + 1, nextSide);
+          }
+        } else {
+          final inherited = switch (structure) {
+            MapStructure.orgChart => 0,
+            MapStructure.brace => 1,
+            _ => side == 0 ? 1 : side,
+          };
+          for (final cid in children) {
+            final child = project.nodes[cid]!;
+            final int nextSide;
+            if (supportsMirrorSide &&
+                child.isFreePositioned &&
+                !child.isFloating) {
+              final childCenterX =
+                  child.freePosition!.dx + sizes[cid]!.width * 0.5;
+              nextSide = childCenterX < parentW * 0.5 ? -1 : 1;
+            } else {
+              nextSide = inherited;
+            }
+            assignSides(cid, depth + 1, nextSide);
+          }
+        }
+      }
+
+      assignSides(
+        project.rootNodeId,
+        0,
+        isOrgChart ? 0 : (structure == MapStructure.logicLeft ? -1 : 1),
+      );
+
+      ({
+        Map<String, Rect> allRects,
+        Rect autoBounds,
+        Rect allBounds,
+        List<Rect> freeRects,
+      }) layoutNaive(String id) {
+        final node = project.nodes[id]!;
+        final size = sizes[id]!;
+        final ownRect = Rect.fromLTWH(0, 0, size.width, size.height);
+        if (node.childrenIds.isEmpty) {
+          return (
+            allRects: <String, Rect>{id: ownRect},
+            autoBounds: ownRect,
+            allBounds: ownRect,
+            freeRects: node.isFreePositioned ? <Rect>[ownRect] : const <Rect>[],
+          );
+        }
+
+        final childLayouts = <String,
+            ({
+              Map<String, Rect> allRects,
+              Rect autoBounds,
+              Rect allBounds,
+              List<Rect> freeRects,
+            })>{};
+        final freeChildren = <String>[];
+        final autoChildren = <String>[];
+        for (final cid in node.childrenIds) {
+          childLayouts[cid] = layoutNaive(cid);
+          if (project.nodes[cid]!.isFreePositioned) {
+            freeChildren.add(cid);
+          } else {
+            autoChildren.add(cid);
+          }
+        }
+
+        final directFreeObs = <Rect>[];
+        for (final fid in freeChildren) {
+          final fp = project.nodes[fid]!.freePosition!;
+          for (final r in childLayouts[fid]!.allRects.values) {
+            directFreeObs.add(r.shift(fp));
+          }
+        }
+
+        final autoAnchor = <String, Offset>{};
+        var baseAutoBounds = ownRect;
+
+        void resolveNaive(
+          List<String> group, {
+          required bool verticalStack,
+          required int side,
+        }) {
+          final basePrimary = <String, double>{
+            for (final cid in group)
+              cid: verticalStack ? autoAnchor[cid]!.dy : autoAnchor[cid]!.dx,
+          };
+          final dodgeDir = <String, int>{};
+
+          List<Rect> rectsOf(String cid) => childLayouts[cid]!
+              .allRects
+              .values
+              .map((r) => r.shift(autoAnchor[cid]!))
+              .toList();
+          Rect boundsOf(String cid) =>
+              childLayouts[cid]!.allBounds.shift(autoAnchor[cid]!);
+          List<Rect> freeObsOf(String cid) => childLayouts[cid]!
+              .freeRects
+              .map((r) => r.shift(autoAnchor[cid]!))
+              .toList();
+
+          for (var iter = 0; iter < maxIters; iter++) {
+            var anyMoved = false;
+
+            for (final autoId in group) {
+              final obstacles = <Rect>[
+                ...directFreeObs,
+                for (final other in group)
+                  if (other != autoId) ...freeObsOf(other),
+              ];
+              if (obstacles.isEmpty) continue;
+              final rects = rectsOf(autoId);
+              final bounds = boundsOf(autoId);
+
+              for (final rawObs in obstacles) {
+                final obs = Rect.fromLTRB(
+                  rawObs.left - freePadX,
+                  rawObs.top - freePadY,
+                  rawObs.right + freePadX,
+                  rawObs.bottom + freePadY,
+                );
+                if (!rects.any((r) => r.overlaps(obs))) continue;
+
+                if (iter >= escapeIter) {
+                  var maxEscape = 0.0;
+                  for (final r in rects) {
+                    if (!r.overlaps(obs)) continue;
+                    final esc = verticalStack
+                        ? (side < 0
+                            ? (r.right - obs.left + 2.0)
+                            : (obs.right - r.left + 2.0))
+                        : (obs.bottom - r.top + 2.0);
+                    if (esc > maxEscape) maxEscape = esc;
+                  }
+                  if (maxEscape > 0.1) {
+                    autoAnchor[autoId] = autoAnchor[autoId]! +
+                        (verticalStack
+                            ? Offset(side < 0 ? -maxEscape : maxEscape, 0)
+                            : Offset(0, maxEscape));
+                    dodgeDir[autoId] = 0;
+                    anyMoved = true;
+                  }
+                  break;
+                }
+
+                var dir = dodgeDir[autoId] ?? 0;
+                if (dir == 0) {
+                  dir = verticalStack
+                      ? (bounds.center.dy < obs.center.dy ? -1 : 1)
+                      : (bounds.center.dx < obs.center.dx ? -1 : 1);
+                }
+                var extremeShift = 0.0;
+                for (final r in rects) {
+                  if (!r.overlaps(obs)) continue;
+                  final shift = verticalStack
+                      ? (dir < 0 ? (obs.top - r.bottom) : (obs.bottom - r.top))
+                      : (dir < 0 ? (obs.left - r.right) : (obs.right - r.left));
+                  if (dir < 0 ? shift < extremeShift : shift > extremeShift) {
+                    extremeShift = shift;
+                  }
+                }
+                if (extremeShift.abs() > 0.1) {
+                  autoAnchor[autoId] = autoAnchor[autoId]! +
+                      (verticalStack
+                          ? Offset(0, extremeShift)
+                          : Offset(extremeShift, 0));
+                  dodgeDir[autoId] = dir;
+                  anyMoved = true;
+                  break;
+                }
+              }
+            }
+
+            for (var i = 0; i < group.length; i++) {
+              for (var j = i + 1; j < group.length; j++) {
+                final idA = group[i];
+                final idB = group[j];
+                final ba = boundsOf(idA);
+                final bb = boundsOf(idB);
+                if (!(ba.left < bb.right + autoPadX &&
+                    bb.left < ba.right + autoPadX &&
+                    ba.top < bb.bottom + autoPadY &&
+                    bb.top < ba.bottom + autoPadY)) {
+                  continue;
+                }
+
+                String firstId;
+                String secondId;
+                final centerDiff = verticalStack
+                    ? (ba.center.dy - bb.center.dy)
+                    : (ba.center.dx - bb.center.dx);
+                if (centerDiff.abs() > 0.1) {
+                  firstId = centerDiff < 0 ? idA : idB;
+                  secondId = centerDiff < 0 ? idB : idA;
+                } else {
+                  final baseDiff = basePrimary[idA]! - basePrimary[idB]!;
+                  if (baseDiff.abs() > 0.1) {
+                    firstId = baseDiff < 0 ? idA : idB;
+                    secondId = baseDiff < 0 ? idB : idA;
+                  } else {
+                    firstId = idA;
+                    secondId = idB;
+                  }
+                }
+
+                var needed = 0.0;
+                for (final rf in rectsOf(firstId)) {
+                  for (final rs in rectsOf(secondId)) {
+                    if (rf.left < rs.right + autoPadX &&
+                        rs.left < rf.right + autoPadX &&
+                        rf.top < rs.bottom + autoPadY &&
+                        rs.top < rf.bottom + autoPadY) {
+                      final sep = verticalStack
+                          ? (rf.bottom + autoPadY) - rs.top
+                          : (rf.right + autoPadX) - rs.left;
+                      if (sep > needed) needed = sep;
+                    }
+                  }
+                }
+                if (needed <= 0.5) continue;
+
+                Offset delta(double amount) =>
+                    verticalStack ? Offset(0, amount) : Offset(amount, 0);
+                final firstHasFree = childLayouts[firstId]!.freeRects.isNotEmpty;
+                final secondHasFree =
+                    childLayouts[secondId]!.freeRects.isNotEmpty;
+
+                if (firstHasFree && !secondHasFree) {
+                  autoAnchor[secondId] = autoAnchor[secondId]! + delta(needed);
+                  dodgeDir[secondId] = 1;
+                } else if (secondHasFree && !firstHasFree) {
+                  autoAnchor[firstId] = autoAnchor[firstId]! + delta(-needed);
+                  dodgeDir[firstId] = -1;
+                } else if (dodgeDir[firstId] == 1 && dodgeDir[secondId] != -1) {
+                  autoAnchor[secondId] = autoAnchor[secondId]! + delta(needed);
+                  dodgeDir[secondId] = 1;
+                } else if (dodgeDir[secondId] == -1 && dodgeDir[firstId] != 1) {
+                  autoAnchor[firstId] = autoAnchor[firstId]! + delta(-needed);
+                  dodgeDir[firstId] = -1;
+                } else {
+                  autoAnchor[firstId] =
+                      autoAnchor[firstId]! + delta(-needed / 2);
+                  autoAnchor[secondId] =
+                      autoAnchor[secondId]! + delta(needed / 2);
+                }
+                anyMoved = true;
+              }
+            }
+
+            if (!anyMoved) break;
+          }
+        }
+
+        void stackHorizontal(List<String> group, {required int side}) {
+          if (group.isEmpty) return;
+          var totalH = 0.0;
+          for (var i = 0; i < group.length; i++) {
+            totalH += childLayouts[group[i]]!.autoBounds.height;
+            if (i < group.length - 1) totalH += vGap;
+          }
+          var cursorY = size.height / 2 - totalH / 2;
+          for (final cid in group) {
+            final cab = childLayouts[cid]!.autoBounds;
+            final x = side >= 0
+                ? size.width + hGap - cab.left
+                : -hGap - cab.right;
+            final anchor = Offset(x, cursorY - cab.top);
+            autoAnchor[cid] = anchor;
+            baseAutoBounds = baseAutoBounds.expandToInclude(cab.shift(anchor));
+            cursorY += cab.height + vGap;
+          }
+          if (directFreeObs.isNotEmpty ||
+              group.any((cid) => childLayouts[cid]!.freeRects.isNotEmpty)) {
+            resolveNaive(group, verticalStack: true, side: side);
+          }
+        }
+
+        void stackOrg(List<String> group) {
+          if (group.isEmpty) return;
+          var totalW = 0.0;
+          for (var i = 0; i < group.length; i++) {
+            totalW += childLayouts[group[i]]!.autoBounds.width;
+            if (i < group.length - 1) totalW += orgHGap;
+          }
+          var cursorX = size.width / 2 - totalW / 2;
+          final childY = size.height + orgVGap;
+          for (final cid in group) {
+            final cab = childLayouts[cid]!.autoBounds;
+            final anchor = Offset(cursorX - cab.left, childY - cab.top);
+            autoAnchor[cid] = anchor;
+            baseAutoBounds = baseAutoBounds.expandToInclude(cab.shift(anchor));
+            cursorX += cab.width + orgHGap;
+          }
+          if (directFreeObs.isNotEmpty ||
+              group.any((cid) => childLayouts[cid]!.freeRects.isNotEmpty)) {
+            resolveNaive(group, verticalStack: false, side: 0);
+          }
+        }
+
+        if (autoChildren.isNotEmpty) {
+          if (isOrgChart) {
+            stackOrg(autoChildren);
+          } else if (id == project.rootNodeId && supportsMirrorSide) {
+            stackHorizontal(
+              autoChildren.where((cid) => (branchSide[cid] ?? 1) >= 0).toList(),
+              side: 1,
+            );
+            stackHorizontal(
+              autoChildren.where((cid) => (branchSide[cid] ?? 1) < 0).toList(),
+              side: -1,
+            );
+          } else {
+            stackHorizontal(
+              autoChildren,
+              side: (branchSide[id] ?? 1) < 0 ? -1 : 1,
+            );
+          }
+        }
+
+        final allRects = <String, Rect>{id: ownRect};
+        var allBounds = ownRect;
+        final freeRects = <Rect>[...directFreeObs];
+
+        for (final fid in freeChildren) {
+          final fp = project.nodes[fid]!.freePosition!;
+          for (final entry in childLayouts[fid]!.allRects.entries) {
+            final shifted = entry.value.shift(fp);
+            allRects[entry.key] = shifted;
+            allBounds = allBounds.expandToInclude(shifted);
+          }
+        }
+        for (final aid in autoChildren) {
+          final anchor = autoAnchor[aid]!;
+          for (final entry in childLayouts[aid]!.allRects.entries) {
+            final shifted = entry.value.shift(anchor);
+            allRects[entry.key] = shifted;
+            allBounds = allBounds.expandToInclude(shifted);
+          }
+          for (final fr in childLayouts[aid]!.freeRects) {
+            freeRects.add(fr.shift(anchor));
+          }
+        }
+
+        return (
+          allRects: allRects,
+          autoBounds: baseAutoBounds,
+          allBounds: allBounds,
+          freeRects: node.isFreePositioned ? allRects.values.toList() : freeRects,
+        );
+      }
+
+      final rootLayout = layoutNaive(project.rootNodeId);
+      final rootNode = project.nodes[project.rootNodeId]!;
+      final rootSize = sizes[project.rootNodeId]!;
+      final rootOffset = rootNode.isFreePositioned
+          ? rootNode.freePosition!
+          : (isOrgChart
+              ? Offset(-rootSize.width / 2, 0)
+              : Offset(0, -rootSize.height / 2));
+      return <String, Rect>{
+        for (final entry in rootLayout.allRects.entries)
+          entry.key: entry.value.shift(rootOffset),
+      };
+    }
+
+    void expectMatchesReference(MindMapProject project, String label) {
+      final actual = engine.compute(project);
+      final expected = computeReferenceRects(project);
+      _expectNoOverlaps(actual);
+      expect(actual.nodeRects.length, expected.length, reason: label);
       for (final entry in expected.entries) {
-        final got = actual[entry.key];
-        expect(got, isNotNull, reason: '缺少节点 ${entry.key}');
-        expect(
-          got!.left,
-          closeTo(entry.value.left, 1e-9),
-          reason: '${entry.key}.left 不一致: $got vs ${entry.value}',
-        );
-        expect(
-          got.top,
-          closeTo(entry.value.top, 1e-9),
-          reason: '${entry.key}.top 不一致: $got vs ${entry.value}',
-        );
-        expect(
-          got.right,
-          closeTo(entry.value.right, 1e-9),
-          reason: '${entry.key}.right 不一致: $got vs ${entry.value}',
-        );
-        expect(
-          got.bottom,
-          closeTo(entry.value.bottom, 1e-9),
-          reason: '${entry.key}.bottom 不一致: $got vs ${entry.value}',
-        );
+        final got = actual.nodeRects[entry.key];
+        expect(got, isNotNull, reason: '$label 缺少节点 ${entry.key}');
+        expect(got!.left, closeTo(entry.value.left, 1e-9),
+            reason: '$label ${entry.key}.left');
+        expect(got.top, closeTo(entry.value.top, 1e-9),
+            reason: '$label ${entry.key}.top');
+        expect(got.right, closeTo(entry.value.right, 1e-9),
+            reason: '$label ${entry.key}.right');
+        expect(got.bottom, closeTo(entry.value.bottom, 1e-9),
+            reason: '$label ${entry.key}.bottom');
       }
     }
 
-    // 1. 水平结构（含多层子孙与多处自由障碍）
-    {
-      final base = MindMapProject.createStarter();
-      final nodes = Map.of(base.nodes);
-      nodes['s1_t1'] = nodes['s1_t1']!.copyWith(
-        childrenIds: const ['gc_1', 'gc_2', 'gc_3'],
-      );
-      nodes['gc_1'] = MindNode(id: 'gc_1', parentId: 's1_t1', title: '孙节点 1');
-      nodes['gc_2'] = MindNode(id: 'gc_2', parentId: 's1_t1', title: '孙节点 2');
-      nodes['gc_3'] = MindNode(id: 'gc_3', parentId: 's1_t1', title: '孙节点 3');
-      nodes['stage_2'] = nodes['stage_2']!.copyWith(
-        freePosition: const Offset(260, -40),
-      );
-      nodes['s1_t4'] = nodes['s1_t4']!.copyWith(
-        freePosition: const Offset(220, 60),
-      );
-      final layout = engine.compute(base.copyWith(nodes: nodes));
-      _expectNoOverlaps(layout);
-      expectExactRects(layout.nodeRects, const <String, Rect>{
-        'gc_1': Rect.fromLTRB(820.8, -501.45, 976.8, -457.45),
-        'gc_2': Rect.fromLTRB(820.8, -439.45, 976.8, -395.45),
-        'gc_3': Rect.fromLTRB(820.8, -377.45, 976.8, -333.45),
-        'root': Rect.fromLTRB(0.0, -39.0, 240.4, 39.0),
-        's1_t1': Rect.fromLTRB(548.4, -451.45, 744.8, -383.45),
-        's1_t2': Rect.fromLTRB(548.4, -369.45, 731.8, -325.45),
-        's1_t3': Rect.fromLTRB(548.4, -229.45, 731.8, -161.45),
-        's1_t4': Rect.fromLTRB(536.4, -311.45, 732.8, -243.45),
-        's2_t1': Rect.fromLTRB(534.4, -147.45, 717.8, -103.45),
-        's2_t2': Rect.fromLTRB(534.4, -85.45, 810.4, -4.549999999999997),
-        's2_t3': Rect.fromLTRB(534.4, 13.450000000000003, 771.8, 57.44999999999999),
-        's3_t1': Rect.fromLTRB(577.8, 75.55, 774.1999999999999, 119.55000000000001),
-        's3_t2': Rect.fromLTRB(577.8, 137.55, 788.1999999999999, 181.55),
-        's3_t3': Rect.fromLTRB(577.8, 199.55, 853.8, 258.45),
-        'stage_1': Rect.fromLTRB(316.4, -371.45, 472.4, -303.45),
-        'stage_2': Rect.fromLTRB(260.0, -79.0, 458.4, -11.0),
-        'stage_3': Rect.fromLTRB(316.4, 133.0, 501.79999999999995, 201.0),
-      });
-    }
+    // 1. logicRight 多层子孙 + 自由障碍
+    expectMatchesReference(
+      MindMapProject(
+        id: 'syn_right',
+        name: 'syn_right',
+        rootNodeId: 'root',
+        canvasStyle: const CanvasStyle(structure: MapStructure.logicRight),
+        nodes: <String, MindNode>{
+          'root': fixedNode(
+            'root',
+            null,
+            width: 200,
+            childrenIds: const ['b1', 'b2', 'b3', 'free_obs'],
+          ),
+          'b1': fixedNode('b1', 'root', childrenIds: const ['b1_1', 'b1_2']),
+          'b1_1': fixedNode('b1_1', 'b1', childrenIds: const ['gc_1', 'gc_2']),
+          'gc_1': fixedNode('gc_1', 'b1_1'),
+          'gc_2': fixedNode('gc_2', 'b1_1'),
+          'b1_2': fixedNode('b1_2', 'b1', freePosition: const Offset(210, 40)),
+          'b2': fixedNode('b2', 'root', childrenIds: const ['b2_1', 'b2_2']),
+          'b2_1': fixedNode('b2_1', 'b2'),
+          'b2_2': fixedNode('b2_2', 'b2'),
+          'b3': fixedNode('b3', 'root', childrenIds: const ['b3_1']),
+          'b3_1': fixedNode('b3_1', 'b3'),
+          'free_obs': fixedNode(
+            'free_obs',
+            'root',
+            freePosition: const Offset(276, -20),
+          ),
+        },
+      ),
+      'logicRight',
+    );
 
-    // 2. 组织结构图（含跨层级自由障碍）
+    // 2. logicLeft (side == -1) 障碍避让 + 迭代 14 逃逸
+    expectMatchesReference(
+      MindMapProject(
+        id: 'syn_left_escape',
+        name: 'syn_left_escape',
+        rootNodeId: 'root',
+        canvasStyle: const CanvasStyle(structure: MapStructure.logicLeft),
+        nodes: <String, MindNode>{
+          'root': fixedNode(
+            'root',
+            null,
+            width: 200,
+            childrenIds: const ['l1', 'l2', 'obs_top', 'obs_bot'],
+          ),
+          'l1': fixedNode('l1', 'root', childrenIds: const ['l1_1', 'l1_2']),
+          'l1_1': fixedNode('l1_1', 'l1'),
+          'l1_2': fixedNode('l1_2', 'l1'),
+          'l2': fixedNode('l2', 'root', childrenIds: const ['l2_1']),
+          'l2_1': fixedNode('l2_1', 'l2'),
+          // 上下夹死 l1，触发迭代 14 向左逃逸
+          'obs_top': fixedNode(
+            'obs_top',
+            'root',
+            freePosition: const Offset(-236, -110),
+          ),
+          'obs_bot': fixedNode(
+            'obs_bot',
+            'root',
+            freePosition: const Offset(-236, -24),
+          ),
+        },
+      ),
+      'logicLeft escape',
+    );
+
+    // 3. orgChart 跨层级自由障碍
+    expectMatchesReference(
+      MindMapProject(
+        id: 'syn_org',
+        name: 'syn_org',
+        rootNodeId: 'root',
+        canvasStyle: const CanvasStyle(structure: MapStructure.orgChart),
+        nodes: <String, MindNode>{
+          'root': fixedNode(
+            'root',
+            null,
+            width: 200,
+            childrenIds: const ['o1', 'o2', 'o3', 'o_free'],
+          ),
+          'o1': fixedNode('o1', 'root', childrenIds: const ['o1_1', 'o1_2']),
+          'o1_1': fixedNode('o1_1', 'o1'),
+          'o1_2': fixedNode('o1_2', 'o1', freePosition: const Offset(-20, 95)),
+          'o2': fixedNode('o2', 'root', childrenIds: const ['o2_1', 'o2_2']),
+          'o2_1': fixedNode('o2_1', 'o2'),
+          'o2_2': fixedNode('o2_2', 'o2'),
+          'o3': fixedNode('o3', 'root', childrenIds: const ['o3_1']),
+          'o3_1': fixedNode('o3_1', 'o3'),
+          'o_free': fixedNode(
+            'o_free',
+            'root',
+            freePosition: const Offset(30, 114),
+          ),
+        },
+      ),
+      'orgChart',
+    );
+
+    // 4. brace 结构含直接与嵌套自由障碍
+    expectMatchesReference(
+      MindMapProject(
+        id: 'syn_brace',
+        name: 'syn_brace',
+        rootNodeId: 'root',
+        canvasStyle: const CanvasStyle(structure: MapStructure.brace),
+        nodes: <String, MindNode>{
+          'root': fixedNode(
+            'root',
+            null,
+            width: 190,
+            childrenIds: const ['br1', 'br2', 'br3', 'br_free'],
+          ),
+          'br1': fixedNode('br1', 'root', childrenIds: const ['br1_1', 'br1_2']),
+          'br1_1': fixedNode('br1_1', 'br1'),
+          'br1_2': fixedNode('br1_2', 'br1', freePosition: const Offset(200, 35)),
+          'br2': fixedNode('br2', 'root', childrenIds: const ['br2_1']),
+          'br2_1': fixedNode('br2_1', 'br2'),
+          'br3': fixedNode('br3', 'root'),
+          'br_free': fixedNode(
+            'br_free',
+            'root',
+            freePosition: const Offset(252, -10),
+          ),
+        },
+      ),
+      'brace',
+    );
+
+    // 5. 单组 k = 8 自动子节点触发 Step B 级联避让
     {
-      final base = MindMapProject.createStarter();
-      final nodes = Map.of(base.nodes);
-      nodes['stage_2'] = nodes['stage_2']!.copyWith(
-        freePosition: const Offset(40, 120),
+      final nodes = <String, MindNode>{};
+      final rootChildren = <String>[];
+      for (var i = 0; i < 8; i++) {
+        final bid = 'k_$i';
+        rootChildren.add(bid);
+        final c1 = '${bid}_c1';
+        final c2 = '${bid}_c2';
+        nodes[bid] = fixedNode(bid, 'root', childrenIds: [c1, c2]);
+        nodes[c1] = fixedNode(c1, bid);
+        // k_5 含自由子障碍，迫使上方兄弟在 Step B 中反向避让并级联
+        nodes[c2] = fixedNode(
+          c2,
+          bid,
+          freePosition: i == 5 ? const Offset(210, -90) : null,
+        );
+      }
+      rootChildren.add('k_free');
+      nodes['k_free'] = fixedNode(
+        'k_free',
+        'root',
+        freePosition: const Offset(276, -60),
       );
-      nodes['s1_t2'] = nodes['s1_t2']!.copyWith(
-        freePosition: const Offset(-20, 95),
+      nodes['root'] = fixedNode(
+        'root',
+        null,
+        width: 200,
+        childrenIds: rootChildren,
       );
-      final layout = engine.compute(
-        base.copyWith(
-          canvasStyle: const CanvasStyle(structure: MapStructure.orgChart),
+      expectMatchesReference(
+        MindMapProject(
+          id: 'syn_k8',
+          name: 'syn_k8',
+          rootNodeId: 'root',
+          canvasStyle: const CanvasStyle(structure: MapStructure.logicRight),
           nodes: nodes,
         ),
+        'k=8 cascade',
       );
-      _expectNoOverlaps(layout);
-      expectExactRects(layout.nodeRects, const <String, Rect>{
-        'root': Rect.fromLTRB(-120.2, 0.0, 120.2, 78.0),
-        's1_t1': Rect.fromLTRB(-1181.0000000000002, 270.0, -984.6000000000001, 338.0),
-        's1_t2': Rect.fromLTRB(-966.6000000000001, 235.0, -783.2000000000002, 279.0),
-        's1_t3': Rect.fromLTRB(-765.2000000000002, 270.0, -581.8000000000001, 338.0),
-        's1_t4': Rect.fromLTRB(-567.8000000000001, 270.0, -371.40000000000003, 338.0),
-        's2_t1': Rect.fromLTRB(-353.4, 250.0, -170.0, 294.0),
-        's2_t2': Rect.fromLTRB(-146.0, 250.0, 130.0, 330.9),
-        's2_t3': Rect.fromLTRB(154.00000000000006, 250.0, 391.40000000000003, 294.0),
-        's3_t1': Rect.fromLTRB(409.3999999999999, 270.0, 605.8, 314.0),
-        's3_t2': Rect.fromLTRB(629.8, 270.0, 840.1999999999999, 314.0),
-        's3_t3': Rect.fromLTRB(864.1999999999999, 270.0, 1140.2, 328.9),
-        'stage_1': Rect.fromLTRB(-946.6000000000001, 140.0, -790.6000000000001, 208.0),
-        'stage_2': Rect.fromLTRB(-80.2, 120.0, 118.2, 188.0),
-        'stage_3': Rect.fromLTRB(682.0999999999999, 140.0, 867.4999999999999, 208.0),
-      });
-    }
-
-    // 3. 两个自由节点上下夹击场景（覆盖迭代 14 逃逸阈值）
-    {
-      final base = MindMapProject.createStarter();
-      final initial = engine.compute(base);
-      final s1Rect = initial.nodeRects['stage_1']!;
-      final s3TopLeft = initial.nodeRects['stage_3']!.topLeft;
-
-      final nodes = Map.of(base.nodes);
-      final rel1 = Offset(s1Rect.left, s1Rect.top - 48) - s3TopLeft;
-      final rel2 = Offset(s1Rect.left, s1Rect.bottom + 4) - s3TopLeft;
-      nodes['s3_t1'] = nodes['s3_t1']!.copyWith(freePosition: rel1);
-      nodes['s3_t2'] = nodes['s3_t2']!.copyWith(freePosition: rel2);
-      final layout = engine.compute(base.copyWith(nodes: nodes));
-      _expectNoOverlaps(layout);
-      expectExactRects(layout.nodeRects, const <String, Rect>{
-        'root': Rect.fromLTRB(0.0, -39.0, 240.4, 39.0),
-        's1_t1': Rect.fromLTRB(548.4, -492.8999999999999, 744.8, -424.8999999999999),
-        's1_t2': Rect.fromLTRB(548.4, -406.8999999999999, 731.8, -362.8999999999999),
-        's1_t3': Rect.fromLTRB(548.4, -344.8999999999999, 731.8, -276.8999999999999),
-        's1_t4': Rect.fromLTRB(548.4, -258.8999999999999, 744.8, -190.89999999999992),
-        's2_t1': Rect.fromLTRB(590.8, 14.550000000000011, 774.1999999999999, 58.55000000000001),
-        's2_t2': Rect.fromLTRB(590.8, 76.55000000000001, 866.8, 157.45000000000002),
-        's2_t3': Rect.fromLTRB(590.8, 175.45000000000002, 828.1999999999999, 219.45),
-        's3_t1': Rect.fromLTRB(316.4, -293.8999999999999, 512.8, -249.89999999999992),
-        's3_t2': Rect.fromLTRB(316.4, -173.89999999999998, 526.8, -129.89999999999998),
-        's3_t3': Rect.fromLTRB(577.8, 242.0, 853.8, 300.9),
-        'stage_1': Rect.fromLTRB(316.4, -375.8999999999999, 472.4, -307.8999999999999),
-        'stage_2': Rect.fromLTRB(316.4, 83.00000000000001, 514.8, 151.0),
-        'stage_3': Rect.fromLTRB(316.4, 237.45, 501.79999999999995, 305.45),
-      });
     }
   });
 
-  test('500 节点含自由障碍树（50 次迭代）与 30 帧实时拖动基准测试保持零重叠且高效', () {
+  test('side == -1（logicLeft 与 mindMap 左侧分支）障碍避让与迭代 14 向左逃逸保持零重叠', () {
+    MindNode box(
+      String id,
+      String? parentId, {
+      List<String> childrenIds = const <String>[],
+      Offset? freePosition,
+      int? branchSide,
+    }) {
+      return MindNode(
+        id: id,
+        parentId: parentId,
+        title: id,
+        childrenIds: childrenIds,
+        freePosition: freePosition,
+        branchSide: branchSide,
+        style: const NodeStyle(fixedWidth: 160),
+      );
+    }
+
+    // 1. logicLeft：用上下含自由障碍的兄弟（l0、l2）夹住 l1，再在 l1 处放直接自由障碍，
+    //    迫使垂直避让在 Step A/B 间拉锯并在迭代 14 触发 side == -1 向左逃逸。
+    final baseNodes = <String, MindNode>{
+      'root': box('root', null, childrenIds: const ['l0', 'l1', 'l2']),
+      'l0': box('l0', 'root', childrenIds: const ['l0_free']),
+      'l0_free': box('l0_free', 'l0', freePosition: const Offset(-260, -24)),
+      'l1': box('l1', 'root', childrenIds: const ['l1_1']),
+      'l1_1': box('l1_1', 'l1'),
+      'l2': box('l2', 'root', childrenIds: const ['l2_free']),
+      'l2_free': box('l2_free', 'l2', freePosition: const Offset(-260, 24)),
+    };
+    final baseProject = MindMapProject(
+      id: 'left_escape',
+      name: 'left_escape',
+      rootNodeId: 'root',
+      canvasStyle: const CanvasStyle(structure: MapStructure.logicLeft),
+      nodes: baseNodes,
+    );
+    final initial = engine.compute(baseProject);
+    final rootTL = initial.nodeRects['root']!.topLeft;
+    final l1Rect = initial.nodeRects['l1']!;
+
+    final midObsRel = l1Rect.topLeft - rootTL;
+    final trappedNodes = Map<String, MindNode>.of(baseNodes);
+    trappedNodes['obs_mid'] = box('obs_mid', 'root', freePosition: midObsRel);
+    trappedNodes['root'] = trappedNodes['root']!.copyWith(
+      childrenIds: const ['l0', 'l1', 'l2', 'obs_mid'],
+    );
+
+    final escaped = engine.compute(baseProject.copyWith(nodes: trappedNodes));
+    _expectNoOverlaps(escaped);
+    expect(escaped.nodeRects['obs_mid']!.topLeft,
+        escaped.nodeRects['root']!.topLeft + midObsRel);
+    // side == -1 时迭代 14 逃逸方向应继续向左推进
+    expect(escaped.nodeRects['l1']!.left, lessThan(l1Rect.left));
+    expect(escaped.nodeRects['l1_1']!.right,
+        lessThan(escaped.nodeRects['l1']!.left));
+
+    // 2. mindMap 左侧分支障碍避让与迭代 14 向左逃逸，不影响右侧分支方向
+    final mmBase = MindMapProject(
+      id: 'mm_left_escape',
+      name: 'mm_left_escape',
+      rootNodeId: 'root',
+      canvasStyle: const CanvasStyle(structure: MapStructure.mindMap),
+      nodes: <String, MindNode>{
+        'root': box('root', null, childrenIds: const ['r1', 'l0', 'l1', 'l2']),
+        'r1': box('r1', 'root', branchSide: 1),
+        'l0': box('l0', 'root', branchSide: -1, childrenIds: const ['l0_free']),
+        'l0_free': box('l0_free', 'l0', freePosition: const Offset(-260, -24)),
+        'l1': box('l1', 'root', branchSide: -1, childrenIds: const ['l1_c']),
+        'l1_c': box('l1_c', 'l1'),
+        'l2': box('l2', 'root', branchSide: -1, childrenIds: const ['l2_free']),
+        'l2_free': box('l2_free', 'l2', freePosition: const Offset(-260, 24)),
+      },
+    );
+    final mmInit = engine.compute(mmBase);
+    final mmRootTL = mmInit.nodeRects['root']!.topLeft;
+    final mmL1 = mmInit.nodeRects['l1']!;
+    final mmNodes = Map<String, MindNode>.of(mmBase.nodes);
+    final mmObsRel = mmL1.topLeft - mmRootTL;
+    mmNodes['obs_mid'] = box('obs_mid', 'root', freePosition: mmObsRel);
+    mmNodes['root'] = mmNodes['root']!.copyWith(
+      childrenIds: const ['r1', 'l0', 'l1', 'l2', 'obs_mid'],
+    );
+    final mmEscaped = engine.compute(mmBase.copyWith(nodes: mmNodes));
+    _expectNoOverlaps(mmEscaped);
+    expect(mmEscaped.branchSides['l1'], -1);
+    expect(mmEscaped.nodeRects['l1']!.left, lessThan(mmL1.left));
+    expect(mmEscaped.nodeRects['r1']!.left,
+        greaterThan(mmEscaped.nodeRects['root']!.right));
+  });
+
+  test('brace 结构包含直接与嵌套自由障碍时括号组有效且零重叠', () {
+    MindNode box(
+      String id,
+      String? parentId, {
+      List<String> childrenIds = const <String>[],
+      Offset? freePosition,
+    }) {
+      return MindNode(
+        id: id,
+        parentId: parentId,
+        title: id,
+        childrenIds: childrenIds,
+        freePosition: freePosition,
+        style: const NodeStyle(fixedWidth: 160),
+      );
+    }
+
+    const directRel = Offset(222, -12);
+    const nestedRel = Offset(210, 40);
+    final project = MindMapProject(
+      id: 'brace_free',
+      name: 'brace_free',
+      rootNodeId: 'root',
+      canvasStyle: const CanvasStyle(structure: MapStructure.brace),
+      nodes: <String, MindNode>{
+        'root': box(
+          'root',
+          null,
+          childrenIds: const ['b1', 'b2', 'b3', 'free_direct'],
+        ),
+        'b1': box('b1', 'root', childrenIds: const ['b1_1', 'b1_free']),
+        'b1_1': box('b1_1', 'b1'),
+        'b1_free': box('b1_free', 'b1', freePosition: nestedRel),
+        'b2': box('b2', 'root', childrenIds: const ['b2_1']),
+        'b2_1': box('b2_1', 'b2'),
+        'b3': box('b3', 'root'),
+        'free_direct': box('free_direct', 'root', freePosition: directRel),
+      },
+    );
+
+    final layout = engine.compute(project);
+    _expectNoOverlaps(layout);
+    expect(layout.braceGroups, isNotEmpty);
+    expect(layout.nodeRects['free_direct']!.topLeft,
+        layout.nodeRects['root']!.topLeft + directRel);
+    expect(layout.nodeRects['b1_free']!.topLeft,
+        layout.nodeRects['b1']!.topLeft + nestedRel);
+  });
+
+  test('单组 k >= 6 自动子节点发生 Step B 级联避让时保持零重叠且自由障碍不动', () {
+    MindNode box(
+      String id,
+      String? parentId, {
+      List<String> childrenIds = const <String>[],
+      Offset? freePosition,
+    }) {
+      return MindNode(
+        id: id,
+        parentId: parentId,
+        title: id,
+        childrenIds: childrenIds,
+        freePosition: freePosition,
+        style: const NodeStyle(fixedWidth: 160),
+      );
+    }
+
+    final nodes = <String, MindNode>{};
+    final rootChildren = <String>[];
+    const nestedFreeRel = Offset(200, -110);
+    const directFreeRel = Offset(236, -40);
+    for (var i = 0; i < 8; i++) {
+      final bid = 's_$i';
+      rootChildren.add(bid);
+      final c1 = '${bid}_c1';
+      final c2 = '${bid}_c2';
+      nodes[bid] = box(bid, 'root', childrenIds: [c1, c2]);
+      nodes[c1] = box(c1, bid);
+      nodes[c2] = box(
+        c2,
+        bid,
+        freePosition: i == 5 ? nestedFreeRel : null,
+      );
+    }
+    rootChildren.add('direct_obs');
+    nodes['direct_obs'] = box('direct_obs', 'root', freePosition: directFreeRel);
+    nodes['root'] = box('root', null, childrenIds: rootChildren);
+
+    final project = MindMapProject(
+      id: 'k8_step_b',
+      name: 'k8_step_b',
+      rootNodeId: 'root',
+      canvasStyle: const CanvasStyle(structure: MapStructure.logicRight),
+      nodes: nodes,
+    );
+
+    final layout = engine.compute(project);
+    _expectNoOverlaps(layout);
+    expect(layout.nodeRects['direct_obs']!.topLeft,
+        layout.nodeRects['root']!.topLeft + directFreeRel);
+    expect(layout.nodeRects['s_5_c2']!.topLeft,
+        layout.nodeRects['s_5']!.topLeft + nestedFreeRel);
+  });
+
+  test('500 节点含自由障碍树静态排版与多帧自由拖动回归均保持零重叠', () {
     final nodes = <String, MindNode>{};
     final rootChildren = <String>[];
     for (var b = 0; b < 20; b++) {
@@ -550,8 +1273,9 @@ void main() {
           final leafId = 'b_${b}_m_${m}_l_$l';
           midChildren.add(leafId);
           Offset? freePos;
-          if (b % 5 == 0 && m == 1 && l == 0) {
-            freePos = Offset(180.0 + b * 2, 12.0 * (b % 3 - 1));
+          if ((b == 4 || b == 14) && m == 1 && l == 0) {
+            final sign = b < 10 ? 1.0 : -1.0;
+            freePos = Offset(sign * (180.0 + b * 2), 12.0 * (b % 3 - 1));
           }
           nodes[leafId] = MindNode(
             id: leafId,
@@ -561,9 +1285,9 @@ void main() {
           );
         }
         Offset? midFreePos;
-        if (b == 2 && m == 2) {
+        if (b == 4 && m == 2) {
           midFreePos = const Offset(210, 30);
-        } else if (b == 12 && m == 1) {
+        } else if (b == 14 && m == 1) {
           midFreePos = const Offset(-210, -25);
         }
         nodes[midId] = MindNode(
@@ -594,72 +1318,33 @@ void main() {
       title: 'Benchmark Root',
       childrenIds: rootChildren,
     );
-    final benchProject = MindMapProject(
-      id: 'bench_500',
-      name: 'Benchmark 500',
+    final project500 = MindMapProject(
+      id: 'regression_500',
+      name: 'Regression 500',
       rootNodeId: 'root',
+      canvasStyle: const CanvasStyle(structure: MapStructure.mindMap),
       nodes: nodes,
     );
-    expect(benchProject.nodes.length, 500);
+    expect(project500.nodes.length, 500);
 
-    double percentileMs(List<int> sortedMicros, double p) {
-      final idx =
-          ((sortedMicros.length - 1) * p).round().clamp(0, sortedMicros.length - 1);
-      return sortedMicros[idx] / 1000.0;
-    }
+    // 静态 500 节点排版零重叠检查
+    final staticLayout = engine.compute(project500);
+    expect(staticLayout.nodeRects.length, 500);
+    _expectNoOverlaps(staticLayout);
 
-    // 预热
-    for (var i = 0; i < 5; i++) {
-      engine.compute(benchProject);
-    }
+    // 少量代表性拖动回归帧，每帧验证节点完整性、自由定位精确性与零重叠
+    for (final step in const <int>[0, 7, 14, 21, 29]) {
+      final dragPos = Offset(240.0 + step * 8.0, -300.0 + step * 22.0);
+      final dragNodes = Map<String, MindNode>.of(project500.nodes);
+      dragNodes['b_4'] = dragNodes['b_4']!.copyWith(freePosition: dragPos);
+      final dragLayout = engine.compute(project500.copyWith(nodes: dragNodes));
 
-    // 50 次静态 500 节点计算
-    final staticMicros = <int>[];
-    late LayoutResult lastStatic;
-    for (var i = 0; i < 50; i++) {
-      final sw = Stopwatch()..start();
-      lastStatic = engine.compute(benchProject);
-      sw.stop();
-      expect(lastStatic.nodeRects.length, 500);
-      staticMicros.add(sw.elapsedMicroseconds);
-    }
-    staticMicros.sort();
-
-    // 30 帧连续自由拖动模拟
-    final dragMicros = <int>[];
-    late LayoutResult lastDrag;
-    for (var step = 0; step < 30; step++) {
-      final dragNodes = Map<String, MindNode>.of(benchProject.nodes);
-      dragNodes['b_4'] = dragNodes['b_4']!.copyWith(
-        freePosition: Offset(240.0 + step * 8.0, -300.0 + step * 22.0),
+      expect(dragLayout.nodeRects.length, 500);
+      expect(
+        dragLayout.nodeRects['b_4']!.topLeft,
+        dragLayout.nodeRects['root']!.topLeft + dragPos,
       );
-      final frameProject = benchProject.copyWith(nodes: dragNodes);
-      final sw = Stopwatch()..start();
-      lastDrag = engine.compute(frameProject);
-      sw.stop();
-      expect(lastDrag.nodeRects.length, 500);
-      dragMicros.add(sw.elapsedMicroseconds);
+      _expectNoOverlaps(dragLayout);
     }
-    dragMicros.sort();
-
-    final staticMedian = percentileMs(staticMicros, 0.50);
-    final staticP95 = percentileMs(staticMicros, 0.95);
-    final dragMedian = percentileMs(dragMicros, 0.50);
-    final dragP95 = percentileMs(dragMicros, 0.95);
-
-    // ignore: avoid_print
-    print(
-      'TreeLayoutEngine 500-node (50 iters): '
-      'median=${staticMedian.toStringAsFixed(2)}ms, '
-      'p95=${staticP95.toStringAsFixed(2)}ms | '
-      'live-drag (30 frames): '
-      'median=${dragMedian.toStringAsFixed(2)}ms, '
-      'p95=${dragP95.toStringAsFixed(2)}ms',
-    );
-
-    expect(staticMedian, greaterThan(0));
-    expect(dragMedian, greaterThan(0));
-    expect(lastStatic.nodeRects.length, 500);
-    expect(lastDrag.nodeRects.length, 500);
   });
 }
