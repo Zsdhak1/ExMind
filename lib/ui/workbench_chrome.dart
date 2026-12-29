@@ -225,6 +225,7 @@ class WorkbenchMainMenuCallbacks {
     required this.onResetZoom,
     required this.onFitToScreen,
     required this.onToggleImmersiveMode,
+    this.onStartPresentation,
     required this.onToggleFocusBranchMode,
     required this.onToggleDrillDown,
     required this.onToggleTodoSidebar,
@@ -283,6 +284,7 @@ class WorkbenchMainMenuCallbacks {
   final VoidCallback onResetZoom;
   final VoidCallback onFitToScreen;
   final VoidCallback onToggleImmersiveMode;
+  final VoidCallback? onStartPresentation;
   final VoidCallback onToggleFocusBranchMode;
   final VoidCallback onToggleDrillDown;
   final VoidCallback onToggleTodoSidebar;
@@ -770,6 +772,14 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
             onPressed: menu.onFitToScreen,
           ),
           const AetherMenuSeparator(),
+          if (menu.onStartPresentation != null)
+            AetherMenuItem(
+              '开始画布演示',
+              icon: AetherIcons.playArrow,
+              shortcut: 'F5',
+              checked: controller.isPresenting,
+              onPressed: menu.onStartPresentation,
+            ),
           AetherMenuItem(
             '沉浸画布模式',
             icon: AetherIcons.fullscreen,
@@ -1874,6 +1884,7 @@ class WorkbenchBottomStatusPill extends StatelessWidget {
     required this.viewportController,
     required this.showMinimap,
     required this.onToggleMinimap,
+    this.onStartPresentation,
     this.compact = false,
   });
 
@@ -1883,6 +1894,7 @@ class WorkbenchBottomStatusPill extends StatelessWidget {
   final CanvasViewportController viewportController;
   final bool showMinimap;
   final VoidCallback onToggleMinimap;
+  final VoidCallback? onStartPresentation;
   final bool compact;
 
   @override
@@ -1959,6 +1971,16 @@ class WorkbenchBottomStatusPill extends StatelessWidget {
           selected: showMinimap,
           onPressed: onToggleMinimap,
         ),
+        if (onStartPresentation != null) ...[
+          const WorkbenchToolbarDivider(),
+          WorkbenchToolbarIconButton(
+            key: const ValueKey('start_presentation_btn'),
+            icon: AetherIcons.playArrow,
+            semanticLabel: '开始画布演示',
+            tooltip: '演示步进模式：按分支顺序平滑导览导图 (F5)',
+            onPressed: onStartPresentation,
+          ),
+        ],
       ],
     );
   }

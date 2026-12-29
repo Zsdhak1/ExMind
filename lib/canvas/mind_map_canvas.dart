@@ -25,6 +25,7 @@ import 'canvas_quick_bars.dart';
 import 'edge_painter.dart';
 import 'markdown_node_content.dart';
 import 'node_card.dart';
+import 'presentation_laser_overlay.dart';
 import 'tree_layout_engine.dart';
 
 part 'mind_map_canvas_stylus.dart';
@@ -40,6 +41,14 @@ class CanvasViewportController extends ChangeNotifier {
   VoidCallback? _onZoomIn;
   VoidCallback? _onZoomOut;
   ValueChanged<String>? _onCenterOnNode;
+  void Function(
+    String nodeId, {
+    bool animate,
+    EdgeInsets extraPadding,
+  })? _onFrameNodeBranch;
+  ({Offset pan, double scale}) Function()? _onCaptureCameraTransform;
+  void Function(Offset pan, double scale, {bool animate})?
+      _onRestoreCameraTransform;
   bool Function(LogicalKeyboardKey key)? _onNavigateDirection;
   Offset Function()? _onViewportCenterRelativeToRoot;
   bool Function(String nodeId)? _onStartConnectToParent;
@@ -88,6 +97,14 @@ class CanvasViewportController extends ChangeNotifier {
     required VoidCallback onZoomIn,
     required VoidCallback onZoomOut,
     required ValueChanged<String> onCenterOnNode,
+    required void Function(
+      String nodeId, {
+      bool animate,
+      EdgeInsets extraPadding,
+    }) onFrameNodeBranch,
+    required ({Offset pan, double scale}) Function() onCaptureCameraTransform,
+    required void Function(Offset pan, double scale, {bool animate})
+        onRestoreCameraTransform,
     required bool Function(LogicalKeyboardKey key) onNavigateDirection,
     required Offset Function() onViewportCenterRelativeToRoot,
     required bool Function(String nodeId) onStartConnectToParent,
@@ -115,6 +132,9 @@ class CanvasViewportController extends ChangeNotifier {
     _onZoomIn = onZoomIn;
     _onZoomOut = onZoomOut;
     _onCenterOnNode = onCenterOnNode;
+    _onFrameNodeBranch = onFrameNodeBranch;
+    _onCaptureCameraTransform = onCaptureCameraTransform;
+    _onRestoreCameraTransform = onRestoreCameraTransform;
     _onNavigateDirection = onNavigateDirection;
     _onViewportCenterRelativeToRoot = onViewportCenterRelativeToRoot;
     _onStartConnectToParent = onStartConnectToParent;
@@ -142,6 +162,9 @@ class CanvasViewportController extends ChangeNotifier {
     _onZoomIn = null;
     _onZoomOut = null;
     _onCenterOnNode = null;
+    _onFrameNodeBranch = null;
+    _onCaptureCameraTransform = null;
+    _onRestoreCameraTransform = null;
     _onNavigateDirection = null;
     _onViewportCenterRelativeToRoot = null;
     _onStartConnectToParent = null;
@@ -206,6 +229,24 @@ class CanvasViewportController extends ChangeNotifier {
   void zoomIn() => _onZoomIn?.call();
   void zoomOut() => _onZoomOut?.call();
   void centerOnNode(String nodeId) => _onCenterOnNode?.call(nodeId);
+  void frameNodeBranch(
+    String nodeId, {
+    bool animate = true,
+    EdgeInsets extraPadding = EdgeInsets.zero,
+  }) =>
+      _onFrameNodeBranch?.call(
+        nodeId,
+        animate: animate,
+        extraPadding: extraPadding,
+      );
+  ({Offset pan, double scale})? captureCameraTransform() =>
+      _onCaptureCameraTransform?.call();
+  void restoreCameraTransform(
+    Offset pan,
+    double scale, {
+    bool animate = true,
+  }) =>
+      _onRestoreCameraTransform?.call(pan, scale, animate: animate);
   bool navigateDirection(LogicalKeyboardKey key) =>
       _onNavigateDirection?.call(key) ?? false;
   Offset viewportCenterRelativeToRoot() =>
@@ -312,6 +353,9 @@ class MindMapCanvas extends StatefulWidget {
     this.bottomSafeClearance = 68.0,
     this.hideFloatingQuickBars = false,
     this.onContextMenuOpenChanged,
+    this.presentationLaserController,
+    this.onPresentationSwipeNext,
+    this.onPresentationSwipePrevious,
   });
 
   final MindMapController controller;
@@ -365,11 +409,19 @@ class MindMapCanvas extends StatefulWidget {
   /// 当空白画布右键菜单或节点共享右键菜单打开/全部关闭时回调外层。
   final ValueChanged<bool>? onContextMenuOpenChanged;
 
+  /// 演示模式下的临时激光笔与渐隐批注控制器（不写入持久化笔迹）。
+  final PresentationLaserController? presentationLaserController;
+
+  /// 演示模式下触控左右滑动切换步进的回调。
+  final VoidCallback? onPresentationSwipeNext;
+  final VoidCallback? onPresentationSwipePrevious;
+
   @override
   State<MindMapCanvas> createState() => _MindMapCanvasState();
 }
 
-class _MindMapCanvasState extends State<MindMapCanvas> {
+class _MindMapCanvasState extends State<MindMapCanvas>
+    with TickerProviderStateMixin {
   static const double _minScale = 0.25;
   static const double _maxScale = 2.5;
   static const TreeLayoutEngine _layoutEngine = TreeLayoutEngine();
@@ -378,6 +430,14 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
   final GlobalKey _worldSceneBoundaryKey = GlobalKey();
   final GlobalKey _quickBarKey = GlobalKey();
   final CanvasCameraNotifier _camera = CanvasCameraNotifier();
+  late final AnimationController _cameraAnimController;
+  Offset _cameraAnimStartPan = Offset.zero;
+  Offset _cameraAnimEndPan = Offset.zero;
+  double _cameraAnimStartScale = 1.0;
+  double _cameraAnimEndScale = 1.0;
+  int? _presentationSwipePointerId;
+  Offset? _presentationSwipeStartLocal;
+  Offset? _presentationSwipeLastLocal;
   Color _lastCanvasBg = Colors.white;
 
   Size _viewportSize = Size.zero;
@@ -915,6 +975,10 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
   @override
   void initState() {
     super.initState();
+    _cameraAnimController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 380),
+    )..addListener(_handleCameraAnimationTick);
     _camera.addListener(_handleCameraMoved);
     widget.viewportController._attach(
       onFitToScreen: _fitToScreen,
@@ -922,6 +986,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       onZoomIn: () => _zoomAtViewportCenter(1.18),
       onZoomOut: () => _zoomAtViewportCenter(1 / 1.18),
       onCenterOnNode: _centerOnNode,
+      onFrameNodeBranch: _frameNodeBranch,
+      onCaptureCameraTransform: _captureCameraTransform,
+      onRestoreCameraTransform: _restoreCameraTransform,
       onNavigateDirection: _navigateDirection,
       onViewportCenterRelativeToRoot: _viewportCenterRelativeToRoot,
       onStartConnectToParent: _startConnectToParent,
@@ -958,6 +1025,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         onZoomIn: () => _zoomAtViewportCenter(1.18),
         onZoomOut: () => _zoomAtViewportCenter(1 / 1.18),
         onCenterOnNode: _centerOnNode,
+        onFrameNodeBranch: _frameNodeBranch,
+        onCaptureCameraTransform: _captureCameraTransform,
+        onRestoreCameraTransform: _restoreCameraTransform,
         onNavigateDirection: _navigateDirection,
         onViewportCenterRelativeToRoot: _viewportCenterRelativeToRoot,
         onStartConnectToParent: _startConnectToParent,
@@ -990,6 +1060,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     _contextMenuNodeId = null;
     _nodeMenuItems = const <AetherMenuEntry>[];
     _handleMenuItems = const <AetherMenuEntry>[];
+    _cameraAnimController.dispose();
     _camera.removeListener(_handleCameraMoved);
     widget.viewportController._detach();
     _cancelPen(defer: true);
@@ -2039,6 +2110,104 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
 
     _camera.setTransform(nextPan, targetScale);
     widget.viewportController._updateScale(targetScale);
+  }
+
+  void _handleCameraAnimationTick() {
+    final t = Curves.easeOutCubic.transform(_cameraAnimController.value);
+    final nextPan = Offset.lerp(_cameraAnimStartPan, _cameraAnimEndPan, t)!;
+    final nextScale =
+        ui.lerpDouble(_cameraAnimStartScale, _cameraAnimEndScale, t)!;
+    _camera.setTransform(nextPan, nextScale);
+    widget.viewportController._updateScale(nextScale);
+  }
+
+  void _cancelCameraAnimation() {
+    if (_cameraAnimController.isAnimating) {
+      _cameraAnimController.stop();
+    }
+  }
+
+  void _animateCameraTo(
+    Offset targetPan,
+    double targetScale, {
+    bool animate = true,
+  }) {
+    _cancelCameraAnimation();
+    final clampedScale = targetScale.clamp(_minScale, _maxScale);
+    final reduceMotion = !widget.controller.tactileMotionEnabled ||
+        (mounted && MediaQuery.disableAnimationsOf(context));
+    if (!animate || reduceMotion) {
+      _camera.setTransform(targetPan, clampedScale);
+      widget.viewportController._updateScale(clampedScale);
+      return;
+    }
+    _cameraAnimStartPan = _camera.pan;
+    _cameraAnimStartScale = _camera.scale;
+    _cameraAnimEndPan = targetPan;
+    _cameraAnimEndScale = clampedScale;
+    _cameraAnimController
+      ..duration = const Duration(milliseconds: 380)
+      ..forward(from: 0.0);
+  }
+
+  ({Offset pan, double scale}) _captureCameraTransform() {
+    return (pan: _camera.pan, scale: _camera.scale);
+  }
+
+  void _restoreCameraTransform(
+    Offset pan,
+    double scale, {
+    bool animate = true,
+  }) {
+    _animateCameraTo(pan, scale, animate: animate);
+  }
+
+  void _frameNodeBranch(
+    String nodeId, {
+    bool animate = true,
+    EdgeInsets extraPadding = EdgeInsets.zero,
+  }) {
+    final project = widget.controller.activeProject;
+    if (project == null || _viewportSize.isEmpty) return;
+
+    final rootPrimary = _cachedRootPrimary ?? const Color(0xFF2563EB);
+    final layout = _layoutFor(project, rootPrimary);
+    final nodeRect = layout.nodeRects[nodeId];
+    if (nodeRect == null) return;
+
+    // Frame the active node together with its immediate visible children so
+    // the presenter sees the target card and its direct branch context cleanly.
+    var branchBounds = nodeRect;
+    final node = project.nodes[nodeId];
+    if (node != null && !node.isCollapsed) {
+      for (final childId in node.childrenIds) {
+        final childRect = layout.nodeRects[childId];
+        if (childRect != null) {
+          branchBounds = branchBounds.expandToInclude(childRect);
+        }
+      }
+    }
+
+    final paddedBounds = branchBounds.inflate(48.0);
+    final leftPad = 32.0 + extraPadding.left;
+    final rightPad = 32.0 + extraPadding.right;
+    final topPad = math.max(36.0, widget.topSafeClearance) + extraPadding.top;
+    final bottomPad =
+        math.max(76.0, widget.bottomSafeClearance) + extraPadding.bottom;
+
+    final availableW = math.max(120.0, _viewportSize.width - leftPad - rightPad);
+    final availableH = math.max(120.0, _viewportSize.height - topPad - bottomPad);
+
+    final scaleX = availableW / math.max(1.0, paddedBounds.width);
+    final scaleY = availableH / math.max(1.0, paddedBounds.height);
+    final targetScale = math.min(scaleX, scaleY).clamp(_minScale, 1.35);
+
+    final safeCenter = Offset(
+      leftPad + availableW * 0.5,
+      topPad + availableH * 0.5,
+    );
+    final targetPan = safeCenter - paddedBounds.center * targetScale;
+    _animateCameraTo(targetPan, targetScale, animate: animate);
   }
 
   void _centerOnNode(String nodeId) {
@@ -3617,7 +3786,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                     }
                   },
                   onDoubleTap: () {
-                    if (_isMultiTouchActive ||
+                    if (widget.controller.isPresenting ||
+                        _isMultiTouchActive ||
                         _suppressTouchAfterPinch ||
                         _isInAnyPickMode) {
                       return;
@@ -3681,12 +3851,22 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                       ? null
                       : () => widget.onOpenLinkNodeExternal!(entry.key),
                   onCodeCopied: widget.onCodeCopied,
-                  onDragStart: (globalPos) =>
-                      _handleNodeDragStart(entry.key, globalPos),
-                  onDragUpdate: (details) =>
-                      _handleNodeDragUpdate(entry.key, details),
-                  onDragEnd: () => _handleNodeDragEnd(entry.key),
-                  onDragCancel: _handleNodeDragCancel,
+                  onDragStart: (globalPos) {
+                    if (widget.controller.isPresenting) return;
+                    _handleNodeDragStart(entry.key, globalPos);
+                  },
+                  onDragUpdate: (details) {
+                    if (widget.controller.isPresenting) return;
+                    _handleNodeDragUpdate(entry.key, details);
+                  },
+                  onDragEnd: () {
+                    if (widget.controller.isPresenting) return;
+                    _handleNodeDragEnd(entry.key);
+                  },
+                  onDragCancel: () {
+                    if (widget.controller.isPresenting) return;
+                    _handleNodeDragCancel();
+                  },
                 ),
                 ),
               ),
@@ -4252,6 +4432,14 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         _trackpadBaseScale = _scale;
       },
       onPointerDown: (event) {
+        _cancelCameraAnimation();
+        if (widget.controller.isPresenting &&
+            !widget.controller.presentationSession.isLaserActive &&
+            event.kind == PointerDeviceKind.touch) {
+          _presentationSwipePointerId = event.pointer;
+          _presentationSwipeStartLocal = event.localPosition;
+          _presentationSwipeLastLocal = event.localPosition;
+        }
         if (_startPen(event)) return;
         if (!widget.controller.isEditing) {
           final focus = FocusManager.instance.primaryFocus;
@@ -4296,6 +4484,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
           _samplePen(gesture, event);
           return;
         }
+        if (_presentationSwipePointerId == event.pointer) {
+          _presentationSwipeLastLocal = event.localPosition;
+        }
         if (event.kind == PointerDeviceKind.touch &&
             _activeTouchPointers.containsKey(event.pointer)) {
           _activeTouchPointers[event.pointer] = event.localPosition;
@@ -4319,6 +4510,27 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         }
       },
       onPointerUp: (event) {
+        if (_presentationSwipePointerId == event.pointer) {
+          final start = _presentationSwipeStartLocal;
+          final end = _presentationSwipeLastLocal ?? event.localPosition;
+          _presentationSwipePointerId = null;
+          _presentationSwipeStartLocal = null;
+          _presentationSwipeLastLocal = null;
+          if (start != null &&
+              widget.controller.isPresenting &&
+              !widget.controller.presentationSession.isLaserActive &&
+              !_isMultiTouchActive) {
+            final delta = end - start;
+            if (delta.dx.abs() >= 56.0 &&
+                delta.dx.abs() >= delta.dy.abs() * 1.4) {
+              if (delta.dx < 0) {
+                widget.onPresentationSwipeNext?.call();
+              } else {
+                widget.onPresentationSwipePrevious?.call();
+              }
+            }
+          }
+        }
         _endPen(event);
         if (event.kind == PointerDeviceKind.touch) {
           _handleTouchPointerUpOrCancel(event.pointer);
@@ -4332,6 +4544,11 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         }
       },
       onPointerCancel: (event) {
+        if (_presentationSwipePointerId == event.pointer) {
+          _presentationSwipePointerId = null;
+          _presentationSwipeStartLocal = null;
+          _presentationSwipeLastLocal = null;
+        }
         _endPen(event);
         if (event.kind == PointerDeviceKind.touch) {
           _handleTouchPointerUpOrCancel(event.pointer);
@@ -4455,6 +4672,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                       }
                       if (_selectedEdgeChildId != null) {
                         _setSelectedEdgeChildId(null);
+                      }
+                      if (widget.controller.isPresenting) {
+                        return;
                       }
                       final now = DateTime.now();
                       final prevAt = _lastBlankTapAt;
@@ -4844,7 +5064,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                   ),
                 ),
               // 选中单个节点旁边的悬浮“+”与自由节点「连接到上一级」手柄（拖拽连线手柄期间保持挂载以完整接收松手事件）
-              if (widget.controller.selectedCount == 1 &&
+              if (!widget.controller.isPresenting &&
+                  widget.controller.selectedCount == 1 &&
                   selectedNode != null &&
                   selectedRect != null &&
                   !widget.controller.isEditing &&
@@ -5027,7 +5248,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                 ),
               ),
               // 7. 节点上方快捷编辑栏（选中节点且非编辑/拖拽/连线状态时自动弹出，智能防裁切；手机端改由底部上下文拇指栏承载）
-              if (!widget.hideFloatingQuickBars &&
+              if (!widget.controller.isPresenting &&
+                  !widget.hideFloatingQuickBars &&
                   selectedNode != null &&
                   selectedRect != null &&
                   !widget.controller.isEditing &&
@@ -5494,6 +5716,15 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                     );
                   },
                 ),
+              // 演示模式临时激光笔与渐隐批注浮层（完全独立于持久化 project.inkStrokes）
+              if (widget.controller.presentationSession.isLaserActive &&
+                  widget.presentationLaserController != null)
+                Positioned.fill(
+                  key: const ValueKey('presentation_laser_overlay'),
+                  child: PresentationLaserOverlay(
+                    controller: widget.presentationLaserController!,
+                  ),
+                ),
             ],
           ),
         ),
@@ -5565,9 +5796,13 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
           _fittedSheetId = project.activeSheetId;
           _fittedDrillRootId = curDrillId;
           _resetTransientInteractionState(fromBuild: true);
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) _fitToScreen();
-          });
+          if (!widget.controller.isPresenting) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted && !widget.controller.isPresenting) {
+                _fitToScreen();
+              }
+            });
+          }
         }
 
         final isWidgetTestBinding = WidgetsBinding.instance.runtimeType

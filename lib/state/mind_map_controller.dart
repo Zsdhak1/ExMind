@@ -18,6 +18,7 @@ import '../models/mind_map_project.dart';
 import '../models/mind_node.dart';
 import '../models/node_chat.dart';
 import '../models/node_template.dart';
+import '../models/presentation_session.dart';
 import '../models/project_index.dart';
 import '../models/project_snapshot.dart';
 import '../services/project_snapshot_service.dart';
@@ -45,6 +46,7 @@ part 'mind_map_controller_ai.dart';
 part 'mind_map_controller_harness.dart';
 part 'mind_map_controller_harness_edits.dart';
 part 'mind_map_controller_nodes.dart';
+part 'mind_map_controller_presentation.dart';
 part 'mind_map_controller_sync.dart';
 
 /// 自动排版模式下，拖放目标卡片的落点区域。
@@ -428,6 +430,10 @@ class MindMapController extends ChangeNotifier {
   String? editingReplaceInitialText;
   bool isFocusBranchMode = false;
   String? _drillDownRootId;
+  PresentationSessionState _presentationSession =
+      PresentationSessionState.inactive;
+  final Map<String, PresentationDeckConfig> _presentationDeckConfigs =
+      <String, PresentationDeckConfig>{};
   Set<String> _searchHighlightedNodeIds = const <String>{};
   String? _searchActiveMatchId;
 
@@ -1160,6 +1166,9 @@ class MindMapController extends ChangeNotifier {
 
   Future<void> switchProject(String projectId) async {
     if (_activeProject?.id == projectId) return;
+    if (_presentationSession.isActive) {
+      exitPresentation(notify: false);
+    }
     // Cover the entire load, not just writes queued before it began.
     await _withProjectWriteLock(projectId, () => _openStoredProject(projectId));
   }
@@ -1888,11 +1897,13 @@ class MindMapController extends ChangeNotifier {
     return count;
   }
 
-  /// 计算“分支专注模式”下应保持高亮的节点集合（祖先链路 + 自身 + 子孙分支）。
+  /// 计算“分支专注模式”或“演示步进模式”下应保持高亮的节点集合（祖先链路 + 自身 + 子孙分支）。
   Set<String> computeFocusedNodeIds() {
     final project = _activeProject;
-    final selId = selectedNodeId;
-    if (project == null || !isFocusBranchMode || selId == null) {
+    final presenting = _presentationSession.isActive;
+    final selId =
+        presenting ? _presentationSession.activeNodeId : selectedNodeId;
+    if (project == null || (!isFocusBranchMode && !presenting) || selId == null) {
       return const <String>{};
     }
     if (!project.nodes.containsKey(selId)) return const <String>{};

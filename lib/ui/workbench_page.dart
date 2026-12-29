@@ -15,6 +15,7 @@ import 'floating_pdf_pip_window.dart';
 import 'stylus_floating_toolbar.dart';
 import '../canvas/markdown_node_content.dart';
 import '../canvas/mind_map_canvas.dart';
+import '../canvas/presentation_laser_overlay.dart';
 import '../canvas/rich_node_body.dart';
 import '../models/mind_map_project.dart';
 import '../models/mind_node.dart';
@@ -55,6 +56,7 @@ import 'node_inspector.dart';
 import 'node_template_dialogs.dart';
 import 'onboarding_guide_sheet.dart';
 import 'onboarding_overlay_layer.dart';
+import 'presentation_walkthrough_overlay.dart';
 import 'project_home_page.dart';
 import 'project_todo_floating_sidebar.dart';
 import 'settings_page.dart';
@@ -325,6 +327,10 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   bool _showFindBar = false;
   bool _showMinimap = false;
   bool _immersiveMode = false;
+  bool _savedImmersiveBeforePresentation = false;
+  ({Offset pan, double scale})? _savedCameraBeforePresentation;
+  final PresentationLaserController _presentationLaserController =
+      PresentationLaserController();
   bool _reduceMotion = false;
   bool _showHomePage = false;
   bool _renderedHomePage = false;
@@ -364,6 +370,9 @@ class _WorkbenchPageState extends State<WorkbenchPage>
             hideFloatingQuickBars: clearance.hideFloatingQuickBars,
             onContextMenuOpenChanged: (open) =>
                 _isCanvasContextMenuOpen = open,
+            presentationLaserController: _presentationLaserController,
+            onPresentationSwipeNext: _stepPresentationNext,
+            onPresentationSwipePrevious: _stepPresentationPrevious,
             onEditNote: (id) => _openInspectorFor(id, tabIndex: 2),
             onEditStyle: (id) => _openInspectorFor(id, tabIndex: 0),
             onAiDecompose: (id) => unawaited(_runAiDecomposeFor(id)),
@@ -517,6 +526,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     _leftSheetController.dispose();
     _todoSheetController.dispose();
     _stylusController.dispose();
+    _presentationLaserController.dispose();
     _viewportController.dispose();
     _shortcutFocusNode.dispose();
     super.dispose();
@@ -1534,6 +1544,127 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     _scheduleHitRegionsReport();
   }
 
+  EdgeInsets _currentPresentationDrawerPadding() {
+    if (!mounted) return EdgeInsets.zero;
+    return computePresentationDrawerPadding(
+      viewportSize: MediaQuery.sizeOf(context),
+      session: widget.controller.presentationSession,
+    );
+  }
+
+  void _frameCurrentPresentationStep({bool animate = true}) {
+    final activeId = widget.controller.presentationActiveNodeId;
+    if (activeId == null) return;
+    _presentationLaserController.setReducedMotion(
+      _reduceMotion || !widget.controller.tactileMotionEnabled,
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.controller.isPresenting) return;
+      final currentId = widget.controller.presentationActiveNodeId;
+      if (currentId == null) return;
+      _viewportController.frameNodeBranch(
+        currentId,
+        animate: animate,
+        extraPadding: _currentPresentationDrawerPadding(),
+      );
+    });
+  }
+
+  void _startPresentationMode({String? startNodeId}) {
+    final ctrl = widget.controller;
+    if (ctrl.isPresenting) return;
+    if (ctrl.activeProject == null) return;
+    _savedCameraBeforePresentation =
+        _viewportController.captureCameraTransform();
+    _savedImmersiveBeforePresentation = _immersiveMode;
+    _presentationLaserController.clear();
+    if (!ctrl.startPresentation(startNodeId: startNodeId)) {
+      _savedCameraBeforePresentation = null;
+      return;
+    }
+    if (!_immersiveMode) {
+      setState(() => _immersiveMode = true);
+    }
+    _scheduleHitRegionsReport();
+    _frameCurrentPresentationStep(animate: true);
+  }
+
+  void _exitPresentationMode() {
+    final ctrl = widget.controller;
+    if (!ctrl.isPresenting) return;
+    _presentationLaserController.clear();
+    final savedCamera = _savedCameraBeforePresentation;
+    final restoreImmersive = _savedImmersiveBeforePresentation;
+    _savedCameraBeforePresentation = null;
+    ctrl.exitPresentation();
+    if (_immersiveMode != restoreImmersive) {
+      setState(() => _immersiveMode = restoreImmersive);
+    }
+    _scheduleHitRegionsReport();
+    if (savedCamera != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _viewportController.restoreCameraTransform(
+          savedCamera.pan,
+          savedCamera.scale,
+          animate: true,
+        );
+      });
+    }
+  }
+
+  void _stepPresentationNext() {
+    if (widget.controller.nextPresentationStep()) {
+      _presentationLaserController.clear();
+      _frameCurrentPresentationStep(animate: true);
+    }
+  }
+
+  void _stepPresentationPrevious() {
+    if (widget.controller.previousPresentationStep()) {
+      _presentationLaserController.clear();
+      _frameCurrentPresentationStep(animate: true);
+    }
+  }
+
+  void _stepPresentationFirst() {
+    if (widget.controller.jumpToFirstPresentationStep()) {
+      _presentationLaserController.clear();
+      _frameCurrentPresentationStep(animate: true);
+    }
+  }
+
+  void _stepPresentationLast() {
+    if (widget.controller.jumpToLastPresentationStep()) {
+      _presentationLaserController.clear();
+      _frameCurrentPresentationStep(animate: true);
+    }
+  }
+
+  void _jumpToPresentationNode(String nodeId) {
+    if (widget.controller.jumpToPresentationNode(nodeId)) {
+      _presentationLaserController.clear();
+      _frameCurrentPresentationStep(animate: true);
+    }
+  }
+
+  void _togglePresentationSpeakerNotes() {
+    widget.controller.togglePresentationSpeakerNotes();
+    _frameCurrentPresentationStep(animate: true);
+  }
+
+  void _togglePresentationSequenceDrawer() {
+    widget.controller.togglePresentationSequenceDrawer();
+    _frameCurrentPresentationStep(animate: true);
+  }
+
+  void _togglePresentationLaser() {
+    widget.controller.togglePresentationLaser();
+    if (!widget.controller.presentationSession.isLaserActive) {
+      _presentationLaserController.clear();
+    }
+  }
+
   void _centerOnRootNode() {
     final project = widget.controller.activeProject;
     if (project == null) return;
@@ -2108,6 +2239,13 @@ class _WorkbenchPageState extends State<WorkbenchPage>
           onResetZoom: _viewportController.resetZoom,
           onFitToScreen: _viewportController.fitToScreen,
           onToggleImmersiveMode: _toggleImmersiveMode,
+          onStartPresentation: () {
+            if (ctrl.isPresenting) {
+              _exitPresentationMode();
+            } else {
+              _startPresentationMode();
+            }
+          },
           onToggleFocusBranchMode: ctrl.toggleFocusBranchMode,
           onToggleDrillDown: () {
             if (ctrl.isDrilledDown) {
@@ -2285,6 +2423,13 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                 viewportController: _viewportController,
                 showMinimap: _showMinimap,
                 onToggleMinimap: _toggleMinimap,
+                onStartPresentation: () {
+                  if (ctrl.isPresenting) {
+                    _exitPresentationMode();
+                  } else {
+                    _startPresentationMode();
+                  }
+                },
                 compact: compact,
               ),
             ),
@@ -2955,6 +3100,104 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                                     ],
                                                   )),
                                       )
+                                    else if (ctrl.isPresenting) ...[
+                                      // 演示步进模式：底部紧凑控制台 + 可选演讲备注抽屉 + 可选步骤顺序抽屉
+                                      if (ctrl.presentationSession.showSequenceDrawer)
+                                        Positioned(
+                                          left: leftSafe + 16,
+                                          right: isPhoneMode
+                                              ? rightSafe + 16
+                                              : null,
+                                          top: isPhoneMode
+                                              ? null
+                                              : topSafe + 16,
+                                          bottom: isPhoneMode
+                                              ? bottomSafe + (isTouch ? 68 : 62)
+                                              : bottomSafe + 72,
+                                          width: isPhoneMode ? null : 288,
+                                          child: AetherWindowInteractive(
+                                            enabled:
+                                                _renderedCenterOverlay == null,
+                                            child: PresentationSequenceDrawer(
+                                              controller: ctrl,
+                                              onJumpToNode:
+                                                  _jumpToPresentationNode,
+                                              onClose:
+                                                  _togglePresentationSequenceDrawer,
+                                              maxHeight: isPhoneMode
+                                                  ? math.min(
+                                                      240.0,
+                                                      MediaQuery.sizeOf(context)
+                                                              .height *
+                                                          0.38,
+                                                    )
+                                                  : null,
+                                            ),
+                                          ),
+                                        ),
+                                      if (ctrl.presentationSession.showSpeakerNotes)
+                                        Positioned(
+                                          right: rightSafe + 16,
+                                          left: isPhoneMode
+                                              ? leftSafe + 16
+                                              : null,
+                                          top: isPhoneMode
+                                              ? null
+                                              : topSafe + 16,
+                                          bottom: isPhoneMode
+                                              ? bottomSafe + (isTouch ? 68 : 62)
+                                              : bottomSafe + 72,
+                                          width: isPhoneMode ? null : 300,
+                                          child: AetherWindowInteractive(
+                                            enabled:
+                                                _renderedCenterOverlay == null,
+                                            child:
+                                                PresentationSpeakerNotesDrawer(
+                                              session: ctrl.presentationSession,
+                                              activeNode:
+                                                  ctrl.presentationActiveNode,
+                                              onClose:
+                                                  _togglePresentationSpeakerNotes,
+                                              maxHeight: isPhoneMode
+                                                  ? math.min(
+                                                      220.0,
+                                                      MediaQuery.sizeOf(context)
+                                                              .height *
+                                                          0.34,
+                                                    )
+                                                  : null,
+                                            ),
+                                          ),
+                                        ),
+                                      Positioned(
+                                        bottom: bottomSafe + 14,
+                                        left: leftSafe + 12,
+                                        right: rightSafe + 12,
+                                        child: Center(
+                                          child: AetherWindowInteractive(
+                                            enabled:
+                                                _renderedCenterOverlay == null,
+                                            child: PresentationControlBar(
+                                              session: ctrl.presentationSession,
+                                              activeNode:
+                                                  ctrl.presentationActiveNode,
+                                              isTouch: isTouch,
+                                              isCompact: isPhoneMode,
+                                              onPrevious:
+                                                  _stepPresentationPrevious,
+                                              onNext: _stepPresentationNext,
+                                              onToggleSequenceDrawer:
+                                                  _togglePresentationSequenceDrawer,
+                                              onToggleSpeakerNotes:
+                                                  _togglePresentationSpeakerNotes,
+                                              onToggleLaser:
+                                                  _togglePresentationLaser,
+                                              onExit: _exitPresentationMode,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ]
                                     else
                                       Positioned(
                                         top: topSafe + 10,
@@ -3824,7 +4067,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                               ),
                             ),
                           // 8.5 五模式交互式新手引导浮层（Product Tour / Walkthrough / Coach Marks / Feature Spotlight / Checklist）
-                          Positioned.fill(
+                          if (!ctrl.isPresenting)
+                            Positioned.fill(
                             child: LayoutBuilder(
                               builder: (context, overlayBox) =>
                                   ListenableBuilder(

@@ -148,6 +148,48 @@ extension _WorkbenchCommandsExt on _WorkbenchPageState {
     final isShift = hw.isShiftPressed;
     final isAlt = hw.isAltPressed;
 
+    if (ctrl.isPresenting) {
+      if (key == LogicalKeyboardKey.escape) {
+        _exitPresentationMode();
+        return true;
+      }
+      if (!isPrimaryMod && !isAlt) {
+        if (key == LogicalKeyboardKey.space ||
+            key == LogicalKeyboardKey.arrowRight ||
+            key == LogicalKeyboardKey.pageDown) {
+          _stepPresentationNext();
+          return true;
+        }
+        if (key == LogicalKeyboardKey.arrowLeft ||
+            key == LogicalKeyboardKey.pageUp) {
+          _stepPresentationPrevious();
+          return true;
+        }
+        if (key == LogicalKeyboardKey.home) {
+          _stepPresentationFirst();
+          return true;
+        }
+        if (key == LogicalKeyboardKey.end) {
+          _stepPresentationLast();
+          return true;
+        }
+        if (key == LogicalKeyboardKey.keyN) {
+          _togglePresentationSpeakerNotes();
+          return true;
+        }
+        if (key == LogicalKeyboardKey.keyL) {
+          _togglePresentationLaser();
+          return true;
+        }
+      }
+      return !isPrimaryMod && !isAlt;
+    }
+
+    if (!isPrimaryMod && !isAlt && !isShift && key == LogicalKeyboardKey.f5) {
+      _startPresentationMode();
+      return true;
+    }
+
     if (isPrimaryMod && isAlt) {
       final selectedId = ctrl.selectedNodeId;
       if (key == LogicalKeyboardKey.keyM && selectedId != null) {
@@ -1169,6 +1211,21 @@ extension _WorkbenchCommandsExt on _WorkbenchPageState {
         icon: AetherIcons.myLocation,
         shortcut: 'Ctrl+R',
         onPressed: _centerOnRootNode,
+      ),
+      AetherCommandItem(
+        ctrl.isPresenting ? '退出演示步进模式' : '开始画布演示步进',
+        group: '快捷操作',
+        subtitle: '按分支顺序平滑镜头导览，支持演讲备注与激光笔（按 Esc 退出）',
+        keywords: 'present presentation walkthrough slide 演示 放映 步进 导览 演讲',
+        icon: ctrl.isPresenting ? AetherIcons.fullscreenExit : AetherIcons.playArrow,
+        shortcut: 'F5',
+        onPressed: () {
+          if (ctrl.isPresenting) {
+            _exitPresentationMode();
+          } else {
+            _startPresentationMode();
+          }
+        },
       ),
       AetherCommandItem(
         _immersiveMode ? '退出沉浸画布模式' : '进入沉浸画布模式',
