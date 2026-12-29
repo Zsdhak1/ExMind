@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 
 import '../../services/app_release_update_service.dart';
+import '../../services/telemetry_service.dart';
 import '../../services/web_update_service.dart';
 import '../../state/mind_map_controller.dart';
 import '../app_update_dialog.dart';
@@ -243,6 +244,23 @@ class _PrivacyAboutSettingsSectionState
               stacked: widget.mobileStacked,
               colors: colors,
               items: [
+                SettingsResponsiveItem(
+                  rowKey: const ValueKey('settings_telemetry_row'),
+                  title: '匿名版本统计与崩溃日志',
+                  subtitle:
+                      '仅上报版本号、系统平台与脱敏报错堆栈，不含任何导图内容与个人账号信息，可随时关闭',
+                  icon: AetherIcons.shield,
+                  stackOnMobile: false,
+                  trailing: ListenableBuilder(
+                    listenable: TelemetryService.instance,
+                    builder: (context, _) => AetherSwitch(
+                      key: const ValueKey('settings_telemetry_switch'),
+                      value: TelemetryService.instance.enabled,
+                      onChanged: (v) =>
+                          unawaited(TelemetryService.instance.setEnabled(v)),
+                    ),
+                  ),
+                ),
                 if (showWebEphemeral)
                   SettingsResponsiveItem(
                     rowKey: const ValueKey(
