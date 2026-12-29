@@ -3405,7 +3405,11 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                                 fontSize: 10.5,
                                 fontWeight: FontWeight.w700,
                                 color: node.isCollapsed
-                                    ? Colors.white
+                                    ? AetherColorMath.ensureContrast(
+                                        Colors.white,
+                                        accent,
+                                        4.5,
+                                      )
                                     : scheme.onSurfaceVariant,
                                 height: 1.0,
                               ),
