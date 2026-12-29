@@ -17,10 +17,17 @@ class _PayloadTooLargeException implements Exception {
 
 /// 桌面端（Windows / macOS / Linux）本地回环 MCP (Streamable HTTP) + 轻量 Hook 服务。
 class IoHarnessBridgeService implements HarnessBridgeService {
-  IoHarnessBridgeService({Future<bool> Function(Uri)? openThread})
-      : _openThread = openThread ?? _launchThread;
+  IoHarnessBridgeService({
+    Future<bool> Function(Uri)? openThread,
+    Set<String> allowedOrigins = const <String>{},
+  })  : _openThread = openThread ?? _launchThread,
+        _allowedOrigins = allowedOrigins
+            .map(_normalizeOrigin)
+            .whereType<String>()
+            .toSet();
 
   final Future<bool> Function(Uri) _openThread;
+  final Set<String> _allowedOrigins;
 
   static Future<bool> _launchThread(Uri uri) =>
       launchUrl(uri, mode: LaunchMode.externalApplication);
@@ -52,6 +59,24 @@ class IoHarnessBridgeService implements HarnessBridgeService {
 
   @override
   String? get lastError => _lastError;
+
+  static String? _normalizeOrigin(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null || !uri.hasScheme || uri.host.isEmpty) return null;
+    final scheme = uri.scheme.toLowerCase();
+    if (scheme != 'http' && scheme != 'https') return null;
+    if (uri.userInfo.isNotEmpty ||
+        uri.path.isNotEmpty ||
+        uri.hasQuery ||
+        uri.hasFragment) {
+      return null;
+    }
+    final host = uri.host.toLowerCase();
+    final formattedHost = host.contains(':') ? '[$host]' : host;
+    return '$scheme://$formattedHost:${uri.port}';
+  }
 
   @override
   String get baseUrl => 'http://127.0.0.1:$_activePort';
@@ -257,12 +282,12 @@ class IoHarnessBridgeService implements HarnessBridgeService {
   }
 
   bool _isAllowedLocalOrigin(HttpRequest request) {
-    final origin = request.headers.value('origin');
-    if (origin == null || origin.trim().isEmpty) return true;
-    final uri = Uri.tryParse(origin.trim());
-    if (uri == null) return false;
-    final host = uri.host.toLowerCase();
-    return host == 'localhost' || host == '127.0.0.1' || host == '::1';
+    final origin = request.headers.value('origin')?.trim();
+    if (origin == null || origin.isEmpty) return true;
+    if (_allowedOrigins.isEmpty) return false;
+    final normalized = _normalizeOrigin(origin);
+    if (normalized == null) return false;
+    return _allowedOrigins.contains(normalized);
   }
 
   Future<void> _handleRequest(HttpRequest request) async {
@@ -279,14 +304,15 @@ class IoHarnessBridgeService implements HarnessBridgeService {
       await _writeJson(
         response,
         HttpStatus.forbidden,
-        <String, dynamic>{'ok': false, 'error': 'Forbidden non-local origin'},
+        const <String, dynamic>{'ok': false, 'error': 'Forbidden origin'},
       );
       return;
     }
 
-    final origin = request.headers.value('origin');
+    final origin = request.headers.value('origin')?.trim();
     if (origin != null && origin.isNotEmpty) {
       response.headers.set('Access-Control-Allow-Origin', origin);
+      response.headers.set('Vary', 'Origin');
       response.headers.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
       response.headers.set(
         'Access-Control-Allow-Headers',
