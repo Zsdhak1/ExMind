@@ -5,15 +5,15 @@ import 'package:material_ui/material_ui.dart';
 class AppTheme {
   const AppTheme._();
 
-  static const Color defaultSeed = Color(0xFF3B6EF5);
+  static const Color defaultSeed = Color(0xFF2B5EE6);
 
-  /// 设置页可选的强调色预设。
+  /// 设置页可选的强调色预设（浅色底面 #F4F5F7 均满足 WCAG 2.2 AA 4.5:1）。
   static const List<({String name, Color color})> accentPresets = [
-    (name: '钴蓝', color: Color(0xFF3B6EF5)),
+    (name: '钴蓝', color: Color(0xFF2B5EE6)),
     (name: '紫罗兰', color: Color(0xFF7C3AED)),
-    (name: '玫红', color: Color(0xFFEC4899)),
-    (name: '琥珀', color: Color(0xFFD97706)),
-    (name: '翡翠', color: Color(0xFF059669)),
+    (name: '玫红', color: Color(0xFFC42270)),
+    (name: '琥珀', color: Color(0xFFA15500)),
+    (name: '翡翠', color: Color(0xFF047857)),
     (name: '黛青', color: Color(0xFF0F766E)),
   ];
 

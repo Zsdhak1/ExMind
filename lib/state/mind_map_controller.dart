@@ -224,7 +224,7 @@ class MindMapController extends ChangeNotifier {
   static const int _maxShareLinkHistoryCount = 100;
   static const String _prefGitHubSyncAudit = 'exmind.github.syncAudit.v1';
   static const int _maxSyncAuditEntries = 100;
-  static const Color _defaultAccentSeed = Color(0xFF3B6EF5);
+  static const Color _defaultAccentSeed = Color(0xFF2B5EE6);
   static const double _freeDragActivationThreshold = 3.0;
 
   /// 按项目与节点联合生成唯一聊天存储键，彻底避免不同项目的 `'root'` 节点互相覆盖聊天记录。
