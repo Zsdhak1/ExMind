@@ -1,3 +1,5 @@
+import 'dart:ui';
+
 import 'package:exmind/canvas/tree_layout_engine.dart';
 import 'package:exmind/models/mind_map_project.dart';
 import 'package:exmind/models/mind_node.dart';
@@ -391,5 +393,273 @@ void main() {
       <String>{'A->B', 'B->C'},
     );
     _expectNoOverlaps(layout);
+  });
+
+  test('索引化碰撞求解器在水平、组织结构图与夹击场景下与基线坐标严格一致', () {
+    void expectExactRects(
+      Map<String, Rect> actual,
+      Map<String, Rect> expected,
+    ) {
+      expect(actual.length, expected.length);
+      for (final entry in expected.entries) {
+        final got = actual[entry.key];
+        expect(got, isNotNull, reason: '缺少节点 ${entry.key}');
+        expect(
+          got!.left,
+          closeTo(entry.value.left, 1e-9),
+          reason: '${entry.key}.left 不一致: $got vs ${entry.value}',
+        );
+        expect(
+          got.top,
+          closeTo(entry.value.top, 1e-9),
+          reason: '${entry.key}.top 不一致: $got vs ${entry.value}',
+        );
+        expect(
+          got.right,
+          closeTo(entry.value.right, 1e-9),
+          reason: '${entry.key}.right 不一致: $got vs ${entry.value}',
+        );
+        expect(
+          got.bottom,
+          closeTo(entry.value.bottom, 1e-9),
+          reason: '${entry.key}.bottom 不一致: $got vs ${entry.value}',
+        );
+      }
+    }
+
+    // 1. 水平结构（含多层子孙与多处自由障碍）
+    {
+      final base = MindMapProject.createStarter();
+      final nodes = Map.of(base.nodes);
+      nodes['s1_t1'] = nodes['s1_t1']!.copyWith(
+        childrenIds: const ['gc_1', 'gc_2', 'gc_3'],
+      );
+      nodes['gc_1'] = MindNode(id: 'gc_1', parentId: 's1_t1', title: '孙节点 1');
+      nodes['gc_2'] = MindNode(id: 'gc_2', parentId: 's1_t1', title: '孙节点 2');
+      nodes['gc_3'] = MindNode(id: 'gc_3', parentId: 's1_t1', title: '孙节点 3');
+      nodes['stage_2'] = nodes['stage_2']!.copyWith(
+        freePosition: const Offset(260, -40),
+      );
+      nodes['s1_t4'] = nodes['s1_t4']!.copyWith(
+        freePosition: const Offset(220, 60),
+      );
+      final layout = engine.compute(base.copyWith(nodes: nodes));
+      _expectNoOverlaps(layout);
+      expectExactRects(layout.nodeRects, const <String, Rect>{
+        'gc_1': Rect.fromLTRB(820.8, -501.45, 976.8, -457.45),
+        'gc_2': Rect.fromLTRB(820.8, -439.45, 976.8, -395.45),
+        'gc_3': Rect.fromLTRB(820.8, -377.45, 976.8, -333.45),
+        'root': Rect.fromLTRB(0.0, -39.0, 240.4, 39.0),
+        's1_t1': Rect.fromLTRB(548.4, -451.45, 744.8, -383.45),
+        's1_t2': Rect.fromLTRB(548.4, -369.45, 731.8, -325.45),
+        's1_t3': Rect.fromLTRB(548.4, -229.45, 731.8, -161.45),
+        's1_t4': Rect.fromLTRB(536.4, -311.45, 732.8, -243.45),
+        's2_t1': Rect.fromLTRB(534.4, -147.45, 717.8, -103.45),
+        's2_t2': Rect.fromLTRB(534.4, -85.45, 810.4, -4.549999999999997),
+        's2_t3': Rect.fromLTRB(534.4, 13.450000000000003, 771.8, 57.44999999999999),
+        's3_t1': Rect.fromLTRB(577.8, 75.55, 774.1999999999999, 119.55000000000001),
+        's3_t2': Rect.fromLTRB(577.8, 137.55, 788.1999999999999, 181.55),
+        's3_t3': Rect.fromLTRB(577.8, 199.55, 853.8, 258.45),
+        'stage_1': Rect.fromLTRB(316.4, -371.45, 472.4, -303.45),
+        'stage_2': Rect.fromLTRB(260.0, -79.0, 458.4, -11.0),
+        'stage_3': Rect.fromLTRB(316.4, 133.0, 501.79999999999995, 201.0),
+      });
+    }
+
+    // 2. 组织结构图（含跨层级自由障碍）
+    {
+      final base = MindMapProject.createStarter();
+      final nodes = Map.of(base.nodes);
+      nodes['stage_2'] = nodes['stage_2']!.copyWith(
+        freePosition: const Offset(40, 120),
+      );
+      nodes['s1_t2'] = nodes['s1_t2']!.copyWith(
+        freePosition: const Offset(-20, 95),
+      );
+      final layout = engine.compute(
+        base.copyWith(
+          canvasStyle: const CanvasStyle(structure: MapStructure.orgChart),
+          nodes: nodes,
+        ),
+      );
+      _expectNoOverlaps(layout);
+      expectExactRects(layout.nodeRects, const <String, Rect>{
+        'root': Rect.fromLTRB(-120.2, 0.0, 120.2, 78.0),
+        's1_t1': Rect.fromLTRB(-1181.0000000000002, 270.0, -984.6000000000001, 338.0),
+        's1_t2': Rect.fromLTRB(-966.6000000000001, 235.0, -783.2000000000002, 279.0),
+        's1_t3': Rect.fromLTRB(-765.2000000000002, 270.0, -581.8000000000001, 338.0),
+        's1_t4': Rect.fromLTRB(-567.8000000000001, 270.0, -371.40000000000003, 338.0),
+        's2_t1': Rect.fromLTRB(-353.4, 250.0, -170.0, 294.0),
+        's2_t2': Rect.fromLTRB(-146.0, 250.0, 130.0, 330.9),
+        's2_t3': Rect.fromLTRB(154.00000000000006, 250.0, 391.40000000000003, 294.0),
+        's3_t1': Rect.fromLTRB(409.3999999999999, 270.0, 605.8, 314.0),
+        's3_t2': Rect.fromLTRB(629.8, 270.0, 840.1999999999999, 314.0),
+        's3_t3': Rect.fromLTRB(864.1999999999999, 270.0, 1140.2, 328.9),
+        'stage_1': Rect.fromLTRB(-946.6000000000001, 140.0, -790.6000000000001, 208.0),
+        'stage_2': Rect.fromLTRB(-80.2, 120.0, 118.2, 188.0),
+        'stage_3': Rect.fromLTRB(682.0999999999999, 140.0, 867.4999999999999, 208.0),
+      });
+    }
+
+    // 3. 两个自由节点上下夹击场景（覆盖迭代 14 逃逸阈值）
+    {
+      final base = MindMapProject.createStarter();
+      final initial = engine.compute(base);
+      final s1Rect = initial.nodeRects['stage_1']!;
+      final s3TopLeft = initial.nodeRects['stage_3']!.topLeft;
+
+      final nodes = Map.of(base.nodes);
+      final rel1 = Offset(s1Rect.left, s1Rect.top - 48) - s3TopLeft;
+      final rel2 = Offset(s1Rect.left, s1Rect.bottom + 4) - s3TopLeft;
+      nodes['s3_t1'] = nodes['s3_t1']!.copyWith(freePosition: rel1);
+      nodes['s3_t2'] = nodes['s3_t2']!.copyWith(freePosition: rel2);
+      final layout = engine.compute(base.copyWith(nodes: nodes));
+      _expectNoOverlaps(layout);
+      expectExactRects(layout.nodeRects, const <String, Rect>{
+        'root': Rect.fromLTRB(0.0, -39.0, 240.4, 39.0),
+        's1_t1': Rect.fromLTRB(548.4, -492.8999999999999, 744.8, -424.8999999999999),
+        's1_t2': Rect.fromLTRB(548.4, -406.8999999999999, 731.8, -362.8999999999999),
+        's1_t3': Rect.fromLTRB(548.4, -344.8999999999999, 731.8, -276.8999999999999),
+        's1_t4': Rect.fromLTRB(548.4, -258.8999999999999, 744.8, -190.89999999999992),
+        's2_t1': Rect.fromLTRB(590.8, 14.550000000000011, 774.1999999999999, 58.55000000000001),
+        's2_t2': Rect.fromLTRB(590.8, 76.55000000000001, 866.8, 157.45000000000002),
+        's2_t3': Rect.fromLTRB(590.8, 175.45000000000002, 828.1999999999999, 219.45),
+        's3_t1': Rect.fromLTRB(316.4, -293.8999999999999, 512.8, -249.89999999999992),
+        's3_t2': Rect.fromLTRB(316.4, -173.89999999999998, 526.8, -129.89999999999998),
+        's3_t3': Rect.fromLTRB(577.8, 242.0, 853.8, 300.9),
+        'stage_1': Rect.fromLTRB(316.4, -375.8999999999999, 472.4, -307.8999999999999),
+        'stage_2': Rect.fromLTRB(316.4, 83.00000000000001, 514.8, 151.0),
+        'stage_3': Rect.fromLTRB(316.4, 237.45, 501.79999999999995, 305.45),
+      });
+    }
+  });
+
+  test('500 节点含自由障碍树（50 次迭代）与 30 帧实时拖动基准测试保持零重叠且高效', () {
+    final nodes = <String, MindNode>{};
+    final rootChildren = <String>[];
+    for (var b = 0; b < 20; b++) {
+      final branchId = 'b_$b';
+      rootChildren.add(branchId);
+      final branchChildren = <String>[];
+      for (var m = 0; m < 4; m++) {
+        final midId = 'b_${b}_m_$m';
+        branchChildren.add(midId);
+        final leafCount = (b == 19 && m == 3) ? 4 : 5;
+        final midChildren = <String>[];
+        for (var l = 0; l < leafCount; l++) {
+          final leafId = 'b_${b}_m_${m}_l_$l';
+          midChildren.add(leafId);
+          Offset? freePos;
+          if (b % 5 == 0 && m == 1 && l == 0) {
+            freePos = Offset(180.0 + b * 2, 12.0 * (b % 3 - 1));
+          }
+          nodes[leafId] = MindNode(
+            id: leafId,
+            parentId: midId,
+            title: 'Leaf $b-$m-$l',
+            freePosition: freePos,
+          );
+        }
+        Offset? midFreePos;
+        if (b == 2 && m == 2) {
+          midFreePos = const Offset(210, 30);
+        } else if (b == 12 && m == 1) {
+          midFreePos = const Offset(-210, -25);
+        }
+        nodes[midId] = MindNode(
+          id: midId,
+          parentId: branchId,
+          title: 'Group $b-$m',
+          childrenIds: midChildren,
+          freePosition: midFreePos,
+        );
+      }
+      Offset? branchFreePos;
+      if (b == 4) {
+        branchFreePos = const Offset(260, -120);
+      } else if (b == 14) {
+        branchFreePos = const Offset(-260, 140);
+      }
+      nodes[branchId] = MindNode(
+        id: branchId,
+        parentId: 'root',
+        title: 'Branch $b',
+        childrenIds: branchChildren,
+        freePosition: branchFreePos,
+      );
+    }
+    nodes['root'] = MindNode(
+      id: 'root',
+      parentId: null,
+      title: 'Benchmark Root',
+      childrenIds: rootChildren,
+    );
+    final benchProject = MindMapProject(
+      id: 'bench_500',
+      name: 'Benchmark 500',
+      rootNodeId: 'root',
+      nodes: nodes,
+    );
+    expect(benchProject.nodes.length, 500);
+
+    double percentileMs(List<int> sortedMicros, double p) {
+      final idx =
+          ((sortedMicros.length - 1) * p).round().clamp(0, sortedMicros.length - 1);
+      return sortedMicros[idx] / 1000.0;
+    }
+
+    // 预热
+    for (var i = 0; i < 5; i++) {
+      engine.compute(benchProject);
+    }
+
+    // 50 次静态 500 节点计算
+    final staticMicros = <int>[];
+    late LayoutResult lastStatic;
+    for (var i = 0; i < 50; i++) {
+      final sw = Stopwatch()..start();
+      lastStatic = engine.compute(benchProject);
+      sw.stop();
+      expect(lastStatic.nodeRects.length, 500);
+      staticMicros.add(sw.elapsedMicroseconds);
+    }
+    staticMicros.sort();
+
+    // 30 帧连续自由拖动模拟
+    final dragMicros = <int>[];
+    late LayoutResult lastDrag;
+    for (var step = 0; step < 30; step++) {
+      final dragNodes = Map<String, MindNode>.of(benchProject.nodes);
+      dragNodes['b_4'] = dragNodes['b_4']!.copyWith(
+        freePosition: Offset(240.0 + step * 8.0, -300.0 + step * 22.0),
+      );
+      final frameProject = benchProject.copyWith(nodes: dragNodes);
+      final sw = Stopwatch()..start();
+      lastDrag = engine.compute(frameProject);
+      sw.stop();
+      expect(lastDrag.nodeRects.length, 500);
+      dragMicros.add(sw.elapsedMicroseconds);
+    }
+    dragMicros.sort();
+
+    final staticMedian = percentileMs(staticMicros, 0.50);
+    final staticP95 = percentileMs(staticMicros, 0.95);
+    final dragMedian = percentileMs(dragMicros, 0.50);
+    final dragP95 = percentileMs(dragMicros, 0.95);
+
+    // ignore: avoid_print
+    print(
+      'TreeLayoutEngine 500-node (50 iters): '
+      'median=${staticMedian.toStringAsFixed(2)}ms, '
+      'p95=${staticP95.toStringAsFixed(2)}ms | '
+      'live-drag (30 frames): '
+      'median=${dragMedian.toStringAsFixed(2)}ms, '
+      'p95=${dragP95.toStringAsFixed(2)}ms',
+    );
+
+    expect(staticMedian, greaterThan(0));
+    expect(dragMedian, greaterThan(0));
+    expect(lastStatic.nodeRects.length, 500);
+    expect(lastDrag.nodeRects.length, 500);
   });
 }

@@ -1,5 +1,6 @@
 import 'dart:collection';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui';
 
 import '../models/mind_map_project.dart';
@@ -92,18 +93,172 @@ class LayoutResult {
   );
 }
 
-class _SubtreeLayout {
-  const _SubtreeLayout({
-    required this.allRects,
-    required this.autoBounds,
-    required this.allBounds,
-    required this.freeSubtreeRects,
+class _ChildPlacement {
+  const _ChildPlacement(this.layout, this.offset);
+
+  final _SubtreeLayout layout;
+  final Offset offset;
+}
+
+class _IndexedRects {
+  _IndexedRects._({
+    required this.rects,
+    required this.starts,
+    required this.prefixMaxEnds,
   });
 
-  final Map<String, Rect> allRects;
+  factory _IndexedRects.fromRects(
+    List<Rect> source, {
+    required bool verticalStack,
+  }) {
+    final rects = List<Rect>.of(source);
+    if (verticalStack) {
+      rects.sort((a, b) => a.top.compareTo(b.top));
+    } else {
+      rects.sort((a, b) => a.left.compareTo(b.left));
+    }
+    final n = rects.length;
+    final starts = Float64List(n);
+    final prefixMaxEnds = Float64List(n);
+    var maxEnd = double.negativeInfinity;
+    for (var i = 0; i < n; i++) {
+      final r = rects[i];
+      final start = verticalStack ? r.top : r.left;
+      final end = verticalStack ? r.bottom : r.right;
+      starts[i] = start;
+      if (end > maxEnd) maxEnd = end;
+      prefixMaxEnds[i] = maxEnd;
+    }
+    return _IndexedRects._(
+      rects: rects,
+      starts: starts,
+      prefixMaxEnds: prefixMaxEnds,
+    );
+  }
+
+  final List<Rect> rects;
+  final Float64List starts;
+  final Float64List prefixMaxEnds;
+
+  int lowerBoundPrefixMaxEnd(double threshold, double offset) {
+    var lo = 0;
+    var hi = prefixMaxEnds.length;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (prefixMaxEnds[mid] + offset <= threshold) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo;
+  }
+
+  int lowerBoundPrefixMaxEndPadded(
+    double threshold,
+    double offset,
+    double pad,
+  ) {
+    var lo = 0;
+    var hi = prefixMaxEnds.length;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if ((prefixMaxEnds[mid] + offset) + pad <= threshold) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo;
+  }
+
+  int upperBoundStart(double threshold, double offset) {
+    var lo = 0;
+    var hi = starts.length;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (starts[mid] + offset < threshold) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo;
+  }
+}
+
+class _SubtreeLayout {
+  _SubtreeLayout({
+    required this.nodeId,
+    required this.ownRect,
+    required this.autoBounds,
+    required this.allBounds,
+    required this.isFreeRoot,
+    required this.freeSubtreeBounds,
+    this.children = const <_ChildPlacement>[],
+  });
+
+  final String nodeId;
+  final Rect ownRect;
   final Rect autoBounds;
   final Rect allBounds;
-  final List<Rect> freeSubtreeRects;
+  final bool isFreeRoot;
+  final Rect? freeSubtreeBounds;
+  final List<_ChildPlacement> children;
+
+  bool get hasFreeObstacles => freeSubtreeBounds != null;
+
+  List<Rect>? _localRects;
+  List<Rect>? _freeRects;
+
+  List<Rect> get localRects {
+    final existing = _localRects;
+    if (existing != null) return existing;
+    final list = <Rect>[];
+    collectAllRects(Offset.zero, list);
+    _localRects = list;
+    return list;
+  }
+
+  List<Rect> get freeRects {
+    if (!hasFreeObstacles) return const <Rect>[];
+    final existing = _freeRects;
+    if (existing != null) return existing;
+    final list = <Rect>[];
+    collectFreeRects(Offset.zero, list);
+    _freeRects = list;
+    return list;
+  }
+
+  void collectAllRects(Offset origin, List<Rect> out) {
+    out.add(origin == Offset.zero ? ownRect : ownRect.shift(origin));
+    for (var i = 0; i < children.length; i++) {
+      final child = children[i];
+      child.layout.collectAllRects(origin + child.offset, out);
+    }
+  }
+
+  void collectFreeRects(Offset origin, List<Rect> out) {
+    if (!hasFreeObstacles) return;
+    if (isFreeRoot) {
+      collectAllRects(origin, out);
+      return;
+    }
+    for (var i = 0; i < children.length; i++) {
+      final child = children[i];
+      if (child.layout.hasFreeObstacles) {
+        child.layout.collectFreeRects(origin + child.offset, out);
+      }
+    }
+  }
+
+  void populateFinalRects(Offset origin, Map<String, Rect> out) {
+    out[nodeId] = ownRect.shift(origin);
+    for (var i = 0; i < children.length; i++) {
+      final child = children[i];
+      child.layout.populateFinalRects(origin + child.offset, out);
+    }
+  }
 }
 
 /// 纯 Dart 多结构相对排版引擎：
@@ -323,164 +478,182 @@ class TreeLayoutEngine {
       final ownRect = Rect.fromLTWH(0, 0, size.width, size.height);
       if (!visiting.add(nodeId)) {
         return _SubtreeLayout(
-          allRects: <String, Rect>{nodeId: ownRect},
+          nodeId: nodeId,
+          ownRect: ownRect,
           autoBounds: ownRect,
           allBounds: ownRect,
-          freeSubtreeRects:
-              node.isFreePositioned ? <Rect>[ownRect] : const <Rect>[],
+          isFreeRoot: node.isFreePositioned,
+          freeSubtreeBounds: node.isFreePositioned ? ownRect : null,
         );
       }
       try {
         final visibleChildren = visibleChildrenMap[nodeId] ?? const <String>[];
 
-        final localRects = <String, Rect>{nodeId: ownRect};
         if (visibleChildren.isEmpty) {
           return _SubtreeLayout(
-            allRects: localRects,
+            nodeId: nodeId,
+            ownRect: ownRect,
             autoBounds: ownRect,
             allBounds: ownRect,
-            freeSubtreeRects:
-                node.isFreePositioned ? <Rect>[ownRect] : const <Rect>[],
+            isFreeRoot: node.isFreePositioned,
+            freeSubtreeBounds: node.isFreePositioned ? ownRect : null,
           );
         }
 
-      final childLayouts = <String, _SubtreeLayout>{};
-      final freeChildren = <String>[];
-      final autoChildren = <String>[];
+        final childLayouts = <String, _SubtreeLayout>{};
+        final freeChildren = <String>[];
+        final autoChildren = <String>[];
 
-      for (final childId in visibleChildren) {
-        childLayouts[childId] = layoutSubtree(childId);
-        if (project.nodes[childId]!.isFreePositioned) {
-          freeChildren.add(childId);
-        } else {
-          autoChildren.add(childId);
-        }
-      }
-
-      // 1. 自由子节点严格钉在相对于父节点左上角的 freePosition
-      final directFreeObstacles = <Rect>[];
-      for (final freeId in freeChildren) {
-        final freePos = project.nodes[freeId]!.freePosition!;
-        final childLayout = childLayouts[freeId]!;
-        for (final entry in childLayout.allRects.entries) {
-          final shifted = entry.value.shift(freePos);
-          localRects[entry.key] = shifted;
-          directFreeObstacles.add(shifted);
-        }
-      }
-
-      final autoAnchor = <String, Offset>{};
-      var baseAutoBounds = ownRect;
-
-      void stackHorizontalGroup(List<String> group, {required int side}) {
-        if (group.isEmpty) return;
-        var totalHeight = 0.0;
-        for (var i = 0; i < group.length; i++) {
-          totalHeight += childLayouts[group[i]]!.autoBounds.height;
-          if (i < group.length - 1) totalHeight += vGap;
-        }
-        var cursorY = size.height / 2 - totalHeight / 2;
-        for (final cid in group) {
-          final childAutoBounds = childLayouts[cid]!.autoBounds;
-          final x = side >= 0
-              ? size.width + hGap - childAutoBounds.left
-              : -hGap - childAutoBounds.right;
-          final anchor = Offset(x, cursorY - childAutoBounds.top);
-          autoAnchor[cid] = anchor;
-          baseAutoBounds =
-              baseAutoBounds.expandToInclude(childAutoBounds.shift(anchor));
-          cursorY += childAutoBounds.height + vGap;
+        for (final childId in visibleChildren) {
+          childLayouts[childId] = layoutSubtree(childId);
+          if (project.nodes[childId]!.isFreePositioned) {
+            freeChildren.add(childId);
+          } else {
+            autoChildren.add(childId);
+          }
         }
 
-        final hasAnyObstacle = directFreeObstacles.isNotEmpty ||
-            group.any((id) => childLayouts[id]!.freeSubtreeRects.isNotEmpty);
-        if (hasAnyObstacle) {
-          _resolveSiblingSubtrees(
-            autoChildren: group,
-            childLayouts: childLayouts,
-            autoAnchor: autoAnchor,
-            directFreeObstacles: directFreeObstacles,
-            verticalStack: true,
-            side: side,
-          );
-        }
-      }
-
-      void stackOrgChartGroup(List<String> group) {
-        if (group.isEmpty) return;
-        var totalWidth = 0.0;
-        for (var i = 0; i < group.length; i++) {
-          totalWidth += childLayouts[group[i]]!.autoBounds.width;
-          if (i < group.length - 1) totalWidth += orgHGap;
-        }
-        var cursorX = size.width / 2 - totalWidth / 2;
-        final childY = size.height + orgVGap;
-        for (final cid in group) {
-          final childAutoBounds = childLayouts[cid]!.autoBounds;
-          final anchor = Offset(
-            cursorX - childAutoBounds.left,
-            childY - childAutoBounds.top,
-          );
-          autoAnchor[cid] = anchor;
-          baseAutoBounds =
-              baseAutoBounds.expandToInclude(childAutoBounds.shift(anchor));
-          cursorX += childAutoBounds.width + orgHGap;
+        // 1. 自由子节点严格钉在相对于父节点左上角的 freePosition
+        final directFreeObstacles = <Rect>[];
+        Rect? directFreeBounds;
+        for (final freeId in freeChildren) {
+          final freePos = project.nodes[freeId]!.freePosition!;
+          final childLayout = childLayouts[freeId]!;
+          final shiftedBounds = childLayout.allBounds.shift(freePos);
+          directFreeBounds = directFreeBounds == null
+              ? shiftedBounds
+              : directFreeBounds.expandToInclude(shiftedBounds);
+          if (autoChildren.isNotEmpty) {
+            childLayout.collectAllRects(freePos, directFreeObstacles);
+          }
         }
 
-        final hasAnyObstacle = directFreeObstacles.isNotEmpty ||
-            group.any((id) => childLayouts[id]!.freeSubtreeRects.isNotEmpty);
-        if (hasAnyObstacle) {
-          _resolveSiblingSubtrees(
-            autoChildren: group,
-            childLayouts: childLayouts,
-            autoAnchor: autoAnchor,
-            directFreeObstacles: directFreeObstacles,
-            verticalStack: false,
-            side: 0,
-          );
-        }
-      }
+        final autoAnchor = <String, Offset>{};
+        var baseAutoBounds = ownRect;
 
-      if (autoChildren.isNotEmpty) {
-        if (isOrgChart) {
-          stackOrgChartGroup(autoChildren);
-        } else if (nodeId == root.id && supportsMirrorSide) {
-          final rightGroup =
-              autoChildren.where((id) => (branchSide[id] ?? 1) >= 0).toList();
-          final leftGroup =
-              autoChildren.where((id) => (branchSide[id] ?? 1) < 0).toList();
-          stackHorizontalGroup(rightGroup, side: 1);
-          stackHorizontalGroup(leftGroup, side: -1);
-        } else {
-          final side = (branchSide[nodeId] ?? 1) < 0 ? -1 : 1;
-          stackHorizontalGroup(autoChildren, side: side);
-        }
-      }
+        void stackHorizontalGroup(List<String> group, {required int side}) {
+          if (group.isEmpty) return;
+          var totalHeight = 0.0;
+          for (var i = 0; i < group.length; i++) {
+            totalHeight += childLayouts[group[i]]!.autoBounds.height;
+            if (i < group.length - 1) totalHeight += vGap;
+          }
+          var cursorY = size.height / 2 - totalHeight / 2;
+          for (final cid in group) {
+            final childAutoBounds = childLayouts[cid]!.autoBounds;
+            final x = side >= 0
+                ? size.width + hGap - childAutoBounds.left
+                : -hGap - childAutoBounds.right;
+            final anchor = Offset(x, cursorY - childAutoBounds.top);
+            autoAnchor[cid] = anchor;
+            baseAutoBounds =
+                baseAutoBounds.expandToInclude(childAutoBounds.shift(anchor));
+            cursorY += childAutoBounds.height + vGap;
+          }
 
-      final freeSubtreeRects = <Rect>[...directFreeObstacles];
-      for (final autoId in autoChildren) {
-        final anchor = autoAnchor[autoId]!;
-        final childLayout = childLayouts[autoId]!;
-        for (final entry in childLayout.allRects.entries) {
-          localRects[entry.key] = entry.value.shift(anchor);
+          final hasAnyObstacle = directFreeObstacles.isNotEmpty ||
+              group.any((id) => childLayouts[id]!.hasFreeObstacles);
+          if (hasAnyObstacle) {
+            _resolveSiblingSubtrees(
+              autoChildren: group,
+              childLayouts: childLayouts,
+              autoAnchor: autoAnchor,
+              directFreeObstacles: directFreeObstacles,
+              directFreeBounds: directFreeBounds,
+              verticalStack: true,
+              side: side,
+            );
+          }
         }
-        for (final obs in childLayout.freeSubtreeRects) {
-          freeSubtreeRects.add(obs.shift(anchor));
-        }
-      }
 
-      var allBounds = ownRect;
-      for (final rect in localRects.values) {
-        allBounds = allBounds.expandToInclude(rect);
-      }
+        void stackOrgChartGroup(List<String> group) {
+          if (group.isEmpty) return;
+          var totalWidth = 0.0;
+          for (var i = 0; i < group.length; i++) {
+            totalWidth += childLayouts[group[i]]!.autoBounds.width;
+            if (i < group.length - 1) totalWidth += orgHGap;
+          }
+          var cursorX = size.width / 2 - totalWidth / 2;
+          final childY = size.height + orgVGap;
+          for (final cid in group) {
+            final childAutoBounds = childLayouts[cid]!.autoBounds;
+            final anchor = Offset(
+              cursorX - childAutoBounds.left,
+              childY - childAutoBounds.top,
+            );
+            autoAnchor[cid] = anchor;
+            baseAutoBounds =
+                baseAutoBounds.expandToInclude(childAutoBounds.shift(anchor));
+            cursorX += childAutoBounds.width + orgHGap;
+          }
+
+          final hasAnyObstacle = directFreeObstacles.isNotEmpty ||
+              group.any((id) => childLayouts[id]!.hasFreeObstacles);
+          if (hasAnyObstacle) {
+            _resolveSiblingSubtrees(
+              autoChildren: group,
+              childLayouts: childLayouts,
+              autoAnchor: autoAnchor,
+              directFreeObstacles: directFreeObstacles,
+              directFreeBounds: directFreeBounds,
+              verticalStack: false,
+              side: 0,
+            );
+          }
+        }
+
+        if (autoChildren.isNotEmpty) {
+          if (isOrgChart) {
+            stackOrgChartGroup(autoChildren);
+          } else if (nodeId == root.id && supportsMirrorSide) {
+            final rightGroup =
+                autoChildren.where((id) => (branchSide[id] ?? 1) >= 0).toList();
+            final leftGroup =
+                autoChildren.where((id) => (branchSide[id] ?? 1) < 0).toList();
+            stackHorizontalGroup(rightGroup, side: 1);
+            stackHorizontalGroup(leftGroup, side: -1);
+          } else {
+            final side = (branchSide[nodeId] ?? 1) < 0 ? -1 : 1;
+            stackHorizontalGroup(autoChildren, side: side);
+          }
+        }
+
+        final placements = <_ChildPlacement>[];
+        var allBounds = ownRect;
+        Rect? freeSubtreeBounds = directFreeBounds;
+
+        for (final freeId in freeChildren) {
+          final freePos = project.nodes[freeId]!.freePosition!;
+          final childLayout = childLayouts[freeId]!;
+          placements.add(_ChildPlacement(childLayout, freePos));
+          allBounds =
+              allBounds.expandToInclude(childLayout.allBounds.shift(freePos));
+        }
+
+        for (final autoId in autoChildren) {
+          final anchor = autoAnchor[autoId]!;
+          final childLayout = childLayouts[autoId]!;
+          placements.add(_ChildPlacement(childLayout, anchor));
+          allBounds =
+              allBounds.expandToInclude(childLayout.allBounds.shift(anchor));
+          final childFreeBounds = childLayout.freeSubtreeBounds;
+          if (childFreeBounds != null) {
+            final shiftedFree = childFreeBounds.shift(anchor);
+            freeSubtreeBounds = freeSubtreeBounds == null
+                ? shiftedFree
+                : freeSubtreeBounds.expandToInclude(shiftedFree);
+          }
+        }
 
         return _SubtreeLayout(
-          allRects: localRects,
+          nodeId: nodeId,
+          ownRect: ownRect,
           autoBounds: baseAutoBounds,
           allBounds: allBounds,
-          freeSubtreeRects: node.isFreePositioned
-              ? localRects.values.toList()
-              : freeSubtreeRects,
+          isFreeRoot: node.isFreePositioned,
+          freeSubtreeBounds:
+              node.isFreePositioned ? allBounds : freeSubtreeBounds,
+          children: placements,
         );
       } finally {
         visiting.remove(nodeId);
@@ -495,10 +668,8 @@ class TreeLayoutEngine {
             ? Offset(-rootSize.width / 2, 0)
             : Offset(0, -rootSize.height / 2));
 
-    final finalRects = <String, Rect>{
-      for (final entry in rootLayout.allRects.entries)
-        entry.key: entry.value.shift(rootWorldOffset),
-    };
+    final finalRects = <String, Rect>{};
+    rootLayout.populateFinalRects(rootWorldOffset, finalRects);
 
     // 生成连线或括号组
     final edges = <LayoutEdge>[];
@@ -690,234 +861,506 @@ class TreeLayoutEngine {
     required Map<String, _SubtreeLayout> childLayouts,
     required Map<String, Offset> autoAnchor,
     required List<Rect> directFreeObstacles,
+    required Rect? directFreeBounds,
     required bool verticalStack,
     required int side,
   }) {
-    final baseAnchorPrimary = <String, double>{
-      for (final id in autoChildren)
-        id: verticalStack ? autoAnchor[id]!.dy : autoAnchor[id]!.dx,
-    };
-    final dodgeDir = <String, int>{
-      for (final id in autoChildren) id: 0,
-    };
-    final cachedRects = <String, List<Rect>>{};
-    final cachedBounds = <String, Rect>{};
-    final cachedFreeObs = <String, List<Rect>>{};
+    final k = autoChildren.length;
+    if (k == 0) return;
 
-    void invalidate(String id) {
-      cachedRects.remove(id);
-      cachedBounds.remove(id);
-      cachedFreeObs.remove(id);
-    }
+    final layouts = List<_SubtreeLayout>.generate(
+      k,
+      (i) => childLayouts[autoChildren[i]]!,
+      growable: false,
+    );
+    final anchors = List<Offset>.generate(
+      k,
+      (i) => autoAnchor[autoChildren[i]]!,
+      growable: false,
+    );
+    final baseAnchorPrimary = Float64List(k);
+    final dodgeDir = Int8List(k);
+    final boundsList = List<Rect>.generate(k, (i) {
+      final anchor = anchors[i];
+      baseAnchorPrimary[i] = verticalStack ? anchor.dy : anchor.dx;
+      return layouts[i].allBounds.shift(anchor);
+    }, growable: false);
+    final indexedRectsList = List<_IndexedRects?>.filled(k, null);
+    final siblingsWithFree = <int>[
+      for (var i = 0; i < k; i++)
+        if (layouts[i].hasFreeObstacles) i,
+    ];
 
-    List<Rect> rectsOf(String id) {
-      final existing = cachedRects[id];
+    _IndexedRects indexedRectsOf(int idx) {
+      final existing = indexedRectsList[idx];
       if (existing != null) return existing;
-      final anchor = autoAnchor[id]!;
-      final list = <Rect>[
-        for (final r in childLayouts[id]!.allRects.values) r.shift(anchor),
-      ];
-      cachedRects[id] = list;
-      return list;
+      final built = _IndexedRects.fromRects(
+        layouts[idx].localRects,
+        verticalStack: verticalStack,
+      );
+      indexedRectsList[idx] = built;
+      return built;
     }
 
-    Rect allBoundsOf(String id) {
-      final existing = cachedBounds[id];
-      if (existing != null) return existing;
-      final b = childLayouts[id]!.allBounds.shift(autoAnchor[id]!);
-      cachedBounds[id] = b;
-      return b;
+    // 维护按主轴起点排序的兄弟包围盒索引，便于步骤 B 快速查找重叠兄弟。
+    final sortedSiblings = Int32List(k);
+    final sortedStarts = Float64List(k);
+    final sortedPrefixMaxEnds = Float64List(k);
+    final posOfSibling = Int32List(k);
+
+    {
+      final order = List<int>.generate(k, (i) => i);
+      order.sort((a, b) {
+        final ba = boundsList[a];
+        final bb = boundsList[b];
+        final sa = verticalStack ? ba.top : ba.left;
+        final sb = verticalStack ? bb.top : bb.left;
+        return sa.compareTo(sb);
+      });
+      var maxEnd = double.negativeInfinity;
+      for (var p = 0; p < k; p++) {
+        final idx = order[p];
+        final b = boundsList[idx];
+        sortedSiblings[p] = idx;
+        posOfSibling[idx] = p;
+        sortedStarts[p] = verticalStack ? b.top : b.left;
+        final end = verticalStack ? b.bottom : b.right;
+        if (end > maxEnd) maxEnd = end;
+        sortedPrefixMaxEnds[p] = maxEnd;
+      }
     }
 
-    List<Rect> freeObsOf(String id) {
-      final src = childLayouts[id]!.freeSubtreeRects;
-      if (src.isEmpty) return const <Rect>[];
-      final existing = cachedFreeObs[id];
-      if (existing != null) return existing;
-      final anchor = autoAnchor[id]!;
-      final list = <Rect>[for (final r in src) r.shift(anchor)];
-      cachedFreeObs[id] = list;
-      return list;
+    void updateSiblingAnchor(int idx, Offset newAnchor) {
+      anchors[idx] = newAnchor;
+      autoAnchor[autoChildren[idx]] = newAnchor;
+      final b = layouts[idx].allBounds.shift(newAnchor);
+      boundsList[idx] = b;
+
+      final newStart = verticalStack ? b.top : b.left;
+      final oldPos = posOfSibling[idx];
+      var pos = oldPos;
+      while (pos > 0 && sortedStarts[pos - 1] > newStart) {
+        final prevIdx = sortedSiblings[pos - 1];
+        sortedSiblings[pos] = prevIdx;
+        sortedStarts[pos] = sortedStarts[pos - 1];
+        posOfSibling[prevIdx] = pos;
+        pos--;
+      }
+      while (pos + 1 < k && sortedStarts[pos + 1] < newStart) {
+        final nextIdx = sortedSiblings[pos + 1];
+        sortedSiblings[pos] = nextIdx;
+        sortedStarts[pos] = sortedStarts[pos + 1];
+        posOfSibling[nextIdx] = pos;
+        pos++;
+      }
+      sortedSiblings[pos] = idx;
+      sortedStarts[pos] = newStart;
+      posOfSibling[idx] = pos;
+
+      final rangeStart = oldPos < pos ? oldPos : pos;
+      final rangeEnd = oldPos > pos ? oldPos : pos;
+      var maxEnd = rangeStart > 0
+          ? sortedPrefixMaxEnds[rangeStart - 1]
+          : double.negativeInfinity;
+      for (var p = rangeStart; p < k; p++) {
+        final sb = boundsList[sortedSiblings[p]];
+        final end = verticalStack ? sb.bottom : sb.right;
+        if (end > maxEnd) maxEnd = end;
+        if (p > rangeEnd && sortedPrefixMaxEnds[p] == maxEnd) {
+          break;
+        }
+        sortedPrefixMaxEnds[p] = maxEnd;
+      }
     }
 
-    final reusableObstacles = <Rect>[];
-    List<Rect> obstaclesFor(String id) {
-      reusableObstacles
-        ..clear()
-        ..addAll(directFreeObstacles);
-      for (final other in autoChildren) {
-        if (other == id) continue;
-        final otherObs = freeObsOf(other);
-        if (otherObs.isNotEmpty) {
-          reusableObstacles.addAll(otherObs);
+    final padPrimary = verticalStack ? _autoPadY : _autoPadX;
+    final candidateJs = <int>[];
+
+    void queryOverlappingSiblings(int idx, int minJ) {
+      candidateJs.clear();
+      final ba = boundsList[idx];
+      final baStart = verticalStack ? ba.top : ba.left;
+      final baEnd = verticalStack ? ba.bottom : ba.right;
+
+      var lo = 0;
+      var hi = k;
+      while (lo < hi) {
+        final mid = (lo + hi) >> 1;
+        if (sortedPrefixMaxEnds[mid] + padPrimary <= baStart) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
         }
       }
-      return reusableObstacles;
+      final startPos = lo;
+
+      lo = startPos;
+      hi = k;
+      final endThreshold = baEnd + padPrimary;
+      while (lo < hi) {
+        final mid = (lo + hi) >> 1;
+        if (sortedStarts[mid] < endThreshold) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
+        }
+      }
+      final endPos = lo;
+
+      for (var p = startPos; p < endPos; p++) {
+        final j = sortedSiblings[p];
+        if (j < minJ) continue;
+        final bb = boundsList[j];
+        if (ba.left < bb.right + _autoPadX &&
+            bb.left < ba.right + _autoPadX &&
+            ba.top < bb.bottom + _autoPadY &&
+            bb.top < ba.bottom + _autoPadY) {
+          candidateJs.add(j);
+        }
+      }
+      if (candidateJs.length > 1) {
+        candidateJs.sort();
+      }
+    }
+
+    bool boundsOverlapsPaddedFree(Rect bounds, Rect freeBounds) {
+      return bounds.left < freeBounds.right + _freePadX &&
+          freeBounds.left - _freePadX < bounds.right &&
+          bounds.top < freeBounds.bottom + _freePadY &&
+          freeBounds.top - _freePadY < bounds.bottom;
+    }
+
+    // 处理单个原始障碍物对 autoIdx 的碰撞避让；返回是否应跳出当前 autoIdx 的障碍物循环。
+    bool tryResolveObstacle({
+      required int autoIdx,
+      required Rect rawObs,
+      required int iteration,
+      required void Function() onMoved,
+    }) {
+      final bounds = boundsList[autoIdx];
+      final obsLeft = rawObs.left - _freePadX;
+      final obsTop = rawObs.top - _freePadY;
+      final obsRight = rawObs.right + _freePadX;
+      final obsBottom = rawObs.bottom + _freePadY;
+
+      if (bounds.right <= obsLeft ||
+          obsRight <= bounds.left ||
+          bounds.bottom <= obsTop ||
+          obsBottom <= bounds.top) {
+        return false;
+      }
+
+      final indexed = indexedRectsOf(autoIdx);
+      final anchor = anchors[autoIdx];
+      final ax = anchor.dx;
+      final ay = anchor.dy;
+      final dPrimary = verticalStack ? ay : ax;
+      final qStart = verticalStack ? obsTop : obsLeft;
+      final qEnd = verticalStack ? obsBottom : obsRight;
+
+      final lo = indexed.lowerBoundPrefixMaxEnd(qStart, dPrimary);
+      final hi = indexed.upperBoundStart(qEnd, dPrimary);
+      if (lo >= hi) return false;
+
+      final rects = indexed.rects;
+      if (iteration >= _escapeIterationThreshold) {
+        var hasOverlap = false;
+        var maxEscape = 0.0;
+        for (var idx = lo; idx < hi; idx++) {
+          final r = rects[idx];
+          final rLeft = r.left + ax;
+          final rRight = r.right + ax;
+          if (rRight <= obsLeft || obsRight <= rLeft) continue;
+          final rTop = r.top + ay;
+          final rBottom = r.bottom + ay;
+          if (rBottom <= obsTop || obsBottom <= rTop) continue;
+          hasOverlap = true;
+          final esc = verticalStack
+              ? (side < 0
+                  ? (rRight - obsLeft + 2.0)
+                  : (obsRight - rLeft + 2.0))
+              : (obsBottom - rTop + 2.0);
+          if (esc > maxEscape) maxEscape = esc;
+        }
+        if (!hasOverlap) return false;
+        if (maxEscape > 0.1) {
+          updateSiblingAnchor(
+            autoIdx,
+            anchor +
+                (verticalStack
+                    ? Offset(side < 0 ? -maxEscape : maxEscape, 0)
+                    : Offset(0, maxEscape)),
+          );
+          dodgeDir[autoIdx] = 0;
+          onMoved();
+        }
+        return true;
+      }
+
+      var dir = dodgeDir[autoIdx];
+      if (dir == 0) {
+        final obsCenterPrimary = verticalStack
+            ? (obsTop + (obsBottom - obsTop) / 2.0)
+            : (obsLeft + (obsRight - obsLeft) / 2.0);
+        final boundsCenterPrimary =
+            verticalStack ? bounds.center.dy : bounds.center.dx;
+        dir = boundsCenterPrimary < obsCenterPrimary ? -1 : 1;
+      }
+
+      var hasOverlap = false;
+      var extremeShift = 0.0;
+      for (var idx = lo; idx < hi; idx++) {
+        final r = rects[idx];
+        final rLeft = r.left + ax;
+        final rRight = r.right + ax;
+        if (rRight <= obsLeft || obsRight <= rLeft) continue;
+        final rTop = r.top + ay;
+        final rBottom = r.bottom + ay;
+        if (rBottom <= obsTop || obsBottom <= rTop) continue;
+        hasOverlap = true;
+        final shift = verticalStack
+            ? (dir < 0 ? (obsTop - rBottom) : (obsBottom - rTop))
+            : (dir < 0 ? (obsLeft - rRight) : (obsRight - rLeft));
+        if (dir < 0 ? shift < extremeShift : shift > extremeShift) {
+          extremeShift = shift;
+        }
+      }
+      if (!hasOverlap) return false;
+      if (extremeShift.abs() > 0.1) {
+        updateSiblingAnchor(
+          autoIdx,
+          anchor +
+              (verticalStack
+                  ? Offset(0, extremeShift)
+                  : Offset(extremeShift, 0)),
+        );
+        dodgeDir[autoIdx] = dir;
+        onMoved();
+        return true;
+      }
+      return false;
     }
 
     for (var iteration = 0; iteration < _maxSolverIterations; iteration++) {
       var anyMoved = false;
 
       // 步骤 A：自动子树整体避让不可移动的自由障碍
-      for (final autoId in autoChildren) {
-        final obstacles = obstaclesFor(autoId);
-        if (obstacles.isEmpty) continue;
+      for (var autoIdx = 0; autoIdx < k; autoIdx++) {
+        final bounds = boundsList[autoIdx];
+        var shouldBreak = false;
 
-        final rects = rectsOf(autoId);
-        final bounds = allBoundsOf(autoId);
-
-        for (final rawObs in obstacles) {
-          final obs = Rect.fromLTRB(
-            rawObs.left - _freePadX,
-            rawObs.top - _freePadY,
-            rawObs.right + _freePadX,
-            rawObs.bottom + _freePadY,
-          );
-          var hasOverlap = false;
-          for (final r in rects) {
-            if (r.overlaps(obs)) {
-              hasOverlap = true;
+        if (directFreeBounds != null &&
+            boundsOverlapsPaddedFree(bounds, directFreeBounds)) {
+          for (var o = 0; o < directFreeObstacles.length; o++) {
+            if (tryResolveObstacle(
+              autoIdx: autoIdx,
+              rawObs: directFreeObstacles[o],
+              iteration: iteration,
+              onMoved: () => anyMoved = true,
+            )) {
+              shouldBreak = true;
               break;
             }
           }
-          if (!hasOverlap) continue;
+        }
+        if (shouldBreak) continue;
 
-          if (iteration >= _escapeIterationThreshold) {
-            var maxEscape = 0.0;
-            for (final r in rects) {
-              if (!r.overlaps(obs)) continue;
-              final esc = verticalStack
-                  ? (side < 0
-                      ? (r.right - obs.left + 2.0)
-                      : (obs.right - r.left + 2.0))
-                  : (obs.bottom - r.top + 2.0);
-              if (esc > maxEscape) maxEscape = esc;
-            }
-            if (maxEscape > 0.1) {
-              autoAnchor[autoId] = autoAnchor[autoId]! +
-                  (verticalStack
-                      ? Offset(side < 0 ? -maxEscape : maxEscape, 0)
-                      : Offset(0, maxEscape));
-              invalidate(autoId);
-              dodgeDir[autoId] = 0;
-              anyMoved = true;
-            }
-            break;
-          }
+        for (var s = 0; s < siblingsWithFree.length; s++) {
+          final otherIdx = siblingsWithFree[s];
+          if (otherIdx == autoIdx) continue;
+          final otherAnchor = anchors[otherIdx];
+          final otherFreeBounds =
+              layouts[otherIdx].freeSubtreeBounds!.shift(otherAnchor);
+          if (!boundsOverlapsPaddedFree(bounds, otherFreeBounds)) continue;
 
-          var dir = dodgeDir[autoId] ?? 0;
-          if (dir == 0) {
-            dir = verticalStack
-                ? (bounds.center.dy < obs.center.dy ? -1 : 1)
-                : (bounds.center.dx < obs.center.dx ? -1 : 1);
-          }
-
-          var extremeShift = 0.0;
-          for (final r in rects) {
-            if (!r.overlaps(obs)) continue;
-            final shift = verticalStack
-                ? (dir < 0 ? (obs.top - r.bottom) : (obs.bottom - r.top))
-                : (dir < 0 ? (obs.left - r.right) : (obs.right - r.left));
-            if (dir < 0 ? shift < extremeShift : shift > extremeShift) {
-              extremeShift = shift;
+          final otherFreeRects = layouts[otherIdx].freeRects;
+          for (var o = 0; o < otherFreeRects.length; o++) {
+            if (tryResolveObstacle(
+              autoIdx: autoIdx,
+              rawObs: otherFreeRects[o].shift(otherAnchor),
+              iteration: iteration,
+              onMoved: () => anyMoved = true,
+            )) {
+              shouldBreak = true;
+              break;
             }
           }
-          if (extremeShift.abs() > 0.1) {
-            autoAnchor[autoId] = autoAnchor[autoId]! +
-                (verticalStack
-                    ? Offset(0, extremeShift)
-                    : Offset(extremeShift, 0));
-            invalidate(autoId);
-            dodgeDir[autoId] = dir;
-            anyMoved = true;
-            break;
-          }
+          if (shouldBreak) break;
         }
       }
 
       // 步骤 B：相邻自动子树避让碰撞（优先保护含自由子节点的兄弟不跳动）
-      for (var i = 0; i < autoChildren.length; i++) {
-        for (var j = i + 1; j < autoChildren.length; j++) {
-          final idA = autoChildren[i];
-          final idB = autoChildren[j];
-          final ba = allBoundsOf(idA);
-          final bb = allBoundsOf(idB);
+      for (var i = 0; i < k; i++) {
+        var minJ = i + 1;
+        while (minJ < k) {
+          queryOverlappingSiblings(i, minJ);
+          if (candidateJs.isEmpty) break;
 
-          final boundsOverlapX =
-              ba.left < bb.right + _autoPadX && bb.left < ba.right + _autoPadX;
-          final boundsOverlapY =
-              ba.top < bb.bottom + _autoPadY && bb.top < ba.bottom + _autoPadY;
-          if (!boundsOverlapX || !boundsOverlapY) continue;
+          var restarted = false;
+          for (var c = 0; c < candidateJs.length; c++) {
+            final j = candidateJs[c];
+            final ba = boundsList[i];
+            final bb = boundsList[j];
 
-          String firstId;
-          String secondId;
-          final centerDiff = verticalStack
-              ? (ba.center.dy - bb.center.dy)
-              : (ba.center.dx - bb.center.dx);
-          if (centerDiff.abs() > 0.1) {
-            firstId = centerDiff < 0 ? idA : idB;
-            secondId = centerDiff < 0 ? idB : idA;
-          } else {
-            final baseDiff =
-                (baseAnchorPrimary[idA] ?? 0) - (baseAnchorPrimary[idB] ?? 0);
-            if (baseDiff.abs() > 0.1) {
-              firstId = baseDiff < 0 ? idA : idB;
-              secondId = baseDiff < 0 ? idB : idA;
+            final boundsOverlapX =
+                ba.left < bb.right + _autoPadX && bb.left < ba.right + _autoPadX;
+            final boundsOverlapY =
+                ba.top < bb.bottom + _autoPadY && bb.top < ba.bottom + _autoPadY;
+            if (!boundsOverlapX || !boundsOverlapY) continue;
+
+            int firstIdx;
+            int secondIdx;
+            final centerDiff = verticalStack
+                ? (ba.center.dy - bb.center.dy)
+                : (ba.center.dx - bb.center.dx);
+            if (centerDiff.abs() > 0.1) {
+              firstIdx = centerDiff < 0 ? i : j;
+              secondIdx = centerDiff < 0 ? j : i;
             } else {
-              firstId = i <= j ? idA : idB;
-              secondId = i <= j ? idB : idA;
+              final baseDiff = baseAnchorPrimary[i] - baseAnchorPrimary[j];
+              if (baseDiff.abs() > 0.1) {
+                firstIdx = baseDiff < 0 ? i : j;
+                secondIdx = baseDiff < 0 ? j : i;
+              } else {
+                firstIdx = i <= j ? i : j;
+                secondIdx = i <= j ? j : i;
+              }
+            }
+
+            final idxF = indexedRectsOf(firstIdx);
+            final idxS = indexedRectsOf(secondIdx);
+            final af = anchors[firstIdx];
+            final as = anchors[secondIdx];
+            final fx = af.dx;
+            final fy = af.dy;
+            final sx = as.dx;
+            final sy = as.dy;
+            final bf = boundsList[firstIdx];
+            final bs = boundsList[secondIdx];
+            final fPrimary = verticalStack ? fy : fx;
+            final sPrimary = verticalStack ? sy : sx;
+            final bsStart = verticalStack ? bs.top : bs.left;
+            final bsEnd = verticalStack ? bs.bottom : bs.right;
+            final bfStart = verticalStack ? bf.top : bf.left;
+            final bfEnd = verticalStack ? bf.bottom : bf.right;
+
+            final fLo = idxF.lowerBoundPrefixMaxEndPadded(
+              bsStart,
+              fPrimary,
+              padPrimary,
+            );
+            final fHi = idxF.upperBoundStart(bsEnd + padPrimary, fPrimary);
+            final sLo = idxS.lowerBoundPrefixMaxEndPadded(
+              bfStart,
+              sPrimary,
+              padPrimary,
+            );
+            final sHi = idxS.upperBoundStart(bfEnd + padPrimary, sPrimary);
+
+            var needed = 0.0;
+            if (fLo < fHi && sLo < sHi) {
+              final fRects = idxF.rects;
+              final sRects = idxS.rects;
+              final sStarts = idxS.starts;
+              final sPrefixMaxEnds = idxS.prefixMaxEnds;
+              var sStart = sLo;
+              for (var p = fLo; p < fHi; p++) {
+                final rf = fRects[p];
+                final rfLeft = rf.left + fx;
+                final rfRight = rf.right + fx;
+                final rfTop = rf.top + fy;
+                final rfBottom = rf.bottom + fy;
+                if (verticalStack) {
+                  if (rfLeft >= bs.right + _autoPadX ||
+                      bs.left >= rfRight + _autoPadX) {
+                    continue;
+                  }
+                } else {
+                  if (rfTop >= bs.bottom + _autoPadY ||
+                      bs.top >= rfBottom + _autoPadY) {
+                    continue;
+                  }
+                }
+
+                final rfPrimaryStart = verticalStack ? rfTop : rfLeft;
+                final rfPrimaryEndPadded =
+                    (verticalStack ? rfBottom : rfRight) + padPrimary;
+
+                while (sStart < sHi &&
+                    (sPrefixMaxEnds[sStart] + sPrimary) + padPrimary <=
+                        rfPrimaryStart) {
+                  sStart++;
+                }
+
+                for (var q = sStart; q < sHi; q++) {
+                  if (sStarts[q] + sPrimary >= rfPrimaryEndPadded) break;
+                  final rs = sRects[q];
+                  final rsLeft = rs.left + sx;
+                  final rsRight = rs.right + sx;
+                  if (rfLeft >= rsRight + _autoPadX ||
+                      rsLeft >= rfRight + _autoPadX) {
+                    continue;
+                  }
+                  final rsTop = rs.top + sy;
+                  final rsBottom = rs.bottom + sy;
+                  if (rfTop >= rsBottom + _autoPadY ||
+                      rsTop >= rfBottom + _autoPadY) {
+                    continue;
+                  }
+                  final sep = verticalStack
+                      ? (rfBottom + _autoPadY) - rsTop
+                      : (rfRight + _autoPadX) - rsLeft;
+                  if (sep > needed) needed = sep;
+                }
+              }
+            }
+
+            if (needed <= 0.5) continue;
+
+            Offset delta(double amount) =>
+                verticalStack ? Offset(0, amount) : Offset(amount, 0);
+
+            final firstHasFree = layouts[firstIdx].hasFreeObstacles;
+            final secondHasFree = layouts[secondIdx].hasFreeObstacles;
+            var iMoved = false;
+
+            if (firstHasFree && !secondHasFree) {
+              updateSiblingAnchor(secondIdx, anchors[secondIdx] + delta(needed));
+              dodgeDir[secondIdx] = 1;
+              iMoved = secondIdx == i;
+            } else if (secondHasFree && !firstHasFree) {
+              updateSiblingAnchor(firstIdx, anchors[firstIdx] + delta(-needed));
+              dodgeDir[firstIdx] = -1;
+              iMoved = firstIdx == i;
+            } else if (dodgeDir[firstIdx] == 1 && dodgeDir[secondIdx] != -1) {
+              updateSiblingAnchor(secondIdx, anchors[secondIdx] + delta(needed));
+              dodgeDir[secondIdx] = 1;
+              iMoved = secondIdx == i;
+            } else if (dodgeDir[secondIdx] == -1 && dodgeDir[firstIdx] != 1) {
+              updateSiblingAnchor(firstIdx, anchors[firstIdx] + delta(-needed));
+              dodgeDir[firstIdx] = -1;
+              iMoved = firstIdx == i;
+            } else {
+              updateSiblingAnchor(
+                firstIdx,
+                anchors[firstIdx] + delta(-needed / 2),
+              );
+              updateSiblingAnchor(
+                secondIdx,
+                anchors[secondIdx] + delta(needed / 2),
+              );
+              iMoved = true;
+            }
+            anyMoved = true;
+
+            if (iMoved) {
+              minJ = j + 1;
+              restarted = true;
+              break;
             }
           }
 
-          final firstRects = rectsOf(firstId);
-          final secondRects = rectsOf(secondId);
-          var needed = 0.0;
-          for (final rf in firstRects) {
-            for (final rs in secondRects) {
-              final ox = rf.left < rs.right + _autoPadX &&
-                  rs.left < rf.right + _autoPadX;
-              final oy = rf.top < rs.bottom + _autoPadY &&
-                  rs.top < rf.bottom + _autoPadY;
-              if (!ox || !oy) continue;
-              final sep = verticalStack
-                  ? (rf.bottom + _autoPadY) - rs.top
-                  : (rf.right + _autoPadX) - rs.left;
-              if (sep > needed) needed = sep;
-            }
-          }
-
-          if (needed <= 0.5) continue;
-
-          Offset delta(double amount) =>
-              verticalStack ? Offset(0, amount) : Offset(amount, 0);
-
-          final firstHasFree = childLayouts[firstId]!.freeSubtreeRects.isNotEmpty;
-          final secondHasFree =
-              childLayouts[secondId]!.freeSubtreeRects.isNotEmpty;
-
-          if (firstHasFree && !secondHasFree) {
-            autoAnchor[secondId] = autoAnchor[secondId]! + delta(needed);
-            invalidate(secondId);
-            dodgeDir[secondId] = 1;
-          } else if (secondHasFree && !firstHasFree) {
-            autoAnchor[firstId] = autoAnchor[firstId]! + delta(-needed);
-            invalidate(firstId);
-            dodgeDir[firstId] = -1;
-          } else if (dodgeDir[firstId] == 1 && dodgeDir[secondId] != -1) {
-            autoAnchor[secondId] = autoAnchor[secondId]! + delta(needed);
-            invalidate(secondId);
-            dodgeDir[secondId] = 1;
-          } else if (dodgeDir[secondId] == -1 && dodgeDir[firstId] != 1) {
-            autoAnchor[firstId] = autoAnchor[firstId]! + delta(-needed);
-            invalidate(firstId);
-            dodgeDir[firstId] = -1;
-          } else {
-            autoAnchor[firstId] = autoAnchor[firstId]! + delta(-needed / 2);
-            autoAnchor[secondId] = autoAnchor[secondId]! + delta(needed / 2);
-            invalidate(firstId);
-            invalidate(secondId);
-          }
-          anyMoved = true;
+          if (!restarted) break;
         }
       }
 
