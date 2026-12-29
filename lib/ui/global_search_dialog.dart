@@ -69,6 +69,7 @@ class _GlobalSearchDialogState extends State<GlobalSearchDialog> {
 
   @override
   void dispose() {
+    _requestSeq++;
     FocusManager.instance.removeEarlyKeyEventHandler(_handleInputKey);
     _timer?.cancel();
     _input.dispose();
@@ -105,6 +106,7 @@ class _GlobalSearchDialogState extends State<GlobalSearchDialog> {
         controller: widget.controller,
         query: query,
         filter: _filter,
+        isCancelled: () => !mounted || seq != _requestSeq,
       );
       if (!mounted || seq != _requestSeq) return;
       // 按各项目最佳命中的排名分组，键盘和列表共用同一顺序。

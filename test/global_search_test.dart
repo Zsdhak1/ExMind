@@ -1,5 +1,10 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:aether_ui/aether_ui.dart';
+import 'package:exmind/models/mind_map_project.dart';
 import 'package:exmind/models/mind_node.dart';
+import 'package:exmind/models/project_index.dart';
 
 import 'package:exmind/services/global_search_service.dart';
 import 'package:exmind/state/mind_map_controller.dart';
@@ -10,6 +15,111 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'models_and_controller_test.dart' show InMemoryStorageRepository;
+
+class _CountingStorageRepository extends InMemoryStorageRepository {
+  _CountingStorageRepository({
+    this.loadDelay = Duration.zero,
+    this.simulateJsonDecode = false,
+  });
+
+  final Duration loadDelay;
+  final bool simulateJsonDecode;
+  int loadCount = 0;
+  int inFlightLoads = 0;
+  int peakInFlightLoads = 0;
+  final List<String> loadedProjectIds = <String>[];
+  final Set<String> missingProjectIds = <String>{};
+  Future<void> Function(String projectId)? onLoadProject;
+
+  void resetMetrics() {
+    loadCount = 0;
+    inFlightLoads = 0;
+    peakInFlightLoads = 0;
+    loadedProjectIds.clear();
+  }
+
+  @override
+  Future<MindMapProject?> loadProject(String projectId) async {
+    loadCount++;
+    loadedProjectIds.add(projectId);
+    inFlightLoads++;
+    if (inFlightLoads > peakInFlightLoads) {
+      peakInFlightLoads = inFlightLoads;
+    }
+    try {
+      final hook = onLoadProject;
+      if (hook != null) {
+        await hook(projectId);
+      }
+      if (loadDelay > Duration.zero) {
+        await Future<void>.delayed(loadDelay);
+      }
+      if (missingProjectIds.contains(projectId)) {
+        return null;
+      }
+      final project = await super.loadProject(projectId);
+      if (project == null) return null;
+      if (!simulateJsonDecode) return project;
+      return MindMapProject.fromJson(
+        jsonDecode(jsonEncode(project.toJson())) as Map<String, dynamic>,
+      );
+    } finally {
+      inFlightLoads--;
+    }
+  }
+}
+
+Future<MindMapController> _createWorkspaceWithNonActiveProjects(
+  _CountingStorageRepository storage, {
+  required int nonActiveCount,
+}) async {
+  final now = DateTime.utc(2026, 12, 28, 12, 0);
+  final summaries = <ProjectSummary>[];
+  for (var i = 0; i <= nonActiveCount; i++) {
+    final id = 'proj_${i.toString().padLeft(2, '0')}';
+    final ts = now.add(Duration(seconds: i));
+    var project = MindMapProject.createEmpty(id: id, name: 'Project $i');
+    final nodes = Map<String, MindNode>.from(project.nodes);
+    final root = nodes[project.rootNodeId]!;
+    final childIds = <String>[];
+    for (var n = 0; n < 20; n++) {
+      final nid = 'n_${i}_$n';
+      childIds.add(nid);
+      nodes[nid] = MindNode(
+        id: nid,
+        parentId: root.id,
+        title: 'Topic $n in Project $i ${n == 5 ? "Orbit" : ""}',
+        note: 'Detailed note $n for workspace item $i',
+        createdAt: ts,
+        updatedAt: ts,
+      );
+    }
+    nodes[root.id] = root.copyWith(childrenIds: childIds, updatedAt: ts);
+    project = project.copyWith(
+      nodes: nodes,
+      updatedAt: ts,
+      sheets: [project.resolvedSheets.first.copyWith(nodes: nodes)],
+    );
+    await storage.saveProject(project);
+    summaries.add(
+      ProjectSummary(
+        id: id,
+        name: 'Project $i',
+        updatedAt: ts,
+        nodeCount: nodes.length,
+      ),
+    );
+  }
+  await storage.saveIndex(
+    ProjectIndex(lastActiveProjectId: 'proj_00', projects: summaries),
+  );
+  final controller = MindMapController(
+    storage: storage,
+    persistAppearance: false,
+  );
+  await controller.initialize();
+  return controller;
+}
 
 void main() {
   test('跨项目和画布搜索，区分字段、回收站与未保存编辑', () async {
@@ -201,5 +311,229 @@ void main() {
     await tester.pumpAndSettle();
     expect(input, findsNothing);
     expect(result, isNull);
+  });
+
+  test('超过24个非活动项目：二次搜索零读取、保护预览缓存、并发有界且排序一致', () async {
+    final storage = _CountingStorageRepository(
+      loadDelay: const Duration(milliseconds: 5),
+      simulateJsonDecode: true,
+    );
+    final controller = await _createWorkspaceWithNonActiveProjects(
+      storage,
+      nonActiveCount: 40,
+    );
+    addTearDown(controller.dispose);
+
+    // 1. 预热 24 个项目的预览缓存（恰好填满 BoundedLruCache(maxEntries: 24)）。
+    final previewIds = [
+      for (var i = 1; i <= 24; i++) 'proj_${i.toString().padLeft(2, '0')}',
+    ];
+    for (final id in previewIds) {
+      expect(await controller.loadProjectSnapshot(id), isNotNull);
+    }
+
+    // 2. 冷启动全局搜索：仅需读取未在预览缓存中的 16 个非活动项目，且并发有界（2..5）。
+    storage.resetMetrics();
+    final coldSw = Stopwatch()..start();
+    final coldHits = await GlobalSearchService.searchAllProjects(
+      controller: controller,
+      query: 'Orbit',
+    );
+    coldSw.stop();
+    final coldLoads = storage.loadCount;
+    final coldPeak = storage.peakInFlightLoads;
+    expect(coldHits, hasLength(41));
+    expect(coldLoads, 16);
+    expect(coldPeak, greaterThan(1));
+    expect(coldPeak, lessThanOrEqualTo(5));
+
+    // 3. 验证 24 个预览缓存条目未被 40 项目搜索驱逐。
+    storage.resetMetrics();
+    for (final id in previewIds) {
+      expect(await controller.loadProjectSnapshot(id), isNotNull);
+    }
+    expect(storage.loadCount, 0);
+
+    // 4. 重复全局搜索（热扫描）：0 次存储读取，且命中顺序和内容完全一致。
+    storage.resetMetrics();
+    final warmSw = Stopwatch()..start();
+    final warmHits = await GlobalSearchService.searchAllProjects(
+      controller: controller,
+      query: 'Orbit',
+    );
+    warmSw.stop();
+    expect(storage.loadCount, 0);
+    expect(warmHits.length, coldHits.length);
+    for (var i = 0; i < coldHits.length; i++) {
+      expect(warmHits[i].projectId, coldHits[i].projectId);
+      expect(warmHits[i].sheetId, coldHits[i].sheetId);
+      expect(warmHits[i].nodeId, coldHits[i].nodeId);
+      expect(warmHits[i].fieldLabel, coldHits[i].fieldLabel);
+      expect(warmHits[i].snippet, coldHits[i].snippet);
+      expect(warmHits[i].matchStart, coldHits[i].matchStart);
+      expect(warmHits[i].matchEnd, coldHits[i].matchEnd);
+      expect(warmHits[i].score, coldHits[i].score);
+    }
+
+    // 5. 全冷扫描基准（清空搜索缓存和预览缓存后重新冷扫 40 项目 + 热扫 40 项目）。
+    await controller.reloadWorkspaceFromStorage();
+    storage.resetMetrics();
+    final fullColdSw = Stopwatch()..start();
+    final fullColdHits = await GlobalSearchService.searchAllProjects(
+      controller: controller,
+      query: 'Orbit',
+    );
+    fullColdSw.stop();
+    final fullColdLoads = storage.loadCount;
+    final fullColdPeak = storage.peakInFlightLoads;
+    expect(fullColdHits, hasLength(41));
+    expect(fullColdLoads, 40);
+    expect(fullColdPeak, greaterThan(1));
+    expect(fullColdPeak, lessThanOrEqualTo(5));
+
+    storage.resetMetrics();
+    final fullWarmSw = Stopwatch()..start();
+    final fullWarmHits = await GlobalSearchService.searchAllProjects(
+      controller: controller,
+      query: 'Orbit',
+    );
+    fullWarmSw.stop();
+    expect(storage.loadCount, 0);
+    expect(fullWarmHits, hasLength(41));
+
+    // ignore: avoid_print
+    print(
+      'AFTER: fullColdLoads=$fullColdLoads fullColdMs=${fullColdSw.elapsedMilliseconds} '
+      'peakConcurrency=$fullColdPeak warmLoads=${storage.loadCount} '
+      'warmMs=${fullWarmSw.elapsedMilliseconds}',
+    );
+  });
+
+  test('损坏或缺失快照不永久缓存 null，且删除/重载/更新会失效旧缓存', () async {
+    final storage = _CountingStorageRepository();
+    final controller = await _createWorkspaceWithNonActiveProjects(
+      storage,
+      nonActiveCount: 3,
+    );
+    addTearDown(controller.dispose);
+
+    storage.missingProjectIds.add('proj_02');
+    final firstHits = await GlobalSearchService.searchAllProjects(
+      controller: controller,
+      query: 'Orbit',
+    );
+    expect(firstHits.any((h) => h.projectId == 'proj_02'), isFalse);
+
+    // 恢复缺失文件后，下次搜索应能重新加载并命中 proj_02。
+    storage.missingProjectIds.remove('proj_02');
+    storage.resetMetrics();
+    final secondHits = await GlobalSearchService.searchAllProjects(
+      controller: controller,
+      query: 'Orbit',
+    );
+    expect(secondHits.any((h) => h.projectId == 'proj_02'), isTrue);
+    expect(storage.loadedProjectIds, ['proj_02']);
+
+    // 删除 proj_03 后缓存被清理且不再出现在结果中。
+    await controller.deleteProject('proj_03');
+    storage.resetMetrics();
+    final afterDelete = await GlobalSearchService.searchAllProjects(
+      controller: controller,
+      query: 'Orbit',
+    );
+    expect(afterDelete.any((h) => h.projectId == 'proj_03'), isFalse);
+    expect(storage.loadCount, 0);
+  });
+
+  test('isCancelled 置为 true 时立即停止后续项目加载并返回空列表', () async {
+    final storage = _CountingStorageRepository(
+      loadDelay: const Duration(milliseconds: 2),
+    );
+    final controller = await _createWorkspaceWithNonActiveProjects(
+      storage,
+      nonActiveCount: 40,
+    );
+    addTearDown(controller.dispose);
+
+    var cancelled = false;
+    storage.resetMetrics();
+    storage.onLoadProject = (_) async {
+      if (storage.loadCount >= 3) {
+        cancelled = true;
+      }
+    };
+
+    final hits = await GlobalSearchService.searchAllProjects(
+      controller: controller,
+      query: 'Orbit',
+      isCancelled: () => cancelled,
+    );
+
+    expect(hits, isEmpty);
+    // 最多只有首批并发 worker（<=5）启动，后续项目不会被读取。
+    expect(storage.loadCount, lessThan(15));
+  });
+
+  testWidgets('关闭搜索对话框时中止正在进行的跨项目扫描', (tester) async {
+    final storage = _CountingStorageRepository();
+    final controller = await _createWorkspaceWithNonActiveProjects(
+      storage,
+      nonActiveCount: 30,
+    );
+    addTearDown(controller.dispose);
+
+    final gate = Completer<void>();
+    storage.resetMetrics();
+    storage.onLoadProject = (_) async {
+      if (!gate.isCompleted) {
+        await gate.future;
+      }
+    };
+
+    final theme = AppTheme.aetherData(brightness: Brightness.light);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.enhanceMaterialTheme(theme.toThemeData()),
+        builder: (context, child) => AetherTheme(
+          data: theme,
+          child: AetherOverlayHost(child: child!),
+        ),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => AetherButton(
+              label: '打开',
+              onPressed: () {
+                unawaited(
+                  showGlobalSearchDialog(
+                    context,
+                    controller: controller,
+                    initialQuery: 'Orbit',
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('打开'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    // 首批并发 worker 正在等待 gate。
+    final loadsBeforeClose = storage.loadCount;
+    expect(loadsBeforeClose, greaterThan(0));
+    expect(loadsBeforeClose, lessThanOrEqualTo(5));
+
+    // 在扫描完成前关闭对话框，然后释放 gate。
+    await tester.tap(find.bySemanticsLabel('关闭搜索'));
+    await tester.pumpAndSettle();
+    gate.complete();
+    await tester.pumpAndSettle();
+
+    // 对话框已销毁，不应继续发起剩余项目的读取，也不应抛出异常。
+    expect(storage.loadCount, loadsBeforeClose);
+    expect(tester.takeException(), isNull);
   });
 }
