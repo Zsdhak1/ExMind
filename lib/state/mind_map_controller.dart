@@ -75,7 +75,7 @@ enum NodeAlignment {
   distributeVertical,
 }
 
-/// 待用户审阅的 AI 新增节点批次（支持画布上全部接受 / 仅保留选中 / 全部拒绝）。
+/// 待用户审阅的 AI / MCP 变更批次（支持画布上全部接受 / 仅保留选中 / 全部拒绝）。
 class AiPendingReviewSession {
   AiPendingReviewSession({
     required this.projectId,
@@ -85,8 +85,17 @@ class AiPendingReviewSession {
     required Set<String> pendingNodeIds,
     required Set<String> keptNodeIds,
     required this.preSnapshot,
+    this.isFromMcp = false,
+    this.sourceLabel = 'AI 助手',
+    Set<String>? addedNodeIds,
+    Set<String> modifiedNodeIds = const <String>{},
   })  : pendingNodeIds = Set<String>.unmodifiable(pendingNodeIds),
-        keptNodeIds = Set<String>.unmodifiable(keptNodeIds);
+        keptNodeIds = Set<String>.unmodifiable(keptNodeIds),
+        addedNodeIds = Set<String>.unmodifiable(
+          addedNodeIds ??
+              pendingNodeIds.difference(modifiedNodeIds),
+        ),
+        modifiedNodeIds = Set<String>.unmodifiable(modifiedNodeIds);
 
   final String projectId;
   final String sheetId;
@@ -95,24 +104,69 @@ class AiPendingReviewSession {
   final Set<String> pendingNodeIds;
   final Set<String> keptNodeIds;
   final MindMapProject preSnapshot;
+  final bool isFromMcp;
+  final String sourceLabel;
+  final Set<String> addedNodeIds;
+  final Set<String> modifiedNodeIds;
 
   int get totalCount => pendingNodeIds.length;
   int get keptCount => keptNodeIds.length;
+  int get addedCount => addedNodeIds.length;
+  int get modifiedCount => modifiedNodeIds.length;
 
   AiPendingReviewSession copyWith({
     String? summary,
+    Set<String>? pendingNodeIds,
     Set<String>? keptNodeIds,
+    bool? isFromMcp,
+    String? sourceLabel,
+    Set<String>? addedNodeIds,
+    Set<String>? modifiedNodeIds,
   }) {
+    final nextModified = modifiedNodeIds ?? this.modifiedNodeIds;
+    final nextPending = pendingNodeIds ?? this.pendingNodeIds;
     return AiPendingReviewSession(
       projectId: projectId,
       sheetId: sheetId,
       parentNodeId: parentNodeId,
       summary: summary ?? this.summary,
-      pendingNodeIds: pendingNodeIds,
+      pendingNodeIds: nextPending,
       keptNodeIds: keptNodeIds ?? this.keptNodeIds,
       preSnapshot: preSnapshot,
+      isFromMcp: isFromMcp ?? this.isFromMcp,
+      sourceLabel: sourceLabel ?? this.sourceLabel,
+      addedNodeIds: addedNodeIds ??
+          (pendingNodeIds == null && modifiedNodeIds == null
+              ? this.addedNodeIds
+              : nextPending.difference(nextModified)),
+      modifiedNodeIds: nextModified,
     );
   }
+}
+
+/// 后台项目/非活动画布收到 MCP 写入且请求审阅时，记录在 Agent 任务控制中心的待审阅徽标。
+class McpPendingReviewBadge {
+  McpPendingReviewBadge({
+    required this.projectId,
+    required this.projectName,
+    required this.sheetId,
+    required this.sheetTitle,
+    required this.summary,
+    required this.sourceLabel,
+    required Set<String> nodeIds,
+    required this.updatedAt,
+  }) : nodeIds = Set<String>.unmodifiable(nodeIds);
+
+  final String projectId;
+  final String projectName;
+  final String sheetId;
+  final String sheetTitle;
+  final String summary;
+  final String sourceLabel;
+  final Set<String> nodeIds;
+  final DateTime updatedAt;
+
+  String get key => '$projectId::$sheetId';
 }
 
 /// AI 画布协作动效事件类型（驱动独立 GPU 动效层，不污染撤销栈与主模型）。
@@ -225,6 +279,7 @@ class MindMapController extends ChangeNotifier {
   static const String _prefAiConfigV2 = 'exmind.ai.config_v2';
   static const String _prefMcpEnabled = 'exmind.mcp.enabled';
   static const String _prefMcpPort = 'exmind.mcp.port';
+  static const String _prefMcpStageReview = 'exmind.mcp.stage_review';
   static const String _prefCustomTemplates = 'exmind.templates.custom';
   static const String _prefGitHubSyncConfig = 'exmind.github.syncConfig';
   static const String _prefOnboardingCompleted = 'exmind.onboarding.completed';
@@ -498,6 +553,9 @@ class MindMapController extends ChangeNotifier {
       );
   bool _mcpEnabled = true;
   int _mcpPort = HarnessBridgeService.defaultPort;
+  bool _mcpStageEditsForReview = false;
+  final Map<String, McpPendingReviewBadge> _pendingMcpReviewBadges =
+      <String, McpPendingReviewBadge>{};
   final String _bridgeBootId = 'boot_${_uuid.v4().substring(0, 8)}';
   int _bridgeRevision = 1;
   final Map<String, int> _projectRevisions = <String, int>{};
@@ -746,6 +804,19 @@ class MindMapController extends ChangeNotifier {
   bool get supportsHarnessJumpBack =>
       enableLocalBridge && _harnessBridge.supportsJumpBack;
   bool get mcpServerEnabled => _mcpEnabled;
+  bool get mcpStageEditsForReview => _mcpStageEditsForReview;
+  List<McpPendingReviewBadge> get pendingMcpReviewBadges =>
+      List<McpPendingReviewBadge>.unmodifiable(_pendingMcpReviewBadges.values);
+  McpPendingReviewBadge? pendingMcpReviewBadgeFor(
+    String projectId,
+    String sheetId,
+  ) =>
+      _pendingMcpReviewBadges['$projectId::$sheetId'];
+  void clearMcpPendingReviewBadge(String projectId, String sheetId) {
+    if (_pendingMcpReviewBadges.remove('$projectId::$sheetId') != null) {
+      _safeNotify();
+    }
+  }
   bool get hasCompletedOnboarding => _onboardingCompleted;
   bool get inspectorNotePreview => _inspectorNotePreview;
   int get mcpConfiguredPort => _mcpPort;

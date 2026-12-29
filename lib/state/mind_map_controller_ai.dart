@@ -1079,7 +1079,7 @@ extension MindMapControllerAi on MindMapController {
     _safeNotify();
   }
 
-  /// 全部接受当前待审阅的 AI 节点（保留节点并清除审阅态，撤销栈仍保留 preSnapshot）。
+  /// 全部接受当前待审阅的 AI / MCP 节点（保留节点并清除审阅态，撤销栈仍保留 preSnapshot）。
   void acceptAllPendingAiNodes() {
     final review = pendingAiReview;
     if (review == null) return;
@@ -1091,13 +1091,16 @@ extension MindMapControllerAi on MindMapController {
       sheetId: review.sheetId,
       parentNodeId: review.parentNodeId,
       nodeIds: acceptedIds,
-      sourceLabel: 'AI 助手',
+      sourceLabel: review.sourceLabel,
       actionSummary: '已接受',
+      isFromMcp: review.isFromMcp,
     );
     _safeNotify();
   }
 
-  /// 仅保留当前勾选的 AI 节点，其余待审阅节点从导图中移除（支持 Ctrl+Z 撤销筛选）。
+  /// 仅保留当前勾选的 AI / MCP 节点：
+  /// - 未勾选的新增节点从导图中移除；
+  /// - 未勾选的已修改节点恢复至 preSnapshot 中的原内容（支持 Ctrl+Z 撤销筛选）。
   void keepSelectedPendingAiNodes() {
     final review = pendingAiReview;
     final project = _activeProject;
@@ -1111,15 +1114,18 @@ extension MindMapControllerAi on MindMapController {
       return;
     }
 
-    final toRemove = review.pendingNodeIds.difference(review.keptNodeIds);
-    final expandedRemove = Set<String>.from(toRemove);
-    final stack = List<String>.from(toRemove);
+    final unchecked = review.pendingNodeIds.difference(review.keptNodeIds);
+    final addedToRemove = unchecked.intersection(review.addedNodeIds);
+    final modifiedToRevert = unchecked.intersection(review.modifiedNodeIds);
+
+    final expandedRemove = Set<String>.from(addedToRemove);
+    final stack = List<String>.from(addedToRemove);
     while (stack.isNotEmpty) {
       final id = stack.removeLast();
       final node = project.nodes[id];
       if (node == null) continue;
       for (final cid in node.childrenIds) {
-        if (review.pendingNodeIds.contains(cid) && expandedRemove.add(cid)) {
+        if (review.addedNodeIds.contains(cid) && expandedRemove.add(cid)) {
           stack.add(cid);
         }
       }
@@ -1129,6 +1135,18 @@ extension MindMapControllerAi on MindMapController {
     final updatedNodes = Map<String, MindNode>.from(project.nodes);
     for (final id in expandedRemove) {
       updatedNodes.remove(id);
+    }
+    for (final id in modifiedToRevert) {
+      final original = review.preSnapshot.nodes[id];
+      final current = updatedNodes[id];
+      if (original != null && current != null) {
+        updatedNodes[id] = original.copyWith(
+          childrenIds: current.childrenIds
+              .where((cid) => !expandedRemove.contains(cid))
+              .toList(),
+          updatedAt: now,
+        );
+      }
     }
     for (final entry in updatedNodes.entries.toList()) {
       final node = entry.value;
@@ -1152,14 +1170,18 @@ extension MindMapControllerAi on MindMapController {
     }
 
     final keptIds = review.keptNodeIds.toList(growable: false);
-    final rejectedIds = expandedRemove.toList(growable: false);
+    final rejectedIds = <String>{
+      ...expandedRemove,
+      ...modifiedToRevert,
+    }.toList(growable: false);
     emitAiCanvasEffect(
       kind: AiCanvasEffectKind.nodesRejected,
       projectId: review.projectId,
       sheetId: review.sheetId,
       parentNodeId: review.parentNodeId,
       nodeIds: rejectedIds,
-      sourceLabel: 'AI 助手',
+      sourceLabel: review.sourceLabel,
+      isFromMcp: review.isFromMcp,
     );
     _pendingAiReview = null;
     _commitMutation(
@@ -1172,14 +1194,15 @@ extension MindMapControllerAi on MindMapController {
         sheetId: review.sheetId,
         parentNodeId: review.parentNodeId,
         nodeIds: keptIds,
-        sourceLabel: 'AI 助手',
+        sourceLabel: review.sourceLabel,
+        isFromMcp: review.isFromMcp,
       );
     }
   }
 
-  /// 全部拒绝当前待审阅的 AI 节点：
+  /// 全部拒绝当前待审阅的 AI / MCP 变更：
   /// 若期间无其他编辑且位于同一画布，精确恢复 preSnapshot 且不留幽灵撤销记录；
-  /// 否则仅移除 pendingNodeIds 及其子孙，保留后续手动编辑。
+  /// 否则移除 addedNodeIds 及其子孙并回滚 modifiedNodeIds，保留后续手动编辑。
   void rejectAllPendingAiNodes() {
     final review = pendingAiReview;
     final project = _activeProject;
@@ -1190,7 +1213,8 @@ extension MindMapControllerAi on MindMapController {
       sheetId: review.sheetId,
       parentNodeId: review.parentNodeId,
       nodeIds: review.pendingNodeIds.toList(growable: false),
-      sourceLabel: 'AI 助手',
+      sourceLabel: review.sourceLabel,
+      isFromMcp: review.isFromMcp,
     );
     if (_undoStack.isNotEmpty &&
         identical(_undoStack.last, review.preSnapshot) &&
@@ -1216,8 +1240,8 @@ extension MindMapControllerAi on MindMapController {
       return;
     }
 
-    final expandedRemove = Set<String>.from(review.pendingNodeIds);
-    final stack = List<String>.from(review.pendingNodeIds);
+    final expandedRemove = Set<String>.from(review.addedNodeIds);
+    final stack = List<String>.from(review.addedNodeIds);
     while (stack.isNotEmpty) {
       final id = stack.removeLast();
       final node = project.nodes[id];
@@ -1233,6 +1257,18 @@ extension MindMapControllerAi on MindMapController {
     final updatedNodes = Map<String, MindNode>.from(project.nodes);
     for (final id in expandedRemove) {
       updatedNodes.remove(id);
+    }
+    for (final id in review.modifiedNodeIds) {
+      final original = review.preSnapshot.nodes[id];
+      final current = updatedNodes[id];
+      if (original != null && current != null) {
+        updatedNodes[id] = original.copyWith(
+          childrenIds: current.childrenIds
+              .where((cid) => !expandedRemove.contains(cid))
+              .toList(),
+          updatedAt: now,
+        );
+      }
     }
     for (final entry in updatedNodes.entries.toList()) {
       final node = entry.value;

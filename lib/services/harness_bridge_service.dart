@@ -31,6 +31,18 @@ class HarnessBridgeCallbacks {
     this.focusNode,
     this.toggleNodeDone,
     this.getRevisionInfo,
+    this.listResources,
+    this.searchNodes,
+    this.listSheets,
+    this.createSheet,
+    this.renameSheet,
+    this.deleteSheet,
+    this.upsertRelationship,
+    this.deleteRelationship,
+    this.upsertBoundary,
+    this.deleteBoundary,
+    this.upsertSummary,
+    this.deleteSummary,
   });
 
   final FutureOr<Map<String, dynamic>> Function() listProjects;
@@ -61,6 +73,29 @@ class HarnessBridgeCallbacks {
   final FutureOr<Map<String, dynamic>> Function(Map<String, dynamic> args)?
       toggleNodeDone;
   final Map<String, dynamic> Function()? getRevisionInfo;
+  final FutureOr<List<Map<String, dynamic>>> Function()? listResources;
+  final FutureOr<Map<String, dynamic>> Function(Map<String, dynamic> args)?
+      searchNodes;
+  final FutureOr<Map<String, dynamic>> Function(Map<String, dynamic> args)?
+      listSheets;
+  final FutureOr<Map<String, dynamic>> Function(Map<String, dynamic> args)?
+      createSheet;
+  final FutureOr<Map<String, dynamic>> Function(Map<String, dynamic> args)?
+      renameSheet;
+  final FutureOr<Map<String, dynamic>> Function(Map<String, dynamic> args)?
+      deleteSheet;
+  final FutureOr<Map<String, dynamic>> Function(Map<String, dynamic> args)?
+      upsertRelationship;
+  final FutureOr<Map<String, dynamic>> Function(Map<String, dynamic> args)?
+      deleteRelationship;
+  final FutureOr<Map<String, dynamic>> Function(Map<String, dynamic> args)?
+      upsertBoundary;
+  final FutureOr<Map<String, dynamic>> Function(Map<String, dynamic> args)?
+      deleteBoundary;
+  final FutureOr<Map<String, dynamic>> Function(Map<String, dynamic> args)?
+      upsertSummary;
+  final FutureOr<Map<String, dynamic>> Function(Map<String, dynamic> args)?
+      deleteSummary;
 }
 
 /// 反向跳转现场的执行结果。
@@ -175,7 +210,43 @@ class ExMindMcpProtocol {
     'focus_node',
     'node_toggle_done',
     'update_nodes',
+    'resources',
+    'get_map_snapshot',
+    'search_nodes',
+    'rich_nodes',
+    'sheets',
+    'annotations',
+    'staged_review',
   ];
+
+  static const List<String> _nodeKinds = <String>[
+    'topic',
+    'image',
+    'file',
+    'checklist',
+    'code',
+    'link',
+    'metric',
+    'callout',
+  ];
+
+  static List<Map<String, dynamic>> resourceTemplateDefinitions() {
+    return <Map<String, dynamic>>[
+      <String, dynamic>{
+        'uriTemplate': 'exmind://projects/{projectId}/sheets/{sheetId}',
+        'name': 'ExMind Sheet Snapshot',
+        'description': '读取指定项目和画布的完整节点树、富内容载荷与标注快照（JSON）。',
+        'mimeType': 'application/json',
+      },
+      <String, dynamic>{
+        'uriTemplate':
+            'exmind://projects/{projectId}/sheets/{sheetId}/nodes/{nodeId}',
+        'name': 'ExMind Node Context',
+        'description': '读取指定节点的完整上下文、富内容载荷、备注、自定义属性与 Harness 会话（JSON）。',
+        'mimeType': 'application/json',
+      },
+    ];
+  }
 
   /// 注入给连接本 MCP 的 Agent 的核心自举协作指引（随 initialize.instructions 返回）。
   static const String serverInstructions = '''
@@ -495,7 +566,7 @@ class ExMindMcpProtocol {
       <String, dynamic>{
         'name': 'add_child_nodes',
         'description':
-            '[拆分新子任务或扩展阶段计划时调用] 在指定父节点下批量新增子节点或可执行任务（支持递归 children、isTask、isDone、note，并自动跳过同名重复子节点）。',
+            '[拆分新子任务或扩展阶段计划时调用] 在指定父节点下批量新增子节点或富内容节点（支持递归 children、全部 8 种 kind、payload、note、isTask、isDone、dueDate、isDeliverable、customProps 与可选 stageForReview 审阅暂存）。任一项无效则整批回滚。',
         'inputSchema': <String, dynamic>{
           'type': 'object',
           'required': <String>['nodes'],
@@ -516,6 +587,10 @@ class ExMindMcpProtocol {
               'type': 'integer',
               'description': '可选乐观锁版本号',
             },
+            'stageForReview': <String, dynamic>{
+              'type': 'boolean',
+              'description': '可选：为 true 时在活动画布进入审阅暂存条；后台项目不暂存而是记录任务控制中心待审阅徽标',
+            },
             'nodes': <String, dynamic>{
               'type': 'array',
               'description': '待新增的子节点列表',
@@ -524,9 +599,28 @@ class ExMindMcpProtocol {
                 'required': <String>['title'],
                 'properties': <String, dynamic>{
                   'title': <String, dynamic>{'type': 'string'},
+                  'kind': <String, dynamic>{
+                    'type': 'string',
+                    'enum': _nodeKinds,
+                    'description': '节点类型，默认 topic',
+                  },
+                  'payload': <String, dynamic>{
+                    'type': 'object',
+                    'description': '富内容节点载荷（checklistItems/codeLanguage/codeContent/linkUrl/metricValue/calloutTone 等）',
+                  },
+                  'isContentCollapsed': <String, dynamic>{'type': 'boolean'},
                   'note': <String, dynamic>{'type': 'string'},
                   'isTask': <String, dynamic>{'type': 'boolean'},
                   'isDone': <String, dynamic>{'type': 'boolean'},
+                  'dueDate': <String, dynamic>{
+                    'type': 'string',
+                    'description': 'ISO 日期 YYYY-MM-DD',
+                  },
+                  'isDeliverable': <String, dynamic>{'type': 'boolean'},
+                  'customProps': <String, dynamic>{
+                    'type': 'object',
+                    'additionalProperties': <String, dynamic>{'type': 'string'},
+                  },
                   'children': <String, dynamic>{'type': 'array'},
                 },
               },
@@ -536,8 +630,8 @@ class ExMindMcpProtocol {
       },
       <String, dynamic>{
         'name': 'update_nodes',
-        'description': '在同一画布按顺序批量改名、移动子树、调整同级顺序或折叠。'
-            '先读取 get_node_context 的 projectRevision。任一项无效则整批不生效。',
+        'description': '在同一画布按顺序批量改名、移动子树、调整同级顺序、折叠或编辑富内容节点类型/载荷/备注/任务/截止日期/核心交付物/自定义属性。'
+            '先读取 get_node_context 或 get_map_snapshot 的 projectRevision。任一项无效则整批不生效。',
         'inputSchema': {
           'type': 'object',
           'required': ['projectId', 'sheetId', 'expectedRevision', 'updates'],
@@ -547,6 +641,10 @@ class ExMindMcpProtocol {
             'expectedRevision': {
               'type': 'integer',
               'description': '目标项目的 projectRevision，非全局 revision',
+            },
+            'stageForReview': {
+              'type': 'boolean',
+              'description': '可选：为 true 时在活动画布进入审阅暂存条',
             },
             'updates': {
               'type': 'array',
@@ -569,9 +667,262 @@ class ExMindMcpProtocol {
                     'description': '移出原位置后的从零开始的插入位置，省略 parentId 时在同级排序。',
                   },
                   'isCollapsed': {'type': 'boolean'},
+                  'kind': {
+                    'type': 'string',
+                    'enum': _nodeKinds,
+                  },
+                  'payload': {
+                    'type': ['object', 'null'],
+                  },
+                  'isContentCollapsed': {'type': 'boolean'},
+                  'note': {'type': 'string'},
+                  'isTask': {'type': 'boolean'},
+                  'isDone': {'type': 'boolean'},
+                  'dueDate': {
+                    'type': ['string', 'null'],
+                    'description': 'ISO 日期 YYYY-MM-DD，传 null 或空字符串可清除',
+                  },
+                  'isDeliverable': {'type': 'boolean'},
+                  'customProps': {
+                    'type': 'object',
+                    'additionalProperties': {'type': 'string'},
+                  },
                 },
               },
             },
+          },
+        },
+      },
+      <String, dynamic>{
+        'name': 'get_map_snapshot',
+        'description':
+            '读取指定项目与画布的完整节点树、富内容载荷、任务进度及标注（联系线、外框、概要）快照，不切换当前活动视图。',
+        'inputSchema': <String, dynamic>{
+          'type': 'object',
+          'properties': <String, dynamic>{
+            'projectId': <String, dynamic>{
+              'type': 'string',
+              'description': '目标项目 ID（可选，留空默认当前活动项目）',
+            },
+            'sheetId': <String, dynamic>{
+              'type': 'string',
+              'description': '目标画布 ID（可选，留空默认项目活动画布）',
+            },
+          },
+        },
+      },
+      <String, dynamic>{
+        'name': 'search_nodes',
+        'description':
+            '跨所有活跃项目与画布检索节点，支持按标题/备注关键字、kind、isTask、isDone、isDeliverable、customProps 和 harnessStatus 过滤，不切换当前活动视图。',
+        'inputSchema': <String, dynamic>{
+          'type': 'object',
+          'properties': <String, dynamic>{
+            'query': <String, dynamic>{
+              'type': 'string',
+              'description': '匹配节点标题、备注或自定义属性值的关键字（不区分大小写）',
+            },
+            'projectId': <String, dynamic>{
+              'type': 'string',
+              'description': '可选：限定项目 ID',
+            },
+            'sheetId': <String, dynamic>{
+              'type': 'string',
+              'description': '可选：限定画布 ID',
+            },
+            'kind': <String, dynamic>{
+              'type': 'string',
+              'enum': _nodeKinds,
+              'description': '可选：按节点类型过滤',
+            },
+            'isTask': <String, dynamic>{'type': 'boolean'},
+            'isDone': <String, dynamic>{'type': 'boolean'},
+            'isDeliverable': <String, dynamic>{'type': 'boolean'},
+            'customProps': <String, dynamic>{
+              'type': 'object',
+              'additionalProperties': <String, dynamic>{'type': 'string'},
+              'description': '可选：匹配指定自定义属性键值对',
+            },
+            'harnessStatus': <String, dynamic>{
+              'type': 'string',
+              'enum': <String>[
+                'running',
+                'waiting',
+                'done',
+                'error',
+                'idle',
+                'bound',
+                'unbound',
+              ],
+              'description': '可选：按外部会话绑定状态过滤',
+            },
+            'limit': <String, dynamic>{
+              'type': 'integer',
+              'minimum': 1,
+              'maximum': 200,
+              'description': '最大返回条数，默认 50',
+            },
+          },
+        },
+      },
+      <String, dynamic>{
+        'name': 'list_sheets',
+        'description': '列出指定项目下的全部画布及其节点与标注计数。',
+        'inputSchema': <String, dynamic>{
+          'type': 'object',
+          'properties': <String, dynamic>{
+            'projectId': <String, dynamic>{
+              'type': 'string',
+              'description': '目标项目 ID（可选，留空默认当前活动项目）',
+            },
+          },
+        },
+      },
+      <String, dynamic>{
+        'name': 'create_sheet',
+        'description': '在指定项目下创建新画布（支持 expectedRevision 乐观锁），后台项目不切换当前活动视图。',
+        'inputSchema': <String, dynamic>{
+          'type': 'object',
+          'required': <String>['title'],
+          'properties': <String, dynamic>{
+            'projectId': <String, dynamic>{'type': 'string'},
+            'title': <String, dynamic>{'type': 'string', 'minLength': 1},
+            'expectedRevision': <String, dynamic>{'type': 'integer'},
+            'switchToSheet': <String, dynamic>{
+              'type': 'boolean',
+              'description': '仅对当前活动项目生效，为 true 时切换至新建画布（默认 false）',
+            },
+          },
+        },
+      },
+      <String, dynamic>{
+        'name': 'rename_sheet',
+        'description': '重命名指定项目下的画布（支持 expectedRevision 乐观锁）。',
+        'inputSchema': <String, dynamic>{
+          'type': 'object',
+          'required': <String>['sheetId', 'title'],
+          'properties': <String, dynamic>{
+            'projectId': <String, dynamic>{'type': 'string'},
+            'sheetId': <String, dynamic>{'type': 'string', 'minLength': 1},
+            'title': <String, dynamic>{'type': 'string', 'minLength': 1},
+            'expectedRevision': <String, dynamic>{'type': 'integer'},
+          },
+        },
+      },
+      <String, dynamic>{
+        'name': 'delete_sheet',
+        'description': '删除指定项目下的画布（项目至少保留 1 张画布，支持 expectedRevision 乐观锁）。',
+        'inputSchema': <String, dynamic>{
+          'type': 'object',
+          'required': <String>['sheetId'],
+          'properties': <String, dynamic>{
+            'projectId': <String, dynamic>{'type': 'string'},
+            'sheetId': <String, dynamic>{'type': 'string', 'minLength': 1},
+            'expectedRevision': <String, dynamic>{'type': 'integer'},
+          },
+        },
+      },
+      <String, dynamic>{
+        'name': 'upsert_relationship',
+        'description': '在画布内创建或更新跨分支联系线（MindRelationship）。传入 relationshipId 时更新，否则新建。',
+        'inputSchema': <String, dynamic>{
+          'type': 'object',
+          'properties': <String, dynamic>{
+            'projectId': <String, dynamic>{'type': 'string'},
+            'sheetId': <String, dynamic>{'type': 'string'},
+            'expectedRevision': <String, dynamic>{'type': 'integer'},
+            'stageForReview': <String, dynamic>{'type': 'boolean'},
+            'relationshipId': <String, dynamic>{'type': 'string'},
+            'sourceNodeId': <String, dynamic>{'type': 'string'},
+            'targetNodeId': <String, dynamic>{'type': 'string'},
+            'label': <String, dynamic>{'type': 'string'},
+            'colorHex': <String, dynamic>{'type': ['string', 'null']},
+            'dashed': <String, dynamic>{'type': 'boolean'},
+          },
+        },
+      },
+      <String, dynamic>{
+        'name': 'delete_relationship',
+        'description': '删除画布内指定 ID 的跨分支联系线。',
+        'inputSchema': <String, dynamic>{
+          'type': 'object',
+          'required': <String>['relationshipId'],
+          'properties': <String, dynamic>{
+            'projectId': <String, dynamic>{'type': 'string'},
+            'sheetId': <String, dynamic>{'type': 'string'},
+            'expectedRevision': <String, dynamic>{'type': 'integer'},
+            'stageForReview': <String, dynamic>{'type': 'boolean'},
+            'relationshipId': <String, dynamic>{'type': 'string', 'minLength': 1},
+          },
+        },
+      },
+      <String, dynamic>{
+        'name': 'upsert_boundary',
+        'description': '在画布内创建或更新节点外框分组（MindBoundary）。传入 boundaryId 时更新，否则新建。',
+        'inputSchema': <String, dynamic>{
+          'type': 'object',
+          'properties': <String, dynamic>{
+            'projectId': <String, dynamic>{'type': 'string'},
+            'sheetId': <String, dynamic>{'type': 'string'},
+            'expectedRevision': <String, dynamic>{'type': 'integer'},
+            'stageForReview': <String, dynamic>{'type': 'boolean'},
+            'boundaryId': <String, dynamic>{'type': 'string'},
+            'nodeIds': <String, dynamic>{
+              'type': 'array',
+              'items': <String, dynamic>{'type': 'string'},
+            },
+            'title': <String, dynamic>{'type': 'string'},
+            'colorHex': <String, dynamic>{'type': ['string', 'null']},
+          },
+        },
+      },
+      <String, dynamic>{
+        'name': 'delete_boundary',
+        'description': '删除画布内指定 ID 的节点外框。',
+        'inputSchema': <String, dynamic>{
+          'type': 'object',
+          'required': <String>['boundaryId'],
+          'properties': <String, dynamic>{
+            'projectId': <String, dynamic>{'type': 'string'},
+            'sheetId': <String, dynamic>{'type': 'string'},
+            'expectedRevision': <String, dynamic>{'type': 'integer'},
+            'stageForReview': <String, dynamic>{'type': 'boolean'},
+            'boundaryId': <String, dynamic>{'type': 'string', 'minLength': 1},
+          },
+        },
+      },
+      <String, dynamic>{
+        'name': 'upsert_summary',
+        'description': '在画布内创建或更新同级节点花括号概要（MindSummary）。传入 summaryId 时更新，否则新建。',
+        'inputSchema': <String, dynamic>{
+          'type': 'object',
+          'properties': <String, dynamic>{
+            'projectId': <String, dynamic>{'type': 'string'},
+            'sheetId': <String, dynamic>{'type': 'string'},
+            'expectedRevision': <String, dynamic>{'type': 'integer'},
+            'stageForReview': <String, dynamic>{'type': 'boolean'},
+            'summaryId': <String, dynamic>{'type': 'string'},
+            'childIds': <String, dynamic>{
+              'type': 'array',
+              'items': <String, dynamic>{'type': 'string'},
+            },
+            'title': <String, dynamic>{'type': 'string'},
+            'colorHex': <String, dynamic>{'type': ['string', 'null']},
+          },
+        },
+      },
+      <String, dynamic>{
+        'name': 'delete_summary',
+        'description': '删除画布内指定 ID 的节点概要。',
+        'inputSchema': <String, dynamic>{
+          'type': 'object',
+          'required': <String>['summaryId'],
+          'properties': <String, dynamic>{
+            'projectId': <String, dynamic>{'type': 'string'},
+            'sheetId': <String, dynamic>{'type': 'string'},
+            'expectedRevision': <String, dynamic>{'type': 'integer'},
+            'stageForReview': <String, dynamic>{'type': 'boolean'},
+            'summaryId': <String, dynamic>{'type': 'string', 'minLength': 1},
           },
         },
       },
@@ -652,6 +1003,7 @@ class ExMindMcpProtocol {
           'capabilities': <String, dynamic>{
             'tools': <String, dynamic>{'listChanged': false},
             'prompts': <String, dynamic>{'listChanged': false},
+            'resources': <String, dynamic>{'listChanged': false},
           },
           'serverInfo': <String, dynamic>{
             'name': serverName,
@@ -664,9 +1016,24 @@ class ExMindMcpProtocol {
       case 'tools/list':
         return _rpcResult(id, <String, dynamic>{
           'tools': toolDefinitions()
-              .where((t) => t['name'] != 'update_nodes' || callbacks.updateNodes != null)
+              .where((t) => _isToolEnabled(t['name'] as String, callbacks))
               .toList(),
         });
+      case 'resources/list':
+        final resources = await _listResources(callbacks);
+        return _rpcResult(id, <String, dynamic>{
+          'resources': resources,
+        });
+      case 'resources/templates/list':
+        return _rpcResult(id, <String, dynamic>{
+          'resourceTemplates': resourceTemplateDefinitions(),
+        });
+      case 'resources/read':
+        final uri = (params['uri'] as String?)?.trim();
+        if (uri == null || uri.isEmpty) {
+          return _rpcError(id, -32602, 'Missing resource uri');
+        }
+        return await _handleResourceRead(id, uri, callbacks);
       case 'prompts/list':
         return _rpcResult(id, <String, dynamic>{
           'prompts': promptDefinitions(),
@@ -696,6 +1063,119 @@ class ExMindMcpProtocol {
       default:
         return _rpcError(id, -32601, 'Method not found: $method');
     }
+  }
+
+  static bool _isToolEnabled(String name, HarnessBridgeCallbacks callbacks) {
+    return switch (name) {
+      'update_nodes' => callbacks.updateNodes != null,
+      'get_map_snapshot' => callbacks.getMapSnapshot != null,
+      'search_nodes' => callbacks.searchNodes != null,
+      'list_sheets' => callbacks.listSheets != null,
+      'create_sheet' => callbacks.createSheet != null,
+      'rename_sheet' => callbacks.renameSheet != null,
+      'delete_sheet' => callbacks.deleteSheet != null,
+      'upsert_relationship' => callbacks.upsertRelationship != null,
+      'delete_relationship' => callbacks.deleteRelationship != null,
+      'upsert_boundary' => callbacks.upsertBoundary != null,
+      'delete_boundary' => callbacks.deleteBoundary != null,
+      'upsert_summary' => callbacks.upsertSummary != null,
+      'delete_summary' => callbacks.deleteSummary != null,
+      _ => true,
+    };
+  }
+
+  static Future<List<Map<String, dynamic>>> _listResources(
+    HarnessBridgeCallbacks callbacks,
+  ) async {
+    if (callbacks.listResources != null) {
+      return await callbacks.listResources!();
+    }
+    final listPayload = await callbacks.listProjects();
+    final resources = <Map<String, dynamic>>[
+      <String, dynamic>{
+        'uri': 'exmind://projects',
+        'name': 'ExMind Projects',
+        'description': '所有活跃导图项目及当前活动项目大纲（JSON）',
+        'mimeType': 'application/json',
+      },
+    ];
+    final activeProjectId = listPayload['activeProjectId'] as String?;
+    final activeProjectName = listPayload['activeProjectName'] as String? ?? '';
+    final activeSheets = listPayload['activeSheets'];
+    if (activeProjectId != null &&
+        activeProjectId.isNotEmpty &&
+        activeSheets is List) {
+      for (final rawSheet in activeSheets) {
+        if (rawSheet is! Map<String, dynamic>) continue;
+        final sheetId = rawSheet['id'] as String?;
+        final sheetTitle = rawSheet['title'] as String? ?? sheetId ?? '';
+        if (sheetId == null || sheetId.isEmpty) continue;
+        resources.add(<String, dynamic>{
+          'uri': 'exmind://projects/$activeProjectId/sheets/$sheetId',
+          'name': activeProjectName.isEmpty
+              ? sheetTitle
+              : '$activeProjectName / $sheetTitle',
+          'description': '画布完整快照（JSON）',
+          'mimeType': 'application/json',
+        });
+      }
+    }
+    return resources;
+  }
+
+  static Future<Map<String, dynamic>> _handleResourceRead(
+    Object? id,
+    String rawUri,
+    HarnessBridgeCallbacks callbacks,
+  ) async {
+    final uri = Uri.tryParse(rawUri);
+    if (uri == null || uri.scheme != 'exmind' || uri.host != 'projects') {
+      return _rpcError(id, -32602, 'Unsupported resource URI: $rawUri');
+    }
+    final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+    Map<String, dynamic> payload;
+    if (segments.isEmpty) {
+      payload = await callbacks.listProjects();
+    } else if (segments.length == 3 && segments[1] == 'sheets') {
+      final projectId = Uri.decodeComponent(segments[0]);
+      final sheetId = Uri.decodeComponent(segments[2]);
+      if (callbacks.getMapSnapshot == null) {
+        return _rpcError(id, -32601, 'Sheet snapshot resource is unavailable');
+      }
+      payload = await callbacks.getMapSnapshot!(projectId, sheetId);
+    } else if (segments.length == 5 &&
+        segments[1] == 'sheets' &&
+        segments[3] == 'nodes') {
+      final projectId = Uri.decodeComponent(segments[0]);
+      final sheetId = Uri.decodeComponent(segments[2]);
+      final nodeId = Uri.decodeComponent(segments[4]);
+      payload = callbacks.getNodeContextWithArgs != null
+          ? await callbacks.getNodeContextWithArgs!(<String, dynamic>{
+              'projectId': projectId,
+              'sheetId': sheetId,
+              'nodeId': nodeId,
+            })
+          : await callbacks.getNodeContext(nodeId);
+    } else {
+      return _rpcError(id, -32602, 'Unsupported resource URI: $rawUri');
+    }
+
+    if (payload['ok'] == false) {
+      return _rpcError(
+        id,
+        -32602,
+        (payload['error'] ?? 'Resource not found: $rawUri').toString(),
+      );
+    }
+    return _rpcResult(id, <String, dynamic>{
+      'contents': <Map<String, dynamic>>[
+        <String, dynamic>{
+          'uri': rawUri,
+          'mimeType': 'application/json',
+          'text': const JsonEncoder.withIndent('  ').convert(payload),
+        },
+      ],
+    });
   }
 
   static String? _buildNextStepHint(
@@ -765,7 +1245,94 @@ class ExMindMcpProtocol {
         'add_child_nodes' => await callbacks.addChildNodes(args),
         'update_nodes' => callbacks.updateNodes != null
             ? await callbacks.updateNodes!(args)
-            : {'ok': false, 'code': 'UNSUPPORTED', 'error': '当前服务不支持节点重排'},
+            : {'ok': false, 'code': 'UNSUPPORTED', 'error': '当前服务不支持节点编辑'},
+        'get_map_snapshot' => callbacks.getMapSnapshot != null
+            ? await callbacks.getMapSnapshot!(
+                args['projectId'] as String?,
+                args['sheetId'] as String?,
+              )
+            : <String, dynamic>{
+                'ok': false,
+                'code': 'UNSUPPORTED',
+                'error': '当前服务端未启用 get_map_snapshot',
+              },
+        'search_nodes' => callbacks.searchNodes != null
+            ? await callbacks.searchNodes!(args)
+            : <String, dynamic>{
+                'ok': false,
+                'code': 'UNSUPPORTED',
+                'error': '当前服务端未启用 search_nodes',
+              },
+        'list_sheets' => callbacks.listSheets != null
+            ? await callbacks.listSheets!(args)
+            : <String, dynamic>{
+                'ok': false,
+                'code': 'UNSUPPORTED',
+                'error': '当前服务端未启用 list_sheets',
+              },
+        'create_sheet' => callbacks.createSheet != null
+            ? await callbacks.createSheet!(args)
+            : <String, dynamic>{
+                'ok': false,
+                'code': 'UNSUPPORTED',
+                'error': '当前服务端未启用 create_sheet',
+              },
+        'rename_sheet' => callbacks.renameSheet != null
+            ? await callbacks.renameSheet!(args)
+            : <String, dynamic>{
+                'ok': false,
+                'code': 'UNSUPPORTED',
+                'error': '当前服务端未启用 rename_sheet',
+              },
+        'delete_sheet' => callbacks.deleteSheet != null
+            ? await callbacks.deleteSheet!(args)
+            : <String, dynamic>{
+                'ok': false,
+                'code': 'UNSUPPORTED',
+                'error': '当前服务端未启用 delete_sheet',
+              },
+        'upsert_relationship' => callbacks.upsertRelationship != null
+            ? await callbacks.upsertRelationship!(args)
+            : <String, dynamic>{
+                'ok': false,
+                'code': 'UNSUPPORTED',
+                'error': '当前服务端未启用 upsert_relationship',
+              },
+        'delete_relationship' => callbacks.deleteRelationship != null
+            ? await callbacks.deleteRelationship!(args)
+            : <String, dynamic>{
+                'ok': false,
+                'code': 'UNSUPPORTED',
+                'error': '当前服务端未启用 delete_relationship',
+              },
+        'upsert_boundary' => callbacks.upsertBoundary != null
+            ? await callbacks.upsertBoundary!(args)
+            : <String, dynamic>{
+                'ok': false,
+                'code': 'UNSUPPORTED',
+                'error': '当前服务端未启用 upsert_boundary',
+              },
+        'delete_boundary' => callbacks.deleteBoundary != null
+            ? await callbacks.deleteBoundary!(args)
+            : <String, dynamic>{
+                'ok': false,
+                'code': 'UNSUPPORTED',
+                'error': '当前服务端未启用 delete_boundary',
+              },
+        'upsert_summary' => callbacks.upsertSummary != null
+            ? await callbacks.upsertSummary!(args)
+            : <String, dynamic>{
+                'ok': false,
+                'code': 'UNSUPPORTED',
+                'error': '当前服务端未启用 upsert_summary',
+              },
+        'delete_summary' => callbacks.deleteSummary != null
+            ? await callbacks.deleteSummary!(args)
+            : <String, dynamic>{
+                'ok': false,
+                'code': 'UNSUPPORTED',
+                'error': '当前服务端未启用 delete_summary',
+              },
         'find_binding_by_session' => callbacks.findBindings != null
             ? await callbacks.findBindings!(args)
             : <String, dynamic>{

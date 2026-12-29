@@ -3490,6 +3490,44 @@ class _SettingsPageState extends State<SettingsPage> {
                 ],
               ),
             ),
+            const SizedBox(height: 10),
+            _buildSubSectionLabel('写入审阅策略', colors),
+            _buildSectionCard(
+              padding: const EdgeInsets.all(14),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 2,
+                      children: [
+                        Text(
+                          'MCP 写入默认进入画布审阅',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w500,
+                            color: colors.onSurface,
+                          ),
+                        ),
+                        Text(
+                          '开启后，外部 Agent 对当前画布的增改将先显示审阅浮条；后台项目变更则在任务控制中心记录待审阅徽标',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  AetherSwitch(
+                    key: const ValueKey('settings_mcp_stage_review_switch'),
+                    value: ctrl.mcpStageEditsForReview,
+                    onChanged: ctrl.setMcpStageEditsForReview,
+                  ),
+                ],
+              ),
+            ),
           ],
         );
       },

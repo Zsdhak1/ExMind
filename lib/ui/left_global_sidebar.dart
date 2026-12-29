@@ -7,9 +7,9 @@ import '../canvas/markdown_node_content.dart';
 import '../models/mind_map_project.dart';
 import '../models/mind_node.dart';
 import '../services/attachment_service.dart';
-import '../services/harness_bridge_service.dart';
 import '../state/mind_map_controller.dart';
 import '../theme/node_palette.dart';
+import 'agent_mission_control_panel.dart';
 import 'exmind_tooltip.dart';
 
 /// 左侧可收起全局导航栏（三标签：大纲 / AI 监视 / 资料），与右侧检视器对称共享 AetherUI 视觉规范。
@@ -21,6 +21,7 @@ class LeftGlobalSidebar extends StatelessWidget {
     required this.onTabChanged,
     required this.onClose,
     required this.onFocusNode,
+    this.onJumpToTarget,
     required this.onStartEditNode,
     required this.onOpenNodeDetails,
     required this.onJumpBackHarness,
@@ -38,6 +39,11 @@ class LeftGlobalSidebar extends StatelessWidget {
   final ValueChanged<int> onTabChanged;
   final VoidCallback onClose;
   final ValueChanged<String> onFocusNode;
+  final FutureOr<void> Function(
+    String projectId,
+    String sheetId,
+    String nodeId,
+  )? onJumpToTarget;
   final ValueChanged<String> onStartEditNode;
   final ValueChanged<String> onOpenNodeDetails;
   final ValueChanged<String> onJumpBackHarness;
@@ -108,12 +114,27 @@ class LeftGlobalSidebar extends StatelessWidget {
             child: project == null
                 ? const Center(child: AetherBusyIndicator(size: 24))
                 : switch (tabIndex) {
-                    1 => _AiMonitorTab(
+                    1 => AgentMissionControlPanel(
                         controller: controller,
-                        project: project,
-                        onFocusNode: onFocusNode,
+                        onJumpToTarget: (projectId, sheetId, nodeId) async {
+                          if (onJumpToTarget != null) {
+                            await onJumpToTarget!(projectId, sheetId, nodeId);
+                          } else {
+                            if (projectId.isNotEmpty &&
+                                controller.activeProject?.id != projectId) {
+                              await controller.switchProject(projectId);
+                            }
+                            if (sheetId.isNotEmpty &&
+                                controller.activeProject?.activeSheetId !=
+                                    sheetId) {
+                              controller.switchSheet(sheetId);
+                            }
+                            if (nodeId.isNotEmpty) {
+                              onFocusNode(nodeId);
+                            }
+                          }
+                        },
                         onOpenNodeDetails: onOpenNodeDetails,
-                        onJumpBackHarness: onJumpBackHarness,
                         onOpenMcpSettings: onOpenMcpSettings,
                       ),
                     2 => _MaterialsTab(
@@ -835,484 +856,6 @@ class _OutlineNodeTileState extends State<_OutlineNodeTile> {
   }
 }
 
-// ── 标签二：AI 监视（实时汇总项目内全部外部 Harness 会话进度 + 一键定位/跳回） ──
-
-class _AiMonitorTab extends StatefulWidget {
-  const _AiMonitorTab({
-    required this.controller,
-    required this.project,
-    required this.onFocusNode,
-    required this.onOpenNodeDetails,
-    required this.onJumpBackHarness,
-    required this.onOpenMcpSettings,
-  });
-
-  final MindMapController controller;
-  final MindMapProject project;
-  final ValueChanged<String> onFocusNode;
-  final ValueChanged<String> onOpenNodeDetails;
-  final ValueChanged<String> onJumpBackHarness;
-  final VoidCallback onOpenMcpSettings;
-
-  @override
-  State<_AiMonitorTab> createState() => _AiMonitorTabState();
-}
-
-class _AiMonitorTabState extends State<_AiMonitorTab> {
-  String _statusFilter = 'all';
-
-  int _statusOrder(String status) => switch (status.toLowerCase()) {
-        'running' => 0,
-        'waiting' => 1,
-        'error' => 2,
-        'done' => 3,
-        _ => 4,
-      };
-
-  @override
-  Widget build(BuildContext context) {
-    final ctrl = widget.controller;
-    final scheme = Theme.of(context).colorScheme;
-    final allBound = widget.project.nodes.values
-        .where((n) => n.harness != null)
-        .toList()
-      ..sort((a, b) {
-        final sa = _statusOrder(a.harness!.status);
-        final sb = _statusOrder(b.harness!.status);
-        if (sa != sb) return sa.compareTo(sb);
-        return b.harness!.updatedAt.compareTo(a.harness!.updatedAt);
-      });
-
-    final runningCount =
-        allBound.where((n) => n.harness!.status == 'running').length;
-    final waitingCount =
-        allBound.where((n) => n.harness!.status == 'waiting').length;
-    final doneCount = allBound.where((n) => n.harness!.status == 'done').length;
-
-    final filtered = _statusFilter == 'all'
-        ? allBound
-        : allBound.where((n) => n.harness!.status == _statusFilter).toList();
-
-    final mcpRunning = ctrl.mcpServerState == HarnessServerState.running;
-
-    return Column(
-      children: [
-        // 本地 MCP 状态紧凑条
-        Container(
-          padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
-          decoration: BoxDecoration(
-            color: scheme.surfaceContainerHighest.withValues(alpha: 0.28),
-            border: Border(
-              bottom: BorderSide(
-                color: scheme.outlineVariant.withValues(alpha: 0.45),
-              ),
-            ),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 7.5,
-                height: 7.5,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: mcpRunning
-                      ? const Color(0xFF10B981)
-                      : (ctrl.mcpServerState == HarnessServerState.error
-                          ? scheme.error
-                          : scheme.outline),
-                ),
-              ),
-              const SizedBox(width: 7),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      mcpRunning
-                          ? '本地 MCP · 127.0.0.1:${ctrl.mcpActivePort}'
-                          : (ctrl.supportsLocalMcpServer
-                              ? '本地 MCP 服务未运行'
-                              : '网页端只读展示模式'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    Text(
-                      '运行中 $runningCount · 待确认 $waitingCount · 已完成 $doneCount',
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        color: scheme.onSurfaceVariant,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              ExMindTooltip(
-                message: '配置本地 MCP 与接入方式',
-                child: AetherIconButton(
-                  icon: AetherIcons.settings,
-                  semanticLabel: '配置本地 MCP',
-                  size: AetherControlSize.small,
-                  onPressed: widget.onOpenMcpSettings,
-                ),
-              ),
-            ],
-          ),
-        ),
-        if (allBound.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  AetherTag(
-                    label: '全部 (${allBound.length})',
-                    checked: _statusFilter == 'all',
-                    onChanged: (_) => setState(() => _statusFilter = 'all'),
-                    showCheckmark: false,
-                    size: AetherControlSize.small,
-                  ),
-                  const SizedBox(width: 4),
-                  AetherTag(
-                    label: '运行中',
-                    checked: _statusFilter == 'running',
-                    onChanged: (_) => setState(() => _statusFilter = 'running'),
-                    showCheckmark: false,
-                    size: AetherControlSize.small,
-                  ),
-                  const SizedBox(width: 4),
-                  AetherTag(
-                    label: '等待',
-                    checked: _statusFilter == 'waiting',
-                    onChanged: (_) => setState(() => _statusFilter = 'waiting'),
-                    showCheckmark: false,
-                    size: AetherControlSize.small,
-                  ),
-                  const SizedBox(width: 4),
-                  AetherTag(
-                    label: '已完成',
-                    checked: _statusFilter == 'done',
-                    onChanged: (_) => setState(() => _statusFilter = 'done'),
-                    showCheckmark: false,
-                    size: AetherControlSize.small,
-                  ),
-                  const SizedBox(width: 4),
-                  AetherTag(
-                    label: '异常',
-                    checked: _statusFilter == 'error',
-                    onChanged: (_) => setState(() => _statusFilter = 'error'),
-                    showCheckmark: false,
-                    size: AetherControlSize.small,
-                  ),
-                ],
-              ),
-            ),
-          ),
-        Expanded(
-          child: filtered.isEmpty
-              ? Center(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(20),
-                    child: AetherEmptyState(
-                      illustration: AetherIcon(
-                        AetherIcons.smartToy,
-                        size: 30,
-                        color: scheme.onSurfaceVariant.withValues(alpha: 0.6),
-                      ),
-                      title: allBound.isEmpty
-                          ? '当前项目暂无正在联动的外部 AI 会话'
-                          : '该状态下暂无外部 AI 会话',
-                      description:
-                          '接入 Antigravity / Codex / DeepSeek Harness 后，节点执行进度会实时汇总在此处。',
-                      primaryAction: allBound.isEmpty
-                          ? AetherButton(
-                              label: '查看 MCP 接入配置',
-                              leadingIcon: AetherIcons.settings,
-                              variant: AetherButtonVariant.tonal,
-                              size: AetherControlSize.small,
-                              onPressed: widget.onOpenMcpSettings,
-                            )
-                          : null,
-                    ),
-                  ),
-                )
-              : ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(10, 6, 10, 16),
-                  itemCount: filtered.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 8),
-                  itemBuilder: (context, index) {
-                    final node = filtered[index];
-                    final binding = node.harness!;
-                    return _HarnessMonitorCard(
-                      controller: ctrl,
-                      node: node,
-                      binding: binding,
-                      onFocusNode: () => widget.onFocusNode(node.id),
-                      onOpenDetails: () => widget.onOpenNodeDetails(node.id),
-                      onJumpBack: () => widget.onJumpBackHarness(node.id),
-                    );
-                  },
-                ),
-        ),
-      ],
-    );
-  }
-}
-
-class _HarnessMonitorCard extends StatelessWidget {
-  const _HarnessMonitorCard({
-    required this.controller,
-    required this.node,
-    required this.binding,
-    required this.onFocusNode,
-    required this.onOpenDetails,
-    required this.onJumpBack,
-  });
-
-  final MindMapController controller;
-  final MindNode node;
-  final HarnessBinding binding;
-  final VoidCallback onFocusNode;
-  final VoidCallback onOpenDetails;
-  final VoidCallback onJumpBack;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final statusColor = _harnessStatusColor(binding.status);
-    final nodeTitle = extractPlainFirstLine(node.title);
-    final sessionLabel = (binding.sessionTitle ?? '').trim().isNotEmpty
-        ? binding.sessionTitle!.trim()
-        : binding.sessionId;
-    final hasWorkspace = (binding.workspacePath ?? '').trim().isNotEmpty;
-    final previewTodos = binding.todos.take(3).toList();
-
-    return AetherCard(
-      variant: AetherCardVariant.outlined,
-      magneticHover: false,
-      elevateOnHover: false,
-      padding: const EdgeInsets.all(12),
-      borderRadius: BorderRadius.circular(10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 7,
-                height: 7,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: statusColor,
-                ),
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  binding.harnessName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: statusColor.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(99),
-                ),
-                child: Text(
-                  _harnessStatusLabel(binding.status),
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w600,
-                    color: statusColor,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 5),
-          Text(
-            sessionLabel,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w600,
-              color: scheme.onSurface,
-            ),
-          ),
-          const SizedBox(height: 3),
-          _StateLayerLink(
-            onTap: onFocusNode,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
-              child: Row(
-                children: [
-                  AetherIcon(
-                    AetherIcons.accountTree,
-                    size: 11.5,
-                    color: scheme.primary,
-                  ),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: Text(
-                      nodeTitle.isEmpty ? node.id : nodeTitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: scheme.primary,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          if ((binding.summary ?? '').trim().isNotEmpty) ...[
-            const SizedBox(height: 5),
-            Text(
-              binding.summary!.trim(),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 11,
-                color: scheme.onSurfaceVariant,
-                height: 1.35,
-              ),
-            ),
-          ],
-          if (binding.totalTodoCount > 0) ...[
-            const SizedBox(height: 7),
-            Row(
-              children: [
-                Expanded(
-                  child: AetherProgressBar(
-                    value: binding.doneTodoCount / binding.totalTodoCount,
-                    color: statusColor,
-                    trackColor: scheme.outlineVariant.withValues(alpha: 0.35),
-                    height: 4,
-                    showStopIndicator: false,
-                  ),
-                ),
-                const SizedBox(width: 6),
-                AetherBadge(
-                  label: '${binding.doneTodoCount}/${binding.totalTodoCount}',
-                  tone: AetherTone.neutral,
-                  bordered: false,
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            for (final todo in previewTodos)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 3),
-                child: Row(
-                  children: [
-                    AetherIcon(
-                      todo.isDone || todo.status == 'done'
-                          ? AetherIcons.checkCircle
-                          : (todo.status == 'in_progress'
-                              ? AetherIcons.playArrow
-                              : AetherIcons.radioButtonUnchecked),
-                      size: 11.5,
-                      color: todo.isDone || todo.status == 'done'
-                          ? _harnessStatusColor('done')
-                          : (todo.status == 'in_progress'
-                              ? scheme.primary
-                              : scheme.onSurfaceVariant),
-                    ),
-                    const SizedBox(width: 5),
-                    Expanded(
-                      child: Text(
-                        todo.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          color: todo.isDone || todo.status == 'done'
-                              ? scheme.onSurfaceVariant
-                              : scheme.onSurface,
-                          decoration: todo.isDone || todo.status == 'done'
-                              ? TextDecoration.lineThrough
-                              : null,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-          ],
-          const SizedBox(height: 8),
-          SizedBox(
-            width: double.infinity,
-            child: Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 6,
-              runSpacing: 6,
-              children: [
-                AetherButton(
-                  label: '详情',
-                  variant: AetherButtonVariant.text,
-                  tone: AetherTone.neutral,
-                  size: AetherControlSize.small,
-                  onPressed: onOpenDetails,
-                ),
-                Wrap(
-                  spacing: 4,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    if (hasWorkspace && controller.supportsHarnessJumpBack)
-                      ExMindTooltip(
-                        message: '打开工作目录',
-                        child: AetherIconButton(
-                          icon: AetherIcons.folderOpen,
-                          semanticLabel: '打开工作目录',
-                          size: AetherControlSize.small,
-                          onPressed: () async {
-                            final res = await controller
-                                .openNodeHarnessWorkspace(node.id);
-                            if (!context.mounted) return;
-                            AetherToastManager.of(context).show(
-                              res.message,
-                              tone: res.success
-                                  ? AetherFeedbackTone.info
-                                  : AetherFeedbackTone.warning,
-                            );
-                          },
-                        ),
-                      ),
-                    if (controller.supportsHarnessJumpBack)
-                      AetherButton(
-                        label: '跳回现场',
-                        leadingIcon: AetherIcons.openInNew,
-                        variant: AetherButtonVariant.tonal,
-                        size: AetherControlSize.small,
-                        onPressed: onJumpBack,
-                      ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 // ── 标签三：资料库（聚合全项目节点附件与参考链接，支持直开、定位与跳转来源节点） ──
 
 enum _MaterialFilter {
@@ -1669,10 +1212,3 @@ Color _harnessStatusColor(String status) => switch (status.toLowerCase()) {
       _ => const Color(0xFF64748B),
     };
 
-String _harnessStatusLabel(String status) => switch (status.toLowerCase()) {
-      'running' => '运行中',
-      'waiting' => '待确认',
-      'error' => '异常',
-      'done' => '已完成',
-      _ => '空闲',
-    };

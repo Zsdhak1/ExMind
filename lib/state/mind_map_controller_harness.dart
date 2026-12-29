@@ -24,6 +24,18 @@ extension MindMapControllerHarness on MindMapController {
         'activeSheetId': _activeProject?.activeSheetId,
         'selectedNodeId': selectedNodeId,
       },
+      listResources: listResourcesPayload,
+      searchNodes: searchNodesPayload,
+      listSheets: _handleBridgeListSheets,
+      createSheet: _handleBridgeCreateSheet,
+      renameSheet: _handleBridgeRenameSheet,
+      deleteSheet: _handleBridgeDeleteSheet,
+      upsertRelationship: _handleBridgeUpsertRelationship,
+      deleteRelationship: _handleBridgeDeleteRelationship,
+      upsertBoundary: _handleBridgeUpsertBoundary,
+      deleteBoundary: _handleBridgeDeleteBoundary,
+      upsertSummary: _handleBridgeUpsertSummary,
+      deleteSummary: _handleBridgeDeleteSummary,
     );
   }
 
@@ -153,11 +165,14 @@ extension MindMapControllerHarness on MindMapController {
     return buffer.toString().trimRight();
   }
 
-  /// 将单张画布内的节点变更应用到活动项目或后台项目，不打扰用户当前视图。
+  /// 将单张画布内的节点/标注变更应用到活动项目或后台项目，不打扰用户当前视图。
   Future<void> _applySheetMutationToProject({
     required MindMapProject project,
     required MindCanvasSheet targetSheet,
     required Map<String, MindNode> updatedNodes,
+    List<MindRelationship>? updatedRelationships,
+    List<MindBoundary>? updatedBoundaries,
+    List<MindSummary>? updatedSummaries,
     bool recordUndo = false,
     required String eventType,
     String? changedNodeId,
@@ -166,9 +181,19 @@ extension MindMapControllerHarness on MindMapController {
     final isActiveProject = _activeProject?.id == project.id;
     final isActiveSheet = targetSheet.id == project.activeSheetId;
 
+    final nextRelationships =
+        updatedRelationships ?? targetSheet.relationships;
+    final nextBoundaries = updatedBoundaries ?? targetSheet.boundaries;
+    final nextSummaries = updatedSummaries ?? targetSheet.summaries;
+
     final nextSheets = project.resolvedSheets.map((s) {
       if (s.id != targetSheet.id) return s;
-      return s.copyWith(nodes: updatedNodes);
+      return s.copyWith(
+        nodes: updatedNodes,
+        relationships: nextRelationships,
+        boundaries: nextBoundaries,
+        summaries: nextSummaries,
+      );
     }).toList();
 
     final root = updatedNodes[targetSheet.rootNodeId];
@@ -181,6 +206,10 @@ extension MindMapControllerHarness on MindMapController {
     final nextProject = project.copyWith(
       name: renamed ? extractPlainFirstLine(root.title) : project.name,
       nodes: isActiveSheet ? updatedNodes : project.nodes,
+      relationships:
+          isActiveSheet ? nextRelationships : project.relationships,
+      boundaries: isActiveSheet ? nextBoundaries : project.boundaries,
+      summaries: isActiveSheet ? nextSummaries : project.summaries,
       sheets: nextSheets,
       updatedAt: now,
     );
@@ -209,6 +238,20 @@ extension MindMapControllerHarness on MindMapController {
     }
 
     // 后台非活动项目：直接持久化并刷新缓存，绝不覆盖 lastActiveProjectId。
+    await _persistBackgroundProject(
+      nextProject,
+      eventType: eventType,
+      changedSheetId: targetSheet.id,
+      changedNodeId: changedNodeId,
+    );
+  }
+
+  Future<void> _persistBackgroundProject(
+    MindMapProject nextProject, {
+    required String eventType,
+    String? changedSheetId,
+    String? changedNodeId,
+  }) async {
     await _storage.saveProject(nextProject);
     _projectPreviewCache.put(nextProject.id, (
       updatedAt: nextProject.updatedAt,
@@ -229,10 +272,127 @@ extension MindMapControllerHarness on MindMapController {
     _bumpRevisionAndPublish(
       eventType,
       projectId: nextProject.id,
-      sheetId: targetSheet.id,
+      sheetId: changedSheetId ?? nextProject.activeSheetId,
       nodeId: changedNodeId,
     );
     _safeNotify();
+  }
+
+  bool _shouldStageMcpReview(Map<String, dynamic> args) {
+    if (args['stageForReview'] is bool) {
+      return args['stageForReview'] as bool;
+    }
+    return _mcpStageEditsForReview;
+  }
+
+  ({bool staged, bool badgeRecorded}) _recordMcpStagingOrBadge({
+    required MindMapProject project,
+    required MindCanvasSheet sheet,
+    required String parentNodeId,
+    required Set<String> addedNodeIds,
+    required Set<String> modifiedNodeIds,
+    required String summary,
+    required String sourceLabel,
+    required MindMapProject? preSnapshot,
+  }) {
+    final allPending = <String>{...addedNodeIds, ...modifiedNodeIds};
+    final isActiveView = _activeProject?.id == project.id &&
+        sheet.id == project.activeSheetId;
+    if (isActiveView && preSnapshot != null && allPending.isNotEmpty) {
+      final existing = _pendingAiReview;
+      if (existing != null &&
+          existing.isFromMcp &&
+          existing.projectId == project.id &&
+          existing.sheetId == sheet.id) {
+        final mergedAdded = <String>{...existing.addedNodeIds, ...addedNodeIds};
+        final mergedModified = <String>{
+          ...existing.modifiedNodeIds,
+          ...modifiedNodeIds.difference(mergedAdded),
+        };
+        final mergedPending = <String>{...mergedAdded, ...mergedModified};
+        final mergedKept = <String>{...existing.keptNodeIds, ...allPending};
+        _pendingAiReview = existing.copyWith(
+          summary: summary,
+          pendingNodeIds: mergedPending,
+          keptNodeIds: mergedKept,
+          addedNodeIds: mergedAdded,
+          modifiedNodeIds: mergedModified,
+          sourceLabel: sourceLabel,
+          isFromMcp: true,
+        );
+      } else {
+        _pendingAiReview = AiPendingReviewSession(
+          projectId: project.id,
+          sheetId: sheet.id,
+          parentNodeId: parentNodeId,
+          summary: summary,
+          pendingNodeIds: allPending,
+          keptNodeIds: Set<String>.from(allPending),
+          preSnapshot: preSnapshot,
+          isFromMcp: true,
+          sourceLabel: sourceLabel,
+          addedNodeIds: addedNodeIds,
+          modifiedNodeIds: modifiedNodeIds,
+        );
+      }
+      _safeNotify();
+      return (staged: true, badgeRecorded: false);
+    }
+
+    // 后台项目或非活动画布不弹出画布审阅条，改为记录到任务控制中心待审阅徽标。
+    final badge = McpPendingReviewBadge(
+      projectId: project.id,
+      projectName: project.name,
+      sheetId: sheet.id,
+      sheetTitle: sheet.title,
+      summary: summary,
+      sourceLabel: sourceLabel,
+      nodeIds: allPending,
+      updatedAt: DateTime.now().toUtc(),
+    );
+    _pendingMcpReviewBadges[badge.key] = badge;
+    _safeNotify();
+    return (staged: false, badgeRecorded: true);
+  }
+
+  /// 开关「MCP 写入默认进入画布审阅」策略并持久化偏好。
+  void setMcpStageEditsForReview(bool enabled) {
+    if (_mcpStageEditsForReview == enabled) return;
+    _mcpStageEditsForReview = enabled;
+    _scheduleAppearanceSave();
+    _safeNotify();
+  }
+
+  /// 从 Agent 任务控制中心向指定项目/画布/节点快速派发子任务节点。
+  Future<Map<String, dynamic>> dispatchMissionTask({
+    required String projectId,
+    required String sheetId,
+    required String parentNodeId,
+    required String title,
+    String note = '',
+  }) {
+    return _handleBridgeAddChildNodes(<String, dynamic>{
+      'projectId': projectId,
+      'sheetId': sheetId,
+      'parentNodeId': parentNodeId,
+      'stageForReview': false,
+      'nodes': <Map<String, dynamic>>[
+        <String, dynamic>{
+          'title': title,
+          'note': note,
+          'isTask': true,
+          'isDone': false,
+          'customProps': <String, String>{'dispatchSource': 'mission_control'},
+        },
+      ],
+    });
+  }
+
+  /// 桌面端直接对任意 HarnessBinding 执行反向跳转（供跨项目任务控制中心使用）。
+  Future<HarnessJumpResult> jumpBackToHarnessBinding(
+    HarnessBinding binding,
+  ) {
+    return _harnessBridge.jumpBackToSession(binding);
   }
 
   /// 启动（或按新端口重启）桌面端本地 MCP + Hook 服务。
@@ -445,10 +605,15 @@ extension MindMapControllerHarness on MindMapController {
       'nodeId': node.id,
       'parentId': node.parentId,
       'isCollapsed': node.isCollapsed,
+      'kind': node.kind.name,
+      if (node.payload != null) 'payload': node.payload!.toJson(),
+      if (node.isContentCollapsed) 'isContentCollapsed': true,
       'title': node.title,
       'isTask': node.isTask,
       'isDone': node.isDone,
       'dueDate': node.dueDate,
+      'isDeliverable': node.isDeliverable,
+      if (node.customProps.isNotEmpty) 'customProps': node.customProps,
       'note': node.note,
       'attachments': node.attachments.map((a) => a.toJson()).toList(),
       'children': children,
@@ -508,10 +673,14 @@ extension MindMapControllerHarness on MindMapController {
         'title': extractPlainFirstLine(node.title),
         'rawTitle': node.title,
         if (node.kind != NodeKind.topic) 'kind': node.kind.name,
+        if (node.payload != null) 'payload': node.payload!.toJson(),
+        if (node.isContentCollapsed) 'isContentCollapsed': true,
         'isTask': node.isTask,
         'isDone': node.isDone,
         'isCollapsed': node.isCollapsed,
         if (node.dueDate != null) 'dueDate': node.dueDate,
+        if (node.isDeliverable) 'isDeliverable': true,
+        if (node.customProps.isNotEmpty) 'customProps': node.customProps,
         if (node.note.trim().isNotEmpty) 'note': node.note,
         if (node.attachments.isNotEmpty)
           'attachments': node.attachments.map((a) => a.toJson()).toList(),
@@ -561,6 +730,187 @@ extension MindMapControllerHarness on MindMapController {
       'updatedAt': project.updatedAt.toUtc().toIso8601String(),
       'nodeCount': orderedNodes.length,
       'nodes': orderedNodes,
+      'relationships': sheet.relationships.map((r) => r.toJson()).toList(),
+      'boundaries': sheet.boundaries.map((b) => b.toJson()).toList(),
+      'summaries': sheet.summaries.map((s) => s.toJson()).toList(),
+    };
+  }
+
+  /// 供 MCP `resources/list` 枚举所有活跃项目和画布资源 URI。
+  Future<List<Map<String, dynamic>>> listResourcesPayload() async {
+    final resources = <Map<String, dynamic>>[
+      <String, dynamic>{
+        'uri': 'exmind://projects',
+        'name': 'ExMind Projects',
+        'description': '所有活跃导图项目及当前活动项目大纲（JSON）',
+        'mimeType': 'application/json',
+      },
+    ];
+    for (final summary in projects) {
+      final project = _activeProject?.id == summary.id
+          ? _activeProject
+          : await loadProjectSnapshot(summary.id);
+      if (project == null) continue;
+      for (final sheet in project.resolvedSheets) {
+        resources.add(<String, dynamic>{
+          'uri': 'exmind://projects/${project.id}/sheets/${sheet.id}',
+          'name': '${project.name} / ${sheet.title}',
+          'description': '画布完整快照（含 ${sheet.nodes.length} 个节点与标注，JSON）',
+          'mimeType': 'application/json',
+        });
+      }
+    }
+    return resources;
+  }
+
+  /// 供 MCP `search_nodes` 跨所有活跃项目与画布检索节点（不切换活动视图）。
+  Future<Map<String, dynamic>> searchNodesPayload(
+    Map<String, dynamic> args,
+  ) async {
+    final query = (args['query'] as String?)?.trim().toLowerCase() ?? '';
+    final projectFilter = (args['projectId'] as String?)?.trim() ?? '';
+    final sheetFilter = (args['sheetId'] as String?)?.trim() ?? '';
+    final kindFilter = (args['kind'] as String?)?.trim();
+    if (kindFilter != null &&
+        kindFilter.isNotEmpty &&
+        !NodeKind.values.any((k) => k.name == kindFilter)) {
+      return <String, dynamic>{
+        'ok': false,
+        'code': 'INVALID_ARGUMENT',
+        'error': '不支持的节点类型：$kindFilter',
+      };
+    }
+    final isTaskFilter = args['isTask'] is bool ? args['isTask'] as bool : null;
+    final isDoneFilter = args['isDone'] is bool ? args['isDone'] as bool : null;
+    final isDeliverableFilter = args['isDeliverable'] is bool
+        ? args['isDeliverable'] as bool
+        : null;
+    final harnessStatusFilter =
+        (args['harnessStatus'] as String?)?.trim().toLowerCase() ?? '';
+    final rawCustomProps = args['customProps'];
+    Map<String, String>? customPropsFilter;
+    if (rawCustomProps != null) {
+      if (rawCustomProps is! Map) {
+        return <String, dynamic>{
+          'ok': false,
+          'code': 'INVALID_ARGUMENT',
+          'error': 'customProps 必须为字符串键值对对象',
+        };
+      }
+      customPropsFilter = <String, String>{};
+      for (final entry in rawCustomProps.entries) {
+        customPropsFilter[entry.key.toString().trim()] =
+            entry.value.toString().trim().toLowerCase();
+      }
+    }
+    final limit = ((args['limit'] as num?)?.toInt() ?? 50).clamp(1, 200);
+
+    final matches = <Map<String, dynamic>>[];
+    var totalMatches = 0;
+
+    for (final summary in projects) {
+      if (projectFilter.isNotEmpty && summary.id != projectFilter) continue;
+      final project = _activeProject?.id == summary.id
+          ? _activeProject
+          : await loadProjectSnapshot(summary.id);
+      if (project == null) continue;
+      for (final sheet in project.resolvedSheets) {
+        if (sheetFilter.isNotEmpty && sheet.id != sheetFilter) continue;
+        for (final node in sheet.nodes.values) {
+          if (kindFilter != null &&
+              kindFilter.isNotEmpty &&
+              node.kind.name != kindFilter) {
+            continue;
+          }
+          if (isTaskFilter != null && node.isTask != isTaskFilter) continue;
+          if (isDoneFilter != null && node.isDone != isDoneFilter) continue;
+          if (isDeliverableFilter != null &&
+              node.isDeliverable != isDeliverableFilter) {
+            continue;
+          }
+          if (harnessStatusFilter.isNotEmpty) {
+            final binding = node.harness;
+            if (harnessStatusFilter == 'bound') {
+              if (binding == null) continue;
+            } else if (harnessStatusFilter == 'unbound') {
+              if (binding != null) continue;
+            } else {
+              if (binding == null ||
+                  binding.status.toLowerCase() != harnessStatusFilter) {
+                continue;
+              }
+            }
+          }
+          if (customPropsFilter != null) {
+            var allPropsMatched = true;
+            for (final entry in customPropsFilter.entries) {
+              final nodeVal = node.customProps[entry.key];
+              if (nodeVal == null ||
+                  (entry.value.isNotEmpty &&
+                      !nodeVal.toLowerCase().contains(entry.value))) {
+                allPropsMatched = false;
+                break;
+              }
+            }
+            if (!allPropsMatched) continue;
+          }
+          if (query.isNotEmpty) {
+            final titleHit = node.title.toLowerCase().contains(query);
+            final noteHit = node.note.toLowerCase().contains(query);
+            final propsHit = node.customProps.entries.any(
+              (e) =>
+                  e.key.toLowerCase().contains(query) ||
+                  e.value.toLowerCase().contains(query),
+            );
+            if (!titleHit && !noteHit && !propsHit) continue;
+          }
+
+          totalMatches++;
+          if (matches.length >= limit) continue;
+
+          final path = <String>[];
+          var cursor = node;
+          final visited = <String>{};
+          while (visited.add(cursor.id)) {
+            path.insert(0, extractPlainFirstLine(cursor.title));
+            final pid = cursor.parentId;
+            if (pid == null) break;
+            final parent = sheet.nodes[pid];
+            if (parent == null) break;
+            cursor = parent;
+          }
+
+          matches.add(<String, dynamic>{
+            'projectId': project.id,
+            'projectName': project.name,
+            'sheetId': sheet.id,
+            'sheetTitle': sheet.title,
+            'nodeId': node.id,
+            'parentId': node.parentId,
+            'title': extractPlainFirstLine(node.title),
+            'kind': node.kind.name,
+            'isTask': node.isTask,
+            'isDone': node.isDone,
+            'isDeliverable': node.isDeliverable,
+            if (node.dueDate != null) 'dueDate': node.dueDate,
+            if (node.note.trim().isNotEmpty)
+              'noteSnippet': node.note.trim().length > 160
+                  ? '${node.note.trim().substring(0, 160)}…'
+                  : node.note.trim(),
+            if (node.customProps.isNotEmpty) 'customProps': node.customProps,
+            if (node.harness != null) 'harness': node.harness!.toJson(),
+            'path': path,
+          });
+        }
+      }
+    }
+
+    return <String, dynamic>{
+      'ok': true,
+      'revision': _bridgeRevision,
+      'totalMatches': totalMatches,
+      'returnedCount': matches.length,
+      'matches': matches,
     };
   }
 
@@ -1293,6 +1643,13 @@ extension MindMapControllerHarness on MindMapController {
   Future<Map<String, dynamic>> _handleBridgeAddChildNodes(
     Map<String, dynamic> args,
   ) {
+    if (args.containsKey('stageForReview') && args['stageForReview'] is! bool) {
+      return Future<Map<String, dynamic>>.value(<String, dynamic>{
+        'ok': false,
+        'code': 'INVALID_ARGUMENT',
+        'error': 'stageForReview 必须为布尔值',
+      });
+    }
     return _withLockedTargetSheet(
       args,
       isParentNode: true,
@@ -1300,7 +1657,11 @@ extension MindMapControllerHarness on MindMapController {
         final parent = sheet.nodes[parentId]!;
         final rawList = args['nodes'];
         if (rawList is! List || rawList.isEmpty) {
-          return <String, dynamic>{'ok': false, 'error': '缺少待新增的 nodes 列表'};
+          return <String, dynamic>{
+            'ok': false,
+            'code': 'INVALID_ARGUMENT',
+            'error': '缺少待新增的 nodes 列表',
+          };
         }
 
         final now = DateTime.now().toUtc();
@@ -1309,12 +1670,61 @@ extension MindMapControllerHarness on MindMapController {
             .map((id) => updatedNodes[id]?.title.trim())
             .whereType<String>()
             .toSet();
-        final createdIds = <String>[];
+        final createdTopIds = <String>[];
+        final allCreatedIds = <String>{};
 
-        String? insertNode(Object? raw, String pid, {required bool dedupDirect}) {
-          if (raw is! Map<String, dynamic>) return null;
-          final title = (raw['title'] ?? '').toString().trim();
-          if (title.isEmpty) return null;
+        String? insertNode(
+          Object? raw,
+          String pid, {
+          required bool dedupDirect,
+        }) {
+          if (raw is! Map<String, dynamic>) {
+            throw const _InvalidEdit('INVALID_ARGUMENT', '节点定义必须为对象');
+          }
+          final rawTitle = raw['title'];
+          if (rawTitle is! String || rawTitle.trim().isEmpty) {
+            throw const _InvalidEdit('INVALID_ARGUMENT', '节点缺少非空 title');
+          }
+          final title = rawTitle.trim();
+          if (raw.containsKey('note') && raw['note'] is! String) {
+            throw const _InvalidEdit('INVALID_ARGUMENT', 'note 必须为字符串');
+          }
+          if (raw.containsKey('isTask') && raw['isTask'] is! bool) {
+            throw const _InvalidEdit('INVALID_ARGUMENT', 'isTask 必须为布尔值');
+          }
+          if (raw.containsKey('isDone') && raw['isDone'] is! bool) {
+            throw const _InvalidEdit('INVALID_ARGUMENT', 'isDone 必须为布尔值');
+          }
+          if (raw.containsKey('isDeliverable') &&
+              raw['isDeliverable'] is! bool) {
+            throw const _InvalidEdit(
+              'INVALID_ARGUMENT',
+              'isDeliverable 必须为布尔值',
+            );
+          }
+          if (raw.containsKey('isContentCollapsed') &&
+              raw['isContentCollapsed'] is! bool) {
+            throw const _InvalidEdit(
+              'INVALID_ARGUMENT',
+              'isContentCollapsed 必须为布尔值',
+            );
+          }
+          if (raw.containsKey('children') && raw['children'] is! List) {
+            throw const _InvalidEdit('INVALID_ARGUMENT', 'children 必须为数组');
+          }
+          final kind = raw.containsKey('kind')
+              ? _parseStrictNodeKind(raw['kind'])
+              : NodeKind.topic;
+          final payload = raw.containsKey('payload')
+              ? _parseStrictNodePayload(raw['payload'], kind: kind)
+              : null;
+          final dueDate = raw.containsKey('dueDate')
+              ? _parseStrictDueDate(raw['dueDate'])
+              : null;
+          final customProps = raw.containsKey('customProps')
+              ? _parseStrictCustomProps(raw['customProps'])
+              : const <String, String>{};
+
           if (dedupDirect && existingDirectTitles.contains(title)) return null;
           if (dedupDirect) existingDirectTitles.add(title);
 
@@ -1333,25 +1743,47 @@ extension MindMapControllerHarness on MindMapController {
             id: id,
             parentId: pid,
             title: title,
-            note: (raw['note'] ?? '').toString().trim(),
+            kind: kind,
+            payload: payload,
+            isContentCollapsed: raw['isContentCollapsed'] == true,
+            note: (raw['note'] as String? ?? '').trim(),
             isTask: isTask,
             isDone: isDone,
+            dueDate: dueDate,
+            isDeliverable: raw['isDeliverable'] == true,
+            customProps: customProps,
             childrenIds: childIds,
             createdAt: now,
             updatedAt: now,
           );
+          allCreatedIds.add(id);
           return id;
         }
 
-        for (final item in rawList) {
-          final newId = insertNode(item, parentId, dedupDirect: true);
-          if (newId != null) createdIds.add(newId);
+        for (var i = 0; i < rawList.length; i++) {
+          try {
+            final newId = insertNode(rawList[i], parentId, dedupDirect: true);
+            if (newId != null) createdTopIds.add(newId);
+          } on _InvalidEdit catch (e) {
+            return <String, dynamic>{
+              'ok': false,
+              'code': e.code,
+              'error': e.message,
+              'nodeIndex': i,
+            };
+          }
         }
 
-        if (createdIds.isNotEmpty) {
+        final shouldStage = _shouldStageMcpReview(args);
+        var staged = false;
+        var pendingBadgeRecorded = false;
+        if (createdTopIds.isNotEmpty) {
+          final isActiveView = _activeProject?.id == project.id &&
+              sheet.id == project.activeSheetId;
+          final preSnapshot = isActiveView ? _activeProject : null;
           updatedNodes[parentId] = parent.copyWith(
             isCollapsed: false,
-            childrenIds: <String>[...parent.childrenIds, ...createdIds],
+            childrenIds: <String>[...parent.childrenIds, ...createdTopIds],
             updatedAt: now,
           );
           await _applySheetMutationToProject(
@@ -1363,17 +1795,32 @@ extension MindMapControllerHarness on MindMapController {
             changedNodeId: parentId,
           );
           final parentHarness = updatedNodes[parentId]?.harness?.harnessName;
+          final sourceLabel =
+              (parentHarness != null && parentHarness.trim().isNotEmpty)
+                  ? parentHarness.trim()
+                  : 'MCP Agent';
+          if (shouldStage) {
+            final outcome = _recordMcpStagingOrBadge(
+              project: project,
+              sheet: sheet,
+              parentNodeId: parentId,
+              addedNodeIds: allCreatedIds,
+              modifiedNodeIds: const <String>{},
+              summary: '$sourceLabel 新增了 ${allCreatedIds.length} 个节点',
+              sourceLabel: sourceLabel,
+              preSnapshot: preSnapshot,
+            );
+            staged = outcome.staged;
+            pendingBadgeRecorded = outcome.badgeRecorded;
+          }
           emitAiCanvasEffect(
             kind: AiCanvasEffectKind.nodesInserted,
             projectId: project.id,
             sheetId: sheet.id,
             parentNodeId: parentId,
-            nodeIds: createdIds,
-            sourceLabel: (parentHarness != null &&
-                    parentHarness.trim().isNotEmpty)
-                ? parentHarness.trim()
-                : 'MCP Agent',
-            actionSummary: '新增 ${createdIds.length} 项',
+            nodeIds: createdTopIds,
+            sourceLabel: sourceLabel,
+            actionSummary: '新增 ${createdTopIds.length} 项',
             isFromMcp: true,
           );
         }
@@ -1383,8 +1830,10 @@ extension MindMapControllerHarness on MindMapController {
           'projectId': project.id,
           'sheetId': sheet.id,
           'parentNodeId': parentId,
-          'addedCount': createdIds.length,
-          'createdNodeIds': createdIds,
+          'addedCount': createdTopIds.length,
+          'createdNodeIds': createdTopIds,
+          'staged': staged,
+          if (pendingBadgeRecorded) 'pendingReviewBadgeRecorded': true,
           'revision': _bridgeRevision,
           'projectRevision': projectRevisionOf(project.id),
         };
@@ -1495,5 +1944,928 @@ extension MindMapControllerHarness on MindMapController {
         'projectRevision': projectRevisionOf(project.id),
       };
     });
+  }
+
+  // ── MCP 画布管理（list_sheets / create_sheet / rename_sheet / delete_sheet）──
+
+  Future<Map<String, dynamic>> _withLockedTargetProject(
+    Map<String, dynamic> args, {
+    required Future<Map<String, dynamic>> Function(MindMapProject project)
+        action,
+  }) async {
+    final requestedProjectId = (args['projectId'] as String?)?.trim();
+    final lockKey = (requestedProjectId == null || requestedProjectId.isEmpty)
+        ? (_activeProject?.id ?? '')
+        : requestedProjectId;
+    if (lockKey.isEmpty) {
+      return <String, dynamic>{
+        'ok': false,
+        'code': 'PROJECT_NOT_FOUND',
+        'error': '当前没有打开的导图项目',
+      };
+    }
+
+    return _withProjectWriteLock(lockKey, () async {
+      final loaded = _activeProject?.id == lockKey
+          ? (project: _activeProject, code: null, error: null)
+          : await _loadTargetProject(lockKey);
+      final project = loaded.project;
+      if (project == null) {
+        return <String, dynamic>{
+          'ok': false,
+          'code': loaded.code,
+          'error': loaded.error,
+        };
+      }
+      final expectedRev = _parseExpectedRevision(args['expectedRevision']);
+      if (args.containsKey('expectedRevision') && expectedRev == null) {
+        return <String, dynamic>{
+          'ok': false,
+          'code': 'INVALID_ARGUMENT',
+          'error': 'expectedRevision 必须为整数',
+        };
+      }
+      if (isViewingSharedProject && project.id == _activeProject?.id) {
+        return <String, dynamic>{
+          'ok': false,
+          'code': 'READ_ONLY',
+          'error': '当前正在预览分享导图，禁止写入',
+        };
+      }
+      if (expectedRev != null) {
+        final currentProjectRev = projectRevisionOf(project.id);
+        if (expectedRev != currentProjectRev) {
+          return <String, dynamic>{
+            'ok': false,
+            'code': 'VERSION_CONFLICT',
+            'currentRevision': currentProjectRev,
+            'revision': _bridgeRevision,
+            'error':
+                '版本冲突：期望 revision=$expectedRev，当前项目 revision=$currentProjectRev',
+          };
+        }
+      }
+      return action(project);
+    });
+  }
+
+  Future<Map<String, dynamic>> _handleBridgeListSheets(
+    Map<String, dynamic> args,
+  ) async {
+    final loaded = await _loadTargetProject(args['projectId'] as String?);
+    final project = loaded.project;
+    if (project == null) {
+      return <String, dynamic>{
+        'ok': false,
+        'code': loaded.code,
+        'error': loaded.error,
+      };
+    }
+    final sheets = project.resolvedSheets
+        .map(
+          (s) => <String, dynamic>{
+            'id': s.id,
+            'title': s.title,
+            'rootNodeId': s.rootNodeId,
+            'nodeCount': s.nodes.length,
+            'relationshipCount': s.relationships.length,
+            'boundaryCount': s.boundaries.length,
+            'summaryCount': s.summaries.length,
+            'isActive': s.id == project.activeSheetId,
+          },
+        )
+        .toList();
+    return <String, dynamic>{
+      'ok': true,
+      'projectId': project.id,
+      'projectName': project.name,
+      'activeSheetId': project.activeSheetId,
+      'sheets': sheets,
+      'revision': _bridgeRevision,
+      'projectRevision': projectRevisionOf(project.id),
+    };
+  }
+
+  Future<Map<String, dynamic>> _handleBridgeCreateSheet(
+    Map<String, dynamic> args,
+  ) {
+    final rawTitle = args['title'];
+    if (rawTitle is! String || rawTitle.trim().isEmpty) {
+      return Future<Map<String, dynamic>>.value(<String, dynamic>{
+        'ok': false,
+        'code': 'INVALID_ARGUMENT',
+        'error': 'title 必须为非空字符串',
+      });
+    }
+    final sheetTitle = rawTitle.trim();
+    final switchToSheet = args['switchToSheet'] == true;
+
+    return _withLockedTargetProject(
+      args,
+      action: (project) async {
+        final now = DateTime.now().toUtc();
+        final newId = 'sheet_${MindMapController._uuid.v4().substring(0, 8)}';
+        final rootId = 'root_$newId';
+        final newSheet = MindCanvasSheet(
+          id: newId,
+          title: sheetTitle,
+          rootNodeId: rootId,
+          layoutMode: project.layoutMode,
+          canvasStyle: project.canvasStyle,
+          nodes: <String, MindNode>{
+            rootId: MindNode(
+              id: rootId,
+              title: sheetTitle,
+              createdAt: now,
+              updatedAt: now,
+            ),
+          },
+        );
+        final nextSheets = <MindCanvasSheet>[
+          ...project.resolvedSheets,
+          newSheet,
+        ];
+        final isActiveProject = _activeProject?.id == project.id;
+        final willSwitch = isActiveProject && switchToSheet;
+        final nextProject = willSwitch
+            ? project.copyWith(
+                activeSheetId: newId,
+                rootNodeId: newSheet.rootNodeId,
+                layoutMode: newSheet.layoutMode,
+                canvasStyle: newSheet.canvasStyle,
+                nodes: newSheet.nodes,
+                relationships: const <MindRelationship>[],
+                boundaries: const <MindBoundary>[],
+                summaries: const <MindSummary>[],
+                inkStrokes: const <MindInkStroke>[],
+                sheets: nextSheets,
+                updatedAt: now,
+              )
+            : project.copyWith(
+                sheets: nextSheets,
+                updatedAt: now,
+              );
+
+        if (isActiveProject) {
+          if (willSwitch) {
+            _swapSheetUndoStacks(project.activeSheetId, newId);
+            _pendingAiReview = null;
+          }
+          _commitMutation(
+            nextProject,
+            eventType: 'project_updated',
+            changedSheetId: newId,
+            changedNodeId: rootId,
+          );
+          if (willSwitch) {
+            _setSingleSelectionInternal(rootId);
+            _safeNotify();
+          }
+        } else {
+          await _persistBackgroundProject(
+            nextProject,
+            eventType: 'project_updated',
+            changedSheetId: newId,
+            changedNodeId: rootId,
+          );
+        }
+
+        return <String, dynamic>{
+          'ok': true,
+          'projectId': project.id,
+          'sheetId': newId,
+          'title': sheetTitle,
+          'rootNodeId': rootId,
+          'revision': _bridgeRevision,
+          'projectRevision': projectRevisionOf(project.id),
+        };
+      },
+    );
+  }
+
+  Future<Map<String, dynamic>> _handleBridgeRenameSheet(
+    Map<String, dynamic> args,
+  ) {
+    final sheetId = _nonEmptyId(args['sheetId']);
+    final rawTitle = args['title'];
+    if (sheetId == null || rawTitle is! String || rawTitle.trim().isEmpty) {
+      return Future<Map<String, dynamic>>.value(<String, dynamic>{
+        'ok': false,
+        'code': 'INVALID_ARGUMENT',
+        'error': '需要有效的 sheetId 和非空 title',
+      });
+    }
+    final newTitle = rawTitle.trim();
+
+    return _withLockedTargetProject(
+      args,
+      action: (project) async {
+        final sheets = List<MindCanvasSheet>.from(project.resolvedSheets);
+        final idx = sheets.indexWhere((s) => s.id == sheetId);
+        if (idx < 0) {
+          return <String, dynamic>{
+            'ok': false,
+            'code': 'SHEET_NOT_FOUND',
+            'error': '项目「${project.name}」下未找到画布：$sheetId',
+          };
+        }
+        sheets[idx] = sheets[idx].copyWith(title: newTitle);
+        final nextProject = project.copyWith(
+          sheets: sheets,
+          updatedAt: DateTime.now().toUtc(),
+        );
+        if (_activeProject?.id == project.id) {
+          _commitMutation(
+            nextProject,
+            eventType: 'project_updated',
+            changedSheetId: sheetId,
+          );
+        } else {
+          await _persistBackgroundProject(
+            nextProject,
+            eventType: 'project_updated',
+            changedSheetId: sheetId,
+          );
+        }
+        return <String, dynamic>{
+          'ok': true,
+          'projectId': project.id,
+          'sheetId': sheetId,
+          'title': newTitle,
+          'revision': _bridgeRevision,
+          'projectRevision': projectRevisionOf(project.id),
+        };
+      },
+    );
+  }
+
+  Future<Map<String, dynamic>> _handleBridgeDeleteSheet(
+    Map<String, dynamic> args,
+  ) {
+    final sheetId = _nonEmptyId(args['sheetId']);
+    if (sheetId == null) {
+      return Future<Map<String, dynamic>>.value(<String, dynamic>{
+        'ok': false,
+        'code': 'INVALID_ARGUMENT',
+        'error': '需要有效的 sheetId',
+      });
+    }
+    return _withLockedTargetProject(
+      args,
+      action: (project) async {
+        final sheets = List<MindCanvasSheet>.from(project.resolvedSheets);
+        if (sheets.length <= 1) {
+          return <String, dynamic>{
+            'ok': false,
+            'code': 'INVALID_OPERATION',
+            'error': '项目至少需要保留 1 张画布',
+          };
+        }
+        final idx = sheets.indexWhere((s) => s.id == sheetId);
+        if (idx < 0) {
+          return <String, dynamic>{
+            'ok': false,
+            'code': 'SHEET_NOT_FOUND',
+            'error': '项目「${project.name}」下未找到画布：$sheetId',
+          };
+        }
+        sheets.removeAt(idx);
+        final now = DateTime.now().toUtc();
+        final deletedActive = project.activeSheetId == sheetId;
+        final fallback = sheets[idx > 0 ? idx - 1 : 0];
+        final nextProject = deletedActive
+            ? project.copyWith(
+                activeSheetId: fallback.id,
+                rootNodeId: fallback.rootNodeId,
+                layoutMode: fallback.layoutMode,
+                canvasStyle: fallback.canvasStyle,
+                nodes: fallback.nodes,
+                relationships: fallback.relationships,
+                boundaries: fallback.boundaries,
+                summaries: fallback.summaries,
+                inkStrokes: fallback.inkStrokes,
+                sheets: sheets,
+                updatedAt: now,
+              )
+            : project.copyWith(sheets: sheets, updatedAt: now);
+
+        if (_activeProject?.id == project.id) {
+          _sheetUndoStacks.remove(sheetId);
+          _sheetRedoStacks.remove(sheetId);
+          if (deletedActive) {
+            _pendingAiReview = null;
+          }
+          _commitMutation(
+            nextProject,
+            eventType: 'project_updated',
+            changedSheetId: nextProject.activeSheetId,
+          );
+          if (deletedActive) {
+            _setSingleSelectionInternal(fallback.rootNodeId);
+            _safeNotify();
+          }
+        } else {
+          await _persistBackgroundProject(
+            nextProject,
+            eventType: 'project_updated',
+            changedSheetId: nextProject.activeSheetId,
+          );
+        }
+        return <String, dynamic>{
+          'ok': true,
+          'projectId': project.id,
+          'deletedSheetId': sheetId,
+          'activeSheetId': nextProject.activeSheetId,
+          'revision': _bridgeRevision,
+          'projectRevision': projectRevisionOf(project.id),
+        };
+      },
+    );
+  }
+
+  // ── MCP 画布标注管理（Relationships / Boundaries / Summaries）──
+
+  Future<Map<String, dynamic>> _handleBridgeUpsertRelationship(
+    Map<String, dynamic> args,
+  ) {
+    if (args.containsKey('stageForReview') && args['stageForReview'] is! bool) {
+      return Future<Map<String, dynamic>>.value(<String, dynamic>{
+        'ok': false,
+        'code': 'INVALID_ARGUMENT',
+        'error': 'stageForReview 必须为布尔值',
+      });
+    }
+    return _withLockedTargetSheet(
+      args,
+      action: (project, sheet, _) async {
+        final existingId = _nonEmptyId(args['relationshipId']);
+        final list = List<MindRelationship>.from(sheet.relationships);
+        final isActiveView = _activeProject?.id == project.id &&
+            sheet.id == project.activeSheetId;
+        final preSnapshot = isActiveView ? _activeProject : null;
+        late final MindRelationship saved;
+
+        if (existingId != null) {
+          final idx = list.indexWhere((r) => r.id == existingId);
+          if (idx < 0) {
+            return <String, dynamic>{
+              'ok': false,
+              'code': 'ANNOTATION_NOT_FOUND',
+              'error': '未找到联系线：$existingId',
+            };
+          }
+          final current = list[idx];
+          final nextSource =
+              _nonEmptyId(args['sourceNodeId']) ?? current.sourceNodeId;
+          final nextTarget =
+              _nonEmptyId(args['targetNodeId']) ?? current.targetNodeId;
+          if (nextSource == nextTarget ||
+              !sheet.nodes.containsKey(nextSource) ||
+              !sheet.nodes.containsKey(nextTarget)) {
+            return <String, dynamic>{
+              'ok': false,
+              'code': 'INVALID_ARGUMENT',
+              'error': '联系线起止节点必须存在且不能为同一节点',
+            };
+          }
+          saved = current.copyWith(
+            sourceNodeId: nextSource,
+            targetNodeId: nextTarget,
+            label: args['label'] is String
+                ? (args['label'] as String).trim()
+                : current.label,
+            colorHex: args.containsKey('colorHex')
+                ? (args['colorHex'] as String?)?.trim()
+                : current.colorHex,
+            dashed: args['dashed'] is bool
+                ? args['dashed'] as bool
+                : current.dashed,
+          );
+          list[idx] = saved;
+        } else {
+          final sourceId = _nonEmptyId(args['sourceNodeId']);
+          final targetId = _nonEmptyId(args['targetNodeId']);
+          if (sourceId == null ||
+              targetId == null ||
+              sourceId == targetId ||
+              !sheet.nodes.containsKey(sourceId) ||
+              !sheet.nodes.containsKey(targetId)) {
+            return <String, dynamic>{
+              'ok': false,
+              'code': 'INVALID_ARGUMENT',
+              'error': '新建联系线需要有效的 sourceNodeId 和 targetNodeId（不能相同）',
+            };
+          }
+          saved = MindRelationship(
+            id: 'rel_${MindMapController._uuid.v4().substring(0, 8)}',
+            sourceNodeId: sourceId,
+            targetNodeId: targetId,
+            label: (args['label'] as String? ?? '联系').trim(),
+            colorHex: (args['colorHex'] as String?)?.trim(),
+            dashed: args['dashed'] is bool ? args['dashed'] as bool : true,
+          );
+          list.add(saved);
+        }
+
+        await _applySheetMutationToProject(
+          project: project,
+          targetSheet: sheet,
+          updatedNodes: sheet.nodes,
+          updatedRelationships: list,
+          recordUndo: true,
+          eventType: 'project_updated',
+          changedNodeId: saved.sourceNodeId,
+        );
+
+        var staged = false;
+        var pendingBadgeRecorded = false;
+        if (_shouldStageMcpReview(args)) {
+          final outcome = _recordMcpStagingOrBadge(
+            project: project,
+            sheet: sheet,
+            parentNodeId: saved.sourceNodeId,
+            addedNodeIds: const <String>{},
+            modifiedNodeIds: <String>{saved.sourceNodeId, saved.targetNodeId},
+            summary: existingId == null ? 'MCP Agent 添加了 1 条联系线' : 'MCP Agent 更新了联系线',
+            sourceLabel: 'MCP Agent',
+            preSnapshot: preSnapshot,
+          );
+          staged = outcome.staged;
+          pendingBadgeRecorded = outcome.badgeRecorded;
+        }
+
+        return <String, dynamic>{
+          'ok': true,
+          'projectId': project.id,
+          'sheetId': sheet.id,
+          'relationship': saved.toJson(),
+          'staged': staged,
+          if (pendingBadgeRecorded) 'pendingReviewBadgeRecorded': true,
+          'revision': _bridgeRevision,
+          'projectRevision': projectRevisionOf(project.id),
+        };
+      },
+    );
+  }
+
+  Future<Map<String, dynamic>> _handleBridgeDeleteRelationship(
+    Map<String, dynamic> args,
+  ) {
+    final relId = _nonEmptyId(args['relationshipId']);
+    if (relId == null) {
+      return Future<Map<String, dynamic>>.value(<String, dynamic>{
+        'ok': false,
+        'code': 'INVALID_ARGUMENT',
+        'error': '需要有效的 relationshipId',
+      });
+    }
+    return _withLockedTargetSheet(
+      args,
+      action: (project, sheet, _) async {
+        final idx = sheet.relationships.indexWhere((r) => r.id == relId);
+        if (idx < 0) {
+          return <String, dynamic>{
+            'ok': false,
+            'code': 'ANNOTATION_NOT_FOUND',
+            'error': '未找到联系线：$relId',
+          };
+        }
+        final removed = sheet.relationships[idx];
+        final isActiveView = _activeProject?.id == project.id &&
+            sheet.id == project.activeSheetId;
+        final preSnapshot = isActiveView ? _activeProject : null;
+        final list =
+            sheet.relationships.where((r) => r.id != relId).toList();
+        await _applySheetMutationToProject(
+          project: project,
+          targetSheet: sheet,
+          updatedNodes: sheet.nodes,
+          updatedRelationships: list,
+          recordUndo: true,
+          eventType: 'project_updated',
+          changedNodeId: removed.sourceNodeId,
+        );
+        var staged = false;
+        var pendingBadgeRecorded = false;
+        if (_shouldStageMcpReview(args)) {
+          final outcome = _recordMcpStagingOrBadge(
+            project: project,
+            sheet: sheet,
+            parentNodeId: removed.sourceNodeId,
+            addedNodeIds: const <String>{},
+            modifiedNodeIds: <String>{
+              removed.sourceNodeId,
+              removed.targetNodeId,
+            },
+            summary: 'MCP Agent 删除了 1 条联系线',
+            sourceLabel: 'MCP Agent',
+            preSnapshot: preSnapshot,
+          );
+          staged = outcome.staged;
+          pendingBadgeRecorded = outcome.badgeRecorded;
+        }
+        return <String, dynamic>{
+          'ok': true,
+          'projectId': project.id,
+          'sheetId': sheet.id,
+          'deletedRelationshipId': relId,
+          'staged': staged,
+          if (pendingBadgeRecorded) 'pendingReviewBadgeRecorded': true,
+          'revision': _bridgeRevision,
+          'projectRevision': projectRevisionOf(project.id),
+        };
+      },
+    );
+  }
+
+  Future<Map<String, dynamic>> _handleBridgeUpsertBoundary(
+    Map<String, dynamic> args,
+  ) {
+    if (args.containsKey('stageForReview') && args['stageForReview'] is! bool) {
+      return Future<Map<String, dynamic>>.value(<String, dynamic>{
+        'ok': false,
+        'code': 'INVALID_ARGUMENT',
+        'error': 'stageForReview 必须为布尔值',
+      });
+    }
+    return _withLockedTargetSheet(
+      args,
+      action: (project, sheet, _) async {
+        final existingId = _nonEmptyId(args['boundaryId']);
+        final list = List<MindBoundary>.from(sheet.boundaries);
+        final isActiveView = _activeProject?.id == project.id &&
+            sheet.id == project.activeSheetId;
+        final preSnapshot = isActiveView ? _activeProject : null;
+        late final MindBoundary saved;
+
+        List<String>? parseNodeIds() {
+          if (!args.containsKey('nodeIds')) return null;
+          final raw = args['nodeIds'];
+          if (raw is! List) return const <String>[];
+          return raw
+              .whereType<String>()
+              .map((s) => s.trim())
+              .where((id) => sheet.nodes.containsKey(id))
+              .toSet()
+              .toList();
+        }
+
+        if (existingId != null) {
+          final idx = list.indexWhere((b) => b.id == existingId);
+          if (idx < 0) {
+            return <String, dynamic>{
+              'ok': false,
+              'code': 'ANNOTATION_NOT_FOUND',
+              'error': '未找到外框：$existingId',
+            };
+          }
+          final current = list[idx];
+          final nextIds = parseNodeIds();
+          if (nextIds != null && nextIds.isEmpty) {
+            return <String, dynamic>{
+              'ok': false,
+              'code': 'INVALID_ARGUMENT',
+              'error': 'nodeIds 必须包含至少 1 个有效节点 ID',
+            };
+          }
+          final rawTitle = args['title'] as String?;
+          saved = current.copyWith(
+            nodeIds: nextIds ?? current.nodeIds,
+            title: rawTitle != null && rawTitle.trim().isNotEmpty
+                ? rawTitle.trim()
+                : current.title,
+            colorHex: args.containsKey('colorHex')
+                ? (args['colorHex'] as String?)?.trim()
+                : current.colorHex,
+          );
+          list[idx] = saved;
+        } else {
+          final nodeIds = parseNodeIds() ?? const <String>[];
+          if (nodeIds.isEmpty) {
+            return <String, dynamic>{
+              'ok': false,
+              'code': 'INVALID_ARGUMENT',
+              'error': '新建外框需要包含至少 1 个有效节点 ID 的 nodeIds',
+            };
+          }
+          final rawTitle = (args['title'] as String? ?? '外框分组').trim();
+          saved = MindBoundary(
+            id: 'bnd_${MindMapController._uuid.v4().substring(0, 8)}',
+            nodeIds: nodeIds,
+            title: rawTitle.isEmpty ? '外框分组' : rawTitle,
+            colorHex: (args['colorHex'] as String?)?.trim(),
+          );
+          list.add(saved);
+        }
+
+        await _applySheetMutationToProject(
+          project: project,
+          targetSheet: sheet,
+          updatedNodes: sheet.nodes,
+          updatedBoundaries: list,
+          recordUndo: true,
+          eventType: 'project_updated',
+          changedNodeId: saved.nodeIds.first,
+        );
+        var staged = false;
+        var pendingBadgeRecorded = false;
+        if (_shouldStageMcpReview(args)) {
+          final outcome = _recordMcpStagingOrBadge(
+            project: project,
+            sheet: sheet,
+            parentNodeId: saved.nodeIds.first,
+            addedNodeIds: const <String>{},
+            modifiedNodeIds: saved.nodeIds.toSet(),
+            summary: existingId == null ? 'MCP Agent 添加了 1 个外框' : 'MCP Agent 更新了外框',
+            sourceLabel: 'MCP Agent',
+            preSnapshot: preSnapshot,
+          );
+          staged = outcome.staged;
+          pendingBadgeRecorded = outcome.badgeRecorded;
+        }
+        return <String, dynamic>{
+          'ok': true,
+          'projectId': project.id,
+          'sheetId': sheet.id,
+          'boundary': saved.toJson(),
+          'staged': staged,
+          if (pendingBadgeRecorded) 'pendingReviewBadgeRecorded': true,
+          'revision': _bridgeRevision,
+          'projectRevision': projectRevisionOf(project.id),
+        };
+      },
+    );
+  }
+
+  Future<Map<String, dynamic>> _handleBridgeDeleteBoundary(
+    Map<String, dynamic> args,
+  ) {
+    final boundaryId = _nonEmptyId(args['boundaryId']);
+    if (boundaryId == null) {
+      return Future<Map<String, dynamic>>.value(<String, dynamic>{
+        'ok': false,
+        'code': 'INVALID_ARGUMENT',
+        'error': '需要有效的 boundaryId',
+      });
+    }
+    return _withLockedTargetSheet(
+      args,
+      action: (project, sheet, _) async {
+        final idx = sheet.boundaries.indexWhere((b) => b.id == boundaryId);
+        if (idx < 0) {
+          return <String, dynamic>{
+            'ok': false,
+            'code': 'ANNOTATION_NOT_FOUND',
+            'error': '未找到外框：$boundaryId',
+          };
+        }
+        final removed = sheet.boundaries[idx];
+        final isActiveView = _activeProject?.id == project.id &&
+            sheet.id == project.activeSheetId;
+        final preSnapshot = isActiveView ? _activeProject : null;
+        final list =
+            sheet.boundaries.where((b) => b.id != boundaryId).toList();
+        await _applySheetMutationToProject(
+          project: project,
+          targetSheet: sheet,
+          updatedNodes: sheet.nodes,
+          updatedBoundaries: list,
+          recordUndo: true,
+          eventType: 'project_updated',
+          changedNodeId:
+              removed.nodeIds.isNotEmpty ? removed.nodeIds.first : null,
+        );
+        var staged = false;
+        var pendingBadgeRecorded = false;
+        if (_shouldStageMcpReview(args)) {
+          final outcome = _recordMcpStagingOrBadge(
+            project: project,
+            sheet: sheet,
+            parentNodeId: removed.nodeIds.isNotEmpty
+                ? removed.nodeIds.first
+                : sheet.rootNodeId,
+            addedNodeIds: const <String>{},
+            modifiedNodeIds: removed.nodeIds.toSet(),
+            summary: 'MCP Agent 删除了 1 个外框',
+            sourceLabel: 'MCP Agent',
+            preSnapshot: preSnapshot,
+          );
+          staged = outcome.staged;
+          pendingBadgeRecorded = outcome.badgeRecorded;
+        }
+        return <String, dynamic>{
+          'ok': true,
+          'projectId': project.id,
+          'sheetId': sheet.id,
+          'deletedBoundaryId': boundaryId,
+          'staged': staged,
+          if (pendingBadgeRecorded) 'pendingReviewBadgeRecorded': true,
+          'revision': _bridgeRevision,
+          'projectRevision': projectRevisionOf(project.id),
+        };
+      },
+    );
+  }
+
+  Future<Map<String, dynamic>> _handleBridgeUpsertSummary(
+    Map<String, dynamic> args,
+  ) {
+    if (args.containsKey('stageForReview') && args['stageForReview'] is! bool) {
+      return Future<Map<String, dynamic>>.value(<String, dynamic>{
+        'ok': false,
+        'code': 'INVALID_ARGUMENT',
+        'error': 'stageForReview 必须为布尔值',
+      });
+    }
+    return _withLockedTargetSheet(
+      args,
+      action: (project, sheet, _) async {
+        final existingId = _nonEmptyId(args['summaryId']);
+        final list = List<MindSummary>.from(sheet.summaries);
+        final isActiveView = _activeProject?.id == project.id &&
+            sheet.id == project.activeSheetId;
+        final preSnapshot = isActiveView ? _activeProject : null;
+        late final MindSummary saved;
+
+        ({String parentId, List<String> childIds})? resolveSiblings() {
+          if (!args.containsKey('childIds')) return null;
+          final raw = args['childIds'];
+          if (raw is! List || raw.isEmpty) {
+            return (parentId: '', childIds: const <String>[]);
+          }
+          final validNodes = raw
+              .whereType<String>()
+              .map((id) => sheet.nodes[id.trim()])
+              .whereType<MindNode>()
+              .where((n) => !n.isRoot && n.parentId != null)
+              .toList();
+          if (validNodes.isEmpty) {
+            return (parentId: '', childIds: const <String>[]);
+          }
+          final parentId = validNodes.first.parentId!;
+          final parent = sheet.nodes[parentId];
+          if (parent == null) {
+            return (parentId: '', childIds: const <String>[]);
+          }
+          final selectedSet = validNodes.map((n) => n.id).toSet();
+          final ordered =
+              parent.childrenIds.where(selectedSet.contains).toList();
+          return (parentId: parentId, childIds: ordered);
+        }
+
+        if (existingId != null) {
+          final idx = list.indexWhere((s) => s.id == existingId);
+          if (idx < 0) {
+            return <String, dynamic>{
+              'ok': false,
+              'code': 'ANNOTATION_NOT_FOUND',
+              'error': '未找到概要：$existingId',
+            };
+          }
+          final current = list[idx];
+          final resolved = resolveSiblings();
+          if (resolved != null && resolved.childIds.isEmpty) {
+            return <String, dynamic>{
+              'ok': false,
+              'code': 'INVALID_ARGUMENT',
+              'error': 'childIds 必须包含至少 1 个非根同级节点 ID',
+            };
+          }
+          final rawTitle = args['title'] as String?;
+          saved = current.copyWith(
+            parentId: resolved?.parentId ?? current.parentId,
+            childIds: resolved?.childIds ?? current.childIds,
+            title: rawTitle != null && rawTitle.trim().isNotEmpty
+                ? rawTitle.trim()
+                : current.title,
+            colorHex: args.containsKey('colorHex')
+                ? (args['colorHex'] as String?)?.trim()
+                : current.colorHex,
+          );
+          list[idx] = saved;
+        } else {
+          final resolved = resolveSiblings();
+          if (resolved == null || resolved.childIds.isEmpty) {
+            return <String, dynamic>{
+              'ok': false,
+              'code': 'INVALID_ARGUMENT',
+              'error': '新建概要需要包含至少 1 个非根同级节点 ID 的 childIds',
+            };
+          }
+          final rawTitle = (args['title'] as String? ?? '概要').trim();
+          saved = MindSummary(
+            id: 'sum_${MindMapController._uuid.v4().substring(0, 8)}',
+            parentId: resolved.parentId,
+            childIds: resolved.childIds,
+            title: rawTitle.isEmpty ? '概要' : rawTitle,
+            colorHex: (args['colorHex'] as String?)?.trim(),
+          );
+          list.add(saved);
+        }
+
+        await _applySheetMutationToProject(
+          project: project,
+          targetSheet: sheet,
+          updatedNodes: sheet.nodes,
+          updatedSummaries: list,
+          recordUndo: true,
+          eventType: 'project_updated',
+          changedNodeId: saved.parentId,
+        );
+        var staged = false;
+        var pendingBadgeRecorded = false;
+        if (_shouldStageMcpReview(args)) {
+          final outcome = _recordMcpStagingOrBadge(
+            project: project,
+            sheet: sheet,
+            parentNodeId: saved.parentId,
+            addedNodeIds: const <String>{},
+            modifiedNodeIds: saved.childIds.toSet(),
+            summary: existingId == null ? 'MCP Agent 添加了 1 个概要' : 'MCP Agent 更新了概要',
+            sourceLabel: 'MCP Agent',
+            preSnapshot: preSnapshot,
+          );
+          staged = outcome.staged;
+          pendingBadgeRecorded = outcome.badgeRecorded;
+        }
+        return <String, dynamic>{
+          'ok': true,
+          'projectId': project.id,
+          'sheetId': sheet.id,
+          'summary': saved.toJson(),
+          'staged': staged,
+          if (pendingBadgeRecorded) 'pendingReviewBadgeRecorded': true,
+          'revision': _bridgeRevision,
+          'projectRevision': projectRevisionOf(project.id),
+        };
+      },
+    );
+  }
+
+  Future<Map<String, dynamic>> _handleBridgeDeleteSummary(
+    Map<String, dynamic> args,
+  ) {
+    final summaryId = _nonEmptyId(args['summaryId']);
+    if (summaryId == null) {
+      return Future<Map<String, dynamic>>.value(<String, dynamic>{
+        'ok': false,
+        'code': 'INVALID_ARGUMENT',
+        'error': '需要有效的 summaryId',
+      });
+    }
+    return _withLockedTargetSheet(
+      args,
+      action: (project, sheet, _) async {
+        final idx = sheet.summaries.indexWhere((s) => s.id == summaryId);
+        if (idx < 0) {
+          return <String, dynamic>{
+            'ok': false,
+            'code': 'ANNOTATION_NOT_FOUND',
+            'error': '未找到概要：$summaryId',
+          };
+        }
+        final removed = sheet.summaries[idx];
+        final isActiveView = _activeProject?.id == project.id &&
+            sheet.id == project.activeSheetId;
+        final preSnapshot = isActiveView ? _activeProject : null;
+        final list =
+            sheet.summaries.where((s) => s.id != summaryId).toList();
+        await _applySheetMutationToProject(
+          project: project,
+          targetSheet: sheet,
+          updatedNodes: sheet.nodes,
+          updatedSummaries: list,
+          recordUndo: true,
+          eventType: 'project_updated',
+          changedNodeId: removed.parentId,
+        );
+        var staged = false;
+        var pendingBadgeRecorded = false;
+        if (_shouldStageMcpReview(args)) {
+          final outcome = _recordMcpStagingOrBadge(
+            project: project,
+            sheet: sheet,
+            parentNodeId: removed.parentId,
+            addedNodeIds: const <String>{},
+            modifiedNodeIds: removed.childIds.toSet(),
+            summary: 'MCP Agent 删除了 1 个概要',
+            sourceLabel: 'MCP Agent',
+            preSnapshot: preSnapshot,
+          );
+          staged = outcome.staged;
+          pendingBadgeRecorded = outcome.badgeRecorded;
+        }
+        return <String, dynamic>{
+          'ok': true,
+          'projectId': project.id,
+          'sheetId': sheet.id,
+          'deletedSummaryId': summaryId,
+          'staged': staged,
+          if (pendingBadgeRecorded) 'pendingReviewBadgeRecorded': true,
+          'revision': _bridgeRevision,
+          'projectRevision': projectRevisionOf(project.id),
+        };
+      },
+    );
   }
 }

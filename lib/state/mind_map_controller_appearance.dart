@@ -102,6 +102,8 @@ extension MindMapControllerAppearance on MindMapController {
         }
       }
       _mcpEnabled = prefs.getBool(MindMapController._prefMcpEnabled) ?? true;
+      _mcpStageEditsForReview =
+          prefs.getBool(MindMapController._prefMcpStageReview) ?? false;
       final savedMcpPort = prefs.getInt(MindMapController._prefMcpPort);
       if (savedMcpPort != null &&
           savedMcpPort >= 1024 &&
@@ -788,6 +790,10 @@ extension MindMapControllerAppearance on MindMapController {
       );
       await prefs.setBool(MindMapController._prefMcpEnabled, _mcpEnabled);
       await prefs.setInt(MindMapController._prefMcpPort, _mcpPort);
+      await prefs.setBool(
+        MindMapController._prefMcpStageReview,
+        _mcpStageEditsForReview,
+      );
       await prefs.setString(
         MindMapController._prefCustomTemplates,
         NodeTemplate.encodeCustomList(_customTemplates),

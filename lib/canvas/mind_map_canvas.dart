@@ -5297,18 +5297,21 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                     ),
                   );
                 }(),
-              // 7.9 AI 新节点审阅浮条（接受全部 / 仅保留勾选节点 / 全部拒绝）
+              // 7.9 AI / MCP 新节点与变更审阅浮条（接受全部 / 仅保留勾选节点 / 全部拒绝）
               if (widget.controller.pendingAiReview != null)
                 () {
                   final review = widget.controller.pendingAiReview!;
                   final aetherColors = AetherTheme.colorsOf(context);
+                  final countDetail = review.modifiedNodeIds.isEmpty
+                      ? '已选 ${review.keptCount}/${review.totalCount}，点节点角标可增删'
+                      : '新增 ${review.addedNodeIds.length} · 修改 ${review.modifiedNodeIds.length} · 已选 ${review.keptCount}/${review.totalCount}';
                   return Positioned(
                     left: 16,
                     right: 16,
                     bottom: widget.bottomSafeClearance + 10,
                     child: Center(
                       child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 680),
+                        constraints: const BoxConstraints(maxWidth: 720),
                         child: AetherCard(
                           key: const ValueKey('ai_pending_review_bar'),
                           variant: AetherCardVariant.elevated,
@@ -5330,13 +5333,26 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                                 spacing: 8,
                                 children: [
                                   AetherIcon(
-                                    AetherIcons.autoAwesome,
+                                    review.isFromMcp
+                                        ? AetherIcons.hub
+                                        : AetherIcons.autoAwesome,
                                     size: 16,
                                     color: aetherColors.primary,
                                   ),
+                                  if (review.isFromMcp)
+                                    AetherBadge(
+                                      key: const ValueKey(
+                                        'mcp_review_source_badge',
+                                      ),
+                                      label: review.sourceLabel.isEmpty
+                                          ? 'MCP'
+                                          : review.sourceLabel,
+                                      tone: AetherTone.primary,
+                                      bordered: false,
+                                    ),
                                   Flexible(
                                     child: Text(
-                                      '${review.summary}（已选 ${review.keptCount}/${review.totalCount}，点节点角标可增删）',
+                                      '${review.summary}（$countDetail）',
                                       style: TextStyle(
                                         fontSize: 12.5,
                                         fontWeight: FontWeight.w600,

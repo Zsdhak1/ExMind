@@ -1193,6 +1193,32 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     }
   }
 
+  Future<void> _handleJumpToMissionTarget(
+    String projectId,
+    String sheetId,
+    String nodeId,
+  ) async {
+    _closeCenterOverlay(forceDismissAll: true);
+    if (_showHomePage) {
+      _setHomePageVisible(false);
+    }
+    final ctrl = widget.controller;
+    if (projectId.isNotEmpty && ctrl.activeProject?.id != projectId) {
+      await ctrl.switchProject(projectId);
+    }
+    if (!mounted) return;
+    if (sheetId.isNotEmpty && ctrl.activeProject?.activeSheetId != sheetId) {
+      ctrl.switchSheet(sheetId);
+    }
+    if (nodeId.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _focusAndRevealNode(nodeId);
+        }
+      });
+    }
+  }
+
   Future<void> _handleDeliverableJump(DeliverableJumpTarget jump) async {
     _closeCenterOverlay(forceDismissAll: true);
     if (_showHomePage) {
@@ -2349,6 +2375,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                       },
                       onClose: () => _setLeftSidebarVisible(false),
                       onFocusNode: _focusAndRevealNode,
+                      onJumpToTarget: _handleJumpToMissionTarget,
                       onStartEditNode: (nodeId) {
                         if (isMobileSheet) _setLeftSidebarVisible(false);
                         _focusAndRevealNode(nodeId);
