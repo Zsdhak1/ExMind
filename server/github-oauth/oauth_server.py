@@ -206,6 +206,9 @@ class ReleaseCacheStore:
         self._cached_releases: list[dict[str, Any]] | None = None
         self._upstream_etag: str | None = None
         self._fetched_at: float | None = None
+        self._refreshing = False
+        self._refresh_event: threading.Event | None = None
+        self._last_error_status = int(HTTPStatus.BAD_GATEWAY)
 
     @staticmethod
     def _etag_matches(client_etag: str | None, current_etag: str) -> bool:
@@ -232,6 +235,13 @@ class ReleaseCacheStore:
         client_etag: str | None = None,
     ) -> tuple[int, Any, str | None, str]:
         safe_per_page = max(1, min(20, int(per_page)))
+        do_fetch = False
+        refresh_event: threading.Event | None = None
+        wait_event: threading.Event | None = None
+        upstream_etag: str | None = None
+        cache_state = "hit"
+        releases: list[dict[str, Any]] = []
+
         with self._lock:
             now = self._clock()
             has_cache = self._cached_releases is not None
@@ -243,39 +253,101 @@ class ReleaseCacheStore:
             if is_fresh:
                 cache_state = "hit"
                 releases = self._cached_releases or []
-            else:
-                status, fetched, new_etag = self._fetcher(
-                    self._repo,
-                    self._upstream_etag,
-                    self._token or None,
-                )
-                if status == 304 and has_cache:
-                    self._fetched_at = now
-                    if new_etag:
-                        self._upstream_etag = new_etag
-                    cache_state = "revalidated"
-                    releases = self._cached_releases or []
-                elif status == 200 and isinstance(fetched, list):
-                    trimmed = _trim_release_payload(fetched)
-                    self._cached_releases = trimmed
-                    self._upstream_etag = new_etag
-                    self._fetched_at = now
-                    cache_state = "miss"
-                    releases = trimmed
-                elif has_cache:
+            elif self._refreshing:
+                if has_cache:
                     cache_state = "stale"
                     releases = self._cached_releases or []
                 else:
+                    wait_event = self._refresh_event
+            else:
+                self._refreshing = True
+                refresh_event = threading.Event()
+                self._refresh_event = refresh_event
+                upstream_etag = self._upstream_etag
+                do_fetch = True
+
+        if wait_event is not None:
+            wait_event.wait()
+            with self._lock:
+                if self._cached_releases is not None:
+                    now_after = self._clock()
+                    is_fresh_after = (
+                        self._fetched_at is not None
+                        and (now_after - self._fetched_at) < self._ttl_seconds
+                    )
+                    cache_state = "hit" if is_fresh_after else "stale"
+                    releases = self._cached_releases
+                else:
+                    err_status = self._last_error_status
                     return (
                         HTTPStatus.BAD_GATEWAY,
                         {
                             "ok": False,
                             "error": "upstream_failed",
-                            "message": f"获取 GitHub 发布列表失败（HTTP {status}）",
+                            "message": f"获取 GitHub 发布列表失败（HTTP {err_status}）",
                         },
                         None,
                         "error",
                     )
+        elif do_fetch:
+            assert refresh_event is not None
+            try:
+                status, fetched, new_etag = self._fetcher(
+                    self._repo,
+                    upstream_etag,
+                    self._token or None,
+                )
+                trimmed = (
+                    _trim_release_payload(fetched)
+                    if status == 200 and isinstance(fetched, list)
+                    else None
+                )
+            except Exception:
+                with self._lock:
+                    self._refreshing = False
+                    if self._refresh_event is refresh_event:
+                        self._refresh_event = None
+                    refresh_event.set()
+                raise
+
+            error_status: int | None = None
+            with self._lock:
+                finish_now = self._clock()
+                has_cache_now = self._cached_releases is not None
+                if status == 304 and has_cache_now:
+                    self._fetched_at = finish_now
+                    if new_etag:
+                        self._upstream_etag = new_etag
+                    cache_state = "revalidated"
+                    releases = self._cached_releases or []
+                elif status == 200 and trimmed is not None:
+                    self._cached_releases = trimmed
+                    self._upstream_etag = new_etag
+                    self._fetched_at = finish_now
+                    cache_state = "miss"
+                    releases = trimmed
+                elif has_cache_now:
+                    cache_state = "stale"
+                    releases = self._cached_releases or []
+                else:
+                    self._last_error_status = status
+                    error_status = status
+                self._refreshing = False
+                if self._refresh_event is refresh_event:
+                    self._refresh_event = None
+                refresh_event.set()
+
+            if error_status is not None:
+                return (
+                    HTTPStatus.BAD_GATEWAY,
+                    {
+                        "ok": False,
+                        "error": "upstream_failed",
+                        "message": f"获取 GitHub 发布列表失败（HTTP {error_status}）",
+                    },
+                    None,
+                    "error",
+                )
 
         if latest_only:
             chosen: dict[str, Any] | None = None
@@ -759,24 +831,28 @@ class ShareStore:
         self._index: dict[str, tuple[float, int]] = {}
         self._total_bytes = 0
 
-    def _ensure_dir_locked(self) -> str:
-        if self._active_dir is not None:
-            os.makedirs(self._active_dir, exist_ok=True)
-            return self._active_dir
+    def _ensure_dir(self) -> str:
+        with self._lock:
+            if self._active_dir is not None:
+                return self._active_dir
         try:
             os.makedirs(self._configured_dir, exist_ok=True)
-            self._active_dir = os.path.abspath(self._configured_dir)
+            resolved = os.path.abspath(self._configured_dir)
         except OSError:
-            fallback = os.path.abspath(
+            resolved = os.path.abspath(
                 os.path.join(tempfile.gettempdir(), "exmind-shares")
             )
-            os.makedirs(fallback, exist_ok=True)
-            self._active_dir = fallback
-        return self._active_dir
+            os.makedirs(resolved, exist_ok=True)
+        with self._lock:
+            if self._active_dir is None:
+                self._active_dir = resolved
+            return self._active_dir
 
-    def _existing_dir_locked(self) -> str | None:
-        if self._active_dir is not None:
-            return self._active_dir if os.path.isdir(self._active_dir) else None
+    def _existing_dir(self) -> str | None:
+        with self._lock:
+            active = self._active_dir
+        if active is not None:
+            return active if os.path.isdir(active) else None
         if os.path.isdir(self._configured_dir):
             return os.path.abspath(self._configured_dir)
         fallback = os.path.abspath(
@@ -797,9 +873,8 @@ class ShareStore:
             return None
         return candidate
 
-    def _ensure_index_locked(self, directory: str) -> None:
-        if self._indexed_dir == directory:
-            return
+    @staticmethod
+    def _scan_directory(directory: str) -> tuple[dict[str, tuple[float, int]], int]:
         index: dict[str, tuple[float, int]] = {}
         total_bytes = 0
         try:
@@ -822,9 +897,32 @@ class ShareStore:
                         continue
         except OSError:
             pass
+        return index, total_bytes
+
+    def _ensure_index_locked(self, directory: str) -> None:
+        if self._indexed_dir == directory:
+            return
+        index, total_bytes = self._scan_directory(directory)
         self._index = index
         self._total_bytes = total_bytes
         self._indexed_dir = directory
+
+    def _ensure_index(self, directory: str) -> None:
+        with self._lock:
+            if self._indexed_dir == directory:
+                return
+        scanned_index, _scanned_total = self._scan_directory(directory)
+        with self._lock:
+            if self._indexed_dir != directory:
+                if self._indexed_dir is not None:
+                    self._index = dict(scanned_index)
+                    self._total_bytes = sum(size for _, size in self._index.values())
+                else:
+                    for sid, val in scanned_index.items():
+                        if sid not in self._index:
+                            self._index[sid] = val
+                            self._total_bytes += val[1]
+                self._indexed_dir = directory
 
     def _set_index_entry_locked(self, share_id: str, expires_epoch: float, size_bytes: int) -> None:
         prev = self._index.pop(share_id, None)
@@ -838,22 +936,30 @@ class ShareStore:
         if prev is not None:
             self._total_bytes = max(0, self._total_bytes - prev[1])
 
-    def _prune_expired_locked(self, directory: str, now: float, *, force: bool = False) -> None:
-        self._ensure_index_locked(directory)
+    def _collect_expired_locked(
+        self, directory: str, now: float, *, force: bool = False
+    ) -> list[str]:
         if not force and now - self._last_prune_at < SHARE_PRUNE_INTERVAL_SECONDS:
-            return
+            return []
         self._last_prune_at = now
         expired_ids = [
             sid for sid, (exp, _size) in self._index.items() if now > exp
         ]
+        paths: list[str] = []
         for sid in expired_ids:
             path = self._path_for_id(directory, sid)
             if path is not None:
-                try:
-                    os.unlink(path)
-                except OSError:
-                    pass
+                paths.append(path)
             self._remove_from_index_locked(sid)
+        return paths
+
+    def _prune_expired_locked(self, directory: str, now: float, *, force: bool = False) -> None:
+        self._ensure_index_locked(directory)
+        for path in self._collect_expired_locked(directory, now, force=force):
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
 
     def create_share(
         self,
@@ -876,15 +982,20 @@ class ShareStore:
         ).encode("utf-8")
         project_bytes = len(project_raw)
 
+        target_dir = self._ensure_dir()
+        self._ensure_index(target_dir)
+
+        expired_paths: list[str] = []
+        quota_exceeded = False
+        share_id = ""
+        dest_path = ""
+        meta_prefix = b""
+
         with self._lock:
-            target_dir = self._ensure_dir_locked()
-            self._ensure_index_locked(target_dir)
-            share_id = ""
-            dest_path = ""
             for _ in range(8):
                 candidate_id = secrets.token_urlsafe(9)
                 candidate_path = self._path_for_id(target_dir, candidate_id)
-                if candidate_path and not os.path.exists(candidate_path):
+                if candidate_path and candidate_id not in self._index:
                     share_id = candidate_id
                     dest_path = candidate_path
                     break
@@ -902,35 +1013,54 @@ class ShareStore:
             meta_prefix = json.dumps(
                 meta, ensure_ascii=False, separators=(",", ":")
             )[:-1].encode("utf-8")
-            payload_bytes = meta_prefix + b',"project":' + project_raw + b"}"
-            record_size = len(payload_bytes)
+            record_size = len(meta_prefix) + len(b',"project":') + project_bytes + 1
 
             near_or_over_cap = (
                 len(self._index) >= self.max_count
                 or self._total_bytes + record_size > self.max_total_bytes
             )
-            self._prune_expired_locked(target_dir, now, force=near_or_over_cap)
+            expired_paths = self._collect_expired_locked(
+                target_dir, now, force=near_or_over_cap
+            )
             if (
                 len(self._index) >= self.max_count
                 or self._total_bytes + record_size > self.max_total_bytes
             ):
-                raise ShareStorageFullError("Share storage quota exceeded")
+                quota_exceeded = True
+            else:
+                self._set_index_entry_locked(share_id, expires_epoch, record_size)
 
+        for exp_path in expired_paths:
+            try:
+                os.unlink(exp_path)
+            except OSError:
+                pass
+
+        if quota_exceeded:
+            raise ShareStorageFullError("Share storage quota exceeded")
+
+        tmp_path = ""
+        try:
             fd, tmp_path = tempfile.mkstemp(
                 prefix=".tmp_share_", suffix=".json", dir=target_dir
             )
-            try:
-                with os.fdopen(fd, "wb") as fh:
-                    fh.write(payload_bytes)
-                    fh.flush()
-                os.replace(tmp_path, dest_path)
-            except Exception:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(meta_prefix)
+                fh.write(b',"project":')
+                fh.write(project_raw)
+                fh.write(b"}")
+                fh.flush()
+            os.replace(tmp_path, dest_path)
+            tmp_path = ""
+        except Exception:
+            if tmp_path:
                 try:
                     os.unlink(tmp_path)
                 except OSError:
                     pass
-                raise
-            self._set_index_entry_locked(share_id, expires_epoch, record_size)
+            with self._lock:
+                self._remove_from_index_locked(share_id)
+            raise
 
         return {
             "shareId": share_id,
@@ -947,84 +1077,115 @@ class ShareStore:
                 HTTPStatus.BAD_REQUEST,
                 {"ok": False, "error": "invalid_id", "message": "分享链接 ID 格式不正确"},
             )
-        with self._lock:
-            target_dir = self._existing_dir_locked()
-            if not target_dir:
-                return (
-                    HTTPStatus.NOT_FOUND,
-                    {"ok": False, "error": "not_found", "message": "分享链接不存在或已被撤销"},
-                )
-            path = self._path_for_id(target_dir, share_id)
-            if not path or not os.path.isfile(path):
-                self._remove_from_index_locked(share_id)
-                return (
-                    HTTPStatus.NOT_FOUND,
-                    {"ok": False, "error": "not_found", "message": "分享链接不存在或已被撤销"},
-                )
-            try:
-                with open(path, "r", encoding="utf-8") as fh:
-                    record = json.load(fh)
-            except (OSError, ValueError):
-                return (
-                    HTTPStatus.NOT_FOUND,
-                    {"ok": False, "error": "not_found", "message": "分享链接不存在或已被撤销"},
-                )
-            if not isinstance(record, dict):
-                return (
-                    HTTPStatus.NOT_FOUND,
-                    {"ok": False, "error": "not_found", "message": "分享链接不存在或已被撤销"},
-                )
-            exp = record.get("expiresAtEpoch")
-            if not isinstance(exp, (int, float)) or time.time() > exp:
-                try:
-                    os.unlink(path)
-                except OSError:
-                    pass
-                self._remove_from_index_locked(share_id)
-                return (
-                    HTTPStatus.GONE,
-                    {"ok": False, "error": "expired", "message": "分享链接已过期"},
-                )
+        target_dir = self._existing_dir()
+        if not target_dir:
             return (
-                HTTPStatus.OK,
-                {
-                    "ok": True,
-                    "shareId": str(record.get("shareId", share_id)),
-                    "title": str(record.get("title", "未命名导图")),
-                    "createdAt": str(record.get("createdAt", "")),
-                    "expiresAt": str(record.get("expiresAt", "")),
-                    "project": record.get("project"),
-                },
+                HTTPStatus.NOT_FOUND,
+                {"ok": False, "error": "not_found", "message": "分享链接不存在或已被撤销"},
             )
+        path = self._path_for_id(target_dir, share_id)
+        if not path:
+            return (
+                HTTPStatus.NOT_FOUND,
+                {"ok": False, "error": "not_found", "message": "分享链接不存在或已被撤销"},
+            )
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                record = json.load(fh)
+        except FileNotFoundError:
+            with self._lock:
+                self._remove_from_index_locked(share_id)
+            return (
+                HTTPStatus.NOT_FOUND,
+                {"ok": False, "error": "not_found", "message": "分享链接不存在或已被撤销"},
+            )
+        except (OSError, ValueError):
+            return (
+                HTTPStatus.NOT_FOUND,
+                {"ok": False, "error": "not_found", "message": "分享链接不存在或已被撤销"},
+            )
+        if not isinstance(record, dict):
+            return (
+                HTTPStatus.NOT_FOUND,
+                {"ok": False, "error": "not_found", "message": "分享链接不存在或已被撤销"},
+            )
+        exp = record.get("expiresAtEpoch")
+        if not isinstance(exp, (int, float)) or time.time() > exp:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+            with self._lock:
+                self._remove_from_index_locked(share_id)
+            return (
+                HTTPStatus.GONE,
+                {"ok": False, "error": "expired", "message": "分享链接已过期"},
+            )
+        return (
+            HTTPStatus.OK,
+            {
+                "ok": True,
+                "shareId": str(record.get("shareId", share_id)),
+                "title": str(record.get("title", "未命名导图")),
+                "createdAt": str(record.get("createdAt", "")),
+                "expiresAt": str(record.get("expiresAt", "")),
+                "project": record.get("project"),
+            },
+        )
 
     def head_share(self, share_id: str) -> tuple[int, int]:
         if not SHARE_ID_PATTERN.match(share_id):
             return (HTTPStatus.BAD_REQUEST, 0)
+        target_dir = self._existing_dir()
+        if not target_dir:
+            return (HTTPStatus.NOT_FOUND, 0)
+        path = self._path_for_id(target_dir, share_id)
+        if not path:
+            return (HTTPStatus.NOT_FOUND, 0)
+
         with self._lock:
-            target_dir = self._existing_dir_locked()
-            if not target_dir:
-                return (HTTPStatus.NOT_FOUND, 0)
-            path = self._path_for_id(target_dir, share_id)
-            if not path or not os.path.isfile(path):
-                self._remove_from_index_locked(share_id)
-                return (HTTPStatus.NOT_FOUND, 0)
-            try:
-                size_bytes = os.path.getsize(path)
-                with open(path, "r", encoding="utf-8") as fh:
-                    record = json.load(fh)
-            except (OSError, ValueError):
-                return (HTTPStatus.NOT_FOUND, 0)
-            if not isinstance(record, dict):
-                return (HTTPStatus.NOT_FOUND, 0)
-            exp = record.get("expiresAtEpoch")
-            if not isinstance(exp, (int, float)) or time.time() > exp:
+            entry = self._index.get(share_id)
+
+        if entry is not None:
+            exp, _indexed_size = entry
+            if time.time() > exp:
                 try:
                     os.unlink(path)
                 except OSError:
                     pass
-                self._remove_from_index_locked(share_id)
+                with self._lock:
+                    self._remove_from_index_locked(share_id)
                 return (HTTPStatus.GONE, 0)
+            try:
+                size_bytes = os.path.getsize(path)
+            except OSError:
+                with self._lock:
+                    self._remove_from_index_locked(share_id)
+                return (HTTPStatus.NOT_FOUND, 0)
             return (HTTPStatus.OK, size_bytes)
+
+        try:
+            size_bytes = os.path.getsize(path)
+            with open(path, "r", encoding="utf-8") as fh:
+                record = json.load(fh)
+        except FileNotFoundError:
+            with self._lock:
+                self._remove_from_index_locked(share_id)
+            return (HTTPStatus.NOT_FOUND, 0)
+        except (OSError, ValueError):
+            return (HTTPStatus.NOT_FOUND, 0)
+        if not isinstance(record, dict):
+            return (HTTPStatus.NOT_FOUND, 0)
+        exp = record.get("expiresAtEpoch")
+        if not isinstance(exp, (int, float)) or time.time() > exp:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+            with self._lock:
+                self._remove_from_index_locked(share_id)
+            return (HTTPStatus.GONE, 0)
+        return (HTTPStatus.OK, size_bytes)
 
     def delete_share(self, share_id: str, delete_token: str) -> tuple[int, dict[str, Any]]:
         if not SHARE_ID_PATTERN.match(share_id):
@@ -1032,56 +1193,63 @@ class ShareStore:
                 HTTPStatus.BAD_REQUEST,
                 {"ok": False, "error": "invalid_id", "message": "分享链接 ID 格式不正确"},
             )
-        with self._lock:
-            target_dir = self._existing_dir_locked()
-            if not target_dir:
-                return (
-                    HTTPStatus.NOT_FOUND,
-                    {"ok": False, "error": "not_found", "message": "分享链接不存在或已被撤销"},
-                )
-            path = self._path_for_id(target_dir, share_id)
-            if not path or not os.path.isfile(path):
-                self._remove_from_index_locked(share_id)
-                return (
-                    HTTPStatus.NOT_FOUND,
-                    {"ok": False, "error": "not_found", "message": "分享链接不存在或已被撤销"},
-                )
-            try:
-                with open(path, "r", encoding="utf-8") as fh:
-                    record = json.load(fh)
-            except (OSError, ValueError):
-                return (
-                    HTTPStatus.NOT_FOUND,
-                    {"ok": False, "error": "not_found", "message": "分享链接不存在或已被撤销"},
-                )
-            expected_hash = (
-                str(record.get("deleteTokenHash", ""))
-                if isinstance(record, dict)
-                else ""
-            )
-            actual_hash = hashlib.sha256(delete_token.encode("utf-8")).hexdigest()
-            if (
-                not delete_token
-                or not expected_hash
-                or not hmac.compare_digest(expected_hash, actual_hash)
-            ):
-                return (
-                    HTTPStatus.FORBIDDEN,
-                    {"ok": False, "error": "forbidden", "message": "撤销令牌无效"},
-                )
-            try:
-                os.unlink(path)
-            except FileNotFoundError:
-                self._remove_from_index_locked(share_id)
-                return (
-                    HTTPStatus.NOT_FOUND,
-                    {"ok": False, "error": "not_found", "message": "分享链接不存在或已被撤销"},
-                )
-            self._remove_from_index_locked(share_id)
+        target_dir = self._existing_dir()
+        if not target_dir:
             return (
-                HTTPStatus.OK,
-                {"ok": True, "shareId": share_id, "deleted": True},
+                HTTPStatus.NOT_FOUND,
+                {"ok": False, "error": "not_found", "message": "分享链接不存在或已被撤销"},
             )
+        path = self._path_for_id(target_dir, share_id)
+        if not path:
+            return (
+                HTTPStatus.NOT_FOUND,
+                {"ok": False, "error": "not_found", "message": "分享链接不存在或已被撤销"},
+            )
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                record = json.load(fh)
+        except FileNotFoundError:
+            with self._lock:
+                self._remove_from_index_locked(share_id)
+            return (
+                HTTPStatus.NOT_FOUND,
+                {"ok": False, "error": "not_found", "message": "分享链接不存在或已被撤销"},
+            )
+        except (OSError, ValueError):
+            return (
+                HTTPStatus.NOT_FOUND,
+                {"ok": False, "error": "not_found", "message": "分享链接不存在或已被撤销"},
+            )
+        expected_hash = (
+            str(record.get("deleteTokenHash", ""))
+            if isinstance(record, dict)
+            else ""
+        )
+        actual_hash = hashlib.sha256(delete_token.encode("utf-8")).hexdigest()
+        if (
+            not delete_token
+            or not expected_hash
+            or not hmac.compare_digest(expected_hash, actual_hash)
+        ):
+            return (
+                HTTPStatus.FORBIDDEN,
+                {"ok": False, "error": "forbidden", "message": "撤销令牌无效"},
+            )
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            with self._lock:
+                self._remove_from_index_locked(share_id)
+            return (
+                HTTPStatus.NOT_FOUND,
+                {"ok": False, "error": "not_found", "message": "分享链接不存在或已被撤销"},
+            )
+        with self._lock:
+            self._remove_from_index_locked(share_id)
+        return (
+            HTTPStatus.OK,
+            {"ok": True, "shareId": share_id, "deleted": True},
+        )
 
 
 class ShareFileStore:
@@ -1124,11 +1292,10 @@ class ShareFileStore:
             return None
         return meta_path, bin_path
 
-    def _ensure_index_locked(self, target_dir: str) -> None:
-        if self._index_ready:
-            return
-        self._index.clear()
-        self._total_bytes = 0
+    @staticmethod
+    def _scan_directory(target_dir: str) -> tuple[dict[str, tuple[float, int]], int]:
+        index: dict[str, tuple[float, int]] = {}
+        total_bytes = 0
         try:
             with os.scandir(target_dir) as it:
                 for entry in it:
@@ -1145,11 +1312,33 @@ class ShareFileStore:
                     except (OSError, ValueError, TypeError, json.JSONDecodeError):
                         exp = 0.0
                         size = 0
-                    self._index[file_id] = (exp, max(0, size))
-                    self._total_bytes += max(0, size)
+                    safe_size = max(0, size)
+                    index[file_id] = (exp, safe_size)
+                    total_bytes += safe_size
         except OSError:
             pass
+        return index, total_bytes
+
+    def _ensure_index_locked(self, target_dir: str) -> None:
+        if self._index_ready:
+            return
+        index, total_bytes = self._scan_directory(target_dir)
+        self._index = index
+        self._total_bytes = total_bytes
         self._index_ready = True
+
+    def _ensure_index(self, target_dir: str) -> None:
+        with self._lock:
+            if self._index_ready:
+                return
+        scanned_index, _scanned_total = self._scan_directory(target_dir)
+        with self._lock:
+            if not self._index_ready:
+                for fid, val in scanned_index.items():
+                    if fid not in self._index:
+                        self._index[fid] = val
+                        self._total_bytes += val[1]
+                self._index_ready = True
 
     def _set_index_locked(self, file_id: str, expires_epoch: float, size_bytes: int) -> None:
         prev = self._index.pop(file_id, None)
@@ -1174,14 +1363,18 @@ class ShareFileStore:
             except OSError:
                 pass
 
-    def _prune_expired_locked(self, target_dir: str, now: float, *, force: bool = False) -> None:
+    def _collect_expired_locked(self, now: float, *, force: bool = False) -> list[str]:
         if not force and now - self._last_prune_at < SHARE_PRUNE_INTERVAL_SECONDS:
-            return
+            return []
         self._last_prune_at = now
         expired = [fid for fid, (exp, _) in self._index.items() if exp <= now]
         for fid in expired:
-            self._unlink_pair(target_dir, fid)
             self._remove_index_locked(fid)
+        return expired
+
+    def _prune_expired_locked(self, target_dir: str, now: float, *, force: bool = False) -> None:
+        for fid in self._collect_expired_locked(now, force=force):
+            self._unlink_pair(target_dir, fid)
 
     def create_file(
         self,
@@ -1202,85 +1395,101 @@ class ShareFileStore:
         delete_token_hash = hashlib.sha256(delete_token.encode("utf-8")).hexdigest()
         size_bytes = len(raw_bytes)
 
-        with self._lock:
-            target_dir = self._ensure_dir()
-            self._ensure_index_locked(target_dir)
-            self._prune_expired_locked(target_dir, now)
+        target_dir = self._ensure_dir()
+        self._ensure_index(target_dir)
 
+        evict_ids: list[str] = []
+        file_id = ""
+        meta_path = ""
+        bin_path = ""
+
+        with self._lock:
+            evict_ids.extend(self._collect_expired_locked(now))
             if (
                 len(self._index) >= self._max_count
                 or self._total_bytes + size_bytes > self._max_total_bytes
             ):
-                self._prune_expired_locked(target_dir, now, force=True)
+                evict_ids.extend(self._collect_expired_locked(now, force=True))
 
             while self._index and (
                 len(self._index) >= self._max_count
                 or self._total_bytes + size_bytes > self._max_total_bytes
             ):
                 oldest_id = min(self._index.items(), key=lambda item: item[1][0])[0]
-                self._unlink_pair(target_dir, oldest_id)
                 self._remove_index_locked(oldest_id)
+                evict_ids.append(oldest_id)
 
-            file_id = ""
-            meta_path = ""
-            bin_path = ""
             for _ in range(12):
                 candidate = _b64u_encode(secrets.token_bytes(9))
                 paths = self._paths_for_id(target_dir, candidate)
-                if paths is not None and not os.path.exists(paths[0]):
+                if paths is not None and candidate not in self._index:
                     file_id = candidate
                     meta_path, bin_path = paths
                     break
             if not file_id:
                 raise RuntimeError("failed to allocate file id")
 
-            meta = {
-                "fileId": file_id,
-                "fileName": safe_name,
-                "mimeType": safe_mime,
-                "sizeBytes": size_bytes,
-                "createdAt": _format_utc_iso(now),
-                "expiresAt": _format_utc_iso(expires_epoch),
-                "expiresEpoch": expires_epoch,
-                "deleteTokenHash": delete_token_hash,
-            }
-            meta_bytes = json.dumps(meta, ensure_ascii=False).encode("utf-8")
-
-            tmp_bin = ""
-            tmp_meta = ""
-            try:
-                fd_b, tmp_bin = tempfile.mkstemp(
-                    prefix=".tmp_fbin_", suffix=".bin", dir=target_dir
-                )
-                with os.fdopen(fd_b, "wb") as fh:
-                    fh.write(raw_bytes)
-                fd_m, tmp_meta = tempfile.mkstemp(
-                    prefix=".tmp_fmeta_", suffix=".json", dir=target_dir
-                )
-                with os.fdopen(fd_m, "wb") as fh:
-                    fh.write(meta_bytes)
-                os.replace(tmp_bin, bin_path)
-                tmp_bin = ""
-                os.replace(tmp_meta, meta_path)
-                tmp_meta = ""
-            finally:
-                for leftover in (tmp_bin, tmp_meta):
-                    if leftover:
-                        try:
-                            os.unlink(leftover)
-                        except OSError:
-                            pass
-
             self._set_index_locked(file_id, expires_epoch, size_bytes)
-            return {
-                "fileId": file_id,
-                "fileName": safe_name,
-                "mimeType": safe_mime,
-                "sizeBytes": size_bytes,
-                "createdAt": meta["createdAt"],
-                "expiresAt": meta["expiresAt"],
-                "deleteToken": delete_token,
-            }
+
+        for fid in evict_ids:
+            self._unlink_pair(target_dir, fid)
+
+        meta = {
+            "fileId": file_id,
+            "fileName": safe_name,
+            "mimeType": safe_mime,
+            "sizeBytes": size_bytes,
+            "createdAt": _format_utc_iso(now),
+            "expiresAt": _format_utc_iso(expires_epoch),
+            "expiresEpoch": expires_epoch,
+            "deleteTokenHash": delete_token_hash,
+        }
+        meta_bytes = json.dumps(meta, ensure_ascii=False).encode("utf-8")
+
+        tmp_bin = ""
+        tmp_meta = ""
+        bin_replaced = False
+        try:
+            fd_b, tmp_bin = tempfile.mkstemp(
+                prefix=".tmp_fbin_", suffix=".bin", dir=target_dir
+            )
+            with os.fdopen(fd_b, "wb") as fh:
+                fh.write(raw_bytes)
+            fd_m, tmp_meta = tempfile.mkstemp(
+                prefix=".tmp_fmeta_", suffix=".json", dir=target_dir
+            )
+            with os.fdopen(fd_m, "wb") as fh:
+                fh.write(meta_bytes)
+            os.replace(tmp_bin, bin_path)
+            tmp_bin = ""
+            bin_replaced = True
+            os.replace(tmp_meta, meta_path)
+            tmp_meta = ""
+        except Exception:
+            for leftover in (tmp_bin, tmp_meta):
+                if leftover:
+                    try:
+                        os.unlink(leftover)
+                    except OSError:
+                        pass
+            if bin_replaced:
+                try:
+                    os.unlink(bin_path)
+                except OSError:
+                    pass
+            with self._lock:
+                self._remove_index_locked(file_id)
+            raise
+
+        return {
+            "fileId": file_id,
+            "fileName": safe_name,
+            "mimeType": safe_mime,
+            "sizeBytes": size_bytes,
+            "createdAt": meta["createdAt"],
+            "expiresAt": meta["expiresAt"],
+            "deleteToken": delete_token,
+        }
 
     def get_file(
         self, file_id: str
@@ -1291,85 +1500,89 @@ class ShareFileStore:
                 None,
                 {"ok": False, "error": "invalid_file_id", "message": "文件 ID 格式不正确"},
             )
-        with self._lock:
-            target_dir = self._ensure_dir()
-            self._ensure_index_locked(target_dir)
-            paths = self._paths_for_id(target_dir, file_id)
-            if paths is None:
-                return (
-                    HTTPStatus.BAD_REQUEST,
-                    None,
-                    {"ok": False, "error": "invalid_file_id", "message": "文件 ID 格式不正确"},
-                )
-            meta_path, bin_path = paths
-            if not os.path.exists(meta_path) or not os.path.exists(bin_path):
+        target_dir = self._ensure_dir()
+        self._ensure_index(target_dir)
+        paths = self._paths_for_id(target_dir, file_id)
+        if paths is None:
+            return (
+                HTTPStatus.BAD_REQUEST,
+                None,
+                {"ok": False, "error": "invalid_file_id", "message": "文件 ID 格式不正确"},
+            )
+        meta_path, bin_path = paths
+        try:
+            with open(meta_path, "r", encoding="utf-8") as fh:
+                meta = json.load(fh)
+        except FileNotFoundError:
+            with self._lock:
                 self._remove_index_locked(file_id)
-                return (
-                    HTTPStatus.NOT_FOUND,
-                    None,
-                    {"ok": False, "error": "not_found", "message": "文件不存在或已被撤销"},
-                )
-            try:
-                with open(meta_path, "r", encoding="utf-8") as fh:
-                    meta = json.load(fh)
-            except (OSError, json.JSONDecodeError):
-                return (
-                    HTTPStatus.NOT_FOUND,
-                    None,
-                    {"ok": False, "error": "not_found", "message": "文件元信息已损坏"},
-                )
-            expires_epoch = float(meta.get("expiresEpoch", 0))
-            if expires_epoch <= time.time():
-                self._unlink_pair(target_dir, file_id)
+            return (
+                HTTPStatus.NOT_FOUND,
+                None,
+                {"ok": False, "error": "not_found", "message": "文件不存在或已被撤销"},
+            )
+        except (OSError, json.JSONDecodeError):
+            return (
+                HTTPStatus.NOT_FOUND,
+                None,
+                {"ok": False, "error": "not_found", "message": "文件元信息已损坏"},
+            )
+        expires_epoch = float(meta.get("expiresEpoch", 0))
+        if expires_epoch <= time.time():
+            self._unlink_pair(target_dir, file_id)
+            with self._lock:
                 self._remove_index_locked(file_id)
-                return (
-                    HTTPStatus.GONE,
-                    None,
-                    {"ok": False, "error": "expired", "message": "在线文件链接已过期"},
-                )
-            try:
-                with open(bin_path, "rb") as fh:
-                    raw = fh.read()
-            except OSError:
-                self._unlink_pair(target_dir, file_id)
+            return (
+                HTTPStatus.GONE,
+                None,
+                {"ok": False, "error": "expired", "message": "在线文件链接已过期"},
+            )
+        try:
+            with open(bin_path, "rb") as fh:
+                raw = fh.read()
+        except OSError:
+            self._unlink_pair(target_dir, file_id)
+            with self._lock:
                 self._remove_index_locked(file_id)
-                return (
-                    HTTPStatus.NOT_FOUND,
-                    None,
-                    {"ok": False, "error": "not_found", "message": "文件数据不存在"},
-                )
-            return HTTPStatus.OK, meta, raw
+            return (
+                HTTPStatus.NOT_FOUND,
+                None,
+                {"ok": False, "error": "not_found", "message": "文件数据不存在"},
+            )
+        return HTTPStatus.OK, meta, raw
 
     def head_file(self, file_id: str) -> tuple[int, dict[str, Any] | None]:
         if not SHARE_ID_PATTERN.match(file_id):
             return HTTPStatus.BAD_REQUEST, None
-        with self._lock:
-            target_dir = self._ensure_dir()
-            self._ensure_index_locked(target_dir)
-            paths = self._paths_for_id(target_dir, file_id)
-            if paths is None:
-                return HTTPStatus.BAD_REQUEST, None
-            meta_path, bin_path = paths
-            if not os.path.exists(meta_path) or not os.path.exists(bin_path):
+        target_dir = self._ensure_dir()
+        self._ensure_index(target_dir)
+        paths = self._paths_for_id(target_dir, file_id)
+        if paths is None:
+            return HTTPStatus.BAD_REQUEST, None
+        meta_path, bin_path = paths
+        try:
+            with open(meta_path, "r", encoding="utf-8") as fh:
+                meta = json.load(fh)
+        except FileNotFoundError:
+            with self._lock:
                 self._remove_index_locked(file_id)
-                return HTTPStatus.NOT_FOUND, None
-            try:
-                with open(meta_path, "r", encoding="utf-8") as fh:
-                    meta = json.load(fh)
-            except (OSError, json.JSONDecodeError):
-                return HTTPStatus.NOT_FOUND, None
-            expires_epoch = float(meta.get("expiresEpoch", 0))
-            if expires_epoch <= time.time():
-                self._unlink_pair(target_dir, file_id)
+            return HTTPStatus.NOT_FOUND, None
+        except (OSError, json.JSONDecodeError):
+            return HTTPStatus.NOT_FOUND, None
+        expires_epoch = float(meta.get("expiresEpoch", 0))
+        if expires_epoch <= time.time():
+            self._unlink_pair(target_dir, file_id)
+            with self._lock:
                 self._remove_index_locked(file_id)
-                return HTTPStatus.GONE, None
-            try:
-                meta["sizeBytes"] = os.path.getsize(bin_path)
-            except OSError:
-                self._unlink_pair(target_dir, file_id)
+            return HTTPStatus.GONE, None
+        try:
+            meta["sizeBytes"] = os.path.getsize(bin_path)
+        except OSError:
+            self._unlink_pair(target_dir, file_id)
+            with self._lock:
                 self._remove_index_locked(file_id)
-                return HTTPStatus.NOT_FOUND, None
-            return HTTPStatus.OK, meta
+            return HTTPStatus.NOT_FOUND, None
+        return HTTPStatus.OK, meta
 
     def delete_file(self, file_id: str, delete_token: str) -> tuple[int, dict[str, Any]]:
         if not SHARE_ID_PATTERN.match(file_id):
@@ -1377,53 +1590,67 @@ class ShareFileStore:
                 HTTPStatus.BAD_REQUEST,
                 {"ok": False, "error": "invalid_file_id", "message": "文件 ID 格式不正确"},
             )
-        with self._lock:
-            target_dir = self._ensure_dir()
-            self._ensure_index_locked(target_dir)
-            paths = self._paths_for_id(target_dir, file_id)
-            if paths is None:
-                return (
-                    HTTPStatus.BAD_REQUEST,
-                    {"ok": False, "error": "invalid_file_id", "message": "文件 ID 格式不正确"},
-                )
-            meta_path, _ = paths
-            if not os.path.exists(meta_path):
-                self._remove_index_locked(file_id)
-                return (
-                    HTTPStatus.NOT_FOUND,
-                    {"ok": False, "error": "not_found", "message": "文件不存在或已被撤销"},
-                )
-            try:
-                with open(meta_path, "r", encoding="utf-8") as fh:
-                    meta = json.load(fh)
-            except (OSError, json.JSONDecodeError):
-                self._unlink_pair(target_dir, file_id)
-                self._remove_index_locked(file_id)
-                return (
-                    HTTPStatus.NOT_FOUND,
-                    {"ok": False, "error": "not_found", "message": "文件不存在或已被撤销"},
-                )
-            expected_hash = (
-                str(meta.get("deleteTokenHash", ""))
-                if isinstance(meta, dict)
-                else ""
-            )
-            actual_hash = hashlib.sha256(delete_token.encode("utf-8")).hexdigest()
-            if (
-                not delete_token
-                or not expected_hash
-                or not hmac.compare_digest(expected_hash, actual_hash)
-            ):
-                return (
-                    HTTPStatus.FORBIDDEN,
-                    {"ok": False, "error": "forbidden", "message": "撤销令牌无效"},
-                )
-            self._unlink_pair(target_dir, file_id)
-            self._remove_index_locked(file_id)
+        target_dir = self._ensure_dir()
+        self._ensure_index(target_dir)
+        paths = self._paths_for_id(target_dir, file_id)
+        if paths is None:
             return (
-                HTTPStatus.OK,
-                {"ok": True, "fileId": file_id, "deleted": True},
+                HTTPStatus.BAD_REQUEST,
+                {"ok": False, "error": "invalid_file_id", "message": "文件 ID 格式不正确"},
             )
+        meta_path, bin_path = paths
+        try:
+            with open(meta_path, "r", encoding="utf-8") as fh:
+                meta = json.load(fh)
+        except FileNotFoundError:
+            with self._lock:
+                self._remove_index_locked(file_id)
+            return (
+                HTTPStatus.NOT_FOUND,
+                {"ok": False, "error": "not_found", "message": "文件不存在或已被撤销"},
+            )
+        except (OSError, json.JSONDecodeError):
+            self._unlink_pair(target_dir, file_id)
+            with self._lock:
+                self._remove_index_locked(file_id)
+            return (
+                HTTPStatus.NOT_FOUND,
+                {"ok": False, "error": "not_found", "message": "文件不存在或已被撤销"},
+            )
+        expected_hash = (
+            str(meta.get("deleteTokenHash", ""))
+            if isinstance(meta, dict)
+            else ""
+        )
+        actual_hash = hashlib.sha256(delete_token.encode("utf-8")).hexdigest()
+        if (
+            not delete_token
+            or not expected_hash
+            or not hmac.compare_digest(expected_hash, actual_hash)
+        ):
+            return (
+                HTTPStatus.FORBIDDEN,
+                {"ok": False, "error": "forbidden", "message": "撤销令牌无效"},
+            )
+        try:
+            os.unlink(meta_path)
+        except FileNotFoundError:
+            with self._lock:
+                self._remove_index_locked(file_id)
+            return (
+                HTTPStatus.NOT_FOUND,
+                {"ok": False, "error": "not_found", "message": "文件不存在或已被撤销"},
+            )
+        try:
+            os.unlink(bin_path)
+        except OSError:
+            pass
+        with self._lock:
+            self._remove_index_locked(file_id)
+        return (
+            HTTPStatus.OK,
+            {"ok": True, "fileId": file_id, "deleted": True},
+        )
 
 
 def default_exchange_code(
