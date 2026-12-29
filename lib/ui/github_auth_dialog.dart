@@ -319,9 +319,7 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody>
       _errorText = null;
       _userCode = null;
       _verificationUri = null;
-      _statusText = _helper.isMobilePlatform
-          ? '正在打开系统浏览器，完成 GitHub 授权后将自动返回 ExMind...'
-          : '正在打开浏览器，请在页面中完成 GitHub 授权...';
+      _statusText = '正在向 OAuth 服务端申请一次性授权码...';
     });
 
     try {
@@ -334,10 +332,11 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody>
         return;
       }
       _nativeSession = session;
+      unawaited(Clipboard.setData(ClipboardData(text: session.userCode)));
       setState(() {
         _statusText = _helper.isMobilePlatform
-            ? '已打开浏览器，完成授权后会自动跳回 ExMind（如未自动跳转，切回应用即完成）'
-            : '已打开浏览器，请在 GitHub 页面点击确认授权...';
+            ? '授权码已复制，请打开浏览器粘贴授权码并完成 GitHub 授权'
+            : '授权码已复制，请点击打开浏览器输入授权码并完成 GitHub 授权...';
       });
 
       final token = await session.tokenFuture;
@@ -799,30 +798,72 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody>
                       ),
                     ],
                   ),
-                  Text(
-                    _helper.isMobilePlatform
-                        ? '在浏览器确认授权后会自动跳回 ExMind；如果手机浏览器拦截了自动跳转，手动切回本应用也会自动完成登录。'
-                        : '请在浏览器窗口确认授权，授权完成后将自动识别账号并配置私有同步仓库。',
-                    style: TextStyle(
-                      fontSize: 12,
-                      height: 1.45,
-                      color: colors.onSurfaceVariant,
+                  if (_nativeSession != null) ...[
+                    Center(
+                      child: SelectableText(
+                        _nativeSession!.userCode,
+                        key: const ValueKey('gh_native_oauth_user_code'),
+                        style: TextStyle(
+                          fontSize: 24,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 3.0,
+                          fontFamily: 'Cascadia Mono',
+                          fontFamilyFallback: const ['Consolas', 'monospace'],
+                          color: scheme.primary,
+                        ),
+                      ),
                     ),
-                  ),
+                    Text(
+                      _helper.isMobilePlatform
+                          ? '一次性授权码已自动复制。请点击下方「打开浏览器验证」，粘贴授权码并完成 GitHub 授权，完成后会自动跳回 ExMind。'
+                          : '一次性授权码已自动复制。请点击下方「打开浏览器验证」，输入授权码并完成 GitHub 授权。',
+                      style: TextStyle(
+                        fontSize: 12,
+                        height: 1.45,
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ] else
+                    Text(
+                      _statusText ?? '正在准备授权会话...',
+                      style: TextStyle(
+                        fontSize: 12,
+                        height: 1.45,
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
                     children: [
                       if (_nativeSession != null)
                         AetherButton(
-                          label: '重新打开授权页',
+                          key: const ValueKey('gh_native_oauth_open_browser_btn'),
+                          label: '打开浏览器验证',
                           leadingIcon: AetherIcons.openInNew,
+                          variant: AetherButtonVariant.filled,
+                          size: AetherControlSize.small,
+                          onPressed: () {
+                            unawaited(
+                              _helper.openUrlInBrowser(
+                                _nativeSession!.verificationUri,
+                              ),
+                            );
+                          },
+                        ),
+                      if (_nativeSession != null)
+                        AetherButton(
+                          key: const ValueKey('gh_native_oauth_copy_code_btn'),
+                          label: '复制授权码',
+                          leadingIcon: AetherIcons.contentCopy,
                           variant: AetherButtonVariant.outlined,
                           tone: AetherTone.neutral,
                           size: AetherControlSize.small,
                           onPressed: () {
                             unawaited(
-                              _helper.openUrlInBrowser(_nativeSession!.loginUri),
+                              Clipboard.setData(
+                                ClipboardData(text: _nativeSession!.userCode),
+                              ),
                             );
                           },
                         ),
