@@ -208,7 +208,7 @@ void main() {
     expect(freeSemantics.properties.selected, true);
 
     // 点击顶部悬浮工具栏“新建子节点”
-    await tester.tap(findExMindTooltip('新建子节点 (Tab)'));
+    await tester.tap(findExMindTooltip('新建子节点 (Insert)'));
     await tester.pumpAndSettle();
     expect(
       find.descendant(

@@ -1,5 +1,82 @@
 part of 'workbench_page.dart';
 
+class _AddChildNodeIntent extends Intent {
+  const _AddChildNodeIntent();
+}
+
+class _InsertParentNodeIntent extends Intent {
+  const _InsertParentNodeIntent();
+}
+
+class _AddSiblingNodeIntent extends Intent {
+  const _AddSiblingNodeIntent({this.insertBefore = false});
+
+  final bool insertBefore;
+}
+
+class _StartNodeEditIntent extends Intent {
+  const _StartNodeEditIntent();
+}
+
+class _DeleteSelectedNodesIntent extends Intent {
+  const _DeleteSelectedNodesIntent();
+}
+
+class _ToggleSelectedTaskDoneIntent extends Intent {
+  const _ToggleSelectedTaskDoneIntent();
+}
+
+class _NavigateCanvasDirectionIntent extends Intent {
+  const _NavigateCanvasDirectionIntent(this.direction);
+
+  final LogicalKeyboardKey direction;
+}
+
+class _ExtendSiblingSelectionIntent extends Intent {
+  const _ExtendSiblingSelectionIntent(this.delta);
+
+  final int delta;
+}
+
+class _OpenCommandPaletteIntent extends Intent {
+  const _OpenCommandPaletteIntent();
+}
+
+class _OpenGlobalSearchIntent extends Intent {
+  const _OpenGlobalSearchIntent();
+}
+
+class _UndoIntent extends Intent {
+  const _UndoIntent();
+}
+
+class _RedoIntent extends Intent {
+  const _RedoIntent();
+}
+
+class _DismissEscapeIntent extends Intent {
+  const _DismissEscapeIntent();
+}
+
+class _GuardedAction<T extends Intent> extends Action<T> {
+  _GuardedAction({
+    required this.isEnabledCallback,
+    required this.onInvokeCallback,
+  });
+
+  final bool Function(T intent) isEnabledCallback;
+  final void Function(T intent) onInvokeCallback;
+
+  @override
+  bool isEnabled(T intent) => isEnabledCallback(intent);
+
+  @override
+  Object? invoke(T intent) {
+    onInvokeCallback(intent);
+    return null;
+  }
+}
+
 extension _WorkbenchCommandsExt on _WorkbenchPageState {
   Future<void> _openGlobalSearch({String initialQuery = ''}) async {
     if (_hasModalAbove) return;
@@ -50,101 +127,510 @@ extension _WorkbenchCommandsExt on _WorkbenchPageState {
     return ctx.findAncestorWidgetOfExactType<EditableText>() != null;
   }
 
-  bool _handleGlobalKeyEvent(KeyEvent event) {
-    if (!mounted || event is! KeyDownEvent) return false;
-    if (_hasModalAbove) return false;
+  bool _isWorkbenchShortcutBlocked() {
+    return !mounted ||
+        _hasModalAbove ||
+        _activeCenterOverlay != null ||
+        _showHomePage ||
+        _isProjectMenuOpen ||
+        _isCanvasContextMenuOpen ||
+        _paletteController.isOpen ||
+        widget.controller.isEditing ||
+        _isTextInputFocused();
+  }
 
-    if (event.logicalKey == LogicalKeyboardKey.escape) {
-      if (_onboardingController.activeMode == OnboardingMode.featureSpotlight) {
-        _onboardingController.dismissSpotlight();
-        return true;
+  bool _isCanvasShortcutContextReady() {
+    if (_isWorkbenchShortcutBlocked()) return false;
+    return _canvasFocusNode.hasPrimaryFocus;
+  }
+
+  Map<ShortcutActivator, Intent> _buildCanvasShortcuts() =>
+      const <ShortcutActivator, Intent>{
+        SingleActivator(LogicalKeyboardKey.insert, includeRepeats: false):
+            _AddChildNodeIntent(),
+        SingleActivator(
+          LogicalKeyboardKey.enter,
+          control: true,
+          shift: true,
+          includeRepeats: false,
+        ): _AddChildNodeIntent(),
+        SingleActivator(
+          LogicalKeyboardKey.enter,
+          meta: true,
+          shift: true,
+          includeRepeats: false,
+        ): _AddChildNodeIntent(),
+        SingleActivator(
+          LogicalKeyboardKey.numpadEnter,
+          control: true,
+          shift: true,
+          includeRepeats: false,
+        ): _AddChildNodeIntent(),
+        SingleActivator(
+          LogicalKeyboardKey.numpadEnter,
+          meta: true,
+          shift: true,
+          includeRepeats: false,
+        ): _AddChildNodeIntent(),
+        SingleActivator(
+          LogicalKeyboardKey.keyP,
+          control: true,
+          shift: true,
+          includeRepeats: false,
+        ): _InsertParentNodeIntent(),
+        SingleActivator(
+          LogicalKeyboardKey.keyP,
+          meta: true,
+          shift: true,
+          includeRepeats: false,
+        ): _InsertParentNodeIntent(),
+        SingleActivator(LogicalKeyboardKey.enter, includeRepeats: false):
+            _AddSiblingNodeIntent(),
+        SingleActivator(LogicalKeyboardKey.numpadEnter, includeRepeats: false):
+            _AddSiblingNodeIntent(),
+        SingleActivator(
+          LogicalKeyboardKey.enter,
+          shift: true,
+          includeRepeats: false,
+        ): _AddSiblingNodeIntent(insertBefore: true),
+        SingleActivator(
+          LogicalKeyboardKey.numpadEnter,
+          shift: true,
+          includeRepeats: false,
+        ): _AddSiblingNodeIntent(insertBefore: true),
+        SingleActivator(LogicalKeyboardKey.f2, includeRepeats: false):
+            _StartNodeEditIntent(),
+        SingleActivator(LogicalKeyboardKey.delete):
+            _DeleteSelectedNodesIntent(),
+        SingleActivator(LogicalKeyboardKey.backspace):
+            _DeleteSelectedNodesIntent(),
+        SingleActivator(LogicalKeyboardKey.space, includeRepeats: false):
+            _ToggleSelectedTaskDoneIntent(),
+        SingleActivator(LogicalKeyboardKey.arrowUp):
+            _NavigateCanvasDirectionIntent(LogicalKeyboardKey.arrowUp),
+        SingleActivator(LogicalKeyboardKey.arrowDown):
+            _NavigateCanvasDirectionIntent(LogicalKeyboardKey.arrowDown),
+        SingleActivator(LogicalKeyboardKey.arrowLeft):
+            _NavigateCanvasDirectionIntent(LogicalKeyboardKey.arrowLeft),
+        SingleActivator(LogicalKeyboardKey.arrowRight):
+            _NavigateCanvasDirectionIntent(LogicalKeyboardKey.arrowRight),
+        SingleActivator(LogicalKeyboardKey.arrowUp, shift: true):
+            _ExtendSiblingSelectionIntent(-1),
+        SingleActivator(LogicalKeyboardKey.arrowDown, shift: true):
+            _ExtendSiblingSelectionIntent(1),
+      };
+
+  Map<Type, Action<Intent>> _buildCanvasActions() => <Type, Action<Intent>>{
+        _AddChildNodeIntent: _GuardedAction<_AddChildNodeIntent>(
+          isEnabledCallback: (_) =>
+              _isCanvasShortcutContextReady() &&
+              widget.controller.selectedNodeId != null,
+          onInvokeCallback: (_) {
+            final selectedId = widget.controller.selectedNodeId;
+            if (selectedId != null) {
+              widget.controller.addChildNode(selectedId);
+            }
+          },
+        ),
+        _InsertParentNodeIntent: _GuardedAction<_InsertParentNodeIntent>(
+          isEnabledCallback: (_) =>
+              _isCanvasShortcutContextReady() &&
+              widget.controller.selectedNodeId != null,
+          onInvokeCallback: (_) {
+            final selectedId = widget.controller.selectedNodeId;
+            if (selectedId != null) {
+              widget.controller.insertParentNode(selectedId);
+            }
+          },
+        ),
+        _AddSiblingNodeIntent: _GuardedAction<_AddSiblingNodeIntent>(
+          isEnabledCallback: (_) =>
+              _isCanvasShortcutContextReady() &&
+              widget.controller.selectedNodeId != null,
+          onInvokeCallback: (intent) {
+            final selectedId = widget.controller.selectedNodeId;
+            if (selectedId != null) {
+              widget.controller.addSiblingNode(
+                selectedId,
+                insertBefore: intent.insertBefore,
+              );
+            }
+          },
+        ),
+        _StartNodeEditIntent: _GuardedAction<_StartNodeEditIntent>(
+          isEnabledCallback: (_) =>
+              _isCanvasShortcutContextReady() &&
+              widget.controller.selectedNodeId != null,
+          onInvokeCallback: (_) {
+            final selectedId = widget.controller.selectedNodeId;
+            if (selectedId != null) {
+              widget.controller.startEditing(selectedId);
+            }
+          },
+        ),
+        _DeleteSelectedNodesIntent: _GuardedAction<_DeleteSelectedNodesIntent>(
+          isEnabledCallback: (_) =>
+              _isCanvasShortcutContextReady() &&
+              (_viewportController.selectedEdgeChildIdListenable.value !=
+                      null ||
+                  widget.controller.selectedCount > 0),
+          onInvokeCallback: (_) {
+            if (_viewportController.detachSelectedEdge()) return;
+            widget.controller.deleteSelectedNodes();
+          },
+        ),
+        _ToggleSelectedTaskDoneIntent:
+            _GuardedAction<_ToggleSelectedTaskDoneIntent>(
+          isEnabledCallback: (_) {
+            if (!_isCanvasShortcutContextReady()) return false;
+            final node = widget.controller.selectedNode;
+            return node != null && node.isTask;
+          },
+          onInvokeCallback: (_) {
+            final selectedId = widget.controller.selectedNodeId;
+            if (selectedId != null) {
+              widget.controller.toggleDone(selectedId);
+            }
+          },
+        ),
+        _NavigateCanvasDirectionIntent:
+            _GuardedAction<_NavigateCanvasDirectionIntent>(
+          isEnabledCallback: (_) => _isCanvasShortcutContextReady(),
+          onInvokeCallback: (intent) {
+            _viewportController.navigateDirection(intent.direction);
+          },
+        ),
+        _ExtendSiblingSelectionIntent:
+            _GuardedAction<_ExtendSiblingSelectionIntent>(
+          isEnabledCallback: (_) => _isCanvasShortcutContextReady(),
+          onInvokeCallback: (intent) {
+            widget.controller.extendSiblingSelection(intent.delta);
+          },
+        ),
+      };
+
+  /// 仅用于处理中文输入法下的 Process 键（严格限定画布主焦点且开启单字符打字）与
+  /// 物理键位兜底组合键（仅限带 Ctrl/Meta/Alt 修饰键），绝不拦截 Tab / Space / 常规导航键。
+  bool _handleImeHardwareKeyFallback(KeyEvent event) {
+    if (!mounted || event is! KeyDownEvent) return false;
+    final hw = HardwareKeyboard.instance;
+    final isPrimaryMod = hw.isControlPressed || hw.isMetaPressed;
+    final isShift = hw.isShiftPressed;
+    final isAlt = hw.isAltPressed;
+    final key = event.logicalKey;
+    final phys = event.physicalKey;
+
+    if (key == LogicalKeyboardKey.process) {
+      if (!_isCanvasShortcutContextReady()) return false;
+      final ctrl = widget.controller;
+      final selectedId = ctrl.selectedNodeId;
+      if (!ctrl.singleCharTypeToEditEnabled ||
+          selectedId == null ||
+          ctrl.selectedCount != 1 ||
+          isPrimaryMod ||
+          isAlt) {
+        return false;
       }
-      if (_onboardingController.activeMode == OnboardingMode.productTour) {
-        _onboardingController.skipProductTour(enterWalkthrough: false);
-        return true;
+      ctrl.startEditing(selectedId, replaceInitialText: '');
+      return true;
+    }
+
+    if (!isPrimaryMod && !isAlt) return false;
+    if (_isWorkbenchShortcutBlocked()) return false;
+
+    final ctrl = widget.controller;
+    if (isPrimaryMod && !isAlt) {
+      final activeTargetId = ctrl.selectedNodeId ??
+          (ctrl.selectedNodeIds.isNotEmpty ? ctrl.selectedNodeIds.first : null);
+      if (activeTargetId != null) {
+        if (!isShift &&
+            phys == PhysicalKeyboardKey.backquote &&
+            key != LogicalKeyboardKey.backquote) {
+          ctrl.toggleNodeMarkdownFormat(activeTargetId, MdInlineFormat.code);
+          return true;
+        }
+        if (((!isShift &&
+                    phys == PhysicalKeyboardKey.bracketLeft &&
+                    key != LogicalKeyboardKey.bracketLeft) ||
+                (isShift &&
+                    phys == PhysicalKeyboardKey.comma &&
+                    key != LogicalKeyboardKey.comma))) {
+          ctrl.adjustNodeFontSize(activeTargetId, -1);
+          return true;
+        }
+        if (((!isShift &&
+                    phys == PhysicalKeyboardKey.bracketRight &&
+                    key != LogicalKeyboardKey.bracketRight) ||
+                (isShift &&
+                    phys == PhysicalKeyboardKey.period &&
+                    key != LogicalKeyboardKey.period))) {
+          ctrl.adjustNodeFontSize(activeTargetId, 1);
+          return true;
+        }
       }
-      if (_onboardingController.activeMode == OnboardingMode.coachMark) {
-        _onboardingController.dismissCoachMark();
+      return false;
+    }
+
+    if (isAlt && isShift && !isPrimaryMod) {
+      final level = _resolveOutlineLevelKey(key, phys);
+      if (level != null) {
+        ctrl.expandToLevel(level);
         return true;
       }
     }
 
+    return false;
+  }
+
+  KeyEventResult _handleCanvasKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (!_isCanvasShortcutContextReady()) return KeyEventResult.ignored;
+    final ctrl = widget.controller;
+    if (!ctrl.singleCharTypeToEditEnabled) return KeyEventResult.ignored;
+    final selectedId = ctrl.selectedNodeId;
+    if (selectedId == null || ctrl.selectedCount != 1) {
+      return KeyEventResult.ignored;
+    }
+    final hw = HardwareKeyboard.instance;
+    if (hw.isControlPressed || hw.isMetaPressed || hw.isAltPressed) {
+      return KeyEventResult.ignored;
+    }
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.process) {
+      ctrl.startEditing(selectedId, replaceInitialText: '');
+      return KeyEventResult.handled;
+    }
+    final ch = event.character;
+    if (ch != null &&
+        ch.isNotEmpty &&
+        ch != ' ' &&
+        ch.codeUnits.every((c) => c >= 0x20 && c != 0x7F)) {
+      ctrl.startEditing(selectedId, replaceInitialText: ch);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  Map<ShortcutActivator, Intent> _buildWorkbenchGlobalShortcuts() =>
+      const <ShortcutActivator, Intent>{
+        SingleActivator(
+          LogicalKeyboardKey.keyK,
+          control: true,
+          includeRepeats: false,
+        ): _OpenCommandPaletteIntent(),
+        SingleActivator(
+          LogicalKeyboardKey.keyK,
+          meta: true,
+          includeRepeats: false,
+        ): _OpenCommandPaletteIntent(),
+        SingleActivator(
+          LogicalKeyboardKey.keyK,
+          control: true,
+          shift: true,
+          includeRepeats: false,
+        ): _OpenGlobalSearchIntent(),
+        SingleActivator(
+          LogicalKeyboardKey.keyK,
+          meta: true,
+          shift: true,
+          includeRepeats: false,
+        ): _OpenGlobalSearchIntent(),
+        SingleActivator(
+          LogicalKeyboardKey.keyZ,
+          control: true,
+          includeRepeats: false,
+        ): _UndoIntent(),
+        SingleActivator(
+          LogicalKeyboardKey.keyZ,
+          meta: true,
+          includeRepeats: false,
+        ): _UndoIntent(),
+        SingleActivator(
+          LogicalKeyboardKey.keyZ,
+          control: true,
+          shift: true,
+          includeRepeats: false,
+        ): _RedoIntent(),
+        SingleActivator(
+          LogicalKeyboardKey.keyZ,
+          meta: true,
+          shift: true,
+          includeRepeats: false,
+        ): _RedoIntent(),
+        SingleActivator(
+          LogicalKeyboardKey.keyY,
+          control: true,
+          includeRepeats: false,
+        ): _RedoIntent(),
+        SingleActivator(
+          LogicalKeyboardKey.keyY,
+          meta: true,
+          includeRepeats: false,
+        ): _RedoIntent(),
+        SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false):
+            _DismissEscapeIntent(),
+      };
+
+  bool _canHandleEscapeDismissal() {
+    if (!mounted || _hasModalAbove) return false;
+    final onboardingMode = _onboardingController.activeMode;
+    if (onboardingMode == OnboardingMode.featureSpotlight ||
+        onboardingMode == OnboardingMode.productTour ||
+        onboardingMode == OnboardingMode.coachMark) {
+      return true;
+    }
+    if (_activeCenterOverlay != null) return true;
+    if (_showHomePage) {
+      return !_isTextInputFocused() && widget.controller.activeProject != null;
+    }
+    if (_isWorkbenchShortcutBlocked()) return false;
+    return _immersiveMode ||
+        _showFindBar ||
+        _viewportController.isAddingRelationship ||
+        _viewportController.isConnectingToParent ||
+        _viewportController.selectedEdgeChildIdListenable.value != null ||
+        widget.controller.isDrilledDown ||
+        widget.controller.selectedCount > 0;
+  }
+
+  void _handleEscapeDismissal() {
+    if (!mounted || _hasModalAbove) return;
+    if (_onboardingController.activeMode == OnboardingMode.featureSpotlight) {
+      _onboardingController.dismissSpotlight();
+      return;
+    }
+    if (_onboardingController.activeMode == OnboardingMode.productTour) {
+      _onboardingController.skipProductTour(enterWalkthrough: false);
+      return;
+    }
+    if (_onboardingController.activeMode == OnboardingMode.coachMark) {
+      _onboardingController.dismissCoachMark();
+      return;
+    }
     if (_activeCenterOverlay != null) {
-      if (event.logicalKey == LogicalKeyboardKey.escape) {
-        _closeCenterOverlay();
-        return true;
+      _closeCenterOverlay();
+      return;
+    }
+    if (_showHomePage) {
+      if (!_isTextInputFocused() && widget.controller.activeProject != null) {
+        _setHomePageVisible(false);
       }
-      return false;
+      return;
+    }
+    if (_isWorkbenchShortcutBlocked()) return;
+    final ctrl = widget.controller;
+    if (_immersiveMode) {
+      _toggleImmersiveMode(forceValue: false);
+      return;
+    }
+    if (_showFindBar) {
+      _updateWorkbenchState(() => _showFindBar = false);
+      ctrl.clearSearchHighlights();
+      return;
+    }
+    if (_viewportController.cancelAddRelationship()) return;
+    if (_viewportController.cancelConnectToParent()) return;
+    if (_viewportController.clearEdgeSelection()) return;
+    if (ctrl.exitDrillDown()) return;
+    if (ctrl.selectedCount > 0) {
+      ctrl.clearSelection();
+    }
+  }
+
+  Map<Type, Action<Intent>> _buildWorkbenchGlobalActions() =>
+      <Type, Action<Intent>>{
+        _OpenCommandPaletteIntent: _GuardedAction<_OpenCommandPaletteIntent>(
+          isEnabledCallback: (_) =>
+              mounted &&
+              !_hasModalAbove &&
+              _activeCenterOverlay == null &&
+              !_paletteController.isOpen,
+          onInvokeCallback: (_) => _paletteController.open(),
+        ),
+        _OpenGlobalSearchIntent: _GuardedAction<_OpenGlobalSearchIntent>(
+          isEnabledCallback: (_) =>
+              mounted &&
+              !_hasModalAbove &&
+              _activeCenterOverlay == null &&
+              !_paletteController.isOpen &&
+              !_isProjectMenuOpen &&
+              !_isCanvasContextMenuOpen,
+          onInvokeCallback: (_) => unawaited(_openGlobalSearch()),
+        ),
+        _UndoIntent: _GuardedAction<_UndoIntent>(
+          isEnabledCallback: (_) => !_isWorkbenchShortcutBlocked(),
+          onInvokeCallback: (_) => widget.controller.undo(),
+        ),
+        _RedoIntent: _GuardedAction<_RedoIntent>(
+          isEnabledCallback: (_) => !_isWorkbenchShortcutBlocked(),
+          onInvokeCallback: (_) => widget.controller.redo(),
+        ),
+        _DismissEscapeIntent: _GuardedAction<_DismissEscapeIntent>(
+          isEnabledCallback: (_) => _canHandleEscapeDismissal(),
+          onInvokeCallback: (_) => _handleEscapeDismissal(),
+        ),
+      };
+
+  KeyEventResult _handleWorkbenchRootKeyEvent(FocusNode node, KeyEvent event) {
+    if (!mounted || event is! KeyDownEvent) return KeyEventResult.ignored;
+    if (_hasModalAbove || _activeCenterOverlay != null) {
+      return KeyEventResult.ignored;
     }
 
     final hw = HardwareKeyboard.instance;
     final isPrimaryMod = hw.isControlPressed || hw.isMetaPressed;
-    if (isPrimaryMod &&
-        hw.isShiftPressed &&
-        !hw.isAltPressed &&
-        event.logicalKey == LogicalKeyboardKey.keyK &&
-        !_paletteController.isOpen &&
-        !_isProjectMenuOpen &&
-        !_isCanvasContextMenuOpen) {
-      unawaited(_openGlobalSearch());
-      return true;
+    final isShift = hw.isShiftPressed;
+    final isAlt = hw.isAltPressed;
+
+    // 仅处理带修饰键的全局工作台快捷键，绝不拦截未修饰的 Tab / Shift+Tab / Space / 单字符键。
+    if (!isPrimaryMod && !isAlt) {
+      return KeyEventResult.ignored;
     }
 
     if (_showHomePage) {
       if (!_isTextInputFocused()) {
-        if (event.logicalKey == LogicalKeyboardKey.escape &&
-            widget.controller.activeProject != null) {
-          _setHomePageVisible(false);
-          return true;
-        }
         if (isPrimaryMod &&
-            !hw.isShiftPressed &&
-            !hw.isAltPressed &&
+            !isShift &&
+            !isAlt &&
             event.logicalKey == LogicalKeyboardKey.keyH) {
           _setHomePageVisible(false);
-          return true;
+          return KeyEventResult.handled;
         }
         if (isPrimaryMod &&
-            !hw.isShiftPressed &&
-            !hw.isAltPressed &&
+            !isShift &&
+            !isAlt &&
             event.logicalKey == LogicalKeyboardKey.keyN) {
           unawaited(_promptCreateProject(exitHomeOnCreate: true));
-          return true;
+          return KeyEventResult.handled;
         }
         if (isPrimaryMod &&
-            !hw.isShiftPressed &&
-            !hw.isAltPressed &&
+            !isShift &&
+            !isAlt &&
             event.logicalKey == LogicalKeyboardKey.comma) {
           _openSettings();
-          return true;
+          return KeyEventResult.handled;
         }
       }
-      return false;
+      return KeyEventResult.ignored;
     }
 
-    if (_isProjectMenuOpen ||
-        _isCanvasContextMenuOpen ||
-        _paletteController.isOpen ||
-        widget.controller.isEditing ||
-        _isTextInputFocused()) {
-      return false;
+    if (_isWorkbenchShortcutBlocked()) {
+      return KeyEventResult.ignored;
     }
 
     final ctrl = widget.controller;
     final key = event.logicalKey;
     final phys = event.physicalKey;
-    final isShift = hw.isShiftPressed;
-    final isAlt = hw.isAltPressed;
 
     if (isPrimaryMod && isAlt) {
       final selectedId = ctrl.selectedNodeId;
       if (key == LogicalKeyboardKey.keyM && selectedId != null) {
         _openInspectorAndFocusNote(selectedId);
-        return true;
+        return KeyEventResult.handled;
       }
       if (key == LogicalKeyboardKey.keyF) {
         _toggleImmersiveMode();
-        return true;
+        return KeyEventResult.handled;
       }
       if (key == LogicalKeyboardKey.slash ||
           key == LogicalKeyboardKey.numpadDivide) {
@@ -153,7 +639,7 @@ extension _WorkbenchCommandsExt on _WorkbenchPageState {
           '已收起全部二级分支',
           tone: AetherFeedbackTone.info,
         );
-        return true;
+        return KeyEventResult.handled;
       }
       if (key == LogicalKeyboardKey.keyC && selectedId != null) {
         if (ctrl.copyNodeStyle(selectedId)) {
@@ -161,7 +647,7 @@ extension _WorkbenchCommandsExt on _WorkbenchPageState {
             '已复制节点样式，选中其他节点按 Ctrl+Alt+V 粘贴',
             tone: AetherFeedbackTone.info,
           );
-          return true;
+          return KeyEventResult.handled;
         }
       }
       if (key == LogicalKeyboardKey.keyV &&
@@ -173,10 +659,10 @@ extension _WorkbenchCommandsExt on _WorkbenchPageState {
             pasted > 1 ? '已将样式粘贴到 $pasted 个节点' : '已粘贴节点样式',
             tone: AetherFeedbackTone.success,
           );
-          return true;
+          return KeyEventResult.handled;
         }
       }
-      return false;
+      return KeyEventResult.ignored;
     }
 
     if (isPrimaryMod && !isAlt) {
@@ -184,49 +670,40 @@ extension _WorkbenchCommandsExt on _WorkbenchPageState {
           (ctrl.selectedNodeIds.isNotEmpty ? ctrl.selectedNodeIds.first : null);
       if (!isShift && key == LogicalKeyboardKey.keyB && activeTargetId != null) {
         ctrl.toggleNodeMarkdownFormat(activeTargetId, MdInlineFormat.bold);
-        return true;
+        return KeyEventResult.handled;
       }
       if (!isShift && key == LogicalKeyboardKey.keyI && activeTargetId != null) {
         ctrl.toggleNodeMarkdownFormat(activeTargetId, MdInlineFormat.italic);
-        return true;
+        return KeyEventResult.handled;
       }
       if (!isShift && key == LogicalKeyboardKey.keyU && activeTargetId != null) {
         ctrl.toggleNodeMarkdownFormat(activeTargetId, MdInlineFormat.underline);
-        return true;
+        return KeyEventResult.handled;
       }
       if (isShift && key == LogicalKeyboardKey.keyX && activeTargetId != null) {
         ctrl.toggleNodeMarkdownFormat(
           activeTargetId,
           MdInlineFormat.strikethrough,
         );
-        return true;
+        return KeyEventResult.handled;
       }
       if (!isShift &&
-          (key == LogicalKeyboardKey.backquote ||
-              phys == PhysicalKeyboardKey.backquote) &&
+          key == LogicalKeyboardKey.backquote &&
           activeTargetId != null) {
         ctrl.toggleNodeMarkdownFormat(activeTargetId, MdInlineFormat.code);
-        return true;
+        return KeyEventResult.handled;
       }
-      if (((!isShift &&
-                  (key == LogicalKeyboardKey.bracketLeft ||
-                      phys == PhysicalKeyboardKey.bracketLeft)) ||
-              (isShift &&
-                  (key == LogicalKeyboardKey.comma ||
-                      phys == PhysicalKeyboardKey.comma))) &&
+      if (((!isShift && key == LogicalKeyboardKey.bracketLeft) ||
+              (isShift && key == LogicalKeyboardKey.comma)) &&
           activeTargetId != null) {
         ctrl.adjustNodeFontSize(activeTargetId, -1);
-        return true;
+        return KeyEventResult.handled;
       }
-      if (((!isShift &&
-                  (key == LogicalKeyboardKey.bracketRight ||
-                      phys == PhysicalKeyboardKey.bracketRight)) ||
-              (isShift &&
-                  (key == LogicalKeyboardKey.period ||
-                      phys == PhysicalKeyboardKey.period))) &&
+      if (((!isShift && key == LogicalKeyboardKey.bracketRight) ||
+              (isShift && key == LogicalKeyboardKey.period)) &&
           activeTargetId != null) {
         ctrl.adjustNodeFontSize(activeTargetId, 1);
-        return true;
+        return KeyEventResult.handled;
       }
       if (isShift && key == LogicalKeyboardKey.space && activeTargetId != null) {
         ctrl.resetNodeStyle(activeTargetId);
@@ -234,7 +711,7 @@ extension _WorkbenchCommandsExt on _WorkbenchPageState {
           '已清除节点外观样式（Ctrl+Z 可撤销）',
           tone: AetherFeedbackTone.info,
         );
-        return true;
+        return KeyEventResult.handled;
       }
       if (isShift &&
           (key == LogicalKeyboardKey.digit9 ||
@@ -243,7 +720,7 @@ extension _WorkbenchCommandsExt on _WorkbenchPageState {
               phys == PhysicalKeyboardKey.numpad9) &&
           activeTargetId != null) {
         ctrl.toggleTask(activeTargetId);
-        return true;
+        return KeyEventResult.handled;
       }
       if (key == LogicalKeyboardKey.backspace && ctrl.selectedNodeId != null) {
         final removed = ctrl.removeNodeKeepingChildren(ctrl.selectedNodeId!);
@@ -252,9 +729,9 @@ extension _WorkbenchCommandsExt on _WorkbenchPageState {
             '已移除当前节点并保留子分支（Ctrl+Z 可撤销）',
             tone: AetherFeedbackTone.info,
           );
-          return true;
+          return KeyEventResult.handled;
         }
-        return false;
+        return KeyEventResult.ignored;
       }
       if (!isShift && key == LogicalKeyboardKey.keyD && ctrl.selectedCount > 0) {
         final cloned = ctrl.duplicateSelectedNodes();
@@ -265,84 +742,72 @@ extension _WorkbenchCommandsExt on _WorkbenchPageState {
                 : '已克隆当前节点副本',
             tone: AetherFeedbackTone.success,
           );
-          return true;
+          return KeyEventResult.handled;
         }
-        return false;
+        return KeyEventResult.ignored;
       }
       if (!isShift && key == LogicalKeyboardKey.keyR) {
         _centerOnRootNode();
-        return true;
+        return KeyEventResult.handled;
       }
       if (!isShift && key == LogicalKeyboardKey.keyH) {
         _setHomePageVisible(!_showHomePage);
-        return true;
+        return KeyEventResult.handled;
       }
       if (!isShift && key == LogicalKeyboardKey.keyN) {
         unawaited(_promptCreateProject());
-        return true;
+        return KeyEventResult.handled;
       }
       if (!isShift && key == LogicalKeyboardKey.comma) {
         _openSettings();
-        return true;
-      }
-      if (key == LogicalKeyboardKey.keyZ) {
-        if (isShift) {
-          ctrl.redo();
-        } else {
-          ctrl.undo();
-        }
-        return true;
-      }
-      if (key == LogicalKeyboardKey.keyY) {
-        ctrl.redo();
-        return true;
+        return KeyEventResult.handled;
       }
       if (key == LogicalKeyboardKey.keyA) {
         ctrl.selectAllVisibleNodes();
-        return true;
+        return KeyEventResult.handled;
       }
       if (key == LogicalKeyboardKey.keyC && ctrl.selectedCount > 0) {
         unawaited(_handleCopyNodes());
-        return true;
+        return KeyEventResult.handled;
       }
       if (key == LogicalKeyboardKey.keyX && ctrl.selectedCount > 0) {
         unawaited(_handleCutNodes());
-        return true;
+        return KeyEventResult.handled;
       }
       if (key == LogicalKeyboardKey.keyV) {
         unawaited(_handlePasteNodes());
-        return true;
+        return KeyEventResult.handled;
       }
       if (key == LogicalKeyboardKey.digit0 ||
           key == LogicalKeyboardKey.numpad0) {
         _viewportController.fitToScreen();
-        return true;
+        return KeyEventResult.handled;
       }
       if (key == LogicalKeyboardKey.digit1 ||
           key == LogicalKeyboardKey.numpad1) {
         _viewportController.resetZoom();
-        return true;
+        return KeyEventResult.handled;
       }
       if (key == LogicalKeyboardKey.equal ||
           key == LogicalKeyboardKey.add ||
           key == LogicalKeyboardKey.numpadAdd) {
         _viewportController.zoomIn();
-        return true;
+        return KeyEventResult.handled;
       }
       if (key == LogicalKeyboardKey.minus ||
           key == LogicalKeyboardKey.numpadSubtract) {
         _viewportController.zoomOut();
-        return true;
+        return KeyEventResult.handled;
       }
       if (key == LogicalKeyboardKey.slash ||
           key == LogicalKeyboardKey.numpadDivide) {
         if (isShift) {
           _openShortcutsCheatsheet();
-          return true;
+          return KeyEventResult.handled;
         }
         if (ctrl.selectedNodeId != null) {
           ctrl.toggleCollapse(ctrl.selectedNodeId!);
-          return true;
+          return KeyEventResult.handled;
         }
       }
       if (key == LogicalKeyboardKey.backslash ||
@@ -352,11 +817,11 @@ extension _WorkbenchCommandsExt on _WorkbenchPageState {
         } else {
           _setLeftSidebarVisible(!_showLeftSidebar);
         }
-        return true;
+        return KeyEventResult.handled;
       }
       if (isShift && key == LogicalKeyboardKey.keyT) {
         _setFloatingTodoVisible(!_showFloatingTodoSidebar);
-        return true;
+        return KeyEventResult.handled;
       }
       if (isShift && key == LogicalKeyboardKey.keyN) {
         unawaited(
@@ -367,7 +832,7 @@ extension _WorkbenchCommandsExt on _WorkbenchPageState {
                 : null,
           ),
         );
-        return true;
+        return KeyEventResult.handled;
       }
       if (isShift && key == LogicalKeyboardKey.keyR && ctrl.selectedNodeId != null) {
         final started =
@@ -377,7 +842,7 @@ extension _WorkbenchCommandsExt on _WorkbenchPageState {
             DeferredFeatureKind.relationshipAndAnnotations,
           );
         }
-        return started;
+        return started ? KeyEventResult.handled : KeyEventResult.ignored;
       }
       if (isShift && key == LogicalKeyboardKey.keyB && ctrl.selectedCount > 0) {
         final id = ctrl.addBoundaryForNodes(ctrl.selectedNodeIds);
@@ -389,7 +854,7 @@ extension _WorkbenchCommandsExt on _WorkbenchPageState {
           _maybePromptDeferredFeature(
             DeferredFeatureKind.relationshipAndAnnotations,
           );
-          return true;
+          return KeyEventResult.handled;
         }
       }
       if (isShift && key == LogicalKeyboardKey.keyS && ctrl.selectedCount > 0) {
@@ -402,71 +867,72 @@ extension _WorkbenchCommandsExt on _WorkbenchPageState {
           _maybePromptDeferredFeature(
             DeferredFeatureKind.relationshipAndAnnotations,
           );
-          return true;
+          return KeyEventResult.handled;
         }
       }
       if (isShift && key == LogicalKeyboardKey.keyE) {
         unawaited(_openImportExportHub());
-        return true;
+        return KeyEventResult.handled;
       }
       if (!isShift && key == LogicalKeyboardKey.keyM) {
         _toggleMinimap();
-        return true;
+        return KeyEventResult.handled;
       }
       if (key == LogicalKeyboardKey.keyF) {
         if (isShift) {
           if (ctrl.isDrilledDown &&
               ctrl.selectedNodeId == ctrl.drillDownRootId) {
             ctrl.exitDrillDown();
-            return true;
+            return KeyEventResult.handled;
           }
           final targetId = ctrl.selectedNodeId;
           if (targetId != null && ctrl.enterDrillDown(targetId)) {
-            return true;
+            return KeyEventResult.handled;
           }
           if (ctrl.isDrilledDown) {
             ctrl.exitDrillDown();
-            return true;
+            return KeyEventResult.handled;
           }
-          return false;
+          return KeyEventResult.ignored;
         }
         _setFindBarVisible(true);
-        return true;
+        return KeyEventResult.handled;
       }
-      return false;
+      return KeyEventResult.ignored;
     }
 
     if (isAlt && !isPrimaryMod) {
       if (isShift && key == LogicalKeyboardKey.keyA) {
         ctrl.expandAllNodes();
-        return true;
-      }
-      if (isShift) {
-        final level = _resolveOutlineLevelKey(key, phys);
-        if (level != null) {
-          ctrl.expandToLevel(level);
-          return true;
-        }
+        return KeyEventResult.handled;
       }
       final selectedId = ctrl.selectedNodeId;
       if (selectedId != null) {
         if (isShift && key == LogicalKeyboardKey.arrowLeft) {
-          return ctrl.promoteNode(selectedId);
+          return ctrl.promoteNode(selectedId)
+              ? KeyEventResult.handled
+              : KeyEventResult.ignored;
         }
         if (isShift && key == LogicalKeyboardKey.arrowRight) {
-          return ctrl.demoteNode(selectedId);
+          return ctrl.demoteNode(selectedId)
+              ? KeyEventResult.handled
+              : KeyEventResult.ignored;
         }
         if (key == LogicalKeyboardKey.arrowUp) {
-          return ctrl.reorderNode(selectedId, -1);
+          return ctrl.reorderNode(selectedId, -1)
+              ? KeyEventResult.handled
+              : KeyEventResult.ignored;
         }
         if (key == LogicalKeyboardKey.arrowDown) {
-          return ctrl.reorderNode(selectedId, 1);
+          return ctrl.reorderNode(selectedId, 1)
+              ? KeyEventResult.handled
+              : KeyEventResult.ignored;
         }
         if (key == LogicalKeyboardKey.keyE) {
           final node = ctrl.activeProject?.nodes[selectedId];
           if (node != null && node.supportsContentCollapse) {
             ctrl.toggleNodeContentCollapsed(selectedId);
-            return true;
+            return KeyEventResult.handled;
           }
         }
         if (key == LogicalKeyboardKey.keyP) {
@@ -480,7 +946,7 @@ extension _WorkbenchCommandsExt on _WorkbenchPageState {
                   ? FileNodeDisplayMode.badgeCard
                   : FileNodeDisplayMode.inlinePreview,
             );
-            return true;
+            return KeyEventResult.handled;
           }
         }
         if (key == LogicalKeyboardKey.keyL) {
@@ -494,123 +960,26 @@ extension _WorkbenchCommandsExt on _WorkbenchPageState {
                 });
             if ((node != null && !node.isRoot && !node.isFloating) ||
                 hasConnectedSelected) {
-              return _viewportController.detachNodeFromParent(selectedId);
+              return _viewportController.detachNodeFromParent(selectedId)
+                  ? KeyEventResult.handled
+                  : KeyEventResult.ignored;
             }
-            return false;
+            return KeyEventResult.ignored;
           }
           final hasFloatingSelected = project != null &&
               ctrl.selectedNodeIds
                   .any((id) => project.nodes[id]?.isFloating ?? false);
           if ((node?.isFloating ?? false) || hasFloatingSelected) {
-            return _viewportController.startConnectToParent(selectedId);
+            return _viewportController.startConnectToParent(selectedId)
+                ? KeyEventResult.handled
+                : KeyEventResult.ignored;
           }
         }
       }
-      return false;
+      return KeyEventResult.ignored;
     }
 
-    if (key == LogicalKeyboardKey.escape) {
-      if (_immersiveMode) {
-        _toggleImmersiveMode(forceValue: false);
-        return true;
-      }
-      if (_showFindBar) {
-        _updateWorkbenchState(() => _showFindBar = false);
-        ctrl.clearSearchHighlights();
-        return true;
-      }
-      if (_viewportController.cancelAddRelationship()) {
-        return true;
-      }
-      if (_viewportController.cancelConnectToParent()) {
-        return true;
-      }
-      if (_viewportController.clearEdgeSelection()) {
-        return true;
-      }
-      if (ctrl.exitDrillDown()) {
-        return true;
-      }
-      if (ctrl.selectedCount > 0) {
-        ctrl.clearSelection();
-        return true;
-      }
-    }
-
-    if (isShift &&
-        !isPrimaryMod &&
-        !isAlt &&
-        (key == LogicalKeyboardKey.arrowUp ||
-            key == LogicalKeyboardKey.arrowDown)) {
-      return ctrl.extendSiblingSelection(
-        key == LogicalKeyboardKey.arrowUp ? -1 : 1,
-      );
-    }
-
-    if (key == LogicalKeyboardKey.arrowUp ||
-        key == LogicalKeyboardKey.arrowDown ||
-        key == LogicalKeyboardKey.arrowLeft ||
-        key == LogicalKeyboardKey.arrowRight) {
-      return _viewportController.navigateDirection(key);
-    }
-
-    if (key == LogicalKeyboardKey.delete ||
-        key == LogicalKeyboardKey.backspace) {
-      if (_viewportController.detachSelectedEdge()) {
-        return true;
-      }
-    }
-
-    // 以下单键/Shift 组合操作需要有选中节点
-    final selectedId = ctrl.selectedNodeId;
-    if (selectedId == null && ctrl.selectedCount == 0) return false;
-
-    if (key == LogicalKeyboardKey.delete ||
-        key == LogicalKeyboardKey.backspace) {
-      ctrl.deleteSelectedNodes();
-      return true;
-    }
-    if (selectedId == null) return false;
-
-    if (key == LogicalKeyboardKey.tab) {
-      if (isShift) {
-        ctrl.insertParentNode(selectedId);
-      } else {
-        ctrl.addChildNode(selectedId);
-      }
-      return true;
-    }
-    if (key == LogicalKeyboardKey.enter ||
-        key == LogicalKeyboardKey.numpadEnter) {
-      ctrl.addSiblingNode(selectedId, insertBefore: isShift);
-      return true;
-    }
-    if (key == LogicalKeyboardKey.f2) {
-      ctrl.startEditing(selectedId);
-      return true;
-    }
-    if (key == LogicalKeyboardKey.space) {
-      final node = ctrl.selectedNode;
-      if (node != null && node.isTask) {
-        ctrl.toggleDone(selectedId);
-        return true;
-      }
-    }
-    if (!isPrimaryMod && !isAlt && ctrl.selectedCount == 1) {
-      if (key == LogicalKeyboardKey.process) {
-        ctrl.startEditing(selectedId, replaceInitialText: '');
-        return true;
-      }
-      final ch = event.character;
-      if (ch != null &&
-          ch.isNotEmpty &&
-          ch != ' ' &&
-          ch.codeUnits.every((c) => c >= 0x20 && c != 0x7F)) {
-        ctrl.startEditing(selectedId, replaceInitialText: ch);
-        return true;
-      }
-    }
-    return false;
+    return KeyEventResult.ignored;
   }
 
   int? _resolveOutlineLevelKey(

@@ -247,10 +247,10 @@ void main() {
       );
     });
 
-    testWidgets('Tab 样式继承、多选以主选为准与根节点不继承实心胶囊样式', (tester) async {
+    testWidgets('Insert / Ctrl+Shift+Enter 样式继承、多选以主选为准与根节点不继承实心胶囊样式', (tester) async {
       final ctrl = await _pumpWorkbench(tester);
 
-      // 1) 单选自定义样式节点 + Tab：继承外观，不继承 emoji / fixedWidth / isTask
+      // 1) 单选自定义样式节点 + Insert：继承外观，不继承 emoji / fixedWidth / isTask
       ctrl.updateNodeStyle(
         's1_t1',
         (s) => s.copyWith(
@@ -271,7 +271,7 @@ void main() {
       ctrl.selectNode('s1_t1');
       await tester.pumpAndSettle();
 
-      await _sendCombo(tester, LogicalKeyboardKey.tab);
+      await _sendCombo(tester, LogicalKeyboardKey.insert);
       final childFromStyledId = ctrl.selectedNodeId!;
       final childFromStyled = ctrl.activeProject!.nodes[childFromStyledId]!;
       expect(childFromStyled.parentId, 's1_t1');
@@ -292,7 +292,7 @@ void main() {
       // 提交退出编辑模式
       await _sendCombo(tester, LogicalKeyboardKey.escape);
 
-      // 2) 多选两个不同样式节点（A 红 18px，B 蓝 12px，主选 B）+ Tab -> 在 B 下建 1 个继承 B 的子节点
+      // 2) 多选两个不同样式节点（A 红 18px，B 蓝 12px，主选 B）+ Ctrl+Shift+Enter -> 在 B 下建 1 个继承 B 的子节点
       ctrl.updateNodeStyle(
         's1_t2',
         (s) => s.copyWith(
@@ -314,7 +314,12 @@ void main() {
       final beforeCount = ctrl.activeProject!.nodes.length;
       await tester.pumpAndSettle();
 
-      await _sendCombo(tester, LogicalKeyboardKey.tab);
+      await _sendCombo(
+        tester,
+        LogicalKeyboardKey.enter,
+        ctrl: true,
+        shift: true,
+      );
       expect(ctrl.activeProject!.nodes.length, beforeCount + 1);
       final multiChild = ctrl.activeProject!.nodes[ctrl.selectedNodeId!]!;
       expect(multiChild.parentId, 's1_t3');
@@ -323,7 +328,7 @@ void main() {
 
       await _sendCombo(tester, LogicalKeyboardKey.escape);
 
-      // 3) 根节点自定义实心胶囊 + Tab -> 不继承根节点实心胶囊
+      // 3) 根节点自定义实心胶囊 + Insert -> 不继承根节点实心胶囊
       ctrl.updateNodeStyle(
         'root',
         (s) => s.copyWith(
@@ -336,7 +341,7 @@ void main() {
       ctrl.selectNode('root');
       await tester.pumpAndSettle();
 
-      await _sendCombo(tester, LogicalKeyboardKey.tab);
+      await _sendCombo(tester, LogicalKeyboardKey.insert);
       final rootChild = ctrl.activeProject!.nodes[ctrl.selectedNodeId!]!;
       expect(rootChild.parentId, 'root');
       expect(rootChild.style.variant, isNull);

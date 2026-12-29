@@ -1767,6 +1767,26 @@ class _SettingsPageState extends State<SettingsPage> {
           ],
         ),
         const SizedBox(height: 16),
+        _buildSubSectionLabel('键盘与交互', colors),
+        _buildResponsiveSettingGroup(
+          stacked: mobileStacked,
+          colors: colors,
+          items: [
+            _ResponsiveSettingItem(
+              rowKey: const ValueKey('settings_single_char_type_to_edit_row'),
+              title: '选中节点直接打字编辑',
+              subtitle: '关闭后，在画布按单字符键不会直接覆盖节点标题（仍可按 F2 或双击进入编辑）',
+              icon: AetherIcons.keyboard,
+              stackOnMobile: false,
+              trailing: AetherSwitch(
+                key: const ValueKey('single_char_type_to_edit_switch'),
+                value: ctrl.singleCharTypeToEditEnabled,
+                onChanged: ctrl.setSingleCharTypeToEditEnabled,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
         ListenableBuilder(
           listenable: Listenable.merge(<Listenable>[
             WebUpdateService.instance,

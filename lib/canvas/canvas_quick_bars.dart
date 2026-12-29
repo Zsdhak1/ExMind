@@ -154,7 +154,7 @@ class _CanvasNodeQuickBarState extends State<CanvasNodeQuickBar> {
       ],
       _iconBtn(
         key: const ValueKey('quick_bar_add_child'),
-        tooltip: '添加子节点 (Tab)',
+        tooltip: '添加子节点 (Insert)',
         iconWidget: const ExMindGlyphIcon(ExMindGlyph.addChildNode),
         onTap: widget.onAddChild,
       ),
