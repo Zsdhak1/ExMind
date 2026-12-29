@@ -1289,76 +1289,80 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
     final trashCount = ctrl.trashedProjects.length;
     final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 100.0;
 
-    final subtitle = ctrl.isSyncingGitHub
-        ? '正在同步云端...'
-        : ctrl.pendingSyncConflict != null
-            ? '云端同步冲突 · ${visibleItems.length} 项'
-            : cloudConnected
-                ? '${visibleItems.length} 项 · @${gh.displayAccountLogin}'
-                : _section == ProjectHomeSection.trash
-                    ? '${visibleItems.length} 个待清理导图'
-                    : '${visibleItems.length} 个本地导图';
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (widget.hasCustomWindowControls) const SizedBox(height: 40),
         AetherWindowInteractive(
           enabled: widget.interactiveWindowChrome,
-          child: AetherTopAppBar(
-            title: _mobileSectionTitle(_section),
-            subtitle: subtitle,
-            includeTopSafeArea: !widget.hasCustomWindowControls,
-            scrollController: _mobileScrollController,
-            leading: ctrl.activeProject == null
-                ? null
-                : KeyedSubtree(
-                    key: widget.returnToCanvasButtonKey,
-                    child: AetherIconButton(
-                      key: const ValueKey('home_return_canvas_btn'),
-                      icon: AetherIcons.arrowBack,
-                      semanticLabel: '返回画布',
+          child: ValueListenableBuilder<bool>(
+            valueListenable: ctrl.isSyncingGitHubListenable,
+            builder: (context, isSyncing, _) {
+              final subtitle = isSyncing
+                  ? '正在同步云端...'
+                  : ctrl.pendingSyncConflict != null
+                      ? '云端同步冲突 · ${visibleItems.length} 项'
+                      : cloudConnected
+                          ? '${visibleItems.length} 项 · @${gh.displayAccountLogin}'
+                          : _section == ProjectHomeSection.trash
+                              ? '${visibleItems.length} 个待清理导图'
+                              : '${visibleItems.length} 个本地导图';
+              return AetherTopAppBar(
+                title: _mobileSectionTitle(_section),
+                subtitle: subtitle,
+                includeTopSafeArea: !widget.hasCustomWindowControls,
+                scrollController: _mobileScrollController,
+                leading: ctrl.activeProject == null
+                    ? null
+                    : KeyedSubtree(
+                        key: widget.returnToCanvasButtonKey,
+                        child: AetherIconButton(
+                          key: const ValueKey('home_return_canvas_btn'),
+                          icon: AetherIcons.arrowBack,
+                          semanticLabel: '返回画布',
+                          size: AetherControlSize.standard,
+                          variant: AetherIconButtonVariant.standard,
+                          onPressed: widget.onReturnToCanvas,
+                        ),
+                      ),
+                actions: [
+                  AetherIconButton(
+                    key: const ValueKey('home_search_btn'),
+                    icon: _searchExpanded ? AetherIcons.close : AetherIcons.search,
+                    semanticLabel: _searchExpanded ? '关闭搜索' : '搜索项目',
+                    selected: _searchExpanded,
+                    size: AetherControlSize.standard,
+                    variant: _searchExpanded
+                        ? AetherIconButtonVariant.tonal
+                        : AetherIconButtonVariant.standard,
+                    onPressed: _searchExpanded ? _closeSearch : _openSearch,
+                  ),
+                  if (_section == ProjectHomeSection.trash && trashCount > 0)
+                    AetherIconButton(
+                      key: const ValueKey('home_empty_trash_btn'),
+                      icon: AetherIcons.deleteForever,
+                      semanticLabel: '清空回收站',
+                      tone: AetherTone.danger,
                       size: AetherControlSize.standard,
                       variant: AetherIconButtonVariant.standard,
-                      onPressed: widget.onReturnToCanvas,
+                      onPressed: () => unawaited(_handleEmptyTrash()),
+                    ),
+                  AetherMenu(
+                    width: 236,
+                    adaptToMobileSheet: true,
+                    items: _buildMobileOverflowMenuEntries(context, ctrl),
+                    trigger: (_, open) => AetherIconButton(
+                      key: const ValueKey('home_mobile_more_btn'),
+                      icon: AetherIcons.moreVert,
+                      semanticLabel: '更多与设置',
+                      size: AetherControlSize.standard,
+                      variant: AetherIconButtonVariant.standard,
+                      onPressed: open,
                     ),
                   ),
-            actions: [
-              AetherIconButton(
-                key: const ValueKey('home_search_btn'),
-                icon: _searchExpanded ? AetherIcons.close : AetherIcons.search,
-                semanticLabel: _searchExpanded ? '关闭搜索' : '搜索项目',
-                selected: _searchExpanded,
-                size: AetherControlSize.standard,
-                variant: _searchExpanded
-                    ? AetherIconButtonVariant.tonal
-                    : AetherIconButtonVariant.standard,
-                onPressed: _searchExpanded ? _closeSearch : _openSearch,
-              ),
-              if (_section == ProjectHomeSection.trash && trashCount > 0)
-                AetherIconButton(
-                  key: const ValueKey('home_empty_trash_btn'),
-                  icon: AetherIcons.deleteForever,
-                  semanticLabel: '清空回收站',
-                  tone: AetherTone.danger,
-                  size: AetherControlSize.standard,
-                  variant: AetherIconButtonVariant.standard,
-                  onPressed: () => unawaited(_handleEmptyTrash()),
-                ),
-              AetherMenu(
-                width: 236,
-                adaptToMobileSheet: true,
-                items: _buildMobileOverflowMenuEntries(context, ctrl),
-                trigger: (_, open) => AetherIconButton(
-                  key: const ValueKey('home_mobile_more_btn'),
-                  icon: AetherIcons.moreVert,
-                  semanticLabel: '更多与设置',
-                  size: AetherControlSize.standard,
-                  variant: AetherIconButtonVariant.standard,
-                  onPressed: open,
-                ),
-              ),
-            ],
+                ],
+              );
+            },
           ),
         ),
         AnimatedSize(
@@ -1678,9 +1682,9 @@ class _HomeAiStatusTile extends StatelessWidget {
     return AetherListItem(
       key: const ValueKey('home_ai_status_tile'),
       title: 'AI 助手',
+      subtitle: modelLabel,
       leadingIcon: AetherIcons.autoAwesome,
       tone: configured ? AetherTone.primary : AetherTone.neutral,
-      trailingText: modelLabel,
       trailingIcon: AetherIcons.chevronRight,
       onPressed: onPressed,
     );

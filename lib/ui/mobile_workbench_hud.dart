@@ -284,14 +284,6 @@ class MobileWorkbenchTopBar extends StatelessWidget {
         ? project!.name.trim()
         : 'ExMind';
     final gh = controller.githubSyncConfig;
-    final dotColor = controller.isSyncingGitHub
-        ? colors.primary
-        : (controller.pendingSyncConflict != null ||
-                controller.lastSaveError != null)
-            ? colors.danger
-            : (gh.enabled && gh.isConfigured)
-                ? colors.success
-                : colors.outlineVariant;
 
     return AetherFloatingBar(
       key: const ValueKey('mobile_workbench_top_bar'),
@@ -332,13 +324,26 @@ class MobileWorkbenchTopBar extends StatelessWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Container(
-                      width: 7,
-                      height: 7,
-                      decoration: BoxDecoration(
-                        color: dotColor,
-                        shape: BoxShape.circle,
-                      ),
+                    ValueListenableBuilder<bool>(
+                      valueListenable: controller.isSyncingGitHubListenable,
+                      builder: (context, isSyncing, _) {
+                        final dotColor = isSyncing
+                            ? colors.primary
+                            : (controller.pendingSyncConflict != null ||
+                                    controller.lastSaveError != null)
+                                ? colors.danger
+                                : (gh.enabled && gh.isConfigured)
+                                    ? colors.success
+                                    : colors.outlineVariant;
+                        return Container(
+                          width: 7,
+                          height: 7,
+                          decoration: BoxDecoration(
+                            color: dotColor,
+                            shape: BoxShape.circle,
+                          ),
+                        );
+                      },
                     ),
                     const SizedBox(width: 6),
                     Flexible(

@@ -1068,12 +1068,15 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
                     horizontal: 5,
                     vertical: 4,
                   ),
-                  child: AetherBadge(
-                    dot: true,
-                    bordered: false,
-                    tone: controller.isSaving
-                        ? AetherTone.warning
-                        : AetherTone.success,
+                  child: ValueListenableBuilder<bool>(
+                    valueListenable: controller.isSavingListenable,
+                    builder: (context, isSaving, _) => AetherBadge(
+                      dot: true,
+                      bordered: false,
+                      tone: isSaving
+                          ? AetherTone.warning
+                          : AetherTone.success,
+                    ),
                   ),
                 ),
         ),
@@ -1095,7 +1098,7 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
 /// - 同步中：展示 AetherBusyIndicator；
 /// - 存在冲突：展示警示徽标，点击一键选择采用云端或覆盖云端；
 /// - 已连接：展示同步状态，点击弹出推送/拉取/打开仓库/切换账号菜单。
-class _TopBarGitHubSyncBadge extends StatelessWidget {
+class _TopBarGitHubSyncBadge extends StatefulWidget {
   const _TopBarGitHubSyncBadge({
     required this.controller,
     required this.onMenuChanged,
@@ -1110,6 +1113,33 @@ class _TopBarGitHubSyncBadge extends StatelessWidget {
   final VoidCallback onOpenCloudSyncSettings;
   final bool compact;
 
+  @override
+  State<_TopBarGitHubSyncBadge> createState() => _TopBarGitHubSyncBadgeState();
+}
+
+class _TopBarGitHubSyncBadgeState extends State<_TopBarGitHubSyncBadge> {
+  late Listenable _statusListenable;
+
+  @override
+  void initState() {
+    super.initState();
+    _statusListenable = Listenable.merge(<Listenable>[
+      widget.controller.isSyncingGitHubListenable,
+      widget.controller.isSavingListenable,
+    ]);
+  }
+
+  @override
+  void didUpdateWidget(covariant _TopBarGitHubSyncBadge oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      _statusListenable = Listenable.merge(<Listenable>[
+        widget.controller.isSyncingGitHubListenable,
+        widget.controller.isSavingListenable,
+      ]);
+    }
+  }
+
   String _formatLastSynced(DateTime? dt) {
     if (dt == null) return '尚未同步';
     final local = dt.toLocal();
@@ -1120,13 +1150,21 @@ class _TopBarGitHubSyncBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = AetherTheme.colorsOf(context);
-    final gh = controller.githubSyncConfig;
-    final syncing = controller.isSyncingGitHub;
-    final conflict = controller.pendingSyncConflict;
-    final connected = gh.enabled && gh.isConfigured;
+    final controller = widget.controller;
+    final compact = widget.compact;
+    final onMenuChanged = widget.onMenuChanged;
+    final onOpenGitHubAuth = widget.onOpenGitHubAuth;
+    final onOpenCloudSyncSettings = widget.onOpenCloudSyncSettings;
+    return ListenableBuilder(
+      listenable: _statusListenable,
+      builder: (context, _) {
+        final syncing = controller.isSyncingGitHub;
+        final colors = AetherTheme.colorsOf(context);
+        final gh = controller.githubSyncConfig;
+        final conflict = controller.pendingSyncConflict;
+        final connected = gh.enabled && gh.isConfigured;
 
-    if (syncing) {
+        if (syncing) {
       if (compact) {
         return ExMindTooltip(
           message: '正在与 GitHub 私有库同步...',
@@ -1351,6 +1389,8 @@ class _TopBarGitHubSyncBadge extends StatelessWidget {
                 onPressed: open,
               ),
             ),
+    );
+      },
     );
   }
 }

@@ -115,12 +115,33 @@ class _SyncConflictAuditBody extends StatefulWidget {
 }
 
 class _SyncConflictAuditBodyState extends State<_SyncConflictAuditBody> {
+  late Listenable _listenable;
   late _SyncAuditTab _tab = widget.initialTab;
   _SyncDiffFilter _diffFilter = _SyncDiffFilter.all;
   _SyncAuditFilter _auditFilter = _SyncAuditFilter.all;
   bool _busy = false;
   String? _feedbackText;
   AetherFeedbackTone _feedbackTone = AetherFeedbackTone.info;
+
+  @override
+  void initState() {
+    super.initState();
+    _listenable = Listenable.merge(<Listenable>[
+      widget.controller,
+      widget.controller.isSyncingGitHubListenable,
+    ]);
+  }
+
+  @override
+  void didUpdateWidget(covariant _SyncConflictAuditBody oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      _listenable = Listenable.merge(<Listenable>[
+        widget.controller,
+        widget.controller.isSyncingGitHubListenable,
+      ]);
+    }
+  }
 
   void _setFeedback(String message, AetherFeedbackTone tone) {
     if (!mounted) return;
@@ -198,7 +219,7 @@ class _SyncConflictAuditBodyState extends State<_SyncConflictAuditBody> {
         (MediaQuery.sizeOf(context).height * 0.56).clamp(240.0, 440.0);
 
     return ListenableBuilder(
-      listenable: widget.controller,
+      listenable: _listenable,
       builder: (context, _) {
         final ctrl = widget.controller;
         final conflict = ctrl.pendingSyncConflict;

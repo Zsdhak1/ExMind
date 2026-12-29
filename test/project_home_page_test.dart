@@ -1,5 +1,6 @@
 import 'package:aether_ui/aether_ui.dart';
 import 'package:exmind/main.dart';
+import 'package:exmind/models/ai_config.dart';
 import 'package:exmind/models/mind_map_project.dart';
 import 'package:exmind/models/node_chat.dart';
 import 'package:exmind/models/project_index.dart';
@@ -444,5 +445,83 @@ void main() {
     expect(idxAfterDelete.lastActiveProjectId, secondId);
     expect(ctrl.activeProject!.id, secondId);
     expect(await storage.loadProject('shared_temp_preview'), isNull);
+  });
+
+  testWidgets('长模型名下主页侧栏 AI 助手条目采用上下两行排版，不挤压标题为竖排',
+      (tester) async {
+    tester.view.physicalSize = const Size(1280, 720);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final storage = _InMemoryStorage();
+    final ctrl = MindMapController(
+      storage: storage,
+      initialAiConfig: const AiConfig(
+        apiKey: 'sk-test-demo',
+        model: 'auto/kimi-k3.2-flash',
+      ),
+      persistAppearance: false,
+      enableLocalBridge: false,
+    );
+    await ctrl.initialize();
+    addTearDown(ctrl.dispose);
+
+    final aether = AppTheme.aetherData(
+      brightness: Brightness.dark,
+      density: AetherDensity.standard,
+    );
+    final material = AppTheme.enhanceMaterialTheme(aether.toThemeData());
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: material,
+        home: AetherTheme(
+          data: aether,
+          child: AetherOverlayHost(
+            child: ProjectHomePage(
+              controller: ctrl,
+              onOpenProject: (_) async {},
+              onReturnToCanvas: () {},
+              onCreateProject: () async {},
+              onAiGenerateProject: () async {},
+              onImportLocalFile: () async {},
+              onExportProject: (_) async {},
+              onOpenDeliverablesHub: () {},
+              onOpenSettings: () {},
+              onOpenAiSettings: () {},
+              onOpenCloudSyncSettings: () {},
+              onOpenGitHubAuth: () {},
+              onCheckForUpdate: () {},
+              onOpenAbout: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final tileFinder = find.byKey(const ValueKey('home_ai_status_tile'));
+    expect(tileFinder, findsOneWidget);
+    final tile = tester.widget<AetherListItem>(tileFinder);
+    expect(tile.title, 'AI 助手');
+    expect(tile.subtitle, 'auto/kimi-k3.2-flash');
+    expect(tile.trailingText, isNull);
+
+    final titleRect = tester.getRect(
+      find.descendant(of: tileFinder, matching: find.text('AI 助手')),
+    );
+    final modelRect = tester.getRect(
+      find.descendant(
+        of: tileFinder,
+        matching: find.text('auto/kimi-k3.2-flash'),
+      ),
+    );
+    // 标题保持单行紧凑高度，模型名位于标题下方而非右侧挤压
+    expect(titleRect.height, lessThan(28));
+    expect(modelRect.top, greaterThanOrEqualTo(titleRect.bottom - 2));
+    expect(tester.takeException(), isNull);
   });
 }

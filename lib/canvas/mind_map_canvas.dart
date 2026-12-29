@@ -3062,6 +3062,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                   opacity: _freeDragSubtreeIds.contains(entry.key) ? 0.0 : 1.0,
                   child: NodeCard(
                   node: project.nodes[entry.key]!,
+                  allowOfficeAutomation: !widget.controller.isViewingSharedProject,
                   stylusController: widget.stylusController,
                   onOpenPdfPip: widget.onOpenPdfPip == null
                       ? null : () => widget.onOpenPdfPip!(entry.key),
@@ -3238,6 +3239,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                 width: editRect.width,
                 child: NodeCard(
                   node: project.nodes[editId]!,
+                  allowOfficeAutomation: !widget.controller.isViewingSharedProject,
                   depth: layout.depths[editId] ?? 0,
                   accentColor: NodePalette.resolveBranchColor(
                     project,
@@ -3403,7 +3405,11 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                                 fontSize: 10.5,
                                 fontWeight: FontWeight.w700,
                                 color: node.isCollapsed
-                                    ? Colors.white
+                                    ? AetherColorMath.ensureContrast(
+                                        Colors.white,
+                                        accent,
+                                        4.5,
+                                      )
                                     : scheme.onSurfaceVariant,
                                 height: 1.0,
                               ),
@@ -3908,6 +3914,15 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       },
       onPointerDown: (event) {
         if (_startPen(event)) return;
+        if (!widget.controller.isEditing) {
+          final focus = FocusManager.instance.primaryFocus;
+          if (focus != null &&
+              focus is! FocusScopeNode &&
+              focus.context?.findAncestorWidgetOfExactType<MindMapCanvas>() ==
+                  null) {
+            focus.unfocus();
+          }
+        }
         _blankDragKind = event.kind;
         if (_isAddingRelationship) {
           _connectPointerLocal.value = event.localPosition;
@@ -4284,6 +4299,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                                       height: layout.nodeRects[id]!.height,
                                       child: NodeCard(
                                         node: project.nodes[id]!,
+                                        allowOfficeAutomation: !widget.controller
+                                            .isViewingSharedProject,
                                         depth: layout.depths[id] ?? 0,
                                         accentColor:
                                             NodePalette.resolveBranchColor(

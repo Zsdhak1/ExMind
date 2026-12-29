@@ -125,6 +125,7 @@ abstract class MediaPreviewService {
     String? mimeType,
     int page = 1,
     int targetWidth = 520,
+    bool allowOfficeAutomation = true,
   });
 
   /// 同步查询在线字节流预览的内存缓存。

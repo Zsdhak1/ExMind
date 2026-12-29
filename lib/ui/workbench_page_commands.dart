@@ -50,6 +50,18 @@ extension _WorkbenchCommandsExt on _WorkbenchPageState {
     return ctx.findAncestorWidgetOfExactType<EditableText>() != null;
   }
 
+  /// 当前焦点落在非画布交互控件（按钮、开关、滑块等）时返回 true。
+  /// 仅用于放行 `Space` 与单字符直打，保持画布 `Tab` / `Shift+Tab` / `Enter` 等快捷键连续性。
+  bool _isNonCanvasInteractiveControlFocused() {
+    final focus = FocusManager.instance.primaryFocus;
+    if (focus == null ||
+        focus == _shortcutFocusNode ||
+        focus is FocusScopeNode) {
+      return false;
+    }
+    return focus.context != null;
+  }
+
   bool _handleGlobalKeyEvent(KeyEvent event) {
     if (!mounted || event is! KeyDownEvent) return false;
     if (_hasModalAbove) return false;
@@ -590,6 +602,7 @@ extension _WorkbenchCommandsExt on _WorkbenchPageState {
       return true;
     }
     if (key == LogicalKeyboardKey.space) {
+      if (_isNonCanvasInteractiveControlFocused()) return false;
       final node = ctrl.selectedNode;
       if (node != null && node.isTask) {
         ctrl.toggleDone(selectedId);
@@ -597,6 +610,10 @@ extension _WorkbenchCommandsExt on _WorkbenchPageState {
       }
     }
     if (!isPrimaryMod && !isAlt && ctrl.selectedCount == 1) {
+      if (!ctrl.singleCharTypeToEditEnabled ||
+          _isNonCanvasInteractiveControlFocused()) {
+        return false;
+      }
       if (key == LogicalKeyboardKey.process) {
         ctrl.startEditing(selectedId, replaceInitialText: '');
         return true;

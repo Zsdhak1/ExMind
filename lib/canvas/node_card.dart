@@ -115,6 +115,7 @@ class NodeCard extends StatefulWidget {
     this.onOpenMediaLightbox,
     this.onRelocateMedia,
     this.onResolveOnlineFileBytes,
+    this.allowOfficeAutomation = true,
     this.onToggleChecklistItem,
     this.onEditRichContent,
     this.onOpenLinkExternal,
@@ -149,6 +150,7 @@ class NodeCard extends StatefulWidget {
   final VoidCallback? onTogglePendingAiKeep;
   final bool hasCopiedStyle;
   final bool expandLeft;
+  final bool allowOfficeAutomation;
   final double? minEditHeight;
 
   final VoidCallback onTap;
@@ -515,12 +517,17 @@ class _NodeCardState extends State<NodeCard> {
         NodePalette.resolveFontFallback(widget.canvasStyle.globalFontFamily);
     final cardRadius = style.borderRadius ?? (isRoot ? 16.0 : 10.0);
 
+    final effectiveTextBg = fillColor.a == 1 ? fillColor : surfaceBase;
     final autoTextColor = isSolid
         ? (fillColor.computeLuminance() > 0.62
             ? const Color(0xFF0F172A)
             : Colors.white)
         : (widget.node.isDone
-            ? scheme.onSurface.withValues(alpha: 0.48)
+            ? AetherColorMath.ensureContrast(
+                scheme.onSurfaceVariant,
+                effectiveTextBg,
+                4.5,
+              )
             : scheme.onSurface);
     final textColor = NodePalette.parseHex(style.textColorHex) ?? autoTextColor;
 
@@ -671,6 +678,7 @@ class _NodeCardState extends State<NodeCard> {
         onTapPreview: () => _handleTap(preferLightboxOnDoubleTap: true),
         onRelocateMedia: widget.onRelocateMedia ?? () {},
         onResolveOnlineFileBytes: widget.onResolveOnlineFileBytes,
+        allowOfficeAutomation: widget.allowOfficeAutomation,
       );
     } else if (isRichNonEditing && widget.node.kind == NodeKind.checklist) {
       primaryBody = ChecklistNodeBody(

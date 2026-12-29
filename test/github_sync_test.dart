@@ -496,7 +496,7 @@ void main() {
 
     var pollCount = 0;
     final mockClient = MockClient((req) async {
-      if (req.method == 'POST' && req.url.path == '/auth/github/native/start') {
+      if (req.method == 'POST' && req.url.path == '/auth/github/native/v2/start') {
         final body = jsonDecode(req.body) as Map<String, dynamic>;
         expect(body['platform'], 'android');
         return http.Response(
@@ -504,8 +504,9 @@ void main() {
             'ok': true,
             'sessionId': 'sess_android_0001_abcdefgh',
             'pollSecret': 'sec_android_xyz_1234567890',
-            'loginUrl':
-                'https://exmind.hljup.cn/auth/github/login?mode=native&session=sess_android_0001_abcdefgh',
+            'userCode': 'A3K9-7M2Q',
+            'verificationUrl':
+                'https://exmind.hljup.cn/auth/github/native/verify',
             'expiresIn': 300,
             'pollIntervalMs': 5000,
           }),
@@ -540,10 +541,18 @@ void main() {
       client: mockClient,
       pollIntervalOverride: const Duration(seconds: 30),
     );
+    expect(session.userCode, 'A3K9-7M2Q');
+    expect(
+      session.verificationUri.toString(),
+      'https://exmind.hljup.cn/auth/github/native/verify',
+    );
+    expect(helper.openedUrls, isEmpty);
+
+    await helper.openUrlInBrowser(session.verificationUri);
     expect(helper.openedUrls.length, 1);
     expect(
       helper.openedUrls.single.toString(),
-      contains('/auth/github/login?mode=native&session=sess_android_0001_abcdefgh'),
+      'https://exmind.hljup.cn/auth/github/native/verify',
     );
 
     // 第一次切回前台触发一次 pending，随后 Deep Link 回调立即领取成功（无需等 30s 定时器）
@@ -580,14 +589,15 @@ void main() {
           200,
         );
       }
-      if (req.method == 'POST' && req.url.path == '/auth/github/native/start') {
+      if (req.method == 'POST' && req.url.path == '/auth/github/native/v2/start') {
         return http.Response(
           jsonEncode(<String, dynamic>{
             'ok': true,
             'sessionId': 'sess_widget_android_123456',
             'pollSecret': 'sec_widget_android_abcdef',
-            'loginUrl':
-                'https://exmind.hljup.cn/auth/github/login?mode=native&session=sess_widget_android_123456',
+            'userCode': 'B7P4-9X2M',
+            'verificationUrl':
+                'https://exmind.hljup.cn/auth/github/native/verify',
             'expiresIn': 300,
             'pollIntervalMs': 1200,
           }),
@@ -696,7 +706,28 @@ void main() {
 
     await tester.tap(loginBtn);
     await tester.pump();
+    expect(find.byKey(const ValueKey('gh_native_oauth_user_code')), findsOneWidget);
+    expect(find.text('B7P4-9X2M'), findsOneWidget);
+    expect(helper.openedUrls, isEmpty);
+
+    final copyCodeBtn =
+        find.byKey(const ValueKey('gh_native_oauth_copy_code_btn'));
+    expect(copyCodeBtn, findsOneWidget);
+    expect(find.text('复制授权码'), findsOneWidget);
+    await tester.tap(copyCodeBtn);
+    await tester.pump();
+    expect(find.text('已复制'), findsOneWidget);
+
+    final openBrowserBtn =
+        find.byKey(const ValueKey('gh_native_oauth_open_browser_btn'));
+    expect(openBrowserBtn, findsOneWidget);
+    await tester.tap(openBrowserBtn);
+    await tester.pump();
     expect(helper.openedUrls.length, 1);
+    expect(
+      helper.openedUrls.single.toString(),
+      'https://exmind.hljup.cn/auth/github/native/verify',
+    );
 
     // 模拟浏览器通过 exmind:// Deep Link 返回并触发即时领取
     helper.callbackController.add(
