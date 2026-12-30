@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/mind_map_project.dart';
 import '../models/mind_node.dart';
 import 'stylus_state.dart';
+import '../theme/node_contrast.dart';
 import '../theme/node_palette.dart';
 import '../ui/exmind_tooltip.dart';
 import 'functional_node_bodies.dart';
@@ -527,17 +528,23 @@ class _NodeCardState extends State<NodeCard> {
             : Color.alphaBlend(fillColor, canvasBg))
         : (fillColor.a == 1 ? fillColor : surfaceBase);
     final autoTextColor = isSolid
-        ? (fillColor.computeLuminance() > 0.62
-            ? const Color(0xFF0F172A)
-            : Colors.white)
-        : (widget.node.isDone
-            ? AetherColorMath.ensureContrast(
-                scheme.onSurfaceVariant,
-                effectiveTextBg,
-                4.5,
-              )
-            : scheme.onSurface);
-    final textColor = NodePalette.parseHex(style.textColorHex) ?? autoTextColor;
+        ? NodeContrast.resolveOnColor(effectiveTextBg)
+        : NodeContrast.ensureTextContrast(
+            widget.node.isDone ? scheme.onSurfaceVariant : scheme.onSurface,
+            effectiveTextBg,
+          );
+    final customTextColor = NodePalette.parseHex(style.textColorHex);
+    final textColor = customTextColor != null
+        ? NodeContrast.ensureTextContrast(customTextColor, effectiveTextBg)
+        : autoTextColor;
+    final isDarkFill = isSolid &&
+        NodeContrast.isDarkFill(
+          resolvedInk: textColor,
+          background: effectiveTextBg,
+        );
+    final taskCheckboxAccent = isSolid
+        ? textColor
+        : NodeContrast.ensureGraphicalContrast(accent, effectiveTextBg);
 
     final hasFooterMeta = widget.progress.hasTasks ||
         widget.node.hasNote ||
@@ -573,7 +580,7 @@ class _NodeCardState extends State<NodeCard> {
             padding: const EdgeInsets.only(top: 1.5),
             child: _TaskCheckbox(
               checked: widget.node.isDone,
-              accentColor: isSolid ? textColor : accent,
+              accentColor: taskCheckboxAccent,
               onTap: widget.onToggleDone,
             ),
           ),
@@ -638,6 +645,8 @@ class _NodeCardState extends State<NodeCard> {
                   baseStyle: baseTextStyle,
                   accentColor: isSolid ? textColor : accent,
                   isInverted: isSolid,
+                  surfaceColor: effectiveTextBg,
+                  isDarkFill: isDarkFill,
                   textAlign: textAlign,
                 ),
         ),
@@ -694,6 +703,7 @@ class _NodeCardState extends State<NodeCard> {
         accentColor: accent,
         textColor: textColor,
         isInverted: isSolid,
+        surfaceColor: effectiveTextBg,
         onToggleContentCollapsed: widget.onToggleContentCollapsed ?? () {},
         onToggleItem: widget.onToggleChecklistItem ?? (_) {},
         onEditContent: widget.onEditRichContent ?? () {},
@@ -732,6 +742,8 @@ class _NodeCardState extends State<NodeCard> {
         node: widget.node,
         textColor: textColor,
         isInverted: isSolid,
+        surfaceColor: effectiveTextBg,
+        isDarkFill: isDarkFill,
         onToggleContentCollapsed: widget.onToggleContentCollapsed ?? () {},
         onEditContent: widget.onEditRichContent ?? () {},
       );
@@ -768,52 +780,80 @@ class _NodeCardState extends State<NodeCard> {
             Flexible(child: primaryBody),
           if (showInlineNote) ...[
             const SizedBox(height: kNodeInlineNoteTopGap),
-            Container(
-              key: ValueKey('node_inline_note_${widget.node.id}'),
-              width: double.infinity,
-              constraints: const BoxConstraints(
-                maxHeight: kNodeInlineNoteMaxHeight +
-                    kNodeInlineNotePadV * 2 +
-                    kNodeInlineNoteBorderChrome,
-              ),
-              decoration: BoxDecoration(
-                color: isSolid
-                    ? Colors.black.withValues(alpha: 0.14)
+            Builder(
+              builder: (_) {
+                final inlineNoteOverlay = isSolid
+                    ? (isDarkFill
+                        ? Colors.black.withValues(alpha: 0.14)
+                        : Colors.black.withValues(alpha: 0.06))
                     : (isDark
                         ? scheme.surfaceContainerHighest.withValues(alpha: 0.45)
-                        : scheme.surfaceContainerLowest.withValues(alpha: 0.86)),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(
-                  color: isSolid
-                      ? textColor.withValues(alpha: 0.22)
-                      : scheme.outlineVariant.withValues(alpha: 0.42),
-                  width: 1,
-                ),
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(7),
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: kNodeInlineNotePadH,
-                    vertical: kNodeInlineNotePadV,
+                        : scheme.surfaceContainerLowest
+                            .withValues(alpha: 0.86));
+                final inlineNoteBg = AetherColorMath.composite(
+                  inlineNoteOverlay,
+                  effectiveTextBg,
+                );
+                final inlineNoteTextColor = isSolid
+                    ? NodeContrast.resolveMutedInk(
+                        textColor,
+                        inlineNoteBg,
+                        alpha: 0.92,
+                      )
+                    : NodeContrast.resolveMutedInk(
+                        scheme.onSurface,
+                        inlineNoteBg,
+                        alpha: 0.88,
+                      );
+                final inlineNoteIsDarkFill = isSolid &&
+                    NodeContrast.isDarkFill(
+                      resolvedInk: inlineNoteTextColor,
+                      background: inlineNoteBg,
+                    );
+                return Container(
+                  key: ValueKey('node_inline_note_${widget.node.id}'),
+                  width: double.infinity,
+                  constraints: const BoxConstraints(
+                    maxHeight: kNodeInlineNoteMaxHeight +
+                        kNodeInlineNotePadV * 2 +
+                        kNodeInlineNoteBorderChrome,
                   ),
-                  child: MarkdownNodeContent(
-                    source: widget.node.note.trim(),
-                    baseStyle: TextStyle(
-                      fontSize: kNodeInlineNoteFontSize,
-                      fontWeight: FontWeight.w400,
+                  decoration: BoxDecoration(
+                    color: inlineNoteOverlay,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
                       color: isSolid
-                          ? textColor.withValues(alpha: 0.92)
-                          : scheme.onSurface.withValues(alpha: 0.88),
-                      fontFamily: fontFamily,
-                      fontFamilyFallback: fontFallback,
+                          ? inlineNoteTextColor.withValues(alpha: 0.22)
+                          : scheme.outlineVariant.withValues(alpha: 0.42),
+                      width: 1,
                     ),
-                    accentColor: isSolid ? textColor : accent,
-                    isInverted: isSolid,
-                    textAlign: TextAlign.left,
                   ),
-                ),
-              ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(7),
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: kNodeInlineNotePadH,
+                        vertical: kNodeInlineNotePadV,
+                      ),
+                      child: MarkdownNodeContent(
+                        source: widget.node.note.trim(),
+                        baseStyle: TextStyle(
+                          fontSize: kNodeInlineNoteFontSize,
+                          fontWeight: FontWeight.w400,
+                          color: inlineNoteTextColor,
+                          fontFamily: fontFamily,
+                          fontFamilyFallback: fontFallback,
+                        ),
+                        accentColor: isSolid ? inlineNoteTextColor : accent,
+                        isInverted: isSolid,
+                        surfaceColor: inlineNoteBg,
+                        isDarkFill: inlineNoteIsDarkFill,
+                        textAlign: TextAlign.left,
+                      ),
+                    ),
+                  ),
+                );
+              },
             ),
           ],
           if (hasFooterMeta) ...[
@@ -1334,9 +1374,7 @@ class _TaskCheckbox extends StatelessWidget {
             ? AetherIcon(
                 AetherIcons.check,
                 size: 13,
-                color: accentColor.computeLuminance() > 0.65
-                    ? Colors.black87
-                    : Colors.white,
+                color: NodeContrast.resolveOnColor(accentColor),
               )
             : null,
       ),

@@ -4,6 +4,8 @@ import 'package:aether_ui/aether_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../theme/node_contrast.dart';
+
 /// 双向联动 Markdown 格式开关（对应右侧面板 `B / I / S / U / Code` 按钮）。
 enum MdInlineFormat {
   bold,
@@ -1409,20 +1411,33 @@ TextSpan _buildInlineSpan(
   required TextStyle baseStyle,
   required Color accentColor,
   required bool isInverted,
+  bool? fillIsDark,
+  Color? surfaceColor,
   ColorScheme? scheme,
   bool forceStrikethrough = false,
   GestureRecognizer? Function(String url)? linkRecognizerFactory,
 }) {
   final baseFontSize = baseStyle.fontSize ?? 13.5;
   final isDark = scheme?.brightness == Brightness.dark;
+  final effectiveFillIsDark = fillIsDark ??
+      (isInverted ? (baseStyle.color?.computeLuminance() ?? 1.0) > 0.5 : isDark);
+  final resolvedInk = baseStyle.color ??
+      (effectiveFillIsDark ? Colors.white : NodeContrast.darkInk);
   final codeBg = isInverted
-      ? Colors.white.withValues(alpha: 0.22)
+      ? (effectiveFillIsDark
+          ? Colors.white.withValues(alpha: 0.18)
+          : Colors.black.withValues(alpha: 0.08))
       : (isDark
           ? (scheme?.surfaceContainerHighest ?? const Color(0xFF334155))
               .withValues(alpha: 0.95)
           : accentColor.withValues(alpha: 0.12));
   final codeFg = isInverted
-      ? baseStyle.color
+      ? (surfaceColor != null
+          ? NodeContrast.ensureTextContrast(
+              resolvedInk,
+              AetherColorMath.composite(codeBg, surfaceColor),
+            )
+          : resolvedInk)
       : (isDark
           ? Color.lerp(accentColor, Colors.white, 0.45)
           : Color.lerp(accentColor, Colors.black, 0.28));
@@ -1431,11 +1446,14 @@ TextSpan _buildInlineSpan(
       : (isDark
           ? const Color(0xFFFACC15).withValues(alpha: 0.28)
           : const Color(0xFFFEF08A).withValues(alpha: 0.78));
-  final linkColor = isInverted
-      ? Colors.white
+  final rawLinkColor = isInverted
+      ? resolvedInk
       : (isDark
           ? (Color.lerp(accentColor, Colors.white, 0.35) ?? accentColor)
           : accentColor);
+  final linkColor = surfaceColor != null
+      ? NodeContrast.ensureTextContrast(rawLinkColor, surfaceColor)
+      : rawLinkColor;
 
   return TextSpan(
     style: baseStyle,
@@ -1780,6 +1798,8 @@ class MarkdownNodeContent extends StatefulWidget {
     required this.baseStyle,
     required this.accentColor,
     this.isInverted = false,
+    this.surfaceColor,
+    this.isDarkFill,
     this.textAlign = TextAlign.left,
     this.selectable = false,
     this.onTapLink,
@@ -1789,6 +1809,8 @@ class MarkdownNodeContent extends StatefulWidget {
   final TextStyle baseStyle;
   final Color accentColor;
   final bool isInverted;
+  final Color? surfaceColor;
+  final bool? isDarkFill;
   final TextAlign textAlign;
   final bool selectable;
   final ValueChanged<String>? onTapLink;
@@ -1854,24 +1876,54 @@ class _MarkdownNodeContentState extends State<MarkdownNodeContent> {
 
     final scheme = Theme.of(context).colorScheme;
     final isDark = scheme.brightness == Brightness.dark;
+    final resolvedInk =
+        effectiveBase.color ?? (isDark ? Colors.white : NodeContrast.darkInk);
+    final surfaceColor = widget.surfaceColor;
+    final fillIsDark = widget.isDarkFill ??
+        (surfaceColor != null
+            ? NodeContrast.isDarkFill(
+                resolvedInk: resolvedInk,
+                background: surfaceColor,
+              )
+            : (widget.isInverted
+                ? resolvedInk.computeLuminance() > 0.5
+                : isDark));
     final muted = widget.isInverted
-        ? Colors.white.withValues(alpha: 0.85)
-        : scheme.onSurfaceVariant;
+        ? (surfaceColor != null
+            ? NodeContrast.resolveMutedInk(
+                resolvedInk,
+                surfaceColor,
+                alpha: 0.85,
+              )
+            : resolvedInk.withValues(alpha: 0.85))
+        : (surfaceColor != null
+            ? NodeContrast.ensureTextContrast(
+                scheme.onSurfaceVariant,
+                surfaceColor,
+              )
+            : scheme.onSurfaceVariant);
     final codeBg = widget.isInverted
-        ? Colors.black.withValues(alpha: 0.24)
+        ? (fillIsDark
+            ? Colors.black.withValues(alpha: 0.24)
+            : Colors.black.withValues(alpha: 0.06))
         : (isDark
             ? scheme.surfaceContainerHighest.withValues(alpha: 0.82)
             : scheme.surfaceContainerHighest.withValues(alpha: 0.65));
     final quoteBarColor = widget.isInverted
-        ? Colors.white.withValues(alpha: 0.72)
+        ? resolvedInk.withValues(alpha: 0.72)
         : widget.accentColor.withValues(alpha: 0.85);
     final quoteBgColor = widget.isInverted
-        ? Colors.white.withValues(alpha: 0.08)
+        ? (fillIsDark
+            ? Colors.white.withValues(alpha: 0.08)
+            : Colors.black.withValues(alpha: 0.05))
         : widget.accentColor.withValues(alpha: isDark ? 0.08 : 0.05);
 
     final column = _buildBlockColumn(
       blocks,
       effectiveBase: effectiveBase,
+      resolvedInk: resolvedInk,
+      fillIsDark: fillIsDark,
+      surfaceColor: surfaceColor,
       scheme: scheme,
       muted: muted,
       codeBg: codeBg,
@@ -1887,6 +1939,9 @@ class _MarkdownNodeContentState extends State<MarkdownNodeContent> {
   Widget _buildBlockColumn(
     List<MdBlock> blocks, {
     required TextStyle effectiveBase,
+    required Color resolvedInk,
+    required bool fillIsDark,
+    required Color? surfaceColor,
     required ColorScheme scheme,
     required Color muted,
     required Color codeBg,
@@ -1914,6 +1969,9 @@ class _MarkdownNodeContentState extends State<MarkdownNodeContent> {
           _buildBlock(
             blocks[i],
             effectiveBase: effectiveBase,
+            resolvedInk: resolvedInk,
+            fillIsDark: fillIsDark,
+            surfaceColor: surfaceColor,
             scheme: scheme,
             muted: muted,
             codeBg: codeBg,
@@ -1928,6 +1986,9 @@ class _MarkdownNodeContentState extends State<MarkdownNodeContent> {
   Widget _buildBlock(
     MdBlock block, {
     required TextStyle effectiveBase,
+    required Color resolvedInk,
+    required bool fillIsDark,
+    required Color? surfaceColor,
     required ColorScheme scheme,
     required Color muted,
     required Color codeBg,
@@ -1945,6 +2006,8 @@ class _MarkdownNodeContentState extends State<MarkdownNodeContent> {
             baseStyle: _headingStyleFor(effectiveBase, block.level),
             accentColor: widget.accentColor,
             isInverted: widget.isInverted,
+            fillIsDark: fillIsDark,
+            surfaceColor: surfaceColor,
             scheme: scheme,
             linkRecognizerFactory: linkFactory,
           ),
@@ -1958,6 +2021,8 @@ class _MarkdownNodeContentState extends State<MarkdownNodeContent> {
             baseStyle: effectiveBase,
             accentColor: widget.accentColor,
             isInverted: widget.isInverted,
+            fillIsDark: fillIsDark,
+            surfaceColor: surfaceColor,
             scheme: scheme,
             linkRecognizerFactory: linkFactory,
           ),
@@ -1990,6 +2055,9 @@ class _MarkdownNodeContentState extends State<MarkdownNodeContent> {
                     color: muted,
                     fontStyle: FontStyle.italic,
                   ),
+                  resolvedInk: resolvedInk,
+                  fillIsDark: fillIsDark,
+                  surfaceColor: surfaceColor,
                   scheme: scheme,
                   muted: muted,
                   codeBg: codeBg,
@@ -2005,6 +2073,8 @@ class _MarkdownNodeContentState extends State<MarkdownNodeContent> {
                     ),
                     accentColor: widget.accentColor,
                     isInverted: widget.isInverted,
+                    fillIsDark: fillIsDark,
+                    surfaceColor: surfaceColor,
                     scheme: scheme,
                     linkRecognizerFactory: linkFactory,
                   ),
@@ -2025,6 +2095,14 @@ class _MarkdownNodeContentState extends State<MarkdownNodeContent> {
         );
 
       case MdBlockType.bullet:
+        final bulletColor = widget.isInverted
+            ? resolvedInk
+            : (surfaceColor != null
+                ? NodeContrast.ensureTextContrast(
+                    widget.accentColor,
+                    surfaceColor,
+                  )
+                : widget.accentColor);
         return Padding(
           padding: EdgeInsets.only(left: block.level * _kNestedListStep),
           child: Row(
@@ -2035,7 +2113,7 @@ class _MarkdownNodeContentState extends State<MarkdownNodeContent> {
                 child: Text(
                   block.level > 0 ? '◦' : '•',
                   style: effectiveBase.copyWith(
-                    color: widget.isInverted ? Colors.white : widget.accentColor,
+                    color: bulletColor,
                     fontWeight: FontWeight.w800,
                   ),
                 ),
@@ -2047,6 +2125,8 @@ class _MarkdownNodeContentState extends State<MarkdownNodeContent> {
                     baseStyle: effectiveBase,
                     accentColor: widget.accentColor,
                     isInverted: widget.isInverted,
+                    fillIsDark: fillIsDark,
+                    surfaceColor: surfaceColor,
                     scheme: scheme,
                     linkRecognizerFactory: linkFactory,
                   ),
@@ -2087,6 +2167,8 @@ class _MarkdownNodeContentState extends State<MarkdownNodeContent> {
                     baseStyle: effectiveBase,
                     accentColor: widget.accentColor,
                     isInverted: widget.isInverted,
+                    fillIsDark: fillIsDark,
+                    surfaceColor: surfaceColor,
                     scheme: scheme,
                     linkRecognizerFactory: linkFactory,
                   ),
@@ -2114,7 +2196,7 @@ class _MarkdownNodeContentState extends State<MarkdownNodeContent> {
                         : AetherIcons.checkBoxOutlineBlank,
                     size: 13.5,
                     color: widget.isInverted
-                        ? Colors.white
+                        ? resolvedInk
                         : (isChecked ? widget.accentColor : muted),
                   ),
                 ),
@@ -2128,6 +2210,8 @@ class _MarkdownNodeContentState extends State<MarkdownNodeContent> {
                     ),
                     accentColor: widget.accentColor,
                     isInverted: widget.isInverted,
+                    fillIsDark: fillIsDark,
+                    surfaceColor: surfaceColor,
                     scheme: scheme,
                     forceStrikethrough: isChecked,
                     linkRecognizerFactory: linkFactory,
@@ -2141,14 +2225,33 @@ class _MarkdownNodeContentState extends State<MarkdownNodeContent> {
 
       case MdBlockType.codeBlock:
         final borderColor = widget.isInverted
-            ? Colors.white.withValues(alpha: 0.22)
+            ? resolvedInk.withValues(alpha: 0.22)
             : scheme.outlineVariant.withValues(alpha: isDark ? 0.55 : 0.45);
+        final codeEffectiveBg = surfaceColor != null
+            ? AetherColorMath.composite(codeBg, surfaceColor)
+            : null;
+        final codeTextColor = codeEffectiveBg != null
+            ? NodeContrast.ensureTextContrast(resolvedInk, codeEffectiveBg)
+            : effectiveBase.color;
         final codeStyle = effectiveBase.copyWith(
+          color: codeTextColor,
           fontSize: math.max(10.5, (effectiveBase.fontSize ?? 13.5) - 1.5),
           fontWeight: FontWeight.w400,
           fontFamily: _kMonoFallback.first,
           fontFamilyFallback: _kMonoFallback,
         );
+        final headerBg = widget.isInverted
+            ? (fillIsDark
+                ? Colors.black.withValues(alpha: 0.14)
+                : Colors.black.withValues(alpha: 0.05))
+            : scheme.onSurface.withValues(alpha: 0.05);
+        final headerTextColor = codeEffectiveBg != null
+            ? NodeContrast.resolveMutedInk(
+                resolvedInk,
+                AetherColorMath.composite(headerBg, codeEffectiveBg),
+                alpha: 0.85,
+              )
+            : muted;
         return Container(
           width: double.infinity,
           decoration: BoxDecoration(
@@ -2167,9 +2270,7 @@ class _MarkdownNodeContentState extends State<MarkdownNodeContent> {
                   padding: const EdgeInsets.symmetric(horizontal: _kCodePadH),
                   alignment: Alignment.centerLeft,
                   decoration: BoxDecoration(
-                    color: widget.isInverted
-                        ? Colors.black.withValues(alpha: 0.14)
-                        : scheme.onSurface.withValues(alpha: 0.05),
+                    color: headerBg,
                     border: Border(
                       bottom: BorderSide(color: borderColor, width: 0.6),
                     ),
@@ -2183,7 +2284,7 @@ class _MarkdownNodeContentState extends State<MarkdownNodeContent> {
                       fontWeight: FontWeight.w600,
                       fontFamily: _kMonoFallback.first,
                       fontFamilyFallback: _kMonoFallback,
-                      color: muted,
+                      color: headerTextColor,
                       letterSpacing: 0.2,
                     ),
                   ),
@@ -2208,13 +2309,17 @@ class _MarkdownNodeContentState extends State<MarkdownNodeContent> {
         final colCount = block.tableHeaders.length;
         if (colCount == 0) return const SizedBox.shrink();
         final borderColor = widget.isInverted
-            ? Colors.white.withValues(alpha: 0.26)
+            ? resolvedInk.withValues(alpha: 0.26)
             : scheme.outlineVariant.withValues(alpha: isDark ? 0.6 : 0.55);
         final headerBg = widget.isInverted
-            ? Colors.white.withValues(alpha: 0.14)
+            ? (fillIsDark
+                ? Colors.white.withValues(alpha: 0.14)
+                : Colors.black.withValues(alpha: 0.07))
             : scheme.onSurface.withValues(alpha: isDark ? 0.08 : 0.055);
         final stripeBg = widget.isInverted
-            ? Colors.white.withValues(alpha: 0.05)
+            ? (fillIsDark
+                ? Colors.white.withValues(alpha: 0.05)
+                : Colors.black.withValues(alpha: 0.03))
             : scheme.onSurface.withValues(alpha: isDark ? 0.03 : 0.02);
 
         Alignment alignFor(TextAlign ta) => switch (ta) {
@@ -2251,6 +2356,8 @@ class _MarkdownNodeContentState extends State<MarkdownNodeContent> {
                         : effectiveBase,
                     accentColor: widget.accentColor,
                     isInverted: widget.isInverted,
+                    fillIsDark: fillIsDark,
+                    surfaceColor: surfaceColor,
                     scheme: scheme,
                     linkRecognizerFactory: linkFactory,
                   ),
