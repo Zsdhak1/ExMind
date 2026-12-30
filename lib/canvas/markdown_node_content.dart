@@ -1498,6 +1498,7 @@ Size _measureBlocks(
   required TextStyle baseStyle,
   required TextStyle codeStyle,
   required TextAlign textAlign,
+  TextScaler textScaler = TextScaler.noScaling,
 }) {
   var maxWidth = 0.0;
   var totalHeight = 0.0;
@@ -1518,14 +1519,17 @@ Size _measureBlocks(
     }
 
     if (block.type == MdBlockType.codeBlock) {
-      final availW = math.max(20.0, safeMaxW - _kCodePadH * 2);
       final tp = TextPainter(
         text: TextSpan(text: block.codeLines.join('\n'), style: codeStyle),
         textDirection: TextDirection.ltr,
         textAlign: textAlign,
-      )..layout(maxWidth: availW);
+        textScaler: textScaler,
+      )..layout();
       final langBarH = block.language != null ? _kCodeLangHeaderHeight : 0.0;
-      maxWidth = math.max(maxWidth, tp.width + _kCodePadH * 2);
+      maxWidth = math.max(
+        maxWidth,
+        math.min(safeMaxW, tp.width + _kCodePadH * 2),
+      );
       totalHeight += tp.height + _kCodePadV * 2 + langBarH;
       tp.dispose();
       continue;
@@ -1540,6 +1544,7 @@ Size _measureBlocks(
               baseStyle: baseStyle.copyWith(fontStyle: FontStyle.italic),
               codeStyle: codeStyle,
               textAlign: textAlign,
+              textScaler: textScaler,
             )
           : () {
               final tp = TextPainter(
@@ -1551,6 +1556,7 @@ Size _measureBlocks(
                 ),
                 textDirection: TextDirection.ltr,
                 textAlign: textAlign,
+                textScaler: textScaler,
               )..layout(maxWidth: innerMaxW);
               final s = Size(tp.width, tp.height);
               tp.dispose();
@@ -1580,6 +1586,7 @@ Size _measureBlocks(
             isInverted: false,
           ),
           textDirection: TextDirection.ltr,
+          textScaler: textScaler,
         )..layout(maxWidth: math.max(20.0, maxCellW));
         final h = tp.height;
         tp.dispose();
@@ -1595,6 +1602,7 @@ Size _measureBlocks(
             isInverted: false,
           ),
           textDirection: TextDirection.ltr,
+          textScaler: textScaler,
         )..layout(maxWidth: _kTableMaxCellWidth - _kTableCellPadH * 2);
         colWidths[c] = math.max(
           colWidths[c],
@@ -1613,6 +1621,7 @@ Size _measureBlocks(
               isInverted: false,
             ),
             textDirection: TextDirection.ltr,
+            textScaler: textScaler,
           )..layout(maxWidth: _kTableMaxCellWidth - _kTableCellPadH * 2);
           colWidths[c] = math.max(
             colWidths[c],
@@ -1683,6 +1692,7 @@ Size _measureBlocks(
       text: span,
       textDirection: TextDirection.ltr,
       textAlign: textAlign,
+      textScaler: textScaler,
     )..layout(maxWidth: availW);
 
     maxWidth = math.max(maxWidth, tp.width + indent);
@@ -1702,22 +1712,24 @@ Size measureNodeMarkdown(
   required double maxTextWidth,
   required double baseFontSize,
   required FontWeight baseWeight,
+  double lineHeight = 1.35,
   String? fontFamily,
   List<String>? fontFamilyFallback,
   TextAlign textAlign = TextAlign.left,
+  TextScaler textScaler = TextScaler.noScaling,
 }) {
   final blocks = parseNodeMarkdown(source);
   final baseStyle = TextStyle(
     fontSize: baseFontSize,
     fontWeight: baseWeight,
-    height: 1.35,
+    height: lineHeight,
     fontFamily: fontFamily,
     fontFamilyFallback: fontFamilyFallback,
   );
   final codeStyle = TextStyle(
     fontSize: math.max(10.5, baseFontSize - 1.5),
     fontWeight: FontWeight.w400,
-    height: 1.35,
+    height: lineHeight,
     fontFamily: _kMonoFallback.first,
     fontFamilyFallback: _kMonoFallback,
   );
@@ -1729,6 +1741,7 @@ Size measureNodeMarkdown(
     baseStyle: baseStyle,
     codeStyle: codeStyle,
     textAlign: textAlign,
+    textScaler: textScaler,
   );
 
   return Size(
@@ -1743,6 +1756,7 @@ Size measureNodeInlineNoteBox(
   required double maxContainerWidth,
   String? fontFamily,
   List<String>? fontFamilyFallback,
+  TextScaler textScaler = TextScaler.noScaling,
 }) {
   final trimmed = noteSource.trim();
   if (trimmed.isEmpty) return Size.zero;
@@ -1759,6 +1773,7 @@ Size measureNodeInlineNoteBox(
     fontFamily: fontFamily,
     fontFamilyFallback: fontFamilyFallback,
     textAlign: TextAlign.left,
+    textScaler: textScaler,
   );
   final contentHeight = math.min(measured.height, kNodeInlineNoteMaxHeight);
   final boxWidth = math.min(
