@@ -1427,142 +1427,257 @@ class TreeLayoutEngine {
     required int codeLineCount,
   }) {
     final harnessReserve = hasHarness ? harnessCapsuleReserve : 0.0;
+    final shape = NodePalette.resolveShape(node, isRoot ? 0 : 1);
     final noteFontFamily =
         NodePalette.resolveFontFamily(canvasStyle.globalFontFamily);
     final noteFontFallback =
         NodePalette.resolveFontFallback(canvasStyle.globalFontFamily);
 
-    double measureRichNoteExtraHeight(double cardWidth) {
+    double measureRichNoteExtraHeight(double innerCardWidth) {
       if (!showInlineNote) return 0.0;
       return measureNodeInlineNoteBox(
         node.note,
-        maxContainerWidth: math.max(88.0, cardWidth - 20.0),
+        maxContainerWidth: math.max(88.0, innerCardWidth - 20.0),
         fontFamily: noteFontFamily,
         fontFamilyFallback: noteFontFallback,
       ).height;
+    }
+
+    Size finishRichCard(
+      double innerW,
+      double innerH, {
+      double? fixedOuterW,
+    }) {
+      if (fixedOuterW != null) {
+        final outerW = hasHarness ? math.max(fixedOuterW, 212.0) : fixedOuterW;
+        final outerH = NodeShapeGeometry.expandHeight(shape, innerH);
+        return Size(outerW, outerH + harnessReserve);
+      }
+      final expanded = NodeShapeGeometry.expandSize(
+        shape,
+        innerWidth: innerW,
+        innerHeight: innerH,
+      );
+      final outerW =
+          hasHarness ? math.max(expanded.width, 212.0) : expanded.width;
+      return Size(outerW, expanded.height + harnessReserve);
+    }
+
+    double richNoteContainerWidth(double baseW, {double? fixedOuterW}) {
+      final candidateOuterW = fixedOuterW ?? baseW;
+      final effectiveOuterW =
+          hasHarness ? math.max(candidateOuterW, 212.0) : candidateOuterW;
+      return fixedOuterW != null
+          ? NodeShapeGeometry.availableInnerWidth(shape, effectiveOuterW)
+          : effectiveOuterW;
     }
 
     // 富内容节点（图片 / 文件 / 清单 / 代码 / 书签 / 指标 / 标注）按形态精确计算尺寸：
     // 1) 收起收纳态：统一为极简紧凑单行胶囊，释放画布空间且跳过重媒体渲染；
     // 2) 展开态：基于已缓存尺寸/宽高比同步算出确定高度，异步加载完成绝不跳位。
     if (node.kind != NodeKind.topic) {
+      final fixedOuterW = node.style.fixedWidth;
       if (node.isContentCollapsed) {
-        final collapsedW = (node.style.fixedWidth ?? 232.0).clamp(176.0, 320.0);
-        final finalW = hasHarness ? math.max(collapsedW, 212.0) : collapsedW;
-        final collapsedH = (hasFooterMeta ? 64.0 : 44.0) +
-            measureRichNoteExtraHeight(finalW) +
-            harnessReserve;
-        return Size(finalW, collapsedH);
+        final collapsedW = (fixedOuterW ?? 232.0).clamp(176.0, 320.0);
+        final noteW = richNoteContainerWidth(
+          collapsedW,
+          fixedOuterW: fixedOuterW != null ? collapsedW : null,
+        );
+        final collapsedH =
+            (hasFooterMeta ? 64.0 : 44.0) + measureRichNoteExtraHeight(noteW);
+        return finishRichCard(
+          collapsedW,
+          collapsedH,
+          fixedOuterW: fixedOuterW != null ? collapsedW : null,
+        );
       }
 
       final payload = node.payload;
       if (node.kind == NodeKind.image) {
-        final targetW =
-            (payload?.displayWidth ?? node.style.fixedWidth ?? 248.0)
-                .clamp(140.0, 880.0);
-        final finalW = hasHarness ? math.max(targetW, 212.0) : targetW;
-        final innerW = math.max(88.0, targetW - 20.0);
+        final hasExplicitOuterW =
+            payload?.displayWidth == null && fixedOuterW != null;
+        final targetW = (payload?.displayWidth ?? fixedOuterW ?? 248.0)
+            .clamp(140.0, 880.0);
+        final innerContentW = hasExplicitOuterW
+            ? NodeShapeGeometry.availableInnerWidth(
+                shape,
+                hasHarness ? math.max(targetW, 212.0) : targetW,
+              )
+            : targetW;
+        final innerW = math.max(88.0, innerContentW - 20.0);
         final aspect = payload?.effectiveImageAspectRatio ?? 1.6;
         final imgH = (innerW / aspect).clamp(80.0, 620.0);
+        final noteW = richNoteContainerWidth(
+          targetW,
+          fixedOuterW: hasExplicitOuterW ? targetW : null,
+        );
         final cardH = 36.0 +
             imgH +
             14.0 +
             (hasFooterMeta ? 24.0 : 0.0) +
-            measureRichNoteExtraHeight(finalW);
-        return Size(finalW, cardH + harnessReserve);
+            measureRichNoteExtraHeight(noteW);
+        return finishRichCard(
+          targetW,
+          cardH,
+          fixedOuterW: hasExplicitOuterW ? targetW : null,
+        );
       }
 
       if (node.kind == NodeKind.file) {
         final mode = payload?.fileDisplayMode ?? FileNodeDisplayMode.badgeCard;
         if (mode == FileNodeDisplayMode.badgeCard) {
-          final cardW = (node.style.fixedWidth ?? 258.0).clamp(180.0, 640.0);
-          final finalW = hasHarness ? math.max(cardW, 212.0) : cardW;
-          final cardH = (hasFooterMeta ? 92.0 : 72.0) +
-              measureRichNoteExtraHeight(finalW) +
-              harnessReserve;
-          return Size(finalW, cardH);
+          final cardW = (fixedOuterW ?? 258.0).clamp(180.0, 640.0);
+          final noteW = richNoteContainerWidth(
+            cardW,
+            fixedOuterW: fixedOuterW != null ? cardW : null,
+          );
+          final cardH =
+              (hasFooterMeta ? 92.0 : 72.0) + measureRichNoteExtraHeight(noteW);
+          return finishRichCard(
+            cardW,
+            cardH,
+            fixedOuterW: fixedOuterW != null ? cardW : null,
+          );
         }
-        final targetW =
-            (payload?.displayWidth ?? node.style.fixedWidth ?? 280.0)
-                .clamp(200.0, 720.0);
-        final finalW = hasHarness ? math.max(targetW, 212.0) : targetW;
-        final innerW = math.max(120.0, targetW - 20.0);
+        final hasExplicitOuterW =
+            payload?.displayWidth == null && fixedOuterW != null;
+        final targetW = (payload?.displayWidth ?? fixedOuterW ?? 280.0)
+            .clamp(200.0, 720.0);
+        final innerContentW = hasExplicitOuterW
+            ? NodeShapeGeometry.availableInnerWidth(
+                shape,
+                hasHarness ? math.max(targetW, 212.0) : targetW,
+              )
+            : targetW;
+        final innerW = math.max(120.0, innerContentW - 20.0);
         final fileName = payload?.fileRef?.name ?? node.title;
         final badge = describeFileType(fileName, payload?.fileRef?.mimeType);
         final aspect = (payload?.previewAspectRatio ?? badge.defaultAspectRatio)
             .clamp(0.55, 2.2);
         final previewH = (innerW / aspect).clamp(140.0, 520.0);
+        final noteW = richNoteContainerWidth(
+          targetW,
+          fixedOuterW: hasExplicitOuterW ? targetW : null,
+        );
         final cardH = 38.0 +
             previewH +
             32.0 +
             14.0 +
             (hasFooterMeta ? 24.0 : 0.0) +
-            measureRichNoteExtraHeight(finalW);
-        return Size(finalW, cardH + harnessReserve);
+            measureRichNoteExtraHeight(noteW);
+        return finishRichCard(
+          targetW,
+          cardH,
+          fixedOuterW: hasExplicitOuterW ? targetW : null,
+        );
       }
 
       if (node.kind == NodeKind.checklist) {
         final items = payload?.checklistItems ?? const <NodeChecklistItem>[];
         final visibleCount = items.isEmpty ? 1 : math.min(items.length, 6);
         final extraMoreH = items.length > 6 ? 18.0 : 0.0;
-        final w = (payload?.displayWidth ?? node.style.fixedWidth ?? 248.0)
+        final hasExplicitOuterW =
+            payload?.displayWidth == null && fixedOuterW != null;
+        final w = (payload?.displayWidth ?? fixedOuterW ?? 248.0)
             .clamp(196.0, 640.0);
-        final finalW = hasHarness ? math.max(w, 212.0) : w;
+        final noteW = richNoteContainerWidth(
+          w,
+          fixedOuterW: hasExplicitOuterW ? w : null,
+        );
         final h = 38.0 +
             visibleCount * 22.0 +
             extraMoreH +
             14.0 +
             (hasFooterMeta ? 24.0 : 0.0) +
-            measureRichNoteExtraHeight(finalW);
-        return Size(finalW, h + harnessReserve);
+            measureRichNoteExtraHeight(noteW);
+        return finishRichCard(
+          w,
+          h,
+          fixedOuterW: hasExplicitOuterW ? w : null,
+        );
       }
 
       if (node.kind == NodeKind.code) {
-        final w = (payload?.displayWidth ?? node.style.fixedWidth ?? 276.0)
+        final hasExplicitOuterW =
+            payload?.displayWidth == null && fixedOuterW != null;
+        final w = (payload?.displayWidth ?? fixedOuterW ?? 276.0)
             .clamp(208.0, 680.0);
-        final finalW = hasHarness ? math.max(w, 212.0) : w;
+        final noteW = richNoteContainerWidth(
+          w,
+          fixedOuterW: hasExplicitOuterW ? w : null,
+        );
         final h = 38.0 +
             codeLineCount * 16.0 +
             26.0 +
             (hasFooterMeta ? 24.0 : 0.0) +
-            measureRichNoteExtraHeight(finalW);
-        return Size(finalW, h + harnessReserve);
+            measureRichNoteExtraHeight(noteW);
+        return finishRichCard(
+          w,
+          h,
+          fixedOuterW: hasExplicitOuterW ? w : null,
+        );
       }
 
       if (node.kind == NodeKind.link) {
-        final w = (payload?.displayWidth ?? node.style.fixedWidth ?? 258.0)
+        final hasExplicitOuterW =
+            payload?.displayWidth == null && fixedOuterW != null;
+        final w = (payload?.displayWidth ?? fixedOuterW ?? 258.0)
             .clamp(200.0, 640.0);
-        final finalW = hasHarness ? math.max(w, 212.0) : w;
-        final h = (hasFooterMeta ? 116.0 : 94.0) +
-            measureRichNoteExtraHeight(finalW);
-        return Size(finalW, h + harnessReserve);
+        final noteW = richNoteContainerWidth(
+          w,
+          fixedOuterW: hasExplicitOuterW ? w : null,
+        );
+        final h =
+            (hasFooterMeta ? 116.0 : 94.0) + measureRichNoteExtraHeight(noteW);
+        return finishRichCard(
+          w,
+          h,
+          fixedOuterW: hasExplicitOuterW ? w : null,
+        );
       }
 
       if (node.kind == NodeKind.metric) {
         final hasBar = payload?.metricProgress != null;
-        final w = (payload?.displayWidth ?? node.style.fixedWidth ?? 232.0)
+        final hasExplicitOuterW =
+            payload?.displayWidth == null && fixedOuterW != null;
+        final w = (payload?.displayWidth ?? fixedOuterW ?? 232.0)
             .clamp(184.0, 560.0);
-        final finalW = hasHarness ? math.max(w, 212.0) : w;
+        final noteW = richNoteContainerWidth(
+          w,
+          fixedOuterW: hasExplicitOuterW ? w : null,
+        );
         final h = (hasBar ? 92.0 : 78.0) +
             (hasFooterMeta ? 22.0 : 0.0) +
-            measureRichNoteExtraHeight(finalW);
-        return Size(finalW, h + harnessReserve);
+            measureRichNoteExtraHeight(noteW);
+        return finishRichCard(
+          w,
+          h,
+          fixedOuterW: hasExplicitOuterW ? w : null,
+        );
       }
 
       if (node.kind == NodeKind.callout) {
-        final w = (payload?.displayWidth ?? node.style.fixedWidth ?? 264.0)
+        final hasExplicitOuterW =
+            payload?.displayWidth == null && fixedOuterW != null;
+        final w = (payload?.displayWidth ?? fixedOuterW ?? 264.0)
             .clamp(200.0, 640.0);
-        final finalW = hasHarness ? math.max(w, 212.0) : w;
+        final noteW = richNoteContainerWidth(
+          w,
+          fixedOuterW: hasExplicitOuterW ? w : null,
+        );
         final hasBody = node.note.trim().isNotEmpty;
         final h = (hasBody ? 104.0 : 76.0) +
             (hasFooterMeta ? 20.0 : 0.0) +
-            measureRichNoteExtraHeight(finalW);
-        return Size(finalW, h + harnessReserve);
+            measureRichNoteExtraHeight(noteW);
+        return finishRichCard(
+          w,
+          h,
+          fixedOuterW: hasExplicitOuterW ? w : null,
+        );
       }
     }
 
     final fontSize = node.style.fontSize ?? (isRoot ? 15.5 : 13.5);
-    final shape = NodePalette.resolveShape(node, isRoot ? 0 : 1);
     final variant = NodePalette.resolveVariant(node, isRoot ? 0 : 1);
     final textAlign = NodePalette.resolveTextAlign(node.style.textAlign);
     final fontWeight =
@@ -1572,29 +1687,200 @@ class TreeLayoutEngine {
     final fontFallback =
         NodePalette.resolveFontFallback(canvasStyle.globalFontFamily);
 
-    final (shapePadX, shapePadY) = switch (shape) {
-      NodeShape.diamond => (32.0, 20.0),
-      NodeShape.hexagon => (24.0, 4.0),
-      NodeShape.parallelogram => (24.0, 2.0),
-      NodeShape.ellipse => (18.0, 6.0),
-      NodeShape.capsule => (12.0, 2.0),
-      _ => (0.0, 0.0),
-    };
-
-    final cardPadChrome = (isRoot ? 28.0 : 22.0) +
+    final baseCardPadChrome = (isRoot ? 28.0 : 22.0) +
         4.4 +
-        shapePadX +
         (variant == NodeCardVariant.accentBar && shape == NodeShape.roundedRect
             ? 4.5
             : 0.0);
-    var horizontalChrome = cardPadChrome;
-    if (node.isTask) horizontalChrome += 25.0;
-    if (node.isDeliverable) horizontalChrome += 19.0;
+    var baseHorizontalChrome = baseCardPadChrome;
+    if (node.isTask) baseHorizontalChrome += 25.0;
+    if (node.isDeliverable) baseHorizontalChrome += 19.0;
     if (node.style.emoji != null && node.style.emoji!.isNotEmpty) {
-      horizontalChrome += fontSize + 9.0;
+      baseHorizontalChrome += fontSize + 9.0;
     }
     if (numberLabel != null && numberLabel.isNotEmpty) {
-      horizontalChrome += numberLabel.length * (fontSize * 0.62) + 8.0;
+      baseHorizontalChrome += numberLabel.length * (fontSize * 0.62) + 8.0;
+    }
+
+    const widthSafety = 10.0;
+    final fixedOuterWidth = node.style.fixedWidth;
+
+    // 椭圆节点展开长备注时使用同心三段式异形备注带排版：
+    // 标题居上拱顶，备注贴合内椭圆弧线居中腹，进度与收起按钮居下拱底。
+    if (shape == NodeShape.ellipse && showInlineNote) {
+      var titleIconChrome = 4.0;
+      if (node.isTask) titleIconChrome += 25.0;
+      if (node.isDeliverable) titleIconChrome += 19.0;
+      if (node.style.emoji != null && node.style.emoji!.isNotEmpty) {
+        titleIconChrome += fontSize + 9.0;
+      }
+      if (numberLabel != null && numberLabel.isNotEmpty) {
+        titleIconChrome += numberLabel.length * (fontSize * 0.62) + 8.0;
+      }
+      const footerH = 24.0;
+      const bottomGap = 5.0;
+      final capChordRatio = NodeShapeGeometry.ellipseChordRatio(
+        NodeShapeGeometry.ellipseBandedCapRatio,
+      );
+
+      if (fixedOuterWidth != null) {
+        final effRim = math.min(
+          NodeShapeGeometry.ellipseBandedRim,
+          fixedOuterWidth * 0.08,
+        );
+        final aIn = math.max(16.0, fixedOuterWidth / 2 - effRim);
+        final titleCapW = math.max(48.0, 2.0 * aIn * capChordRatio);
+        final measuredTitle = measureNodeMarkdown(
+          node.title,
+          maxTextWidth: math.max(40.0, titleCapW - titleIconChrome - widthSafety),
+          baseFontSize: fontSize,
+          baseWeight: fontWeight,
+          fontFamily: fontFamily,
+          fontFamilyFallback: fontFallback,
+          textAlign: node.style.textAlign == null ? TextAlign.center : textAlign,
+        );
+        final titleH = math.max(22.0, measuredTitle.height);
+        var noteChordRatio = 0.70;
+        var outerH = 180.0;
+        for (var pass = 0; pass < 2; pass++) {
+          final safeNoteW = math.max(
+            64.0,
+            2.0 * aIn * noteChordRatio -
+                NodeShapeGeometry.ellipseNoteFilletSafety,
+          );
+          final noteTotalH = measureNodeInlineNoteBox(
+            node.note,
+            maxContainerWidth: safeNoteW,
+            fontFamily: fontFamily,
+            fontFamilyFallback: fontFallback,
+          ).height;
+          final stackH = titleH + noteTotalH + bottomGap + footerH;
+          outerH = NodeShapeGeometry.ellipseBandedOuterHeight(stackH);
+          final m = NodeShapeGeometry.ellipseBandedMetrics(
+            width: fixedOuterWidth,
+            height: outerH,
+          );
+          final noteTop = m.capPad + titleH + kNodeInlineNoteTopGap;
+          final noteBot = outerH - m.capPad - footerH - bottomGap;
+          noteChordRatio = NodeShapeGeometry.ellipseBandNoteChordWidth(
+                width: fixedOuterWidth,
+                height: outerH,
+                noteTop: noteTop,
+                noteBottom: noteBot,
+              ) /
+              (2.0 * m.aIn);
+        }
+        return Size(fixedOuterWidth, outerH + harnessReserve);
+      }
+
+      final widthTier = node.style.widthTier ?? NodeWidthTier.standard;
+      final minWidth = switch (widthTier) {
+        NodeWidthTier.compact => isRoot ? 156.0 : 128.0,
+        NodeWidthTier.standard => isRoot ? 188.0 : 156.0,
+        NodeWidthTier.wide => isRoot ? 236.0 : 210.0,
+      };
+      final baseMaxWidth = switch (widthTier) {
+        NodeWidthTier.compact => isRoot ? 230.0 : 210.0,
+        NodeWidthTier.standard => isRoot ? 310.0 : 276.0,
+        NodeWidthTier.wide => isRoot ? 400.0 : 370.0,
+      };
+      final maxWidth = math.max(baseMaxWidth, 320.0);
+      final probeNoteW = math.max(64.0, maxWidth - 28.0);
+      final noteProbe = measureNodeInlineNoteBox(
+        node.note,
+        maxContainerWidth: probeNoteW,
+        fontFamily: fontFamily,
+        fontFamilyFallback: fontFallback,
+      );
+      final desiredNoteW = (noteProbe.width + 4.0)
+          .clamp(
+            math.min(
+              probeNoteW,
+              math.max(minWidth - 24.0, kNodeInlineNoteMinExpandedWidth),
+            ),
+            probeNoteW,
+          )
+          .toDouble();
+      final noteTotalH = desiredNoteW == probeNoteW
+          ? noteProbe.height
+          : measureNodeInlineNoteBox(
+              node.note,
+              maxContainerWidth: desiredNoteW,
+              fontFamily: fontFamily,
+              fontFamilyFallback: fontFallback,
+            ).height;
+      final measuredTitle = measureNodeMarkdown(
+        node.title,
+        maxTextWidth:
+            math.max(50.0, (desiredNoteW / 0.72) * capChordRatio - titleIconChrome),
+        baseFontSize: fontSize,
+        baseWeight: fontWeight,
+        fontFamily: fontFamily,
+        fontFamilyFallback: fontFallback,
+        textAlign: node.style.textAlign == null ? TextAlign.center : textAlign,
+      );
+      final titleH = math.max(22.0, measuredTitle.height);
+      final stackH = titleH + noteTotalH + bottomGap + footerH;
+      final outerH = NodeShapeGeometry.ellipseBandedOuterHeight(stackH);
+      final m = NodeShapeGeometry.ellipseBandedMetrics(
+        width: 300.0,
+        height: outerH,
+      );
+      final noteTop = m.capPad + titleH + kNodeInlineNoteTopGap;
+      final noteBot = outerH - m.capPad - footerH - bottomGap;
+      final dyTop = (noteTop - outerH / 2) / m.bIn;
+      final dyBot = (noteBot - outerH / 2) / m.bIn;
+      final noteChordRatio = math.min(
+        NodeShapeGeometry.ellipseChordRatio(dyTop),
+        NodeShapeGeometry.ellipseChordRatio(dyBot),
+      );
+      final outerWForNote =
+          (desiredNoteW + NodeShapeGeometry.ellipseNoteFilletSafety) /
+                  noteChordRatio +
+              NodeShapeGeometry.ellipseBandedRim * 2;
+      final outerWForTitle =
+          (measuredTitle.width + titleIconChrome + widthSafety) /
+                  capChordRatio +
+              NodeShapeGeometry.ellipseBandedRim * 2;
+      final outerW = math.max(
+        math.max(outerWForNote, outerWForTitle),
+        hasHarness ? 212.0 : 180.0,
+      );
+      return Size(outerW, outerH + harnessReserve);
+    }
+
+    if (fixedOuterWidth != null) {
+      final innerWidth =
+          NodeShapeGeometry.availableInnerWidth(shape, fixedOuterWidth);
+      final effectiveMaxTextW =
+          math.max(50.0, innerWidth - baseHorizontalChrome - widthSafety);
+      final measured = measureNodeMarkdown(
+        node.title,
+        maxTextWidth: effectiveMaxTextW,
+        baseFontSize: fontSize,
+        baseWeight: fontWeight,
+        fontFamily: fontFamily,
+        fontFamilyFallback: fontFallback,
+        textAlign: textAlign,
+      );
+      final noteExtraHeight = showInlineNote
+          ? measureNodeInlineNoteBox(
+              node.note,
+              maxContainerWidth:
+                  math.max(64.0, innerWidth - baseCardPadChrome),
+              fontFamily: fontFamily,
+              fontFamilyFallback: fontFallback,
+            ).height
+          : 0.0;
+      final baseVerticalChrome =
+          (hasFooterMeta ? 12.0 + 4.4 + 26.0 : 16.0 + 4.4) + noteExtraHeight;
+      final minInnerCardHeight = (isRoot ? 52.0 : 44.0) +
+          (hasFooterMeta ? 24.0 : 0.0) +
+          noteExtraHeight;
+      final innerHeight =
+          math.max(minInnerCardHeight, measured.height + baseVerticalChrome);
+      final outerHeight = NodeShapeGeometry.expandHeight(shape, innerHeight);
+      return Size(fixedOuterWidth, outerHeight + harnessReserve);
     }
 
     final widthTier = node.style.widthTier ?? NodeWidthTier.standard;
@@ -1603,18 +1889,16 @@ class TreeLayoutEngine {
       NodeWidthTier.standard => isRoot ? 188.0 : 156.0,
       NodeWidthTier.wide => isRoot ? 236.0 : 210.0,
     };
-    final baseMaxWidth = node.style.fixedWidth ??
-        switch (widthTier) {
-          NodeWidthTier.compact => isRoot ? 230.0 : 210.0,
-          NodeWidthTier.standard => isRoot ? 310.0 : 276.0,
-          NodeWidthTier.wide => isRoot ? 400.0 : 370.0,
-        };
-    final maxWidth = node.style.fixedWidth ??
-        (showInlineNote ? math.max(baseMaxWidth, 320.0) : baseMaxWidth);
+    final baseMaxWidth = switch (widthTier) {
+      NodeWidthTier.compact => isRoot ? 230.0 : 210.0,
+      NodeWidthTier.standard => isRoot ? 310.0 : 276.0,
+      NodeWidthTier.wide => isRoot ? 400.0 : 370.0,
+    };
+    final maxWidth =
+        showInlineNote ? math.max(baseMaxWidth, 320.0) : baseMaxWidth;
 
-    const widthSafety = 10.0;
     final effectiveMaxTextW =
-        math.max(50.0, maxWidth - horizontalChrome - widthSafety);
+        math.max(50.0, maxWidth - baseHorizontalChrome - widthSafety);
     final measured = measureNodeMarkdown(
       node.title,
       maxTextWidth: effectiveMaxTextW,
@@ -1626,34 +1910,29 @@ class TreeLayoutEngine {
     );
 
     final effectiveMinWidth = hasHarness ? math.max(minWidth, 212.0) : minWidth;
-    var width = node.style.fixedWidth ??
-        (measured.width + horizontalChrome + widthSafety)
-            .clamp(effectiveMinWidth, maxWidth);
+    var innerWidth = (measured.width + baseHorizontalChrome + widthSafety)
+        .clamp(effectiveMinWidth, maxWidth);
 
     var noteExtraHeight = 0.0;
     if (showInlineNote) {
-      final probeNoteW = node.style.fixedWidth != null
-          ? math.max(64.0, width - cardPadChrome)
-          : math.max(64.0, maxWidth - cardPadChrome);
+      final probeNoteW = math.max(64.0, maxWidth - baseCardPadChrome);
       final noteProbe = measureNodeInlineNoteBox(
         node.note,
         maxContainerWidth: probeNoteW,
         fontFamily: fontFamily,
         fontFamilyFallback: fontFallback,
       );
-      if (node.style.fixedWidth == null) {
-        final desiredNoteCardW = (noteProbe.width + cardPadChrome + 4.0)
-            .clamp(
-              math.min(
-                maxWidth,
-                math.max(effectiveMinWidth, kNodeInlineNoteMinExpandedWidth),
-              ),
+      final desiredNoteCardW = (noteProbe.width + baseCardPadChrome + 4.0)
+          .clamp(
+            math.min(
               maxWidth,
-            )
-            .toDouble();
-        width = math.max(width, desiredNoteCardW);
-      }
-      final finalNoteW = math.max(64.0, width - cardPadChrome);
+              math.max(effectiveMinWidth, kNodeInlineNoteMinExpandedWidth),
+            ),
+            maxWidth,
+          )
+          .toDouble();
+      innerWidth = math.max(innerWidth, desiredNoteCardW);
+      final finalNoteW = math.max(64.0, innerWidth - baseCardPadChrome);
       noteExtraHeight = finalNoteW == probeNoteW
           ? noteProbe.height
           : measureNodeInlineNoteBox(
@@ -1664,18 +1943,23 @@ class TreeLayoutEngine {
             ).height;
     }
 
-    final verticalChrome =
-        (hasFooterMeta ? 12.0 + 4.4 + 26.0 : 16.0 + 4.4) +
-            shapePadY +
-            noteExtraHeight;
-    final minCardHeight = (isRoot ? 52.0 : 44.0) +
+    final baseVerticalChrome =
+        (hasFooterMeta ? 12.0 + 4.4 + 26.0 : 16.0 + 4.4) + noteExtraHeight;
+    final minInnerCardHeight = (isRoot ? 52.0 : 44.0) +
         (hasFooterMeta ? 24.0 : 0.0) +
-        shapePadY +
         noteExtraHeight;
-    final cardHeight = math.max(minCardHeight, measured.height + verticalChrome);
-    final totalHeight = cardHeight + harnessReserve;
+    final innerHeight =
+        math.max(minInnerCardHeight, measured.height + baseVerticalChrome);
+    final expanded = NodeShapeGeometry.expandSize(
+      shape,
+      innerWidth: innerWidth,
+      innerHeight: innerHeight,
+    );
+    final outerWidth =
+        hasHarness ? math.max(expanded.width, 212.0) : expanded.width;
+    final totalHeight = expanded.height + harnessReserve;
 
-    return Size(width, totalHeight);
+    return Size(outerWidth, totalHeight);
   }
 }
 

@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui';
 
 import '../models/mind_map_project.dart';
@@ -49,6 +50,149 @@ enum TopicQuickPreset {
   important,
   crossedOut,
   defaultStyle,
+}
+
+/// 节点形状的内接安全框与外框尺寸换算（`NodeCard` 与 `TreeLayoutEngine` 共享单一数据源）。
+class NodeShapeGeometry {
+  const NodeShapeGeometry._();
+
+  /// 胶囊节点最大圆角半径：单行节点保持完整半圆胶囊，展开长备注或变高时封顶，防止畸变成圆把四角按钮挤出底色。
+  static const double capsuleMaxCornerRadius = 24.0;
+
+  /// 椭圆最大轴对齐内接矩形为 W/sqrt(2) x H/sqrt(2) (~0.7071)；取 0.70 x 0.70 时 (0.70)^2 + (0.70)^2 = 0.98 < 1.0。
+  static const double ellipseInnerWidthRatio = 0.70;
+  static const double ellipseInnerHeightRatio = 0.70;
+
+  /// 菱形内接矩形满足 u + v < 1；取 0.56 x 0.42 时 0.56 + 0.42 = 0.98 < 1.0，兼顾横向单行观感与高卡片严格包含。
+  static const double diamondInnerWidthRatio = 0.56;
+  static const double diamondInnerHeightRatio = 0.42;
+
+  /// 椭圆三段式异形备注布局参数：外环同心内缩 8px，上下拱顶/拱底占内半高 85%。
+  static const double ellipseBandedRim = 8.0;
+  static const double ellipseBandedCapRatio = 0.85;
+  static const double ellipseNoteFilletSafety = 8.0;
+
+  /// 归一化纵坐标 `y/b` 对应的椭圆弦宽系数 `sqrt(1 - u^2)`。
+  static double ellipseChordRatio(double normalizedY) {
+    final u = normalizedY.abs().clamp(0.0, 0.96);
+    return math.sqrt(math.max(0.0, 1.0 - u * u));
+  }
+
+  /// 给定三段式内容总高（标题 + 备注 + 间距 + 页脚），推导椭圆外框高度。
+  static double ellipseBandedOuterHeight(double stackHeight) {
+    return stackHeight / ellipseBandedCapRatio + ellipseBandedRim * 2;
+  }
+
+  /// 计算三段式同心椭圆的关键几何量（内椭圆半轴、上下拱留白与拱顶弦宽）。
+  static ({
+    double rim,
+    double aIn,
+    double bIn,
+    double capPad,
+    double capChordWidth,
+  }) ellipseBandedMetrics({
+    required double width,
+    required double height,
+  }) {
+    final rim = math.min(ellipseBandedRim, math.min(width, height) * 0.08);
+    final aIn = math.max(16.0, width / 2 - rim);
+    final bIn = math.max(16.0, height / 2 - rim);
+    final capSpanHalf = bIn * ellipseBandedCapRatio;
+    final capPad = math.max(rim, height / 2 - capSpanHalf);
+    final capChordWidth = math.max(
+      48.0,
+      2.0 * aIn * ellipseChordRatio(ellipseBandedCapRatio),
+    );
+    return (
+      rim: rim,
+      aIn: aIn,
+      bIn: bIn,
+      capPad: capPad,
+      capChordWidth: capChordWidth,
+    );
+  }
+
+  /// 计算椭圆中腹备注带 `[noteTop, noteBottom]` 上下两端最窄的内椭圆弦宽。
+  static double ellipseBandNoteChordWidth({
+    required double width,
+    required double height,
+    required double noteTop,
+    required double noteBottom,
+  }) {
+    final m = ellipseBandedMetrics(width: width, height: height);
+    final cy = height / 2;
+    final uTop = ((noteTop - cy) / m.bIn).clamp(-0.96, 0.96);
+    final uBot = ((noteBottom - cy) / m.bIn).clamp(-0.96, 0.96);
+    final ratio = math.min(ellipseChordRatio(uTop), ellipseChordRatio(uBot));
+    return math.max(48.0, 2.0 * m.aIn * ratio);
+  }
+
+  /// 按外框宽高计算单侧形状安全内边距。
+  static ({double horizontal, double vertical}) perSideInsets(
+    NodeShape shape, {
+    required double width,
+    required double height,
+  }) {
+    return switch (shape) {
+      NodeShape.ellipse => (horizontal: width * 0.15, vertical: height * 0.15),
+      NodeShape.diamond => (horizontal: width * 0.22, vertical: height * 0.29),
+      NodeShape.hexagon => (
+          horizontal: math.min(14.0, width * 0.16) + 2.0,
+          vertical: 2.0,
+        ),
+      NodeShape.parallelogram => (
+          horizontal: math.min(13.0, width * 0.14) + 2.0,
+          vertical: 1.0,
+        ),
+      NodeShape.capsule => (horizontal: 6.0, vertical: 2.0),
+      _ => (horizontal: 0.0, vertical: 0.0),
+    };
+  }
+
+  /// 已知外框宽度时，扣除左右形状安全边距后的可用内部宽度。
+  static double availableInnerWidth(NodeShape shape, double outerWidth) {
+    final insetX =
+        perSideInsets(shape, width: outerWidth, height: 0.0).horizontal;
+    return math.max(48.0, outerWidth - insetX * 2);
+  }
+
+  /// 已知内部内容盒宽度时，推导可完整包裹该宽度的形状外框宽度。
+  static double expandWidth(NodeShape shape, double innerWidth) {
+    return switch (shape) {
+      NodeShape.ellipse => innerWidth / ellipseInnerWidthRatio,
+      NodeShape.diamond => innerWidth / diamondInnerWidthRatio,
+      NodeShape.hexagon =>
+        math.max(innerWidth + 32.0, (innerWidth + 4.0) / 0.68),
+      NodeShape.parallelogram =>
+        math.max(innerWidth + 30.0, (innerWidth + 4.0) / 0.72),
+      NodeShape.capsule => innerWidth + 12.0,
+      _ => innerWidth,
+    };
+  }
+
+  /// 已知内部内容盒高度时，推导可完整包裹该高度的形状外框高度。
+  static double expandHeight(NodeShape shape, double innerHeight) {
+    return switch (shape) {
+      NodeShape.ellipse => innerHeight / ellipseInnerHeightRatio,
+      NodeShape.diamond => innerHeight / diamondInnerHeightRatio,
+      NodeShape.hexagon => innerHeight + 4.0,
+      NodeShape.parallelogram => innerHeight + 2.0,
+      NodeShape.capsule => innerHeight + 4.0,
+      _ => innerHeight,
+    };
+  }
+
+  /// 已知内部内容盒宽高时，推导形状外框尺寸。
+  static Size expandSize(
+    NodeShape shape, {
+    required double innerWidth,
+    required double innerHeight,
+  }) {
+    return Size(
+      expandWidth(shape, innerWidth),
+      expandHeight(shape, innerHeight),
+    );
+  }
 }
 
 /// 导图配色方案、彩虹色盘、50 色网格、编号格式化与样式解析器。
