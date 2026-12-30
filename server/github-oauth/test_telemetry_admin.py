@@ -310,6 +310,288 @@ class TelemetryStoreTest(unittest.TestCase):
             ).fetchone()[0]
         self.assertEqual(remaining, 10000)
 
+    def test_get_overview_query_count_budget(self):
+        now = 1_760_000_000.0
+        self.store.record_heartbeat(
+            {"installId": "qcnt_dev_0001", "version": "1.0.0", "platform": "windows", "channel": "stable"},
+            now=now,
+        )
+        self.store.record_heartbeat(
+            {"installId": "qcnt_dev_0002", "version": "1.0.1", "platform": "macos", "channel": "beta"},
+            now=now - 5 * 86400.0,
+        )
+        self.store.record_heartbeat(
+            {"installId": "qcnt_dev_0003", "version": "1.0.2", "platform": "linux", "channel": "stable"},
+            now=now - 15 * 86400.0,
+        )
+        self.store.record_error(
+            {
+                "installId": "qcnt_dev_0001",
+                "version": "1.0.0",
+                "platform": "windows",
+                "source": "flutter",
+                "errorType": "StateError",
+                "message": "query budget test",
+            },
+            now=now,
+        )
+        self.store.record_server_metric("oauth_v1_start", 2, now=now)
+        self.store.record_server_metric("oauth_v2_start", 5, now=now - 2 * 86400.0)
+        self.store.record_server_metric("oauth_web_login", 3, now=now - 10 * 86400.0)
+
+        budgets = {0: 6, 7: 7, 14: 7, 30: 7}
+        for days, max_queries in budgets.items():
+            statements: list[str] = []
+            self.store._conn.set_trace_callback(statements.append)
+            try:
+                self.store.get_overview(days=days, now=now)
+            finally:
+                self.store._conn.set_trace_callback(None)
+            self.assertLessEqual(
+                len(statements),
+                max_queries,
+                f"get_overview(days={days}) ran {len(statements)} queries (budget {max_queries}): {statements}",
+            )
+
+    def test_error_groups_indexes_and_query_plans(self):
+        now = 1_760_000_000.0
+        for i in range(15):
+            fp = self.store.record_error(
+                {
+                    "installId": f"idx_dev_{i:04d}",
+                    "version": "1.0.0",
+                    "platform": "windows",
+                    "source": "flutter",
+                    "errorType": f"Err{i}",
+                    "message": f"unique error message {i}",
+                },
+                now=now - i * 60.0,
+            )
+            if i % 3 == 1:
+                self.store.update_error_group_status(fp, "resolved")
+            elif i % 3 == 2:
+                self.store.update_error_group_status(fp, "ignored")
+
+        with self.store._lock:
+            open_plan = [
+                str(r["detail"])
+                for r in self.store._conn.execute(
+                    "EXPLAIN QUERY PLAN SELECT COUNT(*) FROM error_groups WHERE status = 'open'"
+                ).fetchall()
+            ]
+            filtered_list_plan = [
+                str(r["detail"])
+                for r in self.store._conn.execute(
+                    """
+                    EXPLAIN QUERY PLAN
+                    SELECT fingerprint, error_type, message, source,
+                           first_seen_at, last_seen_at, occurrence_count,
+                           affected_devices, last_version, last_platform,
+                           versions_json, platforms_json, status
+                    FROM error_groups
+                    WHERE status = ?
+                    ORDER BY last_seen_at DESC
+                    LIMIT ? OFFSET ?
+                    """,
+                    ("open", 50, 0),
+                ).fetchall()
+            ]
+            unfiltered_list_plan = [
+                str(r["detail"])
+                for r in self.store._conn.execute(
+                    """
+                    EXPLAIN QUERY PLAN
+                    SELECT fingerprint, error_type, message, source,
+                           first_seen_at, last_seen_at, occurrence_count,
+                           affected_devices, last_version, last_platform,
+                           versions_json, platforms_json, status
+                    FROM error_groups
+                    ORDER BY last_seen_at DESC
+                    LIMIT ? OFFSET ?
+                    """,
+                    (50, 0),
+                ).fetchall()
+            ]
+
+        open_joined = " | ".join(open_plan)
+        self.assertIn("idx_error_groups_status_last_seen", open_joined)
+        self.assertNotIn("SCAN error_groups", open_joined)
+
+        filtered_joined = " | ".join(filtered_list_plan)
+        self.assertIn("idx_error_groups_status_last_seen", filtered_joined)
+        self.assertNotIn("USE TEMP B-TREE FOR ORDER BY", filtered_joined)
+
+        unfiltered_joined = " | ".join(unfiltered_list_plan)
+        self.assertIn("idx_error_groups_last_seen", unfiltered_joined)
+        self.assertNotIn("USE TEMP B-TREE FOR ORDER BY", unfiltered_joined)
+
+        # Verify upgrading an existing DB without the new indexes creates them cleanly
+        with self.store._lock:
+            self.store._conn.execute("DROP INDEX idx_error_groups_status_last_seen")
+            self.store._conn.execute("DROP INDEX idx_error_groups_last_seen")
+        self.store.close()
+        self.store = TelemetryStore(self.db_path)
+        with self.store._lock:
+            index_names = {
+                str(r["name"])
+                for r in self.store._conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'error_groups'"
+                ).fetchall()
+            }
+        self.assertIn("idx_error_groups_status_last_seen", index_names)
+        self.assertIn("idx_error_groups_last_seen", index_names)
+
+    def test_get_overview_consolidated_metrics_and_tie_breaking(self):
+        now = 1_760_000_000.0
+        # Empty store baseline
+        empty_ov = self.store.get_overview(days=7, now=now)
+        self.assertEqual(empty_ov["dau"], 0)
+        self.assertEqual(empty_ov["wau"], 0)
+        self.assertEqual(empty_ov["mau"], 0)
+        self.assertEqual(empty_ov["totalDevices"], 0)
+        self.assertEqual(empty_ov["activeDevicesInRange"], 0)
+        self.assertEqual(empty_ov["todayErrors"], 0)
+        self.assertEqual(empty_ov["todayErrorDevices"], 0)
+        self.assertEqual(empty_ov["openErrorGroups"], 0)
+        self.assertEqual(empty_ov["versionBreakdown"], [])
+        self.assertEqual(empty_ov["platformBreakdown"], [])
+        self.assertEqual(empty_ov["channelBreakdown"], [])
+        self.assertEqual(empty_ov["latestVersion"], "")
+        self.assertEqual(empty_ov["latestVersionPct"], 0.0)
+        self.assertEqual(empty_ov["serverMetrics7d"], {})
+        self.assertEqual(len(empty_ov["trend14d"]), 14)
+
+        # Seed tied version/platform/channel counts to verify exact sort tie-breakers:
+        # versionBreakdown: cnt DESC, version DESC, platform ASC
+        # platformBreakdown: cnt DESC, platform ASC
+        # channelBreakdown: cnt DESC, channel ASC
+        self.store.record_heartbeat(
+            {"installId": "tie_dev_0001", "version": "1.0.1", "platform": "windows", "channel": "stable"},
+            now=now,
+        )
+        self.store.record_heartbeat(
+            {"installId": "tie_dev_0002", "version": "1.0.1", "platform": "android", "channel": "beta"},
+            now=now - 1 * 86400.0,
+        )
+        self.store.record_heartbeat(
+            {"installId": "tie_dev_0003", "version": "1.0.2", "platform": "linux", "channel": "stable"},
+            now=now - 3 * 86400.0,
+        )
+        self.store.record_heartbeat(
+            {"installId": "tie_dev_0004", "version": "1.0.0", "platform": "macos", "channel": "beta"},
+            now=now - 12 * 86400.0,
+        )
+        self.store.record_heartbeat(
+            {"installId": "tie_dev_0005", "version": "0.9.0", "platform": "web", "channel": "stable"},
+            now=now - 40 * 86400.0,
+        )
+
+        # Server metrics across today, 7d, 14d, 30d, and outside 30d
+        self.store.record_server_metric("oauth_v1_start", 2, now=now)
+        self.store.record_server_metric("oauth_v2_start", 4, now=now)
+        self.store.record_server_metric("oauth_web_login", 3, now=now - 2 * 86400.0)
+        self.store.record_server_metric("share_create", 7, now=now - 5 * 86400.0)
+        self.store.record_server_metric("oauth_v1_start", 5, now=now - 10 * 86400.0)
+        self.store.record_server_metric("oauth_v2_start", 6, now=now - 20 * 86400.0)
+        self.store.record_server_metric("oauth_v1_start", 99, now=now - 35 * 86400.0)
+
+        # Errors today (2 errors from 1 device + 1 from another) and 3 days ago
+        self.store.record_error(
+            {"installId": "tie_dev_0001", "version": "1.0.1", "platform": "windows", "source": "flutter", "errorType": "E1", "message": "m1"},
+            now=now - 10,
+        )
+        self.store.record_error(
+            {"installId": "tie_dev_0001", "version": "1.0.1", "platform": "windows", "source": "flutter", "errorType": "E1", "message": "m1"},
+            now=now - 5,
+        )
+        self.store.record_error(
+            {"installId": "tie_dev_0002", "version": "1.0.1", "platform": "android", "source": "flutter", "errorType": "E2", "message": "m2"},
+            now=now,
+        )
+        self.store.record_error(
+            {"installId": "tie_dev_0003", "version": "1.0.2", "platform": "linux", "source": "flutter", "errorType": "E2", "message": "m2"},
+            now=now - 3 * 86400.0,
+        )
+
+        ov7 = self.store.get_overview(days=7, now=now)
+        self.assertEqual(ov7["dau"], 1)
+        self.assertEqual(ov7["wau"], 3)
+        self.assertEqual(ov7["mau"], 4)
+        self.assertEqual(ov7["totalDevices"], 5)
+        self.assertEqual(ov7["activeDevicesInRange"], 3)
+        self.assertEqual(ov7["todayErrors"], 3)
+        self.assertEqual(ov7["todayErrorDevices"], 2)
+        self.assertEqual(ov7["openErrorGroups"], 2)
+        self.assertEqual(
+            [(x["version"], x["platform"], x["count"]) for x in ov7["versionBreakdown"]],
+            [
+                ("1.0.2", "linux", 1),
+                ("1.0.1", "android", 1),
+                ("1.0.1", "windows", 1),
+            ],
+        )
+        self.assertEqual(
+            [(x["platform"], x["count"]) for x in ov7["platformBreakdown"]],
+            [("android", 1), ("linux", 1), ("windows", 1)],
+        )
+        self.assertEqual(
+            [(x["channel"], x["count"]) for x in ov7["channelBreakdown"]],
+            [("stable", 2), ("beta", 1)],
+        )
+        self.assertEqual(
+            ov7["oauthStats"],
+            {
+                "v1_7d": 2,
+                "v2_7d": 4,
+                "web_7d": 3,
+                "v1_30d": 7,
+                "v2_30d": 10,
+                "today_v1": 2,
+                "today_v2": 4,
+            },
+        )
+        self.assertEqual(
+            list(ov7["serverMetrics7d"].items()),
+            [
+                ("oauth_v1_start", 2),
+                ("oauth_v2_start", 4),
+                ("oauth_web_login", 3),
+                ("share_create", 7),
+            ],
+        )
+        self.assertEqual(ov7["trend14d"][-1]["activeDevices"], 1)
+        self.assertEqual(ov7["trend14d"][-1]["errors"], 3)
+        self.assertEqual(ov7["trend14d"][-1]["oauthV1"], 2)
+        self.assertEqual(ov7["trend14d"][-1]["oauthV2"], 4)
+        self.assertEqual(ov7["trend14d"][-4]["errors"], 1)
+
+        ov30 = self.store.get_overview(days=30, now=now)
+        self.assertEqual(ov30["dau"], 1)
+        self.assertEqual(ov30["wau"], 3)
+        self.assertEqual(ov30["mau"], 4)
+        self.assertEqual(ov30["activeDevicesInRange"], 4)
+        self.assertEqual(
+            [(x["channel"], x["count"]) for x in ov30["channelBreakdown"]],
+            [("beta", 2), ("stable", 2)],
+        )
+
+        ov0 = self.store.get_overview(days=0, now=now)
+        self.assertEqual(ov0["dau"], 1)
+        self.assertEqual(ov0["wau"], 3)
+        self.assertEqual(ov0["mau"], 4)
+        self.assertEqual(ov0["totalDevices"], 5)
+        self.assertEqual(ov0["activeDevicesInRange"], 5)
+        self.assertEqual(
+            [(x["version"], x["platform"], x["count"]) for x in ov0["versionBreakdown"]],
+            [
+                ("1.0.2", "linux", 1),
+                ("1.0.1", "android", 1),
+                ("1.0.1", "windows", 1),
+                ("1.0.0", "macos", 1),
+                ("0.9.0", "web", 1),
+            ],
+        )
+
 
 class TelemetryAndAdminHttpTest(unittest.TestCase):
     def setUp(self):
