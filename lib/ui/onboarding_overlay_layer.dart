@@ -2160,15 +2160,19 @@ class _OnboardingOverlayLayerState extends State<OnboardingOverlayLayer>
                   color: allDone ? positive : colors.onSurfaceVariant,
                 ),
                 const SizedBox(width: 8),
-                Text(
-                  '上手清单 $completed/$total',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w500,
-                    color: colors.onSurface,
-                    fontFeatures: const <FontFeature>[
-                      FontFeature.tabularFigures(),
-                    ],
+                Flexible(
+                  child: Text(
+                    '上手清单 $completed/$total',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w500,
+                      color: colors.onSurface,
+                      fontFeatures: const <FontFeature>[
+                        FontFeature.tabularFigures(),
+                      ],
+                    ),
                   ),
                 ),
                 const SizedBox(width: 8),

@@ -32,6 +32,8 @@ class FloatingPdfPipWindow extends StatefulWidget {
     this.allowOfficeAutomation = true,
     this.topSafeInset = 56,
     this.bottomSafeInset = 68,
+    this.leftSafeInset = 0,
+    this.rightSafeInset = 0,
   });
   final MindNode node;
   final Size viewportSize;
@@ -46,6 +48,7 @@ class FloatingPdfPipWindow extends StatefulWidget {
   final Future<Uint8List?> Function(MindNode node)? onResolveOnlineFileBytes;
   final bool allowOfficeAutomation;
   final double topSafeInset, bottomSafeInset;
+  final double leftSafeInset, rightSafeInset;
   @override
   State<FloatingPdfPipWindow> createState() => _FloatingPdfPipWindowState();
 }
@@ -259,26 +262,37 @@ class _FloatingPdfPipWindowState extends State<FloatingPdfPipWindow> {
     final view = widget.viewportSize;
     if (view.isEmpty) return const SizedBox.shrink();
     final colors = AetherTheme.colorsOf(context);
-    final maxWidth = view.width * 0.72, maxHeight = view.height * 0.82;
+    final left = widget.leftSafeInset.clamp(0.0, view.width).toDouble();
+    final right = (view.width - widget.rightSafeInset)
+        .clamp(left, view.width)
+        .toDouble();
+    final availWidth = math.max(0.0, right - left);
+    final maxWidth = availWidth > 0
+        ? math.min(view.width * 0.72, availWidth)
+        : math.min(view.width * 0.72, view.width);
+    final maxHeight = view.height * 0.82;
     final minWidth = math.min(260.0, maxWidth),
         minHeight = math.min(300.0, maxHeight);
-    final top = widget.topSafeInset.clamp(0.0, view.height - minHeight);
-    final bottom = (view.height - widget.bottomSafeInset).clamp(
-      top + minHeight,
-      view.height,
-    );
-    final width = _size.width.clamp(minWidth, maxWidth),
+    final top = widget.topSafeInset
+        .clamp(0.0, math.max(0.0, view.height - minHeight))
+        .toDouble();
+    final bottom = (view.height - widget.bottomSafeInset)
+        .clamp(top + minHeight, math.max(top + minHeight, view.height))
+        .toDouble();
+    final width = _size.width.clamp(minWidth, maxWidth).toDouble(),
         height = _size.height
             .clamp(
               minHeight,
               math.min(maxHeight, math.max(minHeight, bottom - top)),
             )
             .toDouble();
+    final minX = left;
+    final maxX = math.max(minX, right - width);
     Offset bound(Offset p) => Offset(
-      p.dx.clamp(0.0, view.width - width),
-      p.dy.clamp(top, math.max(top, bottom - height)),
+      p.dx.clamp(minX, maxX).toDouble(),
+      p.dy.clamp(top, math.max(top, bottom - height)).toDouble(),
     );
-    final position = bound(_offset ?? Offset(view.width - width - 16, top + 8));
+    final position = bound(_offset ?? Offset(right - width - 16, top + 8));
     void applySizePreset(Size preset) {
       final nextW = preset.width.clamp(minWidth, maxWidth).toDouble();
       final nextH = preset.height
@@ -287,12 +301,13 @@ class _FloatingPdfPipWindowState extends State<FloatingPdfPipWindow> {
             math.min(maxHeight, math.max(minHeight, bottom - top)),
           )
           .toDouble();
+      final nextMaxX = math.max(minX, right - nextW);
       final curPos = _offset ?? position;
       setState(() {
         _size = Size(nextW, nextH);
         _offset = Offset(
-          curPos.dx.clamp(0.0, math.max(0.0, view.width - nextW)),
-          curPos.dy.clamp(top, math.max(top, bottom - nextH)),
+          curPos.dx.clamp(minX, nextMaxX).toDouble(),
+          curPos.dy.clamp(top, math.max(top, bottom - nextH)).toDouble(),
         );
       });
     }
@@ -312,20 +327,20 @@ class _FloatingPdfPipWindowState extends State<FloatingPdfPipWindow> {
     final windowControlItems = <AetherMenuEntry>[
       AetherMenuItem(
         '移至左上角',
-        onPressed: () => snapToCorner(Offset(16, top + 8)),
+        onPressed: () => snapToCorner(Offset(left + 16, top + 8)),
       ),
       AetherMenuItem(
         '移至右上角',
-        onPressed: () => snapToCorner(Offset(view.width - width - 16, top + 8)),
+        onPressed: () => snapToCorner(Offset(right - width - 16, top + 8)),
       ),
       AetherMenuItem(
         '移至左下角',
-        onPressed: () => snapToCorner(Offset(16, bottom - height - 8)),
+        onPressed: () => snapToCorner(Offset(left + 16, bottom - height - 8)),
       ),
       AetherMenuItem(
         '移至右下角',
         onPressed: () =>
-            snapToCorner(Offset(view.width - width - 16, bottom - height - 8)),
+            snapToCorner(Offset(right - width - 16, bottom - height - 8)),
       ),
       const AetherMenuSeparator(),
       AetherMenuItem(
@@ -570,7 +585,7 @@ class _FloatingPdfPipWindowState extends State<FloatingPdfPipWindow> {
                               minWidth,
                               math.min(
                                 maxWidth,
-                                math.max(minWidth, view.width - position.dx),
+                                math.max(minWidth, right - position.dx),
                               ),
                             ),
                             (_size.height + d.delta.dy).clamp(

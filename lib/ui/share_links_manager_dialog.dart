@@ -628,6 +628,7 @@ class _ShareLinkRecordCard extends StatelessWidget {
               Row(
                 children: [
                   Expanded(
+                    flex: 2,
                     child: AetherProgressBar(
                       value: lifeRatio,
                       height: 4,
@@ -638,12 +639,16 @@ class _ShareLinkRecordCard extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 8),
-                  Text(
-                    record.formatRemaining(now),
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontFeatures: _tabular,
-                      color: colors.onSurfaceVariant,
+                  Flexible(
+                    child: Text(
+                      record.formatRemaining(now),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontFeatures: _tabular,
+                        color: colors.onSurfaceVariant,
+                      ),
                     ),
                   ),
                 ],

@@ -816,12 +816,16 @@ class _OutlineNodeTileState extends State<_OutlineNodeTile> {
                   ],
                   if (widget.progress.hasTasks) ...[
                     const SizedBox(width: 4),
-                    Text(
-                      '${widget.progress.done}/${widget.progress.total}',
-                      style: TextStyle(
-                        fontSize: 10,
-                        color: scheme.onSurfaceVariant,
-                        fontFeatures: const [FontFeature.tabularFigures()],
+                    Flexible(
+                      child: Text(
+                        '${widget.progress.done}/${widget.progress.total}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 10,
+                          color: scheme.onSurfaceVariant,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
                       ),
                     ),
                   ],
@@ -1501,15 +1505,17 @@ class _MaterialsTabState extends State<_MaterialsTab> {
                 ),
               ),
               const SizedBox(width: 6),
-              Text(
-                '${allItems.length} 份 / $distinctNodes 节点',
-                textAlign: TextAlign.right,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 10.5,
-                  color: scheme.onSurfaceVariant,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+              Flexible(
+                child: Text(
+                  '${allItems.length} 份 / $distinctNodes 节点',
+                  textAlign: TextAlign.right,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    color: scheme.onSurfaceVariant,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
                 ),
               ),
             ],

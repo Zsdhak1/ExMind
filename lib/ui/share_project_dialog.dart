@@ -270,6 +270,7 @@ class _ShareProjectDialogBodyState extends State<_ShareProjectDialogBody> {
           Row(
             children: [
               Expanded(
+                flex: 2,
                 child: Text(
                   widget.project.name,
                   maxLines: 1,
@@ -282,11 +283,15 @@ class _ShareProjectDialogBodyState extends State<_ShareProjectDialogBody> {
                 ),
               ),
               const SizedBox(width: 8),
-              Text(
-                '${widget.project.nodes.length} 个节点',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: colors.onSurfaceVariant,
+              Flexible(
+                child: Text(
+                  '${widget.project.nodes.length} 个节点',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: colors.onSurfaceVariant,
+                  ),
                 ),
               ),
             ],

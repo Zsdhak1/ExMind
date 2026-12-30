@@ -11,6 +11,7 @@ import '../models/mind_node.dart';
 import '../services/github_sync_service.dart';
 import '../state/mind_map_controller.dart';
 import 'exmind_glyphs.dart';
+import 'workbench_chrome_metrics.dart';
 import 'sync_conflict_audit_dialog.dart';
 import 'workbench_chrome.dart';
 
@@ -288,7 +289,7 @@ class MobileWorkbenchTopBar extends StatelessWidget {
     return AetherFloatingBar(
       key: const ValueKey('mobile_workbench_top_bar'),
       pill: true,
-      height: 48,
+      height: mobileTopBarHeight(context),
       elevation: 2,
       spacing: 2,
       padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -698,7 +699,7 @@ class MobileWorkbenchBottomBar extends StatelessWidget {
       child: AetherFloatingBar(
         key: const ValueKey('mobile_node_thumb_bar'),
         pill: true,
-        height: 54,
+        height: mobileBottomBarHeight(context),
         elevation: 3,
         spacing: 2,
         padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -784,7 +785,7 @@ class MobileWorkbenchBottomBar extends StatelessWidget {
             child: AetherFloatingBar(
               key: const ValueKey('mobile_canvas_thumb_bar'),
               pill: true,
-              height: 54,
+              height: mobileBottomBarHeight(context),
               elevation: 3,
               spacing: 2,
               padding: const EdgeInsets.symmetric(horizontal: 6),

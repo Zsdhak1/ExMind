@@ -1078,6 +1078,7 @@ class _TodoItemRowState extends State<_TodoItemRow> {
                               ),
                             ],
                             Expanded(
+                              flex: 2,
                               child: Text(
                                 item.contextLabel,
                                 maxLines: 1,
@@ -1091,14 +1092,18 @@ class _TodoItemRowState extends State<_TodoItemRow> {
                             ),
                             if (item.dueDate != null &&
                                 item.dueDate!.isNotEmpty)
-                              Text(
-                                item.dueDate!,
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  color: scheme.primary,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
+                              Flexible(
+                                child: Text(
+                                  item.dueDate!,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    color: scheme.primary,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
                                 ),
                               ),
                           ],

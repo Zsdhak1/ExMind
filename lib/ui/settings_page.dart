@@ -1203,11 +1203,14 @@ class _SettingsPageState extends State<SettingsPage> {
           onTap: () => _selectCategory(item.category),
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 140),
-            height: pillHeight,
-            padding: EdgeInsets.symmetric(horizontal: isTouch ? 13 : 11),
+            constraints: BoxConstraints(minHeight: pillHeight),
+            padding: EdgeInsets.symmetric(
+              horizontal: isTouch ? 13 : 11,
+              vertical: 4,
+            ),
             decoration: BoxDecoration(
               color: bg,
-              borderRadius: BorderRadius.circular(pillHeight / 2),
+              borderRadius: BorderRadius.circular(999),
               border: Border.all(color: borderColor),
             ),
             child: Row(
@@ -1219,14 +1222,18 @@ class _SettingsPageState extends State<SettingsPage> {
                   color: selected ? scheme.primary : fg,
                 ),
                 const SizedBox(width: 6),
-                Text(
-                  item.label,
-                  style: TextStyle(
-                    fontSize: isTouch ? 13 : 12.5,
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                    color: selected
-                        ? colors.onPrimaryContainer
-                        : colors.onSurface,
+                Flexible(
+                  child: Text(
+                    item.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: isTouch ? 13 : 12.5,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                      color: selected
+                          ? colors.onPrimaryContainer
+                          : colors.onSurface,
+                    ),
                   ),
                 ),
                 if (statusTone != null) ...[
@@ -1333,13 +1340,17 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ),
           const SizedBox(width: 6),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w500,
-              color: textColor,
-              fontFeatures: const [FontFeature.tabularFigures()],
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w500,
+                color: textColor,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
             ),
           ),
         ],

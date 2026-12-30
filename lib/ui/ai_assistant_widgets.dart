@@ -1279,12 +1279,16 @@ class _StreamingAssistantBubbleState extends State<_StreamingAssistantBubble> {
                 ),
               ),
               if (draft.contextLabels.isNotEmpty)
-                Text(
-                  '已引用 ${draft.contextLabels.length} 项',
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    color: colors.onSurfaceVariant,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+                Flexible(
+                  child: Text(
+                    '已引用 ${draft.contextLabels.length} 项',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      color: colors.onSurfaceVariant,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
                   ),
                 ),
             ],
@@ -1640,12 +1644,16 @@ class _ChatBubbleState extends State<_ChatBubble> {
                           color: colors.onSurfaceVariant,
                         ),
                         const SizedBox(width: 2),
-                        Text(
-                          '已引用 ${message.attachedContextLabels.length} 项',
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            color: colors.onSurfaceVariant,
-                            fontFeatures: const [FontFeature.tabularFigures()],
+                        Flexible(
+                          child: Text(
+                            '已引用 ${message.attachedContextLabels.length} 项',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              color: colors.onSurfaceVariant,
+                              fontFeatures: const [FontFeature.tabularFigures()],
+                            ),
                           ),
                         ),
                       ],
