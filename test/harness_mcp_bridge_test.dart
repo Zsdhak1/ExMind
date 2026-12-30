@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:exmind/models/mind_map_project.dart';
+import 'package:exmind/models/mind_node.dart';
 import 'package:exmind/models/node_chat.dart';
 import 'package:exmind/models/project_index.dart';
 import 'package:exmind/services/harness_bridge_service.dart';
@@ -68,13 +69,26 @@ void main() {
       await controller.startLocalMcpServer(port: 0);
       expect(controller.mcpServerState, HarnessServerState.running);
       expect(controller.mcpActivePort, greaterThan(0));
+      final token = controller.mcpAuthToken;
+      expect(token, isNotNull);
+      expect(token, isNotEmpty);
 
       final client = http.Client();
       addTearDown(client.close);
       final base = 'http://127.0.0.1:${controller.mcpActivePort}';
+      final authHeaders = <String, String>{
+        'Authorization': 'Bearer $token',
+      };
+      final authJsonHeaders = <String, String>{
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+      };
 
       // 1. /health 检查
-      final healthRes = await client.get(Uri.parse('$base/health'));
+      final healthRes = await client.get(
+        Uri.parse('$base/health'),
+        headers: authHeaders,
+      );
       expect(healthRes.statusCode, 200);
       final healthJson = jsonDecode(healthRes.body) as Map<String, dynamic>;
       expect(healthJson['ok'], true);
@@ -90,7 +104,7 @@ void main() {
       // 3. MCP initialize + notifications/initialized + tools/list
       final initRes = await client.post(
         Uri.parse('$base/mcp'),
-        headers: const <String, String>{'Content-Type': 'application/json'},
+        headers: authJsonHeaders,
         body: jsonEncode(<String, dynamic>{
           'jsonrpc': '2.0',
           'id': 1,
@@ -115,7 +129,7 @@ void main() {
       // 3.5 prompts/list 与 prompts/get 验证自举提示词模板
       final listPromptsRes = await client.post(
         Uri.parse('$base/mcp'),
-        headers: const <String, String>{'Content-Type': 'application/json'},
+        headers: authJsonHeaders,
         body: jsonEncode(<String, dynamic>{
           'jsonrpc': '2.0',
           'id': 11,
@@ -138,7 +152,7 @@ void main() {
 
       final getPromptRes = await client.post(
         Uri.parse('$base/mcp'),
-        headers: const <String, String>{'Content-Type': 'application/json'},
+        headers: authJsonHeaders,
         body: jsonEncode(<String, dynamic>{
           'jsonrpc': '2.0',
           'id': 12,
@@ -159,7 +173,7 @@ void main() {
 
       final notifyRes = await client.post(
         Uri.parse('$base/mcp'),
-        headers: const <String, String>{'Content-Type': 'application/json'},
+        headers: authJsonHeaders,
         body: jsonEncode(<String, dynamic>{
           'jsonrpc': '2.0',
           'method': 'notifications/initialized',
@@ -169,7 +183,7 @@ void main() {
 
       final listToolsRes = await client.post(
         Uri.parse('$base/mcp'),
-        headers: const <String, String>{'Content-Type': 'application/json'},
+        headers: authJsonHeaders,
         body: jsonEncode(<String, dynamic>{
           'jsonrpc': '2.0',
           'id': 2,
@@ -203,7 +217,7 @@ void main() {
       ) async {
         final res = await client.post(
           Uri.parse('$base/mcp'),
-          headers: const <String, String>{'Content-Type': 'application/json'},
+          headers: authJsonHeaders,
           body: jsonEncode(<String, dynamic>{
             'jsonrpc': '2.0',
             'id': id,
@@ -310,7 +324,7 @@ void main() {
       // 5. 轻量 HTTP Hook 接口上报兜底验证
       final hookRes = await client.post(
         Uri.parse('$base/api/hook/todos'),
-        headers: const <String, String>{'Content-Type': 'application/json'},
+        headers: authJsonHeaders,
         body: jsonEncode(<String, dynamic>{
           'nodeId': rootId,
           'harnessName': 'DeepSeek Harness',
@@ -388,6 +402,12 @@ void main() {
       await controller.flushSave();
 
       await controller.startLocalMcpServer(port: 0);
+      final token = controller.mcpAuthToken!;
+      final authHeaders = <String, String>{'Authorization': 'Bearer $token'};
+      final authJsonHeaders = <String, String>{
+        'Authorization': 'Bearer $token',
+        'Content-Type': 'application/json',
+      };
       final client = http.Client();
       addTearDown(client.close);
       final base = 'http://127.0.0.1:${controller.mcpActivePort}';
@@ -399,7 +419,7 @@ void main() {
       ) async {
         final res = await client.post(
           Uri.parse('$base/mcp'),
-          headers: const <String, String>{'Content-Type': 'application/json'},
+          headers: authJsonHeaders,
           body: jsonEncode(<String, dynamic>{
             'jsonrpc': '2.0',
             'id': id,
@@ -415,9 +435,9 @@ void main() {
       }
 
       // 1. /health 返回版本、capabilities 与 bootId
-      final healthJson =
-          jsonDecode((await client.get(Uri.parse('$base/health'))).body)
-              as Map<String, dynamic>;
+      final healthJson = jsonDecode(
+        (await client.get(Uri.parse('$base/health'), headers: authHeaders)).body,
+      ) as Map<String, dynamic>;
       expect(healthJson['version'], '1.3.0');
       expect(healthJson['bootId'], isA<String>());
       expect((healthJson['bootId'] as String).isNotEmpty, true);
@@ -436,7 +456,8 @@ void main() {
       );
 
       // 2. 连接 SSE /api/events 监听实时 change 广播
-      final sseReq = http.Request('GET', Uri.parse('$base/api/events'));
+      final sseReq = http.Request('GET', Uri.parse('$base/api/events'))
+        ..headers.addAll(authHeaders);
       final sseRes = await client.send(sseReq);
       expect(sseRes.statusCode, 200);
       final sseEvents = <String>[];
@@ -539,6 +560,7 @@ void main() {
       // 6. GET /api/bindings 跨项目/跨画布精确检索
       final bindRes = await client.get(
         Uri.parse('$base/api/bindings?sessionId=conv-a1'),
+        headers: authHeaders,
       );
       expect(bindRes.statusCode, 200);
       final foundBindings =
@@ -553,6 +575,7 @@ void main() {
       // 7. GET /api/map/snapshot 与 304 Not Modified
       final snapRes = await client.get(
         Uri.parse('$base/api/map/snapshot?projectId=$projAId&sheetId=$sheet2Id'),
+        headers: authHeaders,
       );
       expect(snapRes.statusCode, 200);
       final snapJson = jsonDecode(snapRes.body) as Map<String, dynamic>;
@@ -563,13 +586,14 @@ void main() {
         Uri.parse(
           '$base/api/map/snapshot?projectId=$projAId&sheetId=$sheet2Id&sinceRevision=$snapRev',
         ),
+        headers: authHeaders,
       );
       expect(notModRes.statusCode, 304);
 
       // 8. POST /api/node/toggle_done 切换非活动项目节点完成状态
       final toggleRes = await client.post(
         Uri.parse('$base/api/node/toggle_done'),
-        headers: const <String, String>{'Content-Type': 'application/json'},
+        headers: authJsonHeaders,
         body: jsonEncode(<String, dynamic>{
           'projectId': projAId,
           'sheetId': sheet2Id,
@@ -586,7 +610,7 @@ void main() {
       // 9. POST /api/ui/focus 将桌面端切换并聚焦到项目 A 的画布 2 子节点
       final focusRes = await client.post(
         Uri.parse('$base/api/ui/focus'),
-        headers: const <String, String>{'Content-Type': 'application/json'},
+        headers: authJsonHeaders,
         body: jsonEncode(<String, dynamic>{
           'projectId': projAId,
           'sheetId': sheet2Id,
@@ -638,11 +662,13 @@ void main() {
       expect(rebindReply, contains('Forbidden non-local host'));
 
       // 2. 挂起一个仅发送部分请求体的 POST 连接，验证并发 GET /health 立即返回 200
+      final token = controller.mcpAuthToken!;
       final stalledSocket = await Socket.connect('127.0.0.1', port);
       addTearDown(stalledSocket.destroy);
       stalledSocket.write(
         'POST /mcp HTTP/1.1\r\n'
         'Host: 127.0.0.1:$port\r\n'
+        'Authorization: Bearer $token\r\n'
         'Content-Type: application/json\r\n'
         'Content-Length: 100\r\n\r\n'
         '{',
@@ -652,7 +678,10 @@ void main() {
       final client = http.Client();
       addTearDown(client.close);
       final healthRes = await client
-          .get(Uri.parse('http://127.0.0.1:$port/health'))
+          .get(
+            Uri.parse('http://127.0.0.1:$port/health'),
+            headers: <String, String>{'Authorization': 'Bearer $token'},
+          )
           .timeout(const Duration(seconds: 2));
       expect(healthRes.statusCode, 200);
       stalledSocket.destroy();
@@ -675,15 +704,22 @@ void main() {
       final client = http.Client();
       addTearDown(client.close);
       final base = 'http://127.0.0.1:${controller.mcpActivePort}';
+      final token = controller.mcpAuthToken!;
 
-      // 1. 无 Origin 请求（如 exmind_bridge / Codex CLI）正常放行，不依赖鉴权头
-      final nativeProjectsRes = await client.get(Uri.parse('$base/api/projects'));
+      // 1. 无 Origin 请求携带有效 Bearer Token 正常放行
+      final nativeProjectsRes = await client.get(
+        Uri.parse('$base/api/projects'),
+        headers: <String, String>{'Authorization': 'Bearer $token'},
+      );
       expect(nativeProjectsRes.statusCode, 200);
       expect(nativeProjectsRes.headers['access-control-allow-origin'], isNull);
 
       final nativeMcpRes = await client.post(
         Uri.parse('$base/mcp'),
-        headers: const <String, String>{'Content-Type': 'application/json'},
+        headers: <String, String>{
+          'Authorization': 'Bearer $token',
+          'Content-Type': 'application/json',
+        },
         body: jsonEncode(const <String, dynamic>{
           'jsonrpc': '2.0',
           'id': 1,
@@ -695,16 +731,20 @@ void main() {
       // 2. 携带浏览器 Origin: http://localhost:3000 默认返回 403 且不返回 CORS 响应头
       final originGetRes = await client.get(
         Uri.parse('$base/api/projects'),
-        headers: const <String, String>{'Origin': 'http://localhost:3000'},
+        headers: <String, String>{
+          'Origin': 'http://localhost:3000',
+          'Authorization': 'Bearer $token',
+        },
       );
       expect(originGetRes.statusCode, 403);
       expect(originGetRes.headers['access-control-allow-origin'], isNull);
 
       final originMcpRes = await client.post(
         Uri.parse('$base/mcp'),
-        headers: const <String, String>{
+        headers: <String, String>{
           'Content-Type': 'application/json',
           'Origin': 'http://127.0.0.1:8080',
+          'Authorization': 'Bearer $token',
         },
         body: jsonEncode(const <String, dynamic>{
           'jsonrpc': '2.0',
@@ -738,15 +778,29 @@ void main() {
         ),
       );
       addTearDown(allowlistedService.stop);
+      final allowlistedToken = allowlistedService.authToken!;
+
+      final allowedOriginNoAuthRes = await client.get(
+        Uri.parse('${allowlistedService.baseUrl}/api/projects'),
+        headers: const <String, String>{'Origin': 'http://localhost:3000'},
+      );
+      expect(allowedOriginNoAuthRes.statusCode, 401);
 
       final allowedOriginRes = await client.get(
         Uri.parse('${allowlistedService.baseUrl}/api/projects'),
-        headers: const <String, String>{'Origin': 'http://localhost:3000'},
+        headers: <String, String>{
+          'Origin': 'http://localhost:3000',
+          'Authorization': 'Bearer $allowlistedToken',
+        },
       );
       expect(allowedOriginRes.statusCode, 200);
       expect(
         allowedOriginRes.headers['access-control-allow-origin'],
         'http://localhost:3000',
+      );
+      expect(
+        allowedOriginRes.headers['access-control-allow-headers'],
+        contains('Authorization'),
       );
       expect(allowedOriginRes.headers['vary'], contains('Origin'));
 
@@ -759,6 +813,10 @@ void main() {
       expect(
         allowedPreflightRes.headers['access-control-allow-origin'],
         'http://localhost:3000',
+      );
+      expect(
+        allowedPreflightRes.headers['access-control-allow-headers'],
+        contains('Authorization'),
       );
 
       for (final rejectedOrigin in const <String>[
@@ -822,6 +880,272 @@ void main() {
       );
       expect(dupOriginReply, startsWith('HTTP/1.1 403'));
       expect(dupOriginReply, contains('Forbidden origin'));
+    });
+
+    test('强制校验每用户 Bearer Token 并写入私有运行凭证文件', () async {
+      final tempRuntimeDir =
+          await Directory.systemTemp.createTemp('exmind_bridge_runtime_');
+      addTearDown(() async {
+        if (await tempRuntimeDir.exists()) {
+          await tempRuntimeDir.delete(recursive: true);
+        }
+      });
+
+      final bridge = IoHarnessBridgeService(runtimeDirectory: tempRuntimeDir);
+      final storage = _MemStorage();
+      final controller = MindMapController(
+        storage: storage,
+        harnessBridge: bridge,
+        persistAppearance: false,
+        enableLocalBridge: false,
+      );
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      await controller.startLocalMcpServer(port: 0);
+      addTearDown(controller.stopLocalMcpServer);
+
+      final token = controller.mcpAuthToken;
+      final descriptorPath = controller.mcpRuntimeDescriptorPath;
+      expect(token, isNotNull);
+      expect(token!.length, greaterThanOrEqualTo(32));
+      expect(descriptorPath, isNotNull);
+
+      final descriptorFile = File(descriptorPath!);
+      expect(descriptorFile.existsSync(), isTrue);
+      if (!Platform.isWindows) {
+        expect(descriptorFile.statSync().mode & 0x1ff, 0x180); // 0600
+        expect(descriptorFile.parent.statSync().mode & 0x1ff, 0x1c0); // 0700
+      }
+      final descriptorJson =
+          jsonDecode(descriptorFile.readAsStringSync()) as Map<String, dynamic>;
+      expect(descriptorJson['port'], controller.mcpActivePort);
+      expect(descriptorJson['token'], token);
+      expect(descriptorJson['pid'], pid);
+
+      final client = http.Client();
+      addTearDown(client.close);
+      final base = 'http://127.0.0.1:${controller.mcpActivePort}';
+
+      // 1. 缺失 Authorization 头 -> 401
+      expect((await client.get(Uri.parse('$base/health'))).statusCode, 401);
+      expect((await client.get(Uri.parse('$base/api/projects'))).statusCode, 401);
+      expect((await client.get(Uri.parse('$base/api/events'))).statusCode, 401);
+
+      final noAuthMcpRes = await client.post(
+        Uri.parse('$base/mcp'),
+        headers: const <String, String>{'Content-Type': 'application/json'},
+        body: jsonEncode(const <String, dynamic>{
+          'jsonrpc': '2.0',
+          'id': 1,
+          'method': 'ping',
+        }),
+      );
+      expect(noAuthMcpRes.statusCode, 401);
+      expect(noAuthMcpRes.headers['www-authenticate'], contains('Bearer'));
+
+      final noAuthBindRes = await client.post(
+        Uri.parse('$base/api/hook/bind'),
+        headers: const <String, String>{'Content-Type': 'application/json'},
+        body: jsonEncode(const <String, dynamic>{
+          'harnessName': 'Codex CLI',
+          'sessionId': 'unauth-1',
+        }),
+      );
+      expect(noAuthBindRes.statusCode, 401);
+
+      // 2. 错误或格式非法的 Authorization 头 -> 401
+      for (final badHeader in const <String>[
+        'Bearer wrong-token',
+        'Basic dXNlcjpwYXNz',
+        'Bearer ',
+        'token-without-scheme',
+      ]) {
+        final badMcp = await client.post(
+          Uri.parse('$base/mcp'),
+          headers: <String, String>{
+            'Content-Type': 'application/json',
+            'Authorization': badHeader,
+          },
+          body: jsonEncode(const <String, dynamic>{
+            'jsonrpc': '2.0',
+            'id': 2,
+            'method': 'ping',
+          }),
+        );
+        expect(badMcp.statusCode, 401, reason: 'Expected 401 for "$badHeader"');
+
+        final badBind = await client.post(
+          Uri.parse('$base/api/hook/bind'),
+          headers: <String, String>{
+            'Content-Type': 'application/json',
+            'Authorization': badHeader,
+          },
+          body: jsonEncode(const <String, dynamic>{
+            'harnessName': 'Codex CLI',
+            'sessionId': 'bad-auth-1',
+          }),
+        );
+        expect(badBind.statusCode, 401, reason: 'Expected 401 for "$badHeader"');
+      }
+
+      // 3. 重复 Authorization 头 -> 401
+      final socket = await Socket.connect('127.0.0.1', controller.mcpActivePort);
+      addTearDown(socket.destroy);
+      socket.write(
+        'GET /health HTTP/1.1\r\n'
+        'Host: 127.0.0.1:${controller.mcpActivePort}\r\n'
+        'Authorization: Bearer $token\r\n'
+        'Authorization: Bearer $token\r\n'
+        'Connection: close\r\n\r\n',
+      );
+      await socket.flush();
+      final dupAuthReply = await utf8.decoder
+          .bind(socket)
+          .join()
+          .timeout(const Duration(seconds: 3));
+      expect(dupAuthReply, startsWith('HTTP/1.1 401'));
+
+      // 4. 有效 Bearer Token 放行 /mcp 与 /api/hook/bind
+      final validMcp = await client.post(
+        Uri.parse('$base/mcp'),
+        headers: <String, String>{
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer $token',
+        },
+        body: jsonEncode(const <String, dynamic>{
+          'jsonrpc': '2.0',
+          'id': 3,
+          'method': 'ping',
+        }),
+      );
+      expect(validMcp.statusCode, 200);
+
+      final validBind = await client.post(
+        Uri.parse('$base/api/hook/bind'),
+        headers: <String, String>{
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer $token',
+        },
+        body: jsonEncode(const <String, dynamic>{
+          'harnessName': 'Codex CLI',
+          'sessionId': 'valid-auth-1',
+        }),
+      );
+      expect(validBind.statusCode, 200);
+
+      // 5. 停止服务后清理令牌与私有凭证文件
+      await controller.stopLocalMcpServer();
+      expect(controller.mcpAuthToken, isNull);
+      expect(controller.mcpRuntimeDescriptorPath, isNull);
+      expect(descriptorFile.existsSync(), isFalse);
+    });
+
+    test('拒绝 UNC、Windows 设备、NUL 与 NTFS ADS workspacePath（绑定与打开边界）', () async {
+      final storage = _MemStorage();
+      final controller = MindMapController(
+        storage: storage,
+        persistAppearance: false,
+        enableLocalBridge: false,
+      );
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      await controller.startLocalMcpServer(port: 0);
+      addTearDown(controller.stopLocalMcpServer);
+
+      final token = controller.mcpAuthToken!;
+      final base = 'http://127.0.0.1:${controller.mcpActivePort}';
+      final rootId = controller.activeProject!.rootNodeId;
+      final client = http.Client();
+      addTearDown(client.close);
+
+      const blockedPaths = <String>[
+        r'\\127.0.0.1\share',
+        '//127.0.0.1/share',
+        r'\\?\C:\Windows\System32',
+        r'\\.\pipe\exmind',
+        'C:\\repo\\dir\x00hidden',
+        r'C:\repo\dir:hidden',
+        r'C:\repo\dir::$DATA',
+      ];
+
+      final service = IoHarnessBridgeService();
+      for (final blockedPath in blockedPaths) {
+        // 1. /api/hook/bind 返回 400 且不持久化危险 workspacePath
+        final hookRes = await client.post(
+          Uri.parse('$base/api/hook/bind'),
+          headers: <String, String>{
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer $token',
+          },
+          body: jsonEncode(<String, dynamic>{
+            'nodeId': rootId,
+            'harnessName': 'Codex CLI',
+            'sessionId': 'unc-check',
+            'workspacePath': blockedPath,
+          }),
+        );
+        expect(
+          hookRes.statusCode,
+          400,
+          reason: 'Expected 400 on /api/hook/bind for $blockedPath',
+        );
+        final hookJson = jsonDecode(hookRes.body) as Map<String, dynamic>;
+        expect(hookJson['ok'], false);
+        expect(hookJson['code'], 'INVALID_WORKSPACE_PATH');
+        expect(controller.activeProject!.nodes[rootId]!.harness, isNull);
+
+        // 2. MCP bind_harness_session 返回 isError: true
+        final mcpRes = await client.post(
+          Uri.parse('$base/mcp'),
+          headers: <String, String>{
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer $token',
+          },
+          body: jsonEncode(<String, dynamic>{
+            'jsonrpc': '2.0',
+            'id': 99,
+            'method': 'tools/call',
+            'params': <String, dynamic>{
+              'name': 'bind_harness_session',
+              'arguments': <String, dynamic>{
+                'nodeId': rootId,
+                'harnessName': 'Codex CLI',
+                'sessionId': 'unc-check-mcp',
+                'workspacePath': blockedPath,
+              },
+            },
+          }),
+        );
+        expect(mcpRes.statusCode, 200);
+        final mcpDecoded = jsonDecode(mcpRes.body) as Map<String, dynamic>;
+        expect(mcpDecoded['result']['isError'], true);
+        expect(controller.activeProject!.nodes[rootId]!.harness, isNull);
+
+        // 3. openWorkspaceFolder 拒绝危险路径（不触发 SMB / explorer）
+        final openResult = await service.openWorkspaceFolder(blockedPath);
+        expect(
+          openResult.success,
+          false,
+          reason: 'Expected openWorkspaceFolder to block $blockedPath',
+        );
+        expect(openResult.message, contains('安全策略'));
+
+        // 4. jumpBackToSession 对历史导图中的危险 workspacePath 返回明确拦截结果
+        final jumpResult = await service.jumpBackToSession(
+          HarnessBinding(
+            harnessName: 'Generic Harness',
+            sessionId: 'legacy-1',
+            workspacePath: blockedPath,
+            updatedAt: DateTime.utc(2026, 12, 30),
+          ),
+        );
+        expect(
+          jumpResult.success,
+          false,
+          reason: 'Expected jumpBackToSession to block $blockedPath',
+        );
+        expect(jumpResult.message, contains('安全策略'));
+      }
     });
   });
 }

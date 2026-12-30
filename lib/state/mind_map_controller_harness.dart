@@ -1054,6 +1054,21 @@ extension MindMapControllerHarness on MindMapController {
         };
       }
 
+      final rawWorkspacePath = args['workspacePath']?.toString();
+      if (rawWorkspacePath != null &&
+          (rawWorkspacePath.contains('\x00') ||
+              rawWorkspacePath.trim().isNotEmpty)) {
+        final pathValidation =
+            FilePathSecurity.validateLocalPathForRead(rawWorkspacePath);
+        if (!pathValidation.isAllowed) {
+          return <String, dynamic>{
+            'ok': false,
+            'code': 'INVALID_WORKSPACE_PATH',
+            'error': pathValidation.reason ?? '出于安全策略，已阻止非法工作区路径',
+          };
+        }
+      }
+
       final harnessName = (args['harnessName'] ?? '').toString().trim();
       final cleanTitle = args['sessionTitle']?.toString().trim();
       final rawStatus = (args['status'] ?? 'running').toString().trim();
@@ -1070,7 +1085,7 @@ extension MindMapControllerHarness on MindMapController {
             : cleanTitle,
         status: rawStatus.isEmpty ? 'running' : rawStatus,
         summary: args['summary']?.toString() ?? prev?.summary,
-        workspacePath: args['workspacePath']?.toString() ?? prev?.workspacePath,
+        workspacePath: rawWorkspacePath ?? prev?.workspacePath,
         resumeCommand: args['resumeCommand']?.toString() ?? prev?.resumeCommand,
         todos: args.containsKey('todos')
             ? _parseTodoItems(args['todos'])

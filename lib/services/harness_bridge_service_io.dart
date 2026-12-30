@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:url_launcher/url_launcher.dart';
 
 import '../models/mind_node.dart';
+import 'file_path_security.dart';
 import 'harness_bridge_service.dart';
 
 HarnessBridgeService createPlatformHarnessBridgeService() =>
@@ -20,6 +22,7 @@ class IoHarnessBridgeService implements HarnessBridgeService {
   IoHarnessBridgeService({
     Future<bool> Function(Uri)? openThread,
     Set<String> allowedOrigins = const <String>{},
+    this.runtimeDirectory,
   })  : _openThread = openThread ?? _launchThread,
         _allowedOrigins = allowedOrigins
             .map(_normalizeOrigin)
@@ -28,6 +31,7 @@ class IoHarnessBridgeService implements HarnessBridgeService {
 
   final Future<bool> Function(Uri) _openThread;
   final Set<String> _allowedOrigins;
+  final Directory? runtimeDirectory;
 
   static Future<bool> _launchThread(Uri uri) =>
       launchUrl(uri, mode: LaunchMode.externalApplication);
@@ -36,12 +40,17 @@ class IoHarnessBridgeService implements HarnessBridgeService {
   static const int _maxSseClients = 32;
   static const Duration _bodyReadTimeout = Duration(seconds: 15);
   static final RegExp _controlCharRegex = RegExp(r'[\x00-\x1F\x7F]');
+  static final Random _secureRandom = Random.secure();
+  static final int? _currentPosixUid =
+      !Platform.isWindows ? _readPosixUid('id', const <String>['-u']) : null;
 
   HttpServer? _server;
   HarnessBridgeCallbacks? _callbacks;
   HarnessServerState _state = HarnessServerState.stopped;
   int _activePort = HarnessBridgeService.defaultPort;
   String? _lastError;
+  String? _authToken;
+  File? _publishedDescriptorFile;
   final Set<HttpResponse> _sseClients = <HttpResponse>{};
   Timer? _sseHeartbeatTimer;
 
@@ -59,6 +68,280 @@ class IoHarnessBridgeService implements HarnessBridgeService {
 
   @override
   String? get lastError => _lastError;
+
+  @override
+  String? get authToken => _authToken;
+
+  @override
+  String? get runtimeDescriptorPath => _publishedDescriptorFile?.path;
+
+  static String _generateBearerToken() {
+    final bytes = Uint8List(32);
+    for (var i = 0; i < bytes.length; i++) {
+      bytes[i] = _secureRandom.nextInt(256);
+    }
+    return base64UrlEncode(bytes).replaceAll('=', '');
+  }
+
+  static bool _constantTimeEquals(String a, String b) {
+    final aBytes = utf8.encode(a);
+    final bBytes = utf8.encode(b);
+    var diff = aBytes.length ^ bBytes.length;
+    final maxLen = aBytes.length > bBytes.length ? aBytes.length : bBytes.length;
+    for (var i = 0; i < maxLen; i++) {
+      final av = i < aBytes.length ? aBytes[i] : 0;
+      final bv = i < bBytes.length ? bBytes[i] : 0;
+      diff |= av ^ bv;
+    }
+    return diff == 0;
+  }
+
+  static ProcessResult _runSyncCommand(String command, List<String> args) {
+    try {
+      return Process.runSync(command, args);
+    } on ProcessException catch (e) {
+      throw FileSystemException(e.message, command);
+    }
+  }
+
+  static int? _readPosixUid(String command, List<String> args) {
+    try {
+      final result = _runSyncCommand(command, args);
+      if (result.exitCode == 0) {
+        return int.tryParse((result.stdout as String).trim());
+      }
+    } on FileSystemException {
+      // Without a verified owner we cannot trust this directory.
+    }
+    return null;
+  }
+
+  static void _chmodPosix(String path, String mode) {
+    final result = _runSyncCommand('chmod', <String>[mode, File(path).absolute.path]);
+    if (result.exitCode != 0) {
+      throw FileSystemException(
+        'Failed to set permissions ($mode): ${result.stderr}'.trim(),
+        path,
+      );
+    }
+  }
+
+  static bool _isOwnedPosixDirectory(Directory dir) {
+    if (FileSystemEntity.typeSync(dir.path, followLinks: false) !=
+        FileSystemEntityType.directory) {
+      return false;
+    }
+    if (Platform.isWindows) return true;
+    final currentUid = _currentPosixUid;
+    if (currentUid == null) return false;
+    final owner = _readPosixUid('stat', <String>[
+      Platform.isMacOS ? '-f' : '-c',
+      '%u',
+      dir.absolute.path,
+    ]);
+    return owner == currentUid;
+  }
+
+  static String? _resolveWindowsUserPrincipal() {
+    try {
+      final result = _runSyncCommand(
+        'whoami',
+        const <String>['/user', '/fo', 'csv', '/nh'],
+      );
+      if (result.exitCode == 0) {
+        final line = (result.stdout as String).trim();
+        final match = RegExp(r'"(S-1-[0-9-]+)"').firstMatch(line);
+        if (match != null) {
+          return '*${match.group(1)}';
+        }
+      }
+    } on FileSystemException {
+      // Fall back to environment variables below.
+    }
+    final user = Platform.environment['USERNAME']?.trim();
+    if (user == null || user.isEmpty) return null;
+    final domain = Platform.environment['USERDOMAIN']?.trim();
+    return (domain != null && domain.isNotEmpty) ? '$domain\\$user' : user;
+  }
+
+  static void _hardenWindowsAcl(String path, {required bool isDirectory}) {
+    final principal = _resolveWindowsUserPrincipal();
+    if (principal == null || principal.isEmpty) {
+      throw FileSystemException('无法确认当前 Windows 用户身份', path);
+    }
+    final grantSpec = isDirectory ? '$principal:(OI)(CI)F' : '$principal:F';
+    final result = _runSyncCommand('icacls', <String>[
+      path,
+      '/inheritance:r',
+      '/grant:r',
+      grantSpec,
+    ]);
+    if (result.exitCode != 0) {
+      throw FileSystemException(
+        'Failed to harden Windows ACL: ${result.stderr}'.trim(),
+        path,
+      );
+    }
+  }
+
+  static void _ensurePrivateDirectory(Directory dir) {
+    if (!Platform.isWindows && _currentPosixUid == null) {
+      throw FileSystemException('无法确认当前用户身份', dir.path);
+    }
+    final type = FileSystemEntity.typeSync(dir.path, followLinks: false);
+    if (type == FileSystemEntityType.notFound) {
+      if (!Platform.isWindows) {
+        final parent = dir.parent;
+        if (parent.path != dir.path && !parent.existsSync()) {
+          parent.createSync(recursive: true);
+        }
+        final result = _runSyncCommand(
+          'mkdir',
+          <String>['-m', '700', dir.absolute.path],
+        );
+        if (result.exitCode != 0 &&
+            FileSystemEntity.typeSync(dir.path, followLinks: false) !=
+                FileSystemEntityType.directory) {
+          throw FileSystemException(
+            'Failed to create private directory: ${result.stderr}'.trim(),
+            dir.path,
+          );
+        }
+      } else {
+        dir.createSync(recursive: true);
+        _hardenWindowsAcl(dir.absolute.path, isDirectory: true);
+      }
+    }
+
+    if (!Platform.isWindows) {
+      if (!_isOwnedPosixDirectory(dir)) {
+        throw FileSystemException('无法确认目录归属，或目录为符号链接', dir.path);
+      }
+      if ((dir.statSync().mode & 0x1ff) != 0x1c0) {
+        _chmodPosix(dir.path, '700');
+      }
+    } else if (FileSystemEntity.typeSync(dir.path, followLinks: false) !=
+        FileSystemEntityType.directory) {
+      throw FileSystemException('运行目录不可用或为符号链接', dir.path);
+    }
+  }
+
+  static String _joinPath(String base, List<String> segments) {
+    var path = Directory(base).absolute.path;
+    final sep = Platform.pathSeparator;
+    while (path.length > 1 && (path.endsWith('/') || path.endsWith(sep))) {
+      path = path.substring(0, path.length - 1);
+    }
+    if (path == sep) return '$sep${segments.join(sep)}';
+    return <String>[path, ...segments].join(sep);
+  }
+
+  List<Directory> _candidateRuntimeDirectories() {
+    final overrideDir = runtimeDirectory;
+    if (overrideDir != null) {
+      return <Directory>[overrideDir];
+    }
+    final env = Platform.environment;
+    final seen = <String>{};
+    final result = <Directory>[];
+
+    void addCandidate(String? base, List<String> segments) {
+      if (base == null || base.trim().isEmpty) return;
+      final dir = Directory(_joinPath(base, segments));
+      final key = Platform.isWindows ? dir.path.toLowerCase() : dir.path;
+      if (seen.add(key)) result.add(dir);
+    }
+
+    if (Platform.isWindows) {
+      addCandidate(env['LOCALAPPDATA'], const <String>['ExMind']);
+      addCandidate(env['APPDATA'], const <String>['ExMind']);
+    } else if (Platform.isMacOS) {
+      addCandidate(env['HOME'], const <String>[
+        'Library',
+        'Application Support',
+        'ExMind',
+      ]);
+    } else {
+      addCandidate(env['XDG_RUNTIME_DIR'], const <String>['ExMind']);
+      addCandidate(env['XDG_STATE_HOME'], const <String>['ExMind']);
+      addCandidate(env['HOME'], const <String>['.local', 'state', 'ExMind']);
+    }
+
+    final tempLeaf = !Platform.isWindows && _currentPosixUid != null
+        ? 'ExMind-$_currentPosixUid'
+        : 'ExMind';
+    addCandidate(Directory.systemTemp.path, <String>[tempLeaf]);
+    return result;
+  }
+
+  static void _atomicWritePrivateFile(File file, List<int> bytes) {
+    _ensurePrivateDirectory(file.parent);
+    if (FileSystemEntity.typeSync(file.path, followLinks: false) ==
+        FileSystemEntityType.link) {
+      throw FileSystemException('拒绝覆盖符号链接', file.path);
+    }
+    final nonce = _generateBearerToken().substring(0, 12);
+    final temp = File('${file.path}.$pid.$nonce.tmp');
+    temp.createSync(exclusive: true);
+    try {
+      if (!Platform.isWindows) {
+        _chmodPosix(temp.path, '600');
+      } else {
+        _hardenWindowsAcl(temp.absolute.path, isDirectory: false);
+      }
+      temp.writeAsBytesSync(bytes, flush: true);
+      temp.renameSync(file.path);
+    } finally {
+      if (temp.existsSync()) {
+        try {
+          temp.deleteSync();
+        } catch (_) {}
+      }
+    }
+  }
+
+  File _publishRuntimeDescriptor({
+    required int port,
+    required String token,
+  }) {
+    final payload = utf8.encode(
+      jsonEncode(<String, dynamic>{
+        'pid': pid,
+        'port': port,
+        'baseUrl': 'http://127.0.0.1:$port',
+        'mcpEndpointUrl': 'http://127.0.0.1:$port/mcp',
+        'hookBaseUrl': 'http://127.0.0.1:$port/api/hook',
+        'token': token,
+      }),
+    );
+    for (final directory in _candidateRuntimeDirectories()) {
+      final file = File(
+        _joinPath(directory.path, <String>['harness-bridge-$pid-$port.json']),
+      );
+      try {
+        _atomicWritePrivateFile(file, payload);
+        return file;
+      } on FileSystemException {
+        continue;
+      }
+    }
+    throw const FileSystemException(
+      '无法写入本地 MCP 私有运行凭证文件，请检查用户数据目录权限',
+    );
+  }
+
+  void _deletePublishedDescriptor() {
+    final file = _publishedDescriptorFile;
+    _publishedDescriptorFile = null;
+    if (file == null) return;
+    try {
+      if (file.existsSync()) {
+        file.deleteSync();
+      }
+    } catch (_) {
+      // 忽略清理异常
+    }
+  }
 
   static String? _normalizeOrigin(String raw) {
     final trimmed = raw.trim();
@@ -97,18 +380,33 @@ class IoHarnessBridgeService implements HarnessBridgeService {
     _lastError = null;
 
     final safePort = port == 0 ? 0 : port.clamp(1024, 65535);
+    HttpServer? server;
     try {
       // 仅绑定 127.0.0.1 本机回环，绝不暴露到局域网
-      final server = await HttpServer.bind(
+      server = await HttpServer.bind(
         InternetAddress.loopbackIPv4,
         safePort,
         shared: false,
       );
+      final token = _generateBearerToken();
+      final descriptor = _publishRuntimeDescriptor(
+        port: server.port,
+        token: token,
+      );
       _server = server;
       _activePort = server.port;
+      _authToken = token;
+      _publishedDescriptorFile = descriptor;
       _state = HarnessServerState.running;
       unawaited(_serve(server));
     } catch (error) {
+      if (server != null) {
+        try {
+          await server.close(force: true);
+        } catch (_) {}
+      }
+      _authToken = null;
+      _deletePublishedDescriptor();
       _state = HarnessServerState.error;
       _lastError = '无法监听 127.0.0.1:$safePort（可能已被其他程序占用）：$error';
     }
@@ -184,6 +482,8 @@ class IoHarnessBridgeService implements HarnessBridgeService {
     }
     final server = _server;
     _server = null;
+    _authToken = null;
+    _deletePublishedDescriptor();
     if (server != null) {
       try {
         await server.close(force: true);
@@ -295,6 +595,19 @@ class IoHarnessBridgeService implements HarnessBridgeService {
     return _allowedOrigins.contains(normalized);
   }
 
+  bool _isAuthorizedRequest(HttpRequest request) {
+    final expectedToken = _authToken;
+    if (expectedToken == null || expectedToken.isEmpty) return false;
+    final values = request.headers[HttpHeaders.authorizationHeader];
+    if (values == null || values.length != 1) return false;
+    final raw = values.single.trim();
+    if (raw.length <= 7) return false;
+    if (raw.substring(0, 7).toLowerCase() != 'bearer ') return false;
+    final providedToken = raw.substring(7).trim();
+    if (providedToken.isEmpty) return false;
+    return _constantTimeEquals(providedToken, expectedToken);
+  }
+
   Future<void> _handleRequest(HttpRequest request) async {
     final response = request.response;
     if (!_isAllowedLocalHost(request)) {
@@ -324,13 +637,29 @@ class IoHarnessBridgeService implements HarnessBridgeService {
       response.headers.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
       response.headers.set(
         'Access-Control-Allow-Headers',
-        'Content-Type, Accept, Mcp-Session-Id',
+        'Content-Type, Accept, Authorization, Mcp-Session-Id',
       );
     }
 
     if (request.method == 'OPTIONS') {
       response.statusCode = HttpStatus.noContent;
       await response.close();
+      return;
+    }
+
+    if (!_isAuthorizedRequest(request)) {
+      response.headers.set(
+        HttpHeaders.wwwAuthenticateHeader,
+        'Bearer realm="exmind-local-mcp"',
+      );
+      await _writeJson(
+        response,
+        HttpStatus.unauthorized,
+        const <String, dynamic>{
+          'ok': false,
+          'error': 'Unauthorized: missing or invalid bearer token',
+        },
+      );
       return;
     }
 
@@ -710,8 +1039,12 @@ class IoHarnessBridgeService implements HarnessBridgeService {
       );
     }
     final workspace = binding.workspacePath?.trim();
+    final workspaceValidation = (workspace != null && workspace.isNotEmpty)
+        ? FilePathSecurity.validateLocalPathForRead(workspace)
+        : null;
     final hasValidWorkspace = workspace != null &&
         workspace.isNotEmpty &&
+        (workspaceValidation?.isAllowed ?? false) &&
         Directory(workspace).existsSync();
 
     String? command = binding.resumeCommand?.trim();
@@ -791,6 +1124,12 @@ class IoHarnessBridgeService implements HarnessBridgeService {
       }
 
       // 4. 兜底：直接打开绑定的工作区目录
+      if (workspaceValidation != null && !workspaceValidation.isAllowed) {
+        return HarnessJumpResult(
+          success: false,
+          message: workspaceValidation.reason ?? '出于安全策略，已阻止访问不安全的工作区路径',
+        );
+      }
       if (hasValidWorkspace) {
         return await openWorkspaceFolder(workspace);
       }
@@ -810,7 +1149,20 @@ class IoHarnessBridgeService implements HarnessBridgeService {
   @override
   Future<HarnessJumpResult> openWorkspaceFolder(String workspacePath) async {
     final trimmed = workspacePath.trim();
-    if (trimmed.isEmpty || !Directory(trimmed).existsSync()) {
+    if (trimmed.isEmpty) {
+      return const HarnessJumpResult(
+        success: false,
+        message: '工作区目录不存在或未填写',
+      );
+    }
+    final validation = FilePathSecurity.validateLocalPathForRead(trimmed);
+    if (!validation.isAllowed) {
+      return HarnessJumpResult(
+        success: false,
+        message: validation.reason ?? '出于安全策略，已阻止访问不安全的工作区路径',
+      );
+    }
+    if (!Directory(trimmed).existsSync()) {
       return const HarnessJumpResult(
         success: false,
         message: '工作区目录不存在或未填写',

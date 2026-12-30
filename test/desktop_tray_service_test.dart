@@ -151,8 +151,9 @@ void main() {
           try {
             return await client.post(
               Uri.parse('http://127.0.0.1:$mcpPort/mcp'),
-              headers: const <String, String>{
+              headers: <String, String>{
                 'Content-Type': 'application/json',
+                'Authorization': 'Bearer ${ctrl.mcpAuthToken}',
               },
               body: jsonEncode(<String, dynamic>{
                 'jsonrpc': '2.0',

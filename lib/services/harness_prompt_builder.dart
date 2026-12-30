@@ -51,21 +51,34 @@ class HarnessPromptBuilder {
     required String hookBaseUrl,
     required int mcpPort,
     String? activeProjectName,
+    String? authToken,
+    String? runtimeDescriptorPath,
   }) {
     final cleanMcpUrl = mcpEndpointUrl.trim();
     final cleanHookUrl = hookBaseUrl.trim();
     final healthUrl = _deriveHealthUrl(cleanMcpUrl, mcpPort);
     final cleanProject = activeProjectName?.trim();
     final hasProject = cleanProject != null && cleanProject.isNotEmpty;
+    final cleanToken = authToken?.trim() ?? '';
+    final hasToken = cleanToken.isNotEmpty;
+    final cleanDescriptor = runtimeDescriptorPath?.trim() ?? '';
+    final hasDescriptor = cleanDescriptor.isNotEmpty;
 
     final buffer = StringBuffer()
       ..writeln('请帮我把当前本地 AI 工具（${client.label}）自动接入本机运行的 ExMind 思维导图本地 MCP 服务，并完成连通验证。')
       ..writeln()
       ..writeln('## ExMind 本机服务信息')
-      ..writeln('- 本地端口：`127.0.0.1:$mcpPort`（仅本机回环访问，无需外网与鉴权）')
+      ..writeln('- 本地端口：`127.0.0.1:$mcpPort`（仅本机回环访问，需携带本地 Bearer Token 鉴权）')
       ..writeln('- Streamable HTTP MCP 端点：`$cleanMcpUrl`')
       ..writeln('- 健康检查地址：`$healthUrl`')
       ..writeln('- 轻量 REST Hook 基址：`$cleanHookUrl`（兜底上报：`/bind`、`/todos`、`/report`）');
+
+    if (hasToken) {
+      buffer.writeln('- 本地鉴权请求头：`Authorization: Bearer $cleanToken`');
+    }
+    if (hasDescriptor) {
+      buffer.writeln('- 本机私有运行凭证文件：`$cleanDescriptor`（含最新 `port` 与 `token`）');
+    }
 
     if (hasProject) {
       buffer.writeln('- 当前活动导图项目：「$cleanProject」');
@@ -77,14 +90,23 @@ class HarnessPromptBuilder {
       ..writeln()
       ..writeln('### 1. 检查 ExMind 本地 MCP 服务是否可达')
       ..writeln(
-        '- 先探测 `$healthUrl`（或向 `$cleanMcpUrl` 发送 JSON-RPC `initialize` / `ping` 请求）确认服务在线。',
+        hasToken
+            ? '- 先携带请求头 `Authorization: Bearer $cleanToken` 探测 `$healthUrl`（或向 `$cleanMcpUrl` 发送 JSON-RPC `initialize` / `ping` 请求）确认服务在线。'
+            : '- 先探测 `$healthUrl`（或向 `$cleanMcpUrl` 发送 JSON-RPC `initialize` / `ping` 请求，需携带本机运行凭证中的 Bearer Token）确认服务在线。',
       )
       ..writeln(
         '- 若端口 `$mcpPort` 无法连接，请明确提示我确认已打开 ExMind 桌面端并在「偏好设置 → 本地 MCP」中开启监听，然后暂停等待我确认，不要伪造成功结果。',
       )
       ..writeln()
       ..writeln('### 2. 自动定位并更新 ${client.label} 的 MCP 配置')
-      ..writeln(_buildClientConfigSteps(client, cleanMcpUrl, cleanHookUrl))
+      ..writeln(
+        _buildClientConfigSteps(
+          client,
+          cleanMcpUrl,
+          cleanHookUrl,
+          authToken: cleanToken,
+        ),
+      )
       ..writeln()
       ..writeln('### 3. 调用 `list_projects` 验证连通性')
       ..writeln(
@@ -123,8 +145,19 @@ class HarnessPromptBuilder {
   static String _buildClientConfigSteps(
     HarnessClientKind client,
     String mcpEndpointUrl,
-    String hookBaseUrl,
-  ) {
+    String hookBaseUrl, {
+    String authToken = '',
+  }) {
+    final jsonHeadersBlock = authToken.isEmpty
+        ? ''
+        : ''',\n      "headers": {\n        "Authorization": "Bearer $authToken"\n      }''';
+    final tomlHeadersLine = authToken.isEmpty
+        ? ''
+        : '\nhttp_headers = { Authorization = "Bearer $authToken" }';
+    final universalAuthHint = authToken.isEmpty
+        ? ''
+        : '，并在配置中附带请求头 `Authorization: Bearer $authToken`';
+
     switch (client) {
       case HarnessClientKind.antigravity:
         return '''
@@ -135,7 +168,7 @@ class HarnessPromptBuilder {
     "exmind": {
       "type": "streamable-http",
       "url": "$mcpEndpointUrl",
-      "serverUrl": "$mcpEndpointUrl"
+      "serverUrl": "$mcpEndpointUrl"$jsonHeadersBlock
     }
   }
 }
@@ -148,7 +181,7 @@ class HarnessPromptBuilder {
 - 保留文件内其他已有配置，检查是否已有 `[mcp_servers.exmind]`，按如下 TOML 片段新增或更新：
 ```toml
 [mcp_servers.exmind]
-url = "$mcpEndpointUrl"
+url = "$mcpEndpointUrl"$tomlHeadersLine
 ```''';
 
       case HarnessClientKind.cursor:
@@ -160,7 +193,7 @@ url = "$mcpEndpointUrl"
   "mcpServers": {
     "exmind": {
       "type": "streamable-http",
-      "url": "$mcpEndpointUrl"
+      "url": "$mcpEndpointUrl"$jsonHeadersBlock
     }
   }
 }
@@ -168,7 +201,7 @@ url = "$mcpEndpointUrl"
 
       case HarnessClientKind.universal:
         return '''
-- 自动识别你当前所处的本地 Agent / IDE 宿主环境，并更新对应的 MCP 配置（保留全部已有条目，切勿覆盖清空）：
+- 自动识别你当前所处的本地 Agent / IDE 宿主环境，并更新对应的 MCP 配置（保留全部已有条目，切勿覆盖清空）$universalAuthHint：
   - **Codex CLI**：在 `~/.codex/config.toml` 中写入 `[mcp_servers.exmind]` 与 `url = "$mcpEndpointUrl"`；
   - **Cursor / Windsurf**：合并到 `.cursor/mcp.json`、`~/.cursor/mcp.json` 或 `~/.codeium/windsurf/mcp_config.json`；
   - **Antigravity 或通用 JSON MCP 客户端**：合并到对应 `mcp_config.json` 的 `mcpServers.exmind`（`"type": "streamable-http"`, `"url": "$mcpEndpointUrl"`）。

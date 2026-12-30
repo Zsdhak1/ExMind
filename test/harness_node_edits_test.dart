@@ -57,7 +57,10 @@ void main() {
   ) async {
     final res = await client.post(
       Uri.parse('$base/mcp'),
-      headers: {'Content-Type': 'application/json'},
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ${c.mcpAuthToken}',
+      },
       body: jsonEncode({
         'id': ++sequence,
         'jsonrpc': '2.0',
@@ -199,9 +202,9 @@ void main() {
   test('并发写入仅接受一个版本，后台画布和项目更新不切走当前视图', () async {
     final id = c.activeProject!.nodes[root]!.childrenIds.first;
     final second = c.addSheet(title: '第二张')!;
-    final stream = await client.send(
-      http.Request('GET', Uri.parse('$base/api/events')),
-    );
+    final sseReq = http.Request('GET', Uri.parse('$base/api/events'))
+      ..headers['Authorization'] = 'Bearer ${c.mcpAuthToken}';
+    final stream = await client.send(sseReq);
     final event = stream.stream
         .transform(utf8.decoder)
         .transform(const LineSplitter())

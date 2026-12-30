@@ -136,6 +136,8 @@ abstract class HarnessBridgeService {
   HarnessServerState get state;
   int get activePort;
   String? get lastError;
+  String? get authToken => null;
+  String? get runtimeDescriptorPath => null;
 
   String get baseUrl => 'http://127.0.0.1:$activePort';
   String get mcpEndpointUrl => '$baseUrl/mcp';
@@ -835,33 +837,68 @@ class ExMindMcpProtocol {
   }
 
   /// 生成可直接复制到 Antigravity / 通用 MCP 客户端的 Streamable HTTP 配置片段。
-  static String buildMcpClientConfigJson(String mcpUrl) {
+  static String buildMcpClientConfigJson(
+    String mcpUrl, {
+    String? authToken,
+  }) {
+    final token = authToken?.trim() ?? '';
     return const JsonEncoder.withIndent('  ').convert(<String, dynamic>{
       'mcpServers': <String, dynamic>{
         'exmind': <String, dynamic>{
           'type': 'streamable-http',
           'url': mcpUrl,
+          if (token.isNotEmpty)
+            'headers': <String, String>{
+              'Authorization': 'Bearer $token',
+            },
         },
       },
     });
   }
 
   /// 生成 Codex CLI（~/.codex/config.toml）一键复制配置片段。
-  static String buildCodexTomlConfig(String mcpUrl) {
-    return '''[mcp_servers.exmind]
+  static String buildCodexTomlConfig(
+    String mcpUrl, {
+    String? authToken,
+  }) {
+    final token = authToken?.trim() ?? '';
+    if (token.isEmpty) {
+      return '''[mcp_servers.exmind]
 url = "$mcpUrl"''';
+    }
+    return '''[mcp_servers.exmind]
+url = "$mcpUrl"
+http_headers = { Authorization = "Bearer $token" }''';
   }
 
   /// 生成轻量 HTTP Hook 上报示例（PowerShell / curl 通用，适合 DeepSeek Harness 或脚本兜底）。
-  static String buildHookCurlSnippet(String hookBaseUrl, {String? nodeId}) {
+  static String buildHookCurlSnippet(
+    String hookBaseUrl, {
+    String? nodeId,
+    String? authToken,
+  }) {
     final targetNode = (nodeId ?? '').trim().isEmpty ? '' : '"nodeId":"$nodeId",';
-    return '''curl -X POST "$hookBaseUrl/todos" -H "Content-Type: application/json" -d '{$targetNode"harnessName":"DeepSeek Harness","sessionId":"ds-001","sessionTitle":"后端协议联调对话","status":"running","summary":"正在执行联调","todos":[{"id":"1","title":"检查协议字段","isDone":true,"status":"done"},{"id":"2","title":"运行集成验证","isDone":false,"status":"in_progress"}]}' ''';
+    final token = authToken?.trim() ?? '';
+    final authHeader =
+        token.isEmpty ? '' : ' -H "Authorization: Bearer $token"';
+    return '''curl -X POST "$hookBaseUrl/todos"$authHeader -H "Content-Type: application/json" -d '{$targetNode"harnessName":"DeepSeek Harness","sessionId":"ds-001","sessionTitle":"后端协议联调对话","status":"running","summary":"正在执行联调","todos":[{"id":"1","title":"检查协议字段","isDone":true,"status":"done"},{"id":"2","title":"运行集成验证","isDone":false,"status":"in_progress"}]}' ''';
   }
 
   /// 生成可直接写入 AGENTS.md / 客户端全局规则的 Agent 主动同步协作守则。
-  static String buildAgentRulesSnippet(String mcpUrl) {
+  static String buildAgentRulesSnippet(
+    String mcpUrl, {
+    String? authToken,
+    String? descriptorPath,
+  }) {
+    final token = authToken?.trim() ?? '';
+    final desc = descriptorPath?.trim() ?? '';
+    final authNote = token.isNotEmpty
+        ? '\n请求需携带请求头 `Authorization: Bearer $token`${desc.isNotEmpty ? '（或从本机私有运行文件 `$desc` 读取最新令牌）' : ''}。'
+        : (desc.isNotEmpty
+            ? '\n请求需携带本机私有运行文件 `$desc` 中的 Bearer 令牌。'
+            : '');
     return '''## ExMind 本地进度自举同步守则
-本项目使用本地 ExMind（MCP 地址：`$mcpUrl`）管理研发路线图与任务进度。
+本项目使用本地 ExMind（MCP 地址：`$mcpUrl`）管理研发路线图与任务进度。$authNote
 请主动遵循以下闭环，确保用户在导图画布上实时看到进展：
 1. **启动任务前**：调用 `list_projects` 定位对应节点（若无对应节点先调用 `add_child_nodes` 补建），随即调用 `bind_harness_session` 绑定当前会话（填好人类可读的 `sessionTitle` 与初始 `todos`）。
 2. **推进里程碑时**：每完成一个关键子步骤，主动调用 `update_harness_todos` 刷新进度与一句话摘要。

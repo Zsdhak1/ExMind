@@ -29,6 +29,7 @@ import '../services/ai_document_reader_service.dart';
 import '../services/ai_service.dart';
 import '../services/attachment_service.dart';
 import '../services/credential_store.dart';
+import '../services/file_path_security.dart';
 import '../services/github_sync_service.dart';
 import '../services/global_search_service.dart';
 import '../services/harness_bridge_service.dart';
@@ -772,6 +773,8 @@ class MindMapController extends ChangeNotifier {
   int projectRevisionOf(String projectId) => _projectRevisions[projectId] ?? 1;
   HarnessServerState get mcpServerState => _harnessBridge.state;
   String? get mcpServerError => _harnessBridge.lastError;
+  String? get mcpAuthToken => _harnessBridge.authToken;
+  String? get mcpRuntimeDescriptorPath => _harnessBridge.runtimeDescriptorPath;
   String get mcpEndpointUrl => _harnessBridge.mcpEndpointUrl;
   String get hookBaseUrl => _harnessBridge.hookBaseUrl;
   bool get hasInternalClipboard => _copiedSubtrees.isNotEmpty;
