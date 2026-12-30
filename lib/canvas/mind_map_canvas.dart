@@ -3408,13 +3408,13 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       if (origin == null) continue;
 
       // 导出和复制共用场景边界，细笔画也要留出抗锯齿余量。
-      final radius = math.max(2.0, stroke.strokeWidth);
-      for (final point in stroke.points) {
-        final worldPt = origin + point.toOffset();
-        expandedBounds = expandedBounds.expandToInclude(
-          Rect.fromCircle(center: worldPt, radius: radius),
-        );
-      }
+      if (stroke.points.isEmpty) continue;
+      final localBounds = _localInkBounds(stroke);
+      final extraMargin = math.max(0.0, 2.0 - stroke.strokeWidth);
+      expandedBounds = expandedBounds.expandToInclude(
+        (extraMargin > 0 ? localBounds.inflate(extraMargin) : localBounds)
+            .shift(origin),
+      );
     }
     for (final b in resolvedBoundaries) {
       expandedBounds = expandedBounds.expandToInclude(b.rect);

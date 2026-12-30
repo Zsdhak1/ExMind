@@ -3,7 +3,7 @@ import 'dart:collection';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 
@@ -76,53 +76,132 @@ InkPoint _lerp(InkPoint a, InkPoint b, double t) => InkPoint(
   p: a.p + (b.p - a.p) * t,
 );
 
-void paintInkStrokePolyline(
-  Canvas canvas, {
-  required List<InkPoint> points,
+@visibleForTesting
+int debugInkStrokeTessellationCount = 0;
+
+class CachedInkStrokeGeometry {
+  const CachedInkStrokeGeometry.path({
+    required Path this.path,
+    required this.bounds,
+    required this.isStroke,
+    required this.strokeWidth,
+  }) : dotCenter = null,
+       dotRadius = 0;
+
+  const CachedInkStrokeGeometry.dot({
+    required Offset this.dotCenter,
+    required this.dotRadius,
+    required this.bounds,
+  }) : path = null,
+       isStroke = false,
+       strokeWidth = 0;
+
+  final Path? path;
+  final Offset? dotCenter;
+  final double dotRadius;
+  final Rect bounds;
+  final bool isStroke;
+  final double strokeWidth;
+}
+
+double _inkRadius(InkPoint point, InkToolKind tool, double baseWidth) {
+  final p = point.p.clamp(0.0, 1.0);
+  return baseWidth *
+      0.5 *
+      (tool == InkToolKind.highlighter
+          ? 1.0
+          : tool == InkToolKind.pen
+          ? 0.38 + p * 0.97
+          : 0.84 + p * 0.24);
+}
+
+InkPoint? _predictInkTip(List<InkPoint> points) {
+  if (points.length < 2) return null;
+  final end = points.last.toOffset();
+  final delta = end - points[points.length - 2].toOffset();
+  final length = delta.distance;
+  if (length <= 0 || !length.isFinite) return null;
+  final tip = end + delta * math.min(0.35, 8 / length);
+  return InkPoint(tip.dx, tip.dy, p: points.last.p);
+}
+
+double _easeTaper(double t) {
+  t = t.clamp(0.0, 1.0);
+  return t * t * (3 - 2 * t);
+}
+
+Paint _buildInkPaint({
   required InkToolKind tool,
   required Color color,
-  required double baseWidth,
-  double opacity = 1,
-  bool isLightSurface = true,
-  bool predictTip = false,
+  required double opacity,
+  required bool isLightSurface,
 }) {
-  if (points.isEmpty || tool == InkToolKind.eraser || baseWidth <= 0) return;
-  if (predictTip && points.length >= 2) {
-    final end = points.last.toOffset();
-    final delta = end - points[points.length - 2].toOffset();
-    final length = delta.distance;
-    if (length > 0 && length.isFinite) {
-      final tip = end + delta * math.min(0.35, 8 / length);
-      points = [...points, InkPoint(tip.dx, tip.dy, p: points.last.p)];
-    }
-  }
-  final marker = tool == InkToolKind.highlighter;
-  final pen = tool == InkToolKind.pen;
   final paint = Paint();
-  if (marker) {
+  if (tool == InkToolKind.highlighter) {
     paint.blendMode = isLightSurface ? BlendMode.multiply : BlendMode.srcOver;
     opacity = isLightSurface
         ? opacity.clamp(0.45, 0.65)
         : opacity.clamp(0.26, 0.38);
   }
   paint.color = color.withValues(alpha: (color.a * opacity).clamp(0, 1));
-  double radius(InkPoint point) {
-    final p = point.p.clamp(0.0, 1.0);
-    return baseWidth *
-        0.5 *
-        (marker
-            ? 1
-            : pen
-            ? 0.38 + p * 0.97
-            : 0.84 + p * 0.24);
-  }
+  return paint;
+}
 
+void _drawInkGeometry(
+  Canvas canvas,
+  CachedInkStrokeGeometry geometry,
+  Paint paint,
+) {
+  if (geometry.dotCenter != null) {
+    canvas.drawCircle(geometry.dotCenter!, geometry.dotRadius, paint);
+    return;
+  }
+  if (geometry.isStroke) {
+    canvas.drawPath(
+      geometry.path!,
+      paint
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.butt
+        ..strokeJoin = StrokeJoin.round
+        ..strokeWidth = geometry.strokeWidth,
+    );
+    return;
+  }
+  canvas.drawPath(geometry.path!, paint..style = PaintingStyle.fill);
+}
+
+CachedInkStrokeGeometry? buildInkStrokeGeometry({
+  required List<InkPoint> points,
+  required InkToolKind tool,
+  required double baseWidth,
+  bool predictTip = false,
+}) {
+  if (points.isEmpty || tool == InkToolKind.eraser || baseWidth <= 0) {
+    return null;
+  }
+  assert(() {
+    debugInkStrokeTessellationCount++;
+    return true;
+  }());
+  if (predictTip) {
+    final tip = _predictInkTip(points);
+    if (tip != null) {
+      points = [...points, tip];
+    }
+  }
+  final marker = tool == InkToolKind.highlighter;
+  final pen = tool == InkToolKind.pen;
   final first = points.first;
   if (points.every(
     (p) => (p.toOffset() - first.toOffset()).distanceSquared < 0.25,
   )) {
-    canvas.drawCircle(first.toOffset(), radius(first), paint);
-    return;
+    final r = _inkRadius(first, tool, baseWidth);
+    final center = first.toOffset();
+    return CachedInkStrokeGeometry.dot(
+      dotCenter: center,
+      dotRadius: r,
+      bounds: Rect.fromCircle(center: center, radius: r),
+    );
   }
   if (marker) {
     final path = Path()..moveTo(first.x, first.y);
@@ -132,15 +211,12 @@ void paintInkStrokePolyline(
       path.quadraticBezierTo(control.x, control.y, end.x, end.y);
     }
     path.lineTo(points.last.x, points.last.y);
-    canvas.drawPath(
-      path,
-      paint
-        ..style = PaintingStyle.stroke
-        ..strokeCap = StrokeCap.butt
-        ..strokeJoin = StrokeJoin.round
-        ..strokeWidth = baseWidth,
+    return CachedInkStrokeGeometry.path(
+      path: path,
+      bounds: path.getBounds().inflate(baseWidth / 2),
+      isStroke: true,
+      strokeWidth: baseWidth,
     );
-    return;
   }
 
   final curve = [first];
@@ -165,23 +241,25 @@ void paintInkStrokePolyline(
   append(points.last);
   final total = lengths.last;
   if (total < 0.5) {
-    canvas.drawCircle(first.toOffset(), radius(first), paint);
-    return;
+    final r = _inkRadius(first, tool, baseWidth);
+    final center = first.toOffset();
+    return CachedInkStrokeGeometry.dot(
+      dotCenter: center,
+      dotRadius: r,
+      bounds: Rect.fromCircle(center: center, radius: r),
+    );
   }
 
   final entry = pen ? math.min(28.0, total * 0.12) : total * 0.06;
   final exit = pen ? math.min(36.0, total * 0.18) : total * 0.06;
-  double ease(double t) {
-    t = t.clamp(0.0, 1.0);
-    return t * t * (3 - 2 * t);
-  }
 
   final leftPts = <Offset>[], rightPts = <Offset>[];
   void outline(InkPoint point, double d, Offset tangent) {
     final scale = d < entry
-        ? 1 - (pen ? 0.62 : 0.22) * ease(1 - d / entry)
-        : 1 - (pen ? 0.82 : 0.22) * ease(1 - (total - d) / exit);
-    final normal = Offset(-tangent.dy, tangent.dx) * (radius(point) * scale);
+        ? 1 - (pen ? 0.62 : 0.22) * _easeTaper(1 - d / entry)
+        : 1 - (pen ? 0.82 : 0.22) * _easeTaper(1 - (total - d) / exit);
+    final normal =
+        Offset(-tangent.dy, tangent.dx) * (_inkRadius(point, tool, baseWidth) * scale);
     leftPts.add(point.toOffset() + normal);
     rightPts.add(point.toOffset() - normal);
   }
@@ -227,31 +305,587 @@ void paintInkStrokePolyline(
     path.lineTo(rightPts[i].dx, rightPts[i].dy);
   }
   cap(rightPts.first, leftPts.first);
-  canvas.drawPath(path..close(), paint..style = PaintingStyle.fill);
+  path.close();
+  return CachedInkStrokeGeometry.path(
+    path: path,
+    bounds: path.getBounds(),
+    isStroke: false,
+    strokeWidth: 0,
+  );
 }
 
-void _paintSaved(
+void paintInkStrokePolyline(
+  Canvas canvas, {
+  required List<InkPoint> points,
+  required InkToolKind tool,
+  required Color color,
+  required double baseWidth,
+  double opacity = 1,
+  bool isLightSurface = true,
+  bool predictTip = false,
+}) {
+  final geometry = buildInkStrokeGeometry(
+    points: points,
+    tool: tool,
+    baseWidth: baseWidth,
+    predictTip: predictTip,
+  );
+  if (geometry == null) return;
+  final paint = _buildInkPaint(
+    tool: tool,
+    color: color,
+    opacity: opacity,
+    isLightSurface: isLightSurface,
+  );
+  _drawInkGeometry(canvas, geometry, paint);
+}
+
+class IncrementalInkStrokeTessellator implements LiveInkStrokePainter {
+  IncrementalInkStrokeTessellator({
+    required this.tool,
+    required this.baseWidth,
+  });
+
+  final InkToolKind tool;
+  final double baseWidth;
+
+  final _points = <InkPoint>[];
+  bool _hasMoved = false;
+
+  // Highlighter incremental state.
+  Path? _highlighterCommittedPath;
+  InkPoint? _highlighterCommittedEnd;
+  int _highlighterCommittedSegments = 0;
+
+  // Pen & ballpoint incremental state.
+  final _curve = <InkPoint>[];
+  final _lengths = <double>[];
+  final _directions = <Offset>[];
+  final _fullNormals = <Offset>[];
+  final _interiorLeft = <Offset>[];
+  final _interiorRight = <Offset>[];
+  InkPoint? _bezierStart;
+  Path? _cachedEntryPath;
+  Path? _committedBodyPath;
+  int _committedStart = -1;
+  int _committedEnd = -1;
+
+  bool get isEmpty => _points.isEmpty;
+
+  void addPoint(InkPoint point) {
+    if (tool == InkToolKind.eraser || baseWidth <= 0) return;
+    _points.add(point);
+    final n = _points.length;
+    if (n == 1) {
+      if (tool == InkToolKind.highlighter) {
+        _highlighterCommittedPath = Path()..moveTo(point.x, point.y);
+        _highlighterCommittedEnd = point;
+      } else {
+        _curve.add(point);
+        _lengths.add(0.0);
+        _bezierStart = point;
+      }
+      return;
+    }
+    if (!_hasMoved &&
+        (point.toOffset() - _points.first.toOffset()).distanceSquared >= 0.25) {
+      _hasMoved = true;
+    }
+    if (n < 3) return;
+    final control = _points[n - 2];
+    final end = _lerp(control, _points[n - 1], 0.5);
+    if (tool == InkToolKind.highlighter) {
+      _highlighterCommittedPath!.quadraticBezierTo(
+        control.x,
+        control.y,
+        end.x,
+        end.y,
+      );
+      _highlighterCommittedEnd = end;
+      _highlighterCommittedSegments++;
+    } else {
+      final start = _bezierStart!;
+      for (var j = 1; j <= 3; j++) {
+        final t = j / 3;
+        _appendCommittedCurvePoint(
+          _lerp(_lerp(start, control, t), _lerp(control, end, t), t),
+        );
+      }
+      _bezierStart = end;
+    }
+  }
+
+  void _appendCommittedCurvePoint(InkPoint point) {
+    final prev = _curve.last;
+    final delta = point.toOffset() - prev.toOffset();
+    final d = delta.distance;
+    if (d < 0.5 || !d.isFinite) return;
+    _curve.add(point);
+    _lengths.add(_lengths.last + d);
+    final dir = delta / d;
+    final segIdx = _directions.length;
+    _directions.add(dir);
+    final Offset tangent;
+    if (segIdx == 0) {
+      tangent = dir;
+    } else {
+      final sum = _directions[segIdx - 1] + dir;
+      tangent = sum.distanceSquared < 0.0001 ? dir : sum / sum.distance;
+    }
+    final normal =
+        Offset(-tangent.dy, tangent.dx) * _inkRadius(prev, tool, baseWidth);
+    _fullNormals.add(normal);
+    final prevOffset = prev.toOffset();
+    _interiorLeft.add(prevOffset + normal);
+    _interiorRight.add(prevOffset - normal);
+  }
+
+  @override
+  void paint(
+    Canvas canvas, {
+    required Color color,
+    required double opacity,
+    required bool isLightSurface,
+    bool predictTip = true,
+  }) {
+    if (_points.isEmpty || tool == InkToolKind.eraser || baseWidth <= 0) return;
+    final paint = _buildInkPaint(
+      tool: tool,
+      color: color,
+      opacity: opacity,
+      isLightSurface: isLightSurface,
+    );
+    if (tool == InkToolKind.highlighter) {
+      _paintHighlighter(canvas, paint, predictTip);
+      return;
+    }
+    _paintRibbon(canvas, paint, predictTip);
+  }
+
+  void _paintHighlighter(Canvas canvas, Paint paint, bool predictTip) {
+    final tip = predictTip ? _predictInkTip(_points) : null;
+    final first = _points.first;
+    if (!_hasMoved &&
+        (tip == null ||
+            (tip.toOffset() - first.toOffset()).distanceSquared < 0.25)) {
+      canvas.drawCircle(
+        first.toOffset(),
+        _inkRadius(first, tool, baseWidth),
+        paint,
+      );
+      return;
+    }
+    final strokePaint = paint
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.butt
+      ..strokeJoin = StrokeJoin.round
+      ..strokeWidth = baseWidth;
+    if (_highlighterCommittedSegments > 0) {
+      canvas.drawPath(_highlighterCommittedPath!, strokePaint);
+    }
+    final tailStart = _highlighterCommittedEnd!;
+    final tailPath = Path()..moveTo(tailStart.x, tailStart.y);
+    if (tip != null) {
+      final control = _points.last;
+      final end = _lerp(control, tip, 0.5);
+      tailPath
+        ..quadraticBezierTo(control.x, control.y, end.x, end.y)
+        ..lineTo(tip.x, tip.y);
+    } else {
+      tailPath.lineTo(_points.last.x, _points.last.y);
+    }
+    canvas.drawPath(tailPath, strokePaint);
+  }
+
+  void _paintRibbon(Canvas canvas, Paint paint, bool predictTip) {
+    final tip = predictTip ? _predictInkTip(_points) : null;
+    final first = _points.first;
+    if (!_hasMoved &&
+        (tip == null ||
+            (tip.toOffset() - first.toOffset()).distanceSquared < 0.25)) {
+      canvas.drawCircle(
+        first.toOffset(),
+        _inkRadius(first, tool, baseWidth),
+        paint,
+      );
+      return;
+    }
+    final tailCurve = <InkPoint>[];
+    final tailLengths = <double>[];
+    var lastPt = _curve.last;
+    var lastLen = _lengths.last;
+    void appendTail(InkPoint point) {
+      final d = (point.toOffset() - lastPt.toOffset()).distance;
+      if (d < 0.5 || !d.isFinite) return;
+      lastPt = point;
+      lastLen += d;
+      tailCurve.add(point);
+      tailLengths.add(lastLen);
+    }
+
+    if (tip != null) {
+      final start = _bezierStart!;
+      final control = _points.last;
+      final end = _lerp(control, tip, 0.5);
+      for (var j = 1; j <= 3; j++) {
+        final t = j / 3;
+        appendTail(
+          _lerp(_lerp(start, control, t), _lerp(control, end, t), t),
+        );
+      }
+      appendTail(tip);
+    } else {
+      appendTail(_points.last);
+    }
+    final total = lastLen;
+    if (total < 0.5) {
+      canvas.drawCircle(
+        first.toOffset(),
+        _inkRadius(first, tool, baseWidth),
+        paint,
+      );
+      return;
+    }
+
+    final pen = tool == InkToolKind.pen;
+    final entry = pen ? math.min(28.0, total * 0.12) : total * 0.06;
+    final exit = pen ? math.min(36.0, total * 0.18) : total * 0.06;
+    final committedTotal = _lengths.last;
+    final committedExitStart =
+        committedTotal -
+        (pen ? math.min(36.0, committedTotal * 0.18) : committedTotal * 0.06);
+
+    if (paint.color.a >= 0.999) {
+      if (pen) {
+        if (_committedStart < 0 && committedTotal >= 28.0 / 0.12) {
+          final startIdx = _findFirstIndexAtOrAfter(28.0);
+          if (startIdx >= 1 && _lengths[startIdx] <= committedExitStart) {
+            _committedStart = startIdx;
+            _committedEnd = startIdx;
+            _committedBodyPath = Path();
+            _cachedEntryPath = _buildEntryPath(startIdx, 28.0, true);
+          }
+        }
+      } else {
+        if (_committedStart < 0 || entry > _lengths[_committedStart]) {
+          final startIdx = _findFirstIndexAtOrAfter(
+            math.max(entry * 2.0, 24.0),
+          );
+          if (startIdx >= 1 && _lengths[startIdx] <= committedExitStart) {
+            _committedStart = startIdx;
+            _committedEnd = startIdx;
+            _committedBodyPath = Path();
+          } else {
+            _committedStart = -1;
+            _committedEnd = -1;
+            _committedBodyPath = null;
+          }
+        }
+      }
+
+      if (_committedBodyPath != null && _committedStart >= 1) {
+        var nextEnd = _committedEnd;
+        while (nextEnd + 1 < _fullNormals.length &&
+            _lengths[nextEnd + 1] <= committedExitStart) {
+          nextEnd++;
+        }
+        if (nextEnd > _committedEnd) {
+          final body = _committedBodyPath!;
+          final firstL = _interiorLeft[_committedEnd];
+          body.moveTo(firstL.dx, firstL.dy);
+          for (var i = _committedEnd + 1; i <= nextEnd; i++) {
+            final l = _interiorLeft[i];
+            body.lineTo(l.dx, l.dy);
+          }
+          for (var i = nextEnd; i >= _committedEnd; i--) {
+            final r = _interiorRight[i];
+            body.lineTo(r.dx, r.dy);
+          }
+          body.close();
+          _committedEnd = nextEnd;
+        }
+        if (_committedEnd > _committedStart) {
+          final fillPaint = paint..style = PaintingStyle.fill;
+          final entryPath =
+              _cachedEntryPath ?? _buildEntryPath(_committedStart, entry, pen);
+          canvas.drawPath(entryPath, fillPaint);
+          canvas.drawPath(_committedBodyPath!, fillPaint);
+          canvas.drawPath(
+            _buildExitPath(
+              _committedEnd,
+              tailCurve,
+              tailLengths,
+              total,
+              exit,
+              pen,
+            ),
+            fillPaint,
+          );
+          return;
+        }
+      }
+    }
+
+    canvas.drawPath(
+      _buildUnifiedRibbonPath(tailCurve, tailLengths, total, entry, exit, pen),
+      paint..style = PaintingStyle.fill,
+    );
+  }
+
+  int _findFirstIndexAtOrAfter(double targetLength) {
+    final limit = _fullNormals.length;
+    for (var i = 1; i < limit; i++) {
+      if (_lengths[i] >= targetLength) return i;
+    }
+    return -1;
+  }
+
+  Path _buildEntryPath(int endIdx, double entry, bool pen) {
+    final leftPts = <Offset>[], rightPts = <Offset>[];
+    final stops = [entry / 3, entry * 2 / 3, entry];
+    var stop = 0;
+    for (var i = 0; i < endIdx; i++) {
+      final a = _curve[i];
+      final b = _curve[i + 1];
+      final lenA = _lengths[i];
+      final lenB = _lengths[i + 1];
+      final scale = lenA < entry
+          ? 1 - (pen ? 0.62 : 0.22) * _easeTaper(1 - lenA / entry)
+          : 1.0;
+      final normal = _fullNormals[i] * scale;
+      final aOffset = a.toOffset();
+      leftPts.add(aOffset + normal);
+      rightPts.add(aOffset - normal);
+      final span = lenB - lenA;
+      final direction = _directions[i];
+      while (stop < stops.length && stops[stop] <= lenB) {
+        final d = stops[stop++];
+        if (d > lenA && d < lenB) {
+          final pt = _lerp(a, b, (d - lenA) / span);
+          final stopScale = d < entry
+              ? 1 - (pen ? 0.62 : 0.22) * _easeTaper(1 - d / entry)
+              : 1.0;
+          final stopNormal =
+              Offset(-direction.dy, direction.dx) *
+              (_inkRadius(pt, tool, baseWidth) * stopScale);
+          final ptOffset = pt.toOffset();
+          leftPts.add(ptOffset + stopNormal);
+          rightPts.add(ptOffset - stopNormal);
+        }
+      }
+    }
+    leftPts.add(_interiorLeft[endIdx]);
+    rightPts.add(_interiorRight[endIdx]);
+    final path = Path()..addPolygon(leftPts, false);
+    for (var i = rightPts.length - 1; i >= 0; i--) {
+      path.lineTo(rightPts[i].dx, rightPts[i].dy);
+    }
+    final r = (leftPts.first - rightPts.first).distance / 2;
+    path.arcToPoint(leftPts.first, radius: Radius.circular(r), clockwise: false);
+    return path..close();
+  }
+
+  Path _buildExitPath(
+    int startIdx,
+    List<InkPoint> tailCurve,
+    List<double> tailLengths,
+    double total,
+    double exit,
+    bool pen,
+  ) {
+    final leftPts = <Offset>[], rightPts = <Offset>[];
+    final stops = [total - exit, total - exit * 2 / 3, total - exit / 3];
+    var stop = 0;
+    final committedLen = _curve.length;
+    final totalCount = committedLen + tailCurve.length;
+    InkPoint ptAt(int idx) =>
+        idx < committedLen ? _curve[idx] : tailCurve[idx - committedLen];
+    double lenAt(int idx) =>
+        idx < committedLen ? _lengths[idx] : tailLengths[idx - committedLen];
+    Offset? previous = startIdx > 0 ? _directions[startIdx - 1] : null;
+    for (var i = startIdx; i < totalCount - 1; i++) {
+      final a = ptAt(i);
+      final b = ptAt(i + 1);
+      final lenA = lenAt(i);
+      final lenB = lenAt(i + 1);
+      final span = lenB - lenA;
+      final direction = i < _directions.length
+          ? _directions[i]
+          : (b.toOffset() - a.toOffset()) / span;
+      final scale = 1 - (pen ? 0.82 : 0.22) * _easeTaper(1 - (total - lenA) / exit);
+      final Offset normal;
+      if (i < _fullNormals.length) {
+        normal = _fullNormals[i] * scale;
+      } else {
+        final sum = (previous ?? direction) + direction;
+        final tangent =
+            sum.distanceSquared < 0.0001 ? direction : sum / sum.distance;
+        normal =
+            Offset(-tangent.dy, tangent.dx) *
+            (_inkRadius(a, tool, baseWidth) * scale);
+      }
+      final aOffset = a.toOffset();
+      leftPts.add(aOffset + normal);
+      rightPts.add(aOffset - normal);
+      while (stop < stops.length && stops[stop] <= lenB) {
+        final d = stops[stop++];
+        if (d > lenA && d < lenB) {
+          final pt = _lerp(a, b, (d - lenA) / span);
+          final stopScale =
+              1 - (pen ? 0.82 : 0.22) * _easeTaper(1 - (total - d) / exit);
+          final stopNormal =
+              Offset(-direction.dy, direction.dx) *
+              (_inkRadius(pt, tool, baseWidth) * stopScale);
+          final ptOffset = pt.toOffset();
+          leftPts.add(ptOffset + stopNormal);
+          rightPts.add(ptOffset - stopNormal);
+        }
+      }
+      previous = direction;
+    }
+    final lastPt = ptAt(totalCount - 1);
+    final endScale = 1 - (pen ? 0.82 : 0.22) * _easeTaper(1.0);
+    final endDir = previous!;
+    final endNormal =
+        Offset(-endDir.dy, endDir.dx) *
+        (_inkRadius(lastPt, tool, baseWidth) * endScale);
+    final lastOffset = lastPt.toOffset();
+    leftPts.add(lastOffset + endNormal);
+    rightPts.add(lastOffset - endNormal);
+
+    final path = Path()..addPolygon(leftPts, false);
+    final r = (rightPts.last - leftPts.last).distance / 2;
+    path.arcToPoint(rightPts.last, radius: Radius.circular(r), clockwise: false);
+    for (var i = rightPts.length - 2; i >= 0; i--) {
+      path.lineTo(rightPts[i].dx, rightPts[i].dy);
+    }
+    return path..close();
+  }
+
+  Path _buildUnifiedRibbonPath(
+    List<InkPoint> tailCurve,
+    List<double> tailLengths,
+    double total,
+    double entry,
+    double exit,
+    bool pen,
+  ) {
+    final leftPts = <Offset>[], rightPts = <Offset>[];
+    final stops = [
+      entry / 3,
+      entry * 2 / 3,
+      entry,
+      total - exit,
+      total - exit * 2 / 3,
+      total - exit / 3,
+    ];
+    var stop = 0;
+    final committedLen = _curve.length;
+    final totalCount = committedLen + tailCurve.length;
+    InkPoint ptAt(int idx) =>
+        idx < committedLen ? _curve[idx] : tailCurve[idx - committedLen];
+    double lenAt(int idx) =>
+        idx < committedLen ? _lengths[idx] : tailLengths[idx - committedLen];
+
+    void addInterpolatedOutline(InkPoint point, double d, Offset tangent) {
+      final scale = d < entry
+          ? 1 - (pen ? 0.62 : 0.22) * _easeTaper(1 - d / entry)
+          : 1 - (pen ? 0.82 : 0.22) * _easeTaper(1 - (total - d) / exit);
+      final normal =
+          Offset(-tangent.dy, tangent.dx) *
+          (_inkRadius(point, tool, baseWidth) * scale);
+      final offset = point.toOffset();
+      leftPts.add(offset + normal);
+      rightPts.add(offset - normal);
+    }
+
+    Offset? previous;
+    for (var i = 0; i < totalCount - 1; i++) {
+      final a = ptAt(i);
+      final b = ptAt(i + 1);
+      final lenA = lenAt(i);
+      final lenB = lenAt(i + 1);
+      final span = lenB - lenA;
+      final direction = i < _directions.length
+          ? _directions[i]
+          : (b.toOffset() - a.toOffset()) / span;
+      if (i < _fullNormals.length) {
+        final scale = lenA < entry
+            ? 1 - (pen ? 0.62 : 0.22) * _easeTaper(1 - lenA / entry)
+            : 1 - (pen ? 0.82 : 0.22) * _easeTaper(1 - (total - lenA) / exit);
+        final normal = _fullNormals[i] * scale;
+        final offset = a.toOffset();
+        leftPts.add(offset + normal);
+        rightPts.add(offset - normal);
+      } else {
+        final sum = (previous ?? direction) + direction;
+        addInterpolatedOutline(
+          a,
+          lenA,
+          sum.distanceSquared < 0.0001 ? direction : sum / sum.distance,
+        );
+      }
+      while (stop < stops.length && stops[stop] <= lenB) {
+        final d = stops[stop++];
+        if (d > lenA && d < lenB) {
+          addInterpolatedOutline(_lerp(a, b, (d - lenA) / span), d, direction);
+        }
+      }
+      previous = direction;
+    }
+    addInterpolatedOutline(ptAt(totalCount - 1), total, previous!);
+
+    final path = Path()..addPolygon(leftPts, false);
+    void cap(Offset from, Offset to) {
+      final r = (to - from).distance / 2;
+      path.arcToPoint(to, radius: Radius.circular(r), clockwise: false);
+    }
+
+    cap(leftPts.last, rightPts.last);
+    for (var i = rightPts.length - 2; i >= 0; i--) {
+      path.lineTo(rightPts[i].dx, rightPts[i].dy);
+    }
+    cap(rightPts.first, leftPts.first);
+    return path..close();
+  }
+}
+
+final _savedStrokeGeometryCache = Expando<CachedInkStrokeGeometry>();
+
+CachedInkStrokeGeometry? _cachedSavedGeometry(MindInkStroke s) {
+  if (s.points.isEmpty || s.tool == InkToolKind.eraser || s.strokeWidth <= 0) {
+    return null;
+  }
+  final cached = _savedStrokeGeometryCache[s];
+  if (cached != null) return cached;
+  final built = buildInkStrokeGeometry(
+    points: s.points,
+    tool: s.tool,
+    baseWidth: s.strokeWidth,
+  );
+  if (built != null) {
+    _savedStrokeGeometryCache[s] = built;
+  }
+  return built;
+}
+
+void _paintCachedSaved(
   Canvas canvas,
   MindInkStroke s,
-  List<InkPoint> points,
-  bool dark, {
-  double? pdfWidth,
-}) {
-  paintInkStrokePolyline(
-    canvas,
-    points: points,
+  CachedInkStrokeGeometry geometry,
+  bool dark,
+) {
+  final paint = _buildInkPaint(
     tool: s.tool,
     color: StylusController.resolveDisplayColor(
       s.colorHex,
       isDark: dark,
       tool: s.tool,
     ),
-    isLightSurface: !dark,
-    baseWidth: pdfWidth == null
-        ? s.strokeWidth
-        : effectivePdfStrokeWidth(s.strokeWidth, pdfWidth),
     opacity: s.opacity,
+    isLightSurface: !dark,
   );
+  _drawInkGeometry(canvas, geometry, paint);
 }
 
 class MindInkLayerPainter extends CustomPainter {
@@ -271,6 +905,7 @@ class MindInkLayerPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (!visible || strokes.isEmpty) return;
+    final clipBounds = canvas.getLocalClipBounds();
     final root = layout.nodeRects[rootNodeId]?.center ?? Offset.zero;
     for (final s in strokes) {
       if (s.scope == InkStrokeScope.pdfPage) continue;
@@ -278,10 +913,13 @@ class MindInkLayerPainter extends CustomPainter {
           ? root
           : layout.nodeRects[s.anchorNodeId]?.topLeft;
       if (origin == null) continue;
+      final geometry = _cachedSavedGeometry(s);
+      if (geometry == null) continue;
       final offset = origin - worldOrigin;
+      if (!geometry.bounds.shift(offset).overlaps(clipBounds)) continue;
       canvas.save();
       canvas.translate(offset.dx, offset.dy);
-      _paintSaved(canvas, s, s.points, isDark);
+      _paintCachedSaved(canvas, s, geometry, isDark);
       canvas.restore();
     }
   }
@@ -341,16 +979,26 @@ class ActiveStylusOverlayPainter extends CustomPainter {
         canvas.save();
         canvas.translate(start.dx, start.dy);
         canvas.scale(cameraScale);
-        paintInkStrokePolyline(
-          canvas,
-          points: stroke.points,
-          tool: stroke.tool,
-          color: stroke.color,
-          baseWidth: stroke.strokeWidth,
-          opacity: stroke.opacity,
-          predictTip: true,
-          isLightSurface: !isDark,
-        );
+        if (stroke.tessellator case final tessellator?) {
+          tessellator.paint(
+            canvas,
+            color: stroke.color,
+            opacity: stroke.opacity,
+            isLightSurface: !isDark,
+            predictTip: true,
+          );
+        } else {
+          paintInkStrokePolyline(
+            canvas,
+            points: stroke.points,
+            tool: stroke.tool,
+            color: stroke.color,
+            baseWidth: stroke.strokeWidth,
+            opacity: stroke.opacity,
+            predictTip: true,
+            isLightSurface: !isDark,
+          );
+        }
         canvas.restore();
       }
     }
@@ -509,6 +1157,8 @@ class _PdfPageInkOverlayState extends State<PdfPageInkOverlay> {
   final _points = <InkPoint>[];
   final _hits = <String>{};
   final _paths = Map<MindInkStroke, List<Offset>>.identity();
+  final _pdfGeometryCache = _PdfStrokeGeometryCache();
+  IncrementalInkStrokeTessellator? _liveTessellator;
   Timer? _palmGuard;
   Size? _decoded;
   int? _pointer;
@@ -583,6 +1233,7 @@ class _PdfPageInkOverlayState extends State<PdfPageInkOverlay> {
   void dispose() {
     _resetDuringBuild(_controller);
     _palmGuard?.cancel();
+    _pdfGeometryCache.clear();
     _preview.dispose();
     super.dispose();
   }
@@ -600,6 +1251,7 @@ class _PdfPageInkOverlayState extends State<PdfPageInkOverlay> {
     _points.clear();
     _paths.clear();
     _hits.clear();
+    _liveTessellator = null;
     _preview.value = const [];
   }
 
@@ -648,6 +1300,12 @@ class _PdfPageInkOverlayState extends State<PdfPageInkOverlay> {
     _hex = c?.activeStrokeColorHex ?? '#2563EB';
     _width = c?.activeStrokeWidth ?? 3;
     _opacity = c?.activeStrokeOpacity ?? 1;
+    _liveTessellator = _tool == InkToolKind.eraser
+        ? null
+        : IncrementalInkStrokeTessellator(
+            tool: _tool,
+            baseWidth: effectivePdfStrokeWidth(_width, rect.width),
+          );
     c?.setActivelyDrawing(true);
     _sample(e);
   }
@@ -661,6 +1319,7 @@ class _PdfPageInkOverlayState extends State<PdfPageInkOverlay> {
     }
     if (_pen && _eraser(e) && _tool != InkToolKind.eraser) {
       _points.clear();
+      _liveTessellator = null;
       _tool = InkToolKind.eraser;
     }
     if (_rect.isEmpty) return;
@@ -672,12 +1331,15 @@ class _PdfPageInkOverlayState extends State<PdfPageInkOverlay> {
     final prev = _points.lastOrNull?.toOffset();
     if (prev == at) return;
     // 抬笔回到实际终点，不采纳离屏时归零的硬件压感。
-    _points.add(
-      e is PointerUpEvent || _tool == InkToolKind.eraser
-          ? InkPoint(at.dx, at.dy, p: _points.lastOrNull?.p ?? 0.5)
-          : _smoother.sampleFromEvent(e, at),
-    );
-    if (_tool == InkToolKind.eraser) _collect(prev ?? at, at);
+    final point = e is PointerUpEvent || _tool == InkToolKind.eraser
+        ? InkPoint(at.dx, at.dy, p: _points.lastOrNull?.p ?? 0.5)
+        : _smoother.sampleFromEvent(e, at);
+    _points.add(point);
+    if (_tool == InkToolKind.eraser) {
+      _collect(prev ?? at, at);
+    } else {
+      _liveTessellator?.addPoint(point);
+    }
     // 只换只读视图，避免每次采样复制整条轨迹。
     _preview.value = UnmodifiableListView(_points);
   }
@@ -776,6 +1438,8 @@ class _PdfPageInkOverlayState extends State<PdfPageInkOverlay> {
           constraints.biggest,
           widget.imageNaturalSize ?? _decoded,
         );
+        final pageStrokes = _strokes.toList();
+        _pdfGeometryCache.sync(rect, pageStrokes);
         return Listener(
           behavior: HitTestBehavior.opaque,
           onPointerDown: (e) => _down(e, rect),
@@ -790,7 +1454,7 @@ class _PdfPageInkOverlayState extends State<PdfPageInkOverlay> {
               if (_controller?.inkVisible != false) ...[
                 RepaintBoundary(
                   child: CustomPaint(
-                    painter: _PagePainter(rect, _strokes.toList()),
+                    painter: _PagePainter(rect, pageStrokes, _pdfGeometryCache),
                   ),
                 ),
                 RepaintBoundary(
@@ -808,6 +1472,7 @@ class _PdfPageInkOverlayState extends State<PdfPageInkOverlay> {
                         ),
                         _width,
                         _opacity,
+                        _liveTessellator,
                       ),
                     ),
                   ),
@@ -824,23 +1489,57 @@ class _PdfPageInkOverlayState extends State<PdfPageInkOverlay> {
 InkPoint _pixel(InkPoint p, Rect r) =>
     InkPoint(r.left + p.x * r.width, r.top + p.y * r.height, p: p.p);
 
+class _PdfStrokeGeometryCache {
+  Rect _rect = Rect.zero;
+  final _entries = Map<MindInkStroke, CachedInkStrokeGeometry?>.identity();
+
+  void sync(Rect rect, List<MindInkStroke> strokes) {
+    if (_rect != rect) {
+      _rect = rect;
+      _entries.clear();
+      return;
+    }
+    if (_entries.isEmpty) return;
+    final active = Set<MindInkStroke>.identity()..addAll(strokes);
+    _entries.removeWhere((stroke, _) => !active.contains(stroke));
+  }
+
+  CachedInkStrokeGeometry? resolve(MindInkStroke stroke, Rect rect) {
+    if (_rect != rect) {
+      _rect = rect;
+      _entries.clear();
+    }
+    if (_entries.containsKey(stroke)) return _entries[stroke];
+    final pixelPoints = [for (final p in stroke.points) _pixel(p, rect)];
+    final geometry = buildInkStrokeGeometry(
+      points: pixelPoints,
+      tool: stroke.tool,
+      baseWidth: effectivePdfStrokeWidth(stroke.strokeWidth, rect.width),
+    );
+    _entries[stroke] = geometry;
+    return geometry;
+  }
+
+  void clear() {
+    _rect = Rect.zero;
+    _entries.clear();
+  }
+}
+
 class _PagePainter extends CustomPainter {
-  const _PagePainter(this.rect, this.strokes);
+  const _PagePainter(this.rect, this.strokes, this.cache);
   final Rect rect;
   final List<MindInkStroke> strokes;
+  final _PdfStrokeGeometryCache cache;
 
   @override
   void paint(Canvas canvas, Size size) {
     canvas.save();
     canvas.clipRect(rect);
     for (final s in strokes) {
-      _paintSaved(
-        canvas,
-        s,
-        [for (final p in s.points) _pixel(p, rect)],
-        false,
-        pdfWidth: rect.width,
-      );
+      final geometry = cache.resolve(s, rect);
+      if (geometry == null) continue;
+      _paintCachedSaved(canvas, s, geometry, false);
     }
     canvas.restore();
   }
@@ -858,12 +1557,14 @@ class _PreviewPainter extends CustomPainter {
     this.color,
     this.width,
     this.opacity,
+    this.tessellator,
   );
   final Rect rect;
   final List<InkPoint> points;
   final InkToolKind tool;
   final Color color;
   final double width, opacity;
+  final IncrementalInkStrokeTessellator? tessellator;
   @override
   void paint(Canvas canvas, Size size) {
     if (points.isEmpty) return;
@@ -876,16 +1577,31 @@ class _PreviewPainter extends CustomPainter {
         _line(const Color(0xffb76b70)),
       );
     } else {
-      paintInkStrokePolyline(
-        canvas,
-        points: points,
-        tool: tool,
-        color: color,
-        baseWidth: effectivePdfStrokeWidth(width, rect.width),
-        isLightSurface: true,
-        predictTip: true,
-        opacity: opacity,
-      );
+      final effectiveWidth = effectivePdfStrokeWidth(width, rect.width);
+      final live = tessellator;
+      if (live != null &&
+          live.tool == tool &&
+          live.baseWidth == effectiveWidth &&
+          !live.isEmpty) {
+        live.paint(
+          canvas,
+          color: color,
+          opacity: opacity,
+          isLightSurface: true,
+          predictTip: true,
+        );
+      } else {
+        paintInkStrokePolyline(
+          canvas,
+          points: points,
+          tool: tool,
+          color: color,
+          baseWidth: effectiveWidth,
+          isLightSurface: true,
+          predictTip: true,
+          opacity: opacity,
+        );
+      }
     }
     canvas.restore();
   }
