@@ -2906,7 +2906,7 @@ def build_handler_class(
 
             err_match = ADMIN_ERROR_FP_PATH_PATTERN.match(path)
             if err_match:
-                self._handle_admin_error_detail(err_match.group(1))
+                self._handle_admin_error_detail(err_match.group(1), query)
                 return
 
             if path.startswith("/api/share/files/"):
@@ -4258,14 +4258,23 @@ def build_handler_class(
             )
             self._send_json(HTTPStatus.OK, {"ok": True, **data})
 
-        def _handle_admin_error_detail(self, fingerprint: str) -> None:
+        def _handle_admin_error_detail(
+            self,
+            fingerprint: str,
+            query: dict[str, list[str]] | None = None,
+        ) -> None:
             if self._read_admin_session() is None:
                 self._send_json(
                     HTTPStatus.UNAUTHORIZED,
                     {"ok": False, "error": "unauthorized"},
                 )
                 return
-            detail = telemetry.get_error_group_detail(fingerprint)
+            raw_include = ((query or {}).get("includeEventDetails") or [""])[0].strip().lower()
+            include_event_details = raw_include in {"1", "true"}
+            detail = telemetry.get_error_group_detail(
+                fingerprint,
+                include_event_details=include_event_details,
+            )
             if detail is None:
                 self._send_json(
                     HTTPStatus.NOT_FOUND,
