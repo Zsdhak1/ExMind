@@ -330,6 +330,7 @@ class TelemetryAndAdminHttpTest(unittest.TestCase):
         admin_token="",
         telemetry_rate_limit_per_min=60,
         admin_failure_tracker=None,
+        allow_legacy_native_oauth=False,
     ):
         cfg = OAuthConfig(
             client_id="cid_admin_test",
@@ -345,6 +346,7 @@ class TelemetryAndAdminHttpTest(unittest.TestCase):
             admin_password_hash=admin_password_hash,
             admin_token=admin_token,
             telemetry_rate_limit_per_min=telemetry_rate_limit_per_min,
+            allow_legacy_native_oauth=allow_legacy_native_oauth,
         )
         kw = {"telemetry_store": self.telemetry}
         if github_user_fetcher is not None:
@@ -606,6 +608,7 @@ class TelemetryAndAdminHttpTest(unittest.TestCase):
         server, base, cfg = self._start(
             admin_password_hash=pw_hash,
             admin_failure_tracker=tracker,
+            allow_legacy_native_oauth=True,
         )
         opener = _build_opener()
         try:
