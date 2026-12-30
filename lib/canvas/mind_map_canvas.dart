@@ -4237,19 +4237,41 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
               hw.isControlPressed ||
               hw.isMetaPressed;
           if (zoomByWheel) {
-            if (event.scrollDelta.dy != 0) {
-              final factor = event.scrollDelta.dy < 0 ? 1.1 : 1 / 1.1;
-              _setScale(_scale * factor, event.localPosition);
-            }
+            if (event.scrollDelta.dy == 0) return;
           } else {
-            final delta = event.scrollDelta;
-            final panDelta = hw.isShiftPressed && delta.dx == 0
-                ? Offset(-delta.dy, 0)
-                : Offset(-delta.dx, -delta.dy);
-            _camera.panBy(panDelta);
+            if (event.scrollDelta == Offset.zero) return;
           }
+          GestureBinding.instance.pointerSignalResolver.register(
+            event,
+            (resolvedEvent) {
+              if (!mounted || resolvedEvent is! PointerScrollEvent) return;
+              final hwNow = HardwareKeyboard.instance;
+              final zoomNow =
+                  widget.controller.canvasWheelMode == CanvasWheelMode.zoom ||
+                  hwNow.isControlPressed ||
+                  hwNow.isMetaPressed;
+              if (zoomNow) {
+                final dy = resolvedEvent.scrollDelta.dy;
+                if (dy == 0) return;
+                final factor = dy < 0 ? 1.1 : 1 / 1.1;
+                _setScale(_scale * factor, resolvedEvent.localPosition);
+              } else {
+                final delta = resolvedEvent.scrollDelta;
+                final panDelta = hwNow.isShiftPressed && delta.dx == 0
+                    ? Offset(-delta.dy, 0)
+                    : Offset(-delta.dx, -delta.dy);
+                _camera.panBy(panDelta);
+              }
+            },
+          );
         } else if (event is PointerScaleEvent) {
-          _setScale(_scale * event.scale, event.localPosition);
+          GestureBinding.instance.pointerSignalResolver.register(
+            event,
+            (resolvedEvent) {
+              if (!mounted || resolvedEvent is! PointerScaleEvent) return;
+              _setScale(_scale * resolvedEvent.scale, resolvedEvent.localPosition);
+            },
+          );
         }
       },
       onPointerPanZoomStart: (event) {
