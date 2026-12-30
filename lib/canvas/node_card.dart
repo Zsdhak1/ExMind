@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:aether_ui/aether_ui.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -67,6 +68,10 @@ enum NodeContextAction {
   resetToAutoLayout,
   delete,
 }
+
+/// 胶囊节点最大圆角半径：单行节点保持完整半圆胶囊，展开长备注或变高时封顶，防止畸变成圆把四角按钮挤出底色。
+const double kNodeCapsuleMaxCornerRadius =
+    NodeShapeGeometry.capsuleMaxCornerRadius;
 
 /// 单个思维导图节点卡片：支持 9 种节点形状、独立填充/边框、编号、对齐、
 /// Markdown 富文本渲染与多行 IME 安全行内编辑。
@@ -204,6 +209,10 @@ class _NodeCardState extends State<NodeCard> {
 
   TextEditingController? _textController;
   FocusNode? _focusNode;
+  ScrollController? _inlineNoteScrollController;
+
+  ScrollController _ensureInlineNoteScrollController() =>
+      _inlineNoteScrollController ??= ScrollController();
   bool Function(MdInlineFormat format)? _activeApplyInlineFormat;
   bool Function()? _activeCommitAndAddChild;
   bool _editFinalized = false;
@@ -461,6 +470,8 @@ class _NodeCardState extends State<NodeCard> {
   @override
   void dispose() {
     _teardownEditor();
+    _inlineNoteScrollController?.dispose();
+    _inlineNoteScrollController = null;
     super.dispose();
   }
 
@@ -551,15 +562,6 @@ class _NodeCardState extends State<NodeCard> {
         !isExpandedCallout &&
         (widget.node.isNoteExpanded || widget.canvasStyle.showAllNotes);
 
-    final (shapePadX, shapePadY) = switch (shape) {
-      NodeShape.diamond => (16.0, 10.0),
-      NodeShape.hexagon => (12.0, 2.0),
-      NodeShape.parallelogram => (12.0, 1.0),
-      NodeShape.ellipse => (9.0, 3.0),
-      NodeShape.capsule => (6.0, 1.0),
-      _ => (0.0, 0.0),
-    };
-
     final baseTextStyle = TextStyle(
       fontSize: fontSize,
       fontWeight: fontWeight,
@@ -617,22 +619,30 @@ class _NodeCardState extends State<NodeCard> {
           child: widget.isEditing
               ? ConstrainedBox(
                   constraints: const BoxConstraints(maxHeight: 280),
-                  child: SingleChildScrollView(
-                    child: TextField(
-                      controller: _textController,
-                      focusNode: _focusNode,
-                      autofocus: true,
-                      minLines: 1,
-                      maxLines: null,
-                      keyboardType: TextInputType.multiline,
-                      textInputAction: TextInputAction.newline,
-                      textAlign: textAlign,
-                      style: baseTextStyle.copyWith(height: 1.35),
-                      cursorColor: isSolid ? textColor : scheme.primary,
-                      decoration: const InputDecoration(
-                        isDense: true,
-                        border: InputBorder.none,
-                        contentPadding: EdgeInsets.zero,
+                  child: Listener(
+                    onPointerSignal: (event) {
+                      if (event is PointerScrollEvent) {
+                        GestureBinding.instance.pointerSignalResolver
+                            .register(event, (_) {});
+                      }
+                    },
+                    child: SingleChildScrollView(
+                      child: TextField(
+                        controller: _textController,
+                        focusNode: _focusNode,
+                        autofocus: true,
+                        minLines: 1,
+                        maxLines: null,
+                        keyboardType: TextInputType.multiline,
+                        textInputAction: TextInputAction.newline,
+                        textAlign: textAlign,
+                        style: baseTextStyle.copyWith(height: 1.35),
+                        cursorColor: isSolid ? textColor : scheme.primary,
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          border: InputBorder.none,
+                          contentPadding: EdgeInsets.zero,
+                        ),
                       ),
                     ),
                   ),
@@ -750,112 +760,321 @@ class _NodeCardState extends State<NodeCard> {
             widget.node.kind == NodeKind.checklist ||
             widget.node.kind == NodeKind.code);
 
-    final innerBody = Padding(
-      padding: EdgeInsets.symmetric(
-        horizontal: isRichNonEditing
-            ? 10.0
-            : (isRoot ? 14.0 : 11.0) + shapePadX + 2.2,
-        vertical: isRichNonEditing
-            ? 8.0
-            : (hasFooterMeta ? 6.0 : 8.0) + shapePadY + 2.2,
-      ),
-      child: Column(
-        mainAxisSize: widget.isEditing ? MainAxisSize.min : MainAxisSize.max,
-        mainAxisAlignment: MainAxisAlignment.center,
+    final harness = widget.node.harness;
+    final minCardH = math.max(
+      0.0,
+      (widget.minEditHeight ?? 0.0) - (harness != null ? 28.0 : 0.0),
+    );
+
+    final useEllipseBandedLayout = shape == NodeShape.ellipse &&
+        !isRichNonEditing &&
+        !widget.isEditing &&
+        showInlineNote;
+
+    final Widget innerBody;
+    if (useEllipseBandedLayout) {
+      final hasTitlePrefix = widget.node.isTask ||
+          widget.node.isDeliverable ||
+          (widget.numberLabel != null && widget.numberLabel!.isNotEmpty) ||
+          (style.emoji != null && style.emoji!.isNotEmpty);
+      final resolvedTitleAlign = style.textAlign == null
+          ? (hasTitlePrefix ? TextAlign.left : TextAlign.center)
+          : textAlign;
+      final ellipseTitleChild = Row(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (widget.isEditing)
-            primaryBody
-          else if (richNeedsExpand)
-            Expanded(child: primaryBody)
-          else
-            Flexible(child: primaryBody),
-          if (showInlineNote) ...[
-            const SizedBox(height: kNodeInlineNoteTopGap),
-            Container(
-              key: ValueKey('node_inline_note_${widget.node.id}'),
-              width: double.infinity,
-              constraints: const BoxConstraints(
-                maxHeight: kNodeInlineNoteMaxHeight +
-                    kNodeInlineNotePadV * 2 +
-                    kNodeInlineNoteBorderChrome,
-              ),
-              decoration: BoxDecoration(
-                color: isSolid
-                    ? Colors.black.withValues(alpha: 0.14)
-                    : (isDark
-                        ? scheme.surfaceContainerHighest.withValues(alpha: 0.45)
-                        : scheme.surfaceContainerLowest.withValues(alpha: 0.86)),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(
-                  color: isSolid
-                      ? textColor.withValues(alpha: 0.22)
-                      : scheme.outlineVariant.withValues(alpha: 0.42),
-                  width: 1,
-                ),
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(7),
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: kNodeInlineNotePadH,
-                    vertical: kNodeInlineNotePadV,
-                  ),
-                  child: MarkdownNodeContent(
-                    source: widget.node.note.trim(),
-                    baseStyle: TextStyle(
-                      fontSize: kNodeInlineNoteFontSize,
-                      fontWeight: FontWeight.w400,
-                      color: isSolid
-                          ? textColor.withValues(alpha: 0.92)
-                          : scheme.onSurface.withValues(alpha: 0.88),
-                      fontFamily: fontFamily,
-                      fontFamilyFallback: fontFallback,
-                    ),
-                    accentColor: isSolid ? textColor : accent,
-                    isInverted: isSolid,
-                    textAlign: TextAlign.left,
-                  ),
-                ),
+          if (widget.node.isTask) ...[
+            Padding(
+              padding: const EdgeInsets.only(top: 1.5),
+              child: _TaskCheckbox(
+                checked: widget.node.isDone,
+                accentColor: isSolid ? textColor : accent,
+                onTap: widget.onToggleDone,
               ),
             ),
+            const SizedBox(width: 7),
           ],
-          if (hasFooterMeta) ...[
-            const SizedBox(height: 5),
-            _NodeMetaRow(
-              nodeId: widget.node.id,
-              progress: widget.progress,
-              hasNote: widget.node.hasNote,
-              isNoteExpanded: showInlineNote,
-              isGlobalShowAllNotes: widget.canvasStyle.showAllNotes,
-              onToggleNoteExpanded: widget.onToggleNoteExpanded == null
-                  ? null
-                  : () {
-                      _lastTapAt = null;
-                      _handledSelectOnDown = false;
-                      widget.onToggleNoteExpanded!();
-                    },
-              attachmentCount: widget.node.attachments.length,
-              customPropCount: widget.node.customProps.length,
-              dueDate: widget.node.dueDate,
+          if (widget.node.isDeliverable) ...[
+            Padding(
+              padding: const EdgeInsets.only(top: 2.0),
+              child: AetherIcon(
+                AetherIcons.workspacePremium,
+                size: 13.5,
+                color: isSolid && fillColor.computeLuminance() > 0.55
+                    ? const Color(0xFFB45309)
+                    : const Color(0xFFD97706),
+              ),
+            ),
+            const SizedBox(width: 4.5),
+          ],
+          if (widget.numberLabel != null && widget.numberLabel!.isNotEmpty) ...[
+            Text(
+              widget.numberLabel!,
+              style: baseTextStyle.copyWith(
+                color: isSolid ? textColor.withValues(alpha: 0.9) : accent,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(width: 5),
+          ],
+          if (style.emoji != null && style.emoji!.isNotEmpty) ...[
+            Text(
+              style.emoji!,
+              style: TextStyle(fontSize: fontSize, height: 1.25),
+            ),
+            const SizedBox(width: 5),
+          ],
+          Flexible(
+            child: MarkdownNodeContent(
+              source: widget.node.title,
+              baseStyle: baseTextStyle,
+              accentColor: isSolid ? textColor : accent,
               isInverted: isSolid,
-              invertedFg: textColor,
-              accentColor: accent,
-              useWrap: _shouldWrapFooterMeta(
-                context,
-                isRichNonEditing: isRichNonEditing,
-                isRoot: isRoot,
-                shape: shape,
-                variant: variant,
-                shapePadX: shapePadX,
-                fontFamily: fontFamily,
-                fontFallback: fontFallback,
-              ),
+              textAlign: resolvedTitleAlign,
             ),
-          ],
+          ),
         ],
-      ),
-    );
+      );
+
+      final ellipseNoteScrollChild = KeyedSubtree(
+        key: ValueKey('node_inline_note_${widget.node.id}'),
+        child: Listener(
+          onPointerSignal: (event) {
+            if (event is! PointerScrollEvent) return;
+            final sc = _inlineNoteScrollController;
+            final canScroll = sc != null &&
+                sc.hasClients &&
+                sc.position.maxScrollExtent > 0;
+            if (widget.node.isNoteExpanded || canScroll) {
+              GestureBinding.instance.pointerSignalResolver
+                  .register(event, (_) {});
+            }
+          },
+          child: SingleChildScrollView(
+            controller: _ensureInlineNoteScrollController(),
+            padding: const EdgeInsets.symmetric(
+              horizontal: kNodeInlineNotePadH,
+              vertical: kNodeInlineNotePadV,
+            ),
+            child: MarkdownNodeContent(
+              source: widget.node.note.trim(),
+              baseStyle: TextStyle(
+                fontSize: kNodeInlineNoteFontSize,
+                fontWeight: FontWeight.w400,
+                color: isSolid
+                    ? textColor.withValues(alpha: 0.92)
+                    : scheme.onSurface.withValues(alpha: 0.88),
+                fontFamily: fontFamily,
+                fontFamilyFallback: fontFallback,
+              ),
+              accentColor: isSolid ? textColor : accent,
+              isInverted: isSolid,
+              textAlign: TextAlign.left,
+            ),
+          ),
+        ),
+      );
+
+      final ellipseFooterChild = _NodeMetaRow(
+        nodeId: widget.node.id,
+        progress: widget.progress,
+        hasNote: widget.node.hasNote,
+        isNoteExpanded: showInlineNote,
+        isGlobalShowAllNotes: widget.canvasStyle.showAllNotes,
+        onToggleNoteExpanded: widget.onToggleNoteExpanded == null
+            ? null
+            : () {
+                _lastTapAt = null;
+                _handledSelectOnDown = false;
+                widget.onToggleNoteExpanded!();
+              },
+        attachmentCount: widget.node.attachments.length,
+        customPropCount: widget.node.customProps.length,
+        dueDate: widget.node.dueDate,
+        isInverted: isSolid,
+        invertedFg: textColor,
+        accentColor: accent,
+        noteToggleFallbackBackdrop:
+            isSolid ? fillColor.withValues(alpha: 0.92) : null,
+      );
+
+      innerBody = _EllipseBandedCard(
+        noteFillColor: isSolid
+            ? Colors.black.withValues(alpha: 0.14)
+            : (isDark
+                ? scheme.surfaceContainerHighest.withValues(alpha: 0.45)
+                : scheme.surfaceContainerLowest.withValues(alpha: 0.86)),
+        noteBorderColor: isSolid
+            ? textColor.withValues(alpha: 0.24)
+            : scheme.outlineVariant.withValues(alpha: 0.46),
+        topGap: kNodeInlineNoteTopGap,
+        bottomGap: 5.0,
+        maxNoteHeight: kNodeInlineNoteMaxHeight +
+            kNodeInlineNotePadV * 2 +
+            kNodeInlineNoteBorderChrome,
+        children: [
+          ellipseTitleChild,
+          ellipseNoteScrollChild,
+          ellipseFooterChild,
+        ],
+      );
+    } else {
+      innerBody = LayoutBuilder(
+        builder: (context, constraints) {
+          final effectiveCardW =
+              constraints.hasBoundedWidth ? constraints.maxWidth : 220.0;
+          final effectiveCardH = constraints.hasBoundedHeight
+              ? constraints.maxHeight
+              : math.max(minCardH, 56.0);
+          final shapeInsets = NodeShapeGeometry.perSideInsets(
+            shape,
+            width: effectiveCardW,
+            height: effectiveCardH,
+          );
+          final basePadH =
+              isRichNonEditing ? 10.0 : (isRoot ? 14.0 : 11.0) + 2.2;
+          final basePadV =
+              isRichNonEditing ? 8.0 : (hasFooterMeta ? 6.0 : 8.0) + 2.2;
+          final content = Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: basePadH + shapeInsets.horizontal,
+              vertical: basePadV + shapeInsets.vertical,
+            ),
+            child: Column(
+              mainAxisSize:
+                  widget.isEditing ? MainAxisSize.min : MainAxisSize.max,
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (widget.isEditing)
+                  primaryBody
+                else if (richNeedsExpand)
+                  Expanded(child: primaryBody)
+                else
+                  Flexible(child: primaryBody),
+                if (showInlineNote) ...[
+                  const SizedBox(height: kNodeInlineNoteTopGap),
+                  Container(
+                    key: ValueKey('node_inline_note_${widget.node.id}'),
+                    width: double.infinity,
+                    constraints: const BoxConstraints(
+                      maxHeight: kNodeInlineNoteMaxHeight +
+                          kNodeInlineNotePadV * 2 +
+                          kNodeInlineNoteBorderChrome,
+                    ),
+                    decoration: BoxDecoration(
+                      color: isSolid
+                          ? Colors.black.withValues(alpha: 0.14)
+                          : (isDark
+                              ? scheme.surfaceContainerHighest
+                                  .withValues(alpha: 0.45)
+                              : scheme.surfaceContainerLowest
+                                  .withValues(alpha: 0.86)),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: isSolid
+                            ? textColor.withValues(alpha: 0.22)
+                            : scheme.outlineVariant.withValues(alpha: 0.42),
+                        width: 1,
+                      ),
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(7),
+                      child: Listener(
+                        onPointerSignal: (event) {
+                          if (event is! PointerScrollEvent) return;
+                          final sc = _inlineNoteScrollController;
+                          final canScroll = sc != null &&
+                              sc.hasClients &&
+                              sc.position.maxScrollExtent > 0;
+                          if (widget.node.isNoteExpanded || canScroll) {
+                            GestureBinding.instance.pointerSignalResolver
+                                .register(event, (_) {});
+                          }
+                        },
+                        child: SingleChildScrollView(
+                          controller: _ensureInlineNoteScrollController(),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: kNodeInlineNotePadH,
+                            vertical: kNodeInlineNotePadV,
+                          ),
+                          child: MarkdownNodeContent(
+                            source: widget.node.note.trim(),
+                            baseStyle: TextStyle(
+                              fontSize: kNodeInlineNoteFontSize,
+                              fontWeight: FontWeight.w400,
+                              color: isSolid
+                                  ? textColor.withValues(alpha: 0.92)
+                                  : scheme.onSurface.withValues(alpha: 0.88),
+                              fontFamily: fontFamily,
+                              fontFamilyFallback: fontFallback,
+                            ),
+                            accentColor: isSolid ? textColor : accent,
+                            isInverted: isSolid,
+                            textAlign: TextAlign.left,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+                if (hasFooterMeta) ...[
+                  const SizedBox(height: 5),
+                  _NodeMetaRow(
+                    nodeId: widget.node.id,
+                    progress: widget.progress,
+                    hasNote: widget.node.hasNote,
+                    isNoteExpanded: showInlineNote,
+                    isGlobalShowAllNotes: widget.canvasStyle.showAllNotes,
+                    onToggleNoteExpanded: widget.onToggleNoteExpanded == null
+                        ? null
+                        : () {
+                            _lastTapAt = null;
+                            _handledSelectOnDown = false;
+                            widget.onToggleNoteExpanded!();
+                          },
+                    attachmentCount: widget.node.attachments.length,
+                    customPropCount: widget.node.customProps.length,
+                    dueDate: widget.node.dueDate,
+                    isInverted: isSolid,
+                    invertedFg: textColor,
+                    accentColor: accent,
+                    useWrap: _shouldWrapFooterMeta(
+                      context,
+                      availableInnerWidth: math.max(
+                        48.0,
+                        effectiveCardW -
+                            (basePadH + shapeInsets.horizontal) * 2 -
+                            4.0,
+                      ),
+                      isRichNonEditing: isRichNonEditing,
+                      fontFamily: fontFamily,
+                      fontFallback: fontFallback,
+                    ),
+                    noteToggleFallbackBackdrop: (isSolid &&
+                            (shape == NodeShape.ellipse ||
+                                shape == NodeShape.diamond))
+                        ? fillColor.withValues(alpha: 0.92)
+                        : null,
+                  ),
+                ],
+              ],
+            ),
+          );
+          if (constraints.hasBoundedWidth &&
+              !widget.isEditing &&
+              constraints.hasBoundedHeight) {
+            return SizedBox(
+              width: constraints.maxWidth,
+              height: constraints.maxHeight,
+              child: content,
+            );
+          }
+          return content;
+        },
+      );
+    }
 
     final cardStack = Stack(
         clipBehavior: Clip.none,
@@ -1116,11 +1335,6 @@ class _NodeCardState extends State<NodeCard> {
         ],
     );
 
-    final harness = widget.node.harness;
-    final minCardH = math.max(
-      0.0,
-      (widget.minEditHeight ?? 0.0) - (harness != null ? 28.0 : 0.0),
-    );
     return AnimatedOpacity(
       duration: const Duration(milliseconds: 140),
       opacity: widget.isBeingDragged ? 0.32 : (widget.isDimmed ? 0.22 : 1.0),
@@ -1156,11 +1370,8 @@ class _NodeCardState extends State<NodeCard> {
 
   bool _shouldWrapFooterMeta(
     BuildContext context, {
+    required double availableInnerWidth,
     required bool isRichNonEditing,
-    required bool isRoot,
-    required NodeShape shape,
-    required NodeCardVariant variant,
-    required double shapePadX,
     required String? fontFamily,
     required List<String>? fontFallback,
   }) {
@@ -1170,7 +1381,7 @@ class _NodeCardState extends State<NodeCard> {
     final textScaler = MediaQuery.textScalerOf(context);
     if (explicitWidth == null && textScaler == TextScaler.noScaling) {
       // Auto-sized nodes at 1.0x scale widen in TreeLayoutEngine to fit single-row
-      // metadata without needing LayoutBuilder or wrapping.
+      // metadata without wrapping.
       return false;
     }
     final metrics = TreeLayoutEngine.measureFooterMeta(
@@ -1183,20 +1394,7 @@ class _NodeCardState extends State<NodeCard> {
       fontFamily: fontFamily,
       fontFamilyFallback: fontFallback,
     );
-    final padChrome = isRichNonEditing
-        ? 24.0
-        : (isRoot ? 28.0 : 22.0) +
-            4.4 +
-            shapePadX * 2 +
-            (variant == NodeCardVariant.accentBar &&
-                    shape == NodeShape.roundedRect
-                ? 4.5
-                : 0.0) +
-            4.0;
-    final availableInnerW = explicitWidth != null
-        ? math.max(48.0, explicitWidth - padChrome)
-        : (480.0 - padChrome);
-    return !metrics.fitsSingleRow(availableInnerW);
+    return !metrics.fitsSingleRow(availableInnerWidth);
   }
 }
 
@@ -1293,9 +1491,10 @@ class _NodeShapePainter extends CustomPainter {
         return Path()
           ..addRRect(RRect.fromRectAndRadius(r, Radius.circular(radius)));
       case NodeShape.capsule:
+        final capRadius = math.min(r.height / 2, kNodeCapsuleMaxCornerRadius);
         return Path()
           ..addRRect(
-            RRect.fromRectAndRadius(r, Radius.circular(r.height / 2)),
+            RRect.fromRectAndRadius(r, Radius.circular(capRadius)),
           );
       case NodeShape.ellipse:
         return Path()..addOval(r);
@@ -1418,6 +1617,7 @@ class _NodeMetaRow extends StatelessWidget {
     required this.invertedFg,
     required this.accentColor,
     this.useWrap = false,
+    this.noteToggleFallbackBackdrop,
   });
 
   final String nodeId;
@@ -1433,6 +1633,7 @@ class _NodeMetaRow extends StatelessWidget {
   final Color invertedFg;
   final Color accentColor;
   final bool useWrap;
+  final Color? noteToggleFallbackBackdrop;
 
   @override
   Widget build(BuildContext context) {
@@ -1493,6 +1694,7 @@ class _NodeMetaRow extends StatelessWidget {
               accentColor: accentColor,
               isInverted: isInverted,
               invertedFg: invertedFg,
+              fallbackBackdropColor: noteToggleFallbackBackdrop,
               onTap: onToggleNoteExpanded,
             ),
           if (attachmentCount > 0)
@@ -1588,6 +1790,7 @@ class _NodeMetaRow extends StatelessWidget {
             accentColor: accentColor,
             isInverted: isInverted,
             invertedFg: invertedFg,
+            fallbackBackdropColor: noteToggleFallbackBackdrop,
             onTap: onToggleNoteExpanded,
           ),
         ],
@@ -1647,6 +1850,7 @@ class _NoteToggleButton extends StatefulWidget {
     required this.accentColor,
     required this.isInverted,
     required this.invertedFg,
+    this.fallbackBackdropColor,
     this.onTap,
   });
 
@@ -1656,6 +1860,7 @@ class _NoteToggleButton extends StatefulWidget {
   final Color accentColor;
   final bool isInverted;
   final Color invertedFg;
+  final Color? fallbackBackdropColor;
   final VoidCallback? onTap;
 
   @override
@@ -1671,13 +1876,28 @@ class _NoteToggleButtonState extends State<_NoteToggleButton> {
     final enabled = widget.onTap != null;
     final activeColor = widget.isInverted ? widget.invertedFg : widget.accentColor;
     final iconColor = widget.expanded || _hovered ? activeColor : widget.fg;
-    final bgColor = widget.expanded
-        ? activeColor.withValues(alpha: widget.isInverted ? 0.22 : 0.14)
-        : (_pressed
-            ? activeColor.withValues(alpha: widget.isInverted ? 0.20 : 0.14)
+    final fallbackBg = widget.fallbackBackdropColor;
+    final bgColor = fallbackBg != null
+        ? (widget.expanded || _pressed
+            ? Color.alphaBlend(
+                activeColor.withValues(alpha: 0.16),
+                fallbackBg,
+              )
             : (_hovered
-                ? activeColor.withValues(alpha: widget.isInverted ? 0.14 : 0.09)
-                : Colors.transparent));
+                ? Color.alphaBlend(
+                    activeColor.withValues(alpha: 0.10),
+                    fallbackBg,
+                  )
+                : fallbackBg))
+        : (widget.expanded
+            ? activeColor.withValues(alpha: widget.isInverted ? 0.22 : 0.14)
+            : (_pressed
+                ? activeColor.withValues(alpha: widget.isInverted ? 0.20 : 0.14)
+                : (_hovered
+                    ? activeColor.withValues(
+                        alpha: widget.isInverted ? 0.14 : 0.09,
+                      )
+                    : Colors.transparent)));
     final tooltip = widget.globalShowAllNotes
         ? '全局已展开备注，点击编辑'
         : (widget.expanded ? '收起备注' : '展开查看备注');
@@ -1908,5 +2128,352 @@ class _NodeHarnessCapsuleState extends State<_NodeHarnessCapsule> {
         ),
       ),
     );
+  }
+}
+
+class _EllipseBandParentData extends ContainerBoxParentData<RenderBox> {}
+
+/// 椭圆节点展开长备注时的同心弧形三段式布局与异形备注框容器。
+/// 子节点固定为 `[title, scrollableNote, footer]`。
+class _EllipseBandedCard extends MultiChildRenderObjectWidget {
+  const _EllipseBandedCard({
+    required this.noteFillColor,
+    required this.noteBorderColor,
+    required this.topGap,
+    required this.bottomGap,
+    required this.maxNoteHeight,
+    required super.children,
+  });
+
+  final Color noteFillColor;
+  final Color noteBorderColor;
+  final double topGap;
+  final double bottomGap;
+  final double maxNoteHeight;
+
+  @override
+  _RenderEllipseBandedCard createRenderObject(BuildContext context) {
+    return _RenderEllipseBandedCard(
+      noteFillColor: noteFillColor,
+      noteBorderColor: noteBorderColor,
+      topGap: topGap,
+      bottomGap: bottomGap,
+      maxNoteHeight: maxNoteHeight,
+    );
+  }
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderEllipseBandedCard renderObject,
+  ) {
+    renderObject
+      ..noteFillColor = noteFillColor
+      ..noteBorderColor = noteBorderColor
+      ..topGap = topGap
+      ..bottomGap = bottomGap
+      ..maxNoteHeight = maxNoteHeight;
+  }
+}
+
+class _RenderEllipseBandedCard extends RenderBox
+    with
+        ContainerRenderObjectMixin<RenderBox, _EllipseBandParentData>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _EllipseBandParentData> {
+  _RenderEllipseBandedCard({
+    required this._noteFillColor,
+    required this._noteBorderColor,
+    required this._topGap,
+    required this._bottomGap,
+    required this._maxNoteHeight,
+  });
+
+  Color _noteFillColor;
+  Color _noteBorderColor;
+  double _topGap;
+  double _bottomGap;
+  double _maxNoteHeight;
+
+  Path _noteBandPath = Path();
+  final LayerHandle<ClipPathLayer> _clipLayer = LayerHandle<ClipPathLayer>();
+
+  set noteFillColor(Color value) {
+    if (_noteFillColor == value) return;
+    _noteFillColor = value;
+    markNeedsPaint();
+  }
+
+  set noteBorderColor(Color value) {
+    if (_noteBorderColor == value) return;
+    _noteBorderColor = value;
+    markNeedsPaint();
+  }
+
+  set topGap(double value) {
+    if (_topGap == value) return;
+    _topGap = value;
+    markNeedsLayout();
+  }
+
+  set bottomGap(double value) {
+    if (_bottomGap == value) return;
+    _bottomGap = value;
+    markNeedsLayout();
+  }
+
+  set maxNoteHeight(double value) {
+    if (_maxNoteHeight == value) return;
+    _maxNoteHeight = value;
+    markNeedsLayout();
+  }
+
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _EllipseBandParentData) {
+      child.parentData = _EllipseBandParentData();
+    }
+  }
+
+  @override
+  void dispose() {
+    _clipLayer.layer = null;
+    super.dispose();
+  }
+
+  @override
+  void performLayout() {
+    size = constraints.hasBoundedWidth && constraints.hasBoundedHeight
+        ? constraints.biggest
+        : const Size(360, 280);
+
+    final titleChild = firstChild;
+    final noteChild =
+        titleChild == null ? null : childAfter(titleChild);
+    final footerChild =
+        noteChild == null ? null : childAfter(noteChild);
+    if (titleChild == null || noteChild == null || footerChild == null) {
+      _noteBandPath = Path();
+      return;
+    }
+
+    final m = NodeShapeGeometry.ellipseBandedMetrics(
+      width: size.width,
+      height: size.height,
+    );
+
+    titleChild.layout(
+      BoxConstraints(
+        maxWidth: m.capChordWidth,
+        maxHeight: math.max(20.0, size.height * 0.35),
+      ),
+      parentUsesSize: true,
+    );
+    footerChild.layout(
+      BoxConstraints(
+        maxWidth: m.capChordWidth,
+        maxHeight: 32.0,
+      ),
+      parentUsesSize: true,
+    );
+
+    final titleSize = titleChild.size;
+    final footerSize = footerChild.size;
+    final availNoteTop = m.capPad + titleSize.height + _topGap;
+    final availNoteBot = size.height - m.capPad - footerSize.height - _bottomGap;
+    final availNoteH = math.max(
+      24.0,
+      math.min(_maxNoteHeight, availNoteBot - availNoteTop),
+    );
+    final chordW = NodeShapeGeometry.ellipseBandNoteChordWidth(
+      width: size.width,
+      height: size.height,
+      noteTop: availNoteTop,
+      noteBottom: availNoteTop + availNoteH,
+    );
+    final safeNoteInnerW = math.max(
+      48.0,
+      chordW - NodeShapeGeometry.ellipseNoteFilletSafety,
+    );
+
+    noteChild.layout(
+      BoxConstraints(
+        minWidth: safeNoteInnerW,
+        maxWidth: safeNoteInnerW,
+        minHeight: 0.0,
+        maxHeight: availNoteH,
+      ),
+      parentUsesSize: true,
+    );
+
+    final noteSize = noteChild.size;
+    final usedH = titleSize.height +
+        _topGap +
+        noteSize.height +
+        _bottomGap +
+        footerSize.height;
+    final startY = math.max(m.capPad, (size.height - usedH) / 2);
+
+    (titleChild.parentData! as _EllipseBandParentData).offset = Offset(
+      (size.width - titleSize.width) / 2,
+      startY,
+    );
+    final noteTop = startY + titleSize.height + _topGap;
+    final noteBot = noteTop + noteSize.height;
+    (noteChild.parentData! as _EllipseBandParentData).offset = Offset(
+      (size.width - noteSize.width) / 2,
+      noteTop,
+    );
+    (footerChild.parentData! as _EllipseBandParentData).offset = Offset(
+      (size.width - footerSize.width) / 2,
+      noteBot + _bottomGap,
+    );
+
+    final ovalRect = Rect.fromLTWH(m.rim, m.rim, m.aIn * 2, m.bIn * 2);
+    _noteBandPath = _buildEllipseBandPath(
+      ovalRect: ovalRect,
+      top: noteTop,
+      bottom: noteBot,
+      cornerRadius: math.min(10.0, noteSize.height * 0.25),
+      fallbackWidth: noteSize.width,
+    );
+  }
+
+  Path _buildEllipseBandPath({
+    required Rect ovalRect,
+    required double top,
+    required double bottom,
+    required double cornerRadius,
+    required double fallbackWidth,
+  }) {
+    final cx = ovalRect.center.dx;
+    final cy = ovalRect.center.dy;
+    final a = ovalRect.width / 2;
+    final b = ovalRect.height / 2;
+    final bandH = bottom - top;
+    if (bandH <= 2.0 || a <= 8.0 || b <= 8.0) {
+      return Path()
+        ..addRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromCenter(
+              center: Offset(cx, (top + bottom) / 2),
+              width: fallbackWidth,
+              height: math.max(2.0, bandH),
+            ),
+            Radius.circular(math.max(0.0, cornerRadius)),
+          ),
+        );
+    }
+
+    final uOuterTop = ((top - cy) / b).clamp(-0.96, 0.96);
+    final uOuterBot = ((bottom - cy) / b).clamp(-0.96, 0.96);
+    final rxTop = a * math.sqrt(math.max(0.0, 1.0 - uOuterTop * uOuterTop));
+    final rxBot = a * math.sqrt(math.max(0.0, 1.0 - uOuterBot * uOuterBot));
+    final cr = math.min(
+      cornerRadius,
+      math.min(bandH * 0.45, math.min(rxTop, rxBot) * 0.45),
+    );
+    final yArcTop = top + cr;
+    final yArcBot = bottom - cr;
+    final uTop = ((yArcTop - cy) / b).clamp(-0.96, 0.96);
+    final uBot = ((yArcBot - cy) / b).clamp(-0.96, 0.96);
+    if (uTop >= uBot || cr < 1.0) {
+      return Path()
+        ..addRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromCenter(
+              center: Offset(cx, (top + bottom) / 2),
+              width: math.max(fallbackWidth, 2.0 * math.min(rxTop, rxBot)),
+              height: bandH,
+            ),
+            Radius.circular(math.max(0.0, cr)),
+          ),
+        );
+    }
+
+    final tTop = math.asin(uTop);
+    final tBot = math.asin(uBot);
+    final sweep = tBot - tTop;
+    final pRT = Offset(cx + a * math.cos(tTop), yArcTop);
+    final pLB = Offset(cx - a * math.cos(tBot), yArcBot);
+
+    return Path()
+      ..moveTo(cx - rxTop + cr, top)
+      ..lineTo(cx + rxTop - cr, top)
+      ..quadraticBezierTo(cx + rxTop, top, pRT.dx, pRT.dy)
+      ..arcTo(ovalRect, tTop, sweep, false)
+      ..quadraticBezierTo(cx + rxBot, bottom, cx + rxBot - cr, bottom)
+      ..lineTo(cx - rxBot + cr, bottom)
+      ..quadraticBezierTo(cx - rxBot, bottom, pLB.dx, pLB.dy)
+      ..arcTo(ovalRect, math.pi - tBot, sweep, false)
+      ..quadraticBezierTo(cx - rxTop, top, cx - rxTop + cr, top)
+      ..close();
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final titleChild = firstChild;
+    final noteChild =
+        titleChild == null ? null : childAfter(titleChild);
+    final footerChild =
+        noteChild == null ? null : childAfter(noteChild);
+    if (titleChild == null || noteChild == null || footerChild == null) return;
+
+    final noteData = noteChild.parentData! as _EllipseBandParentData;
+    final shiftedBandPath = _noteBandPath.shift(offset);
+
+    if (_noteFillColor.a > 0) {
+      context.canvas.drawPath(
+        shiftedBandPath,
+        Paint()
+          ..style = PaintingStyle.fill
+          ..color = _noteFillColor,
+      );
+    }
+
+    _clipLayer.layer = context.pushClipPath(
+      needsCompositing,
+      offset,
+      Offset.zero & size,
+      _noteBandPath,
+      (ctx, off) => ctx.paintChild(noteChild, off + noteData.offset),
+      oldLayer: _clipLayer.layer,
+    );
+
+    if (_noteBorderColor.a > 0) {
+      context.canvas.drawPath(
+        shiftedBandPath,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.0
+          ..strokeJoin = StrokeJoin.round
+          ..color = _noteBorderColor,
+      );
+    }
+
+    final titleData = titleChild.parentData! as _EllipseBandParentData;
+    context.paintChild(titleChild, offset + titleData.offset);
+    final footerData = footerChild.parentData! as _EllipseBandParentData;
+    context.paintChild(footerChild, offset + footerData.offset);
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
+    if (defaultHitTestChildren(result, position: position)) {
+      return true;
+    }
+    final titleChild = firstChild;
+    final noteChild =
+        titleChild == null ? null : childAfter(titleChild);
+    if (noteChild == null || !_noteBandPath.contains(position)) {
+      return false;
+    }
+    // 指针落在异形备注框左右弧形侧翼时，横向映射回备注滚动区以继续吸收滚轮并滚动备注。
+    final noteData = noteChild.parentData! as _EllipseBandParentData;
+    final noteRect = noteData.offset & noteChild.size;
+    if (noteRect.width <= 2 || noteRect.height <= 2) return false;
+    final clampedX = position.dx.clamp(noteRect.left + 1.0, noteRect.right - 1.0);
+    final clampedY = position.dy.clamp(noteRect.top + 1.0, noteRect.bottom - 1.0);
+    final localInNote = Offset(clampedX - noteData.offset.dx, clampedY - noteData.offset.dy);
+    return noteChild.hitTest(result, position: localInNote);
   }
 }

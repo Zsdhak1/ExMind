@@ -4247,10 +4247,25 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     final canvasContent = Listener(
       onPointerSignal: (event) {
         if (event is PointerScrollEvent) {
-          final factor = event.scrollDelta.dy < 0 ? 1.1 : 1 / 1.1;
-          _setScale(_scale * factor, event.localPosition);
+          if (event.scrollDelta.dy == 0) return;
+          GestureBinding.instance.pointerSignalResolver.register(
+            event,
+            (resolvedEvent) {
+              if (!mounted || resolvedEvent is! PointerScrollEvent) return;
+              final dy = resolvedEvent.scrollDelta.dy;
+              if (dy == 0) return;
+              final factor = dy < 0 ? 1.1 : 1 / 1.1;
+              _setScale(_scale * factor, resolvedEvent.localPosition);
+            },
+          );
         } else if (event is PointerScaleEvent) {
-          _setScale(_scale * event.scale, event.localPosition);
+          GestureBinding.instance.pointerSignalResolver.register(
+            event,
+            (resolvedEvent) {
+              if (!mounted || resolvedEvent is! PointerScaleEvent) return;
+              _setScale(_scale * resolvedEvent.scale, resolvedEvent.localPosition);
+            },
+          );
         }
       },
       onPointerPanZoomStart: (event) {
