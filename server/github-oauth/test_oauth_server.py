@@ -46,6 +46,8 @@ class OAuthServerTest(unittest.TestCase):
         native_verify_rate_limit_per_min=30,
         allow_legacy_native_oauth=True,
         share_file_max_bytes=15 * 1024 * 1024,
+        share_file_max_count=300,
+        share_file_max_total_bytes=512 * 1024 * 1024,
         release_fetcher=None,
         release_cache=None,
         verify_failure_tracker=None,
@@ -68,6 +70,8 @@ class OAuthServerTest(unittest.TestCase):
             native_verify_rate_limit_per_min=native_verify_rate_limit_per_min,
             allow_legacy_native_oauth=allow_legacy_native_oauth,
             share_file_max_bytes=share_file_max_bytes,
+            share_file_max_count=share_file_max_count,
+            share_file_max_total_bytes=share_file_max_total_bytes,
         )
         kw = {}
         if exchanger is not None:
@@ -2084,15 +2088,153 @@ class OAuthServerTest(unittest.TestCase):
             self.assertEqual(status_after, 200)
             self.assertEqual(body_after, b"first-inflight-payload")
 
-            # Once first write completes, normal eviction succeeds
+            # Once first write completes, unexpired files are not evicted and overflow raises 507 error
+            with self.assertRaises(ShareStorageFullError):
+                store.create_file(
+                    raw_bytes=b"replacement-payload",
+                    file_name="replacement.txt",
+                    mime_type="text/plain",
+                    ttl_hours=24,
+                )
+            status_final, _meta_final, body_final = store.get_file(first_id)
+            self.assertEqual(status_final, 200)
+            self.assertEqual(body_final, b"first-inflight-payload")
+
+            # Expired files are still pruned with force=True so stale entries do not block new uploads
+            with store._lock:
+                _, first_size = store._index[first_id]
+                store._index[first_id] = (time.time() - 10, first_size)
+                store._last_prune_at = time.time()
             second = store.create_file(
-                raw_bytes=b"replacement-payload",
-                file_name="replacement.txt",
+                raw_bytes=b"after-expiry-payload",
+                file_name="after_expiry.txt",
                 mime_type="text/plain",
                 ttl_hours=24,
             )
             self.assertEqual(store.get_file(first_id)[0], 404)
             self.assertEqual(store.get_file(second["fileId"])[0], 200)
+
+    def test_share_file_quota_cap_returns_507(self):
+        # Count quota cap (SHARE_FILE_MAX_COUNT)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            server, base = self._start_server(
+                share_store_dir=tmpdir,
+                share_file_max_bytes=2048,
+                share_file_max_count=2,
+            )
+            try:
+                def upload_file(data: bytes, name: str):
+                    return urlopen(
+                        Request(
+                            f"{base}/api/share/files",
+                            data=data,
+                            method="POST",
+                            headers={
+                                "Content-Type": "application/octet-stream",
+                                "X-File-Name": name,
+                                "X-Share-Ttl-Hours": "24",
+                                "Origin": "https://exmind.hljup.cn",
+                            },
+                        )
+                    )
+
+                with upload_file(b"victim-attachment-data", "victim.txt") as resp:
+                    self.assertEqual(resp.status, 201)
+                    victim = json.loads(resp.read().decode("utf-8"))
+
+                with upload_file(b"fill-1", "fill1.txt") as resp:
+                    self.assertEqual(resp.status, 201)
+                    second = json.loads(resp.read().decode("utf-8"))
+
+                with self.assertRaises(HTTPError) as full_ctx:
+                    upload_file(b"fill-2", "fill2.txt")
+                self.assertEqual(full_ctx.exception.code, 507)
+                err_payload = json.loads(full_ctx.exception.read().decode("utf-8"))
+                self.assertEqual(err_payload["error"], "storage_full")
+                self.assertEqual(
+                    full_ctx.exception.headers["Access-Control-Allow-Origin"],
+                    "https://exmind.hljup.cn",
+                )
+
+                # Unexpired victim file must remain intact and readable
+                with urlopen(f"{base}/api/share/files/{victim['fileId']}") as resp:
+                    self.assertEqual(resp.status, 200)
+                    self.assertEqual(resp.read(), b"victim-attachment-data")
+
+                # Deleting via deleteToken frees count quota immediately
+                with urlopen(
+                    Request(
+                        f"{base}/api/share/files/{second['fileId']}",
+                        method="DELETE",
+                        headers={"X-Share-Delete-Token": second["deleteToken"]},
+                    )
+                ) as resp:
+                    self.assertEqual(resp.status, 200)
+
+                with upload_file(b"fill-2", "fill2.txt") as resp:
+                    self.assertEqual(resp.status, 201)
+            finally:
+                server.shutdown()
+                server.server_close()
+
+        # Total-bytes quota cap (SHARE_FILE_MAX_TOTAL_BYTES)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            server, base = self._start_server(
+                share_store_dir=tmpdir,
+                share_file_max_bytes=2048,
+                share_file_max_count=10,
+                share_file_max_total_bytes=32,
+            )
+            try:
+                def upload_bytes(data: bytes, name: str):
+                    return urlopen(
+                        Request(
+                            f"{base}/api/share/files",
+                            data=data,
+                            method="POST",
+                            headers={
+                                "Content-Type": "application/octet-stream",
+                                "X-File-Name": name,
+                                "X-Share-Ttl-Hours": "24",
+                                "Origin": "https://exmind.hljup.cn",
+                            },
+                        )
+                    )
+
+                with upload_bytes(b"a" * 20, "first.bin") as resp:
+                    self.assertEqual(resp.status, 201)
+                    first = json.loads(resp.read().decode("utf-8"))
+
+                # Exceeding remaining byte quota returns 507 without evicting first file
+                with self.assertRaises(HTTPError) as full_ctx:
+                    upload_bytes(b"b" * 20, "second.bin")
+                self.assertEqual(full_ctx.exception.code, 507)
+                err_payload = json.loads(full_ctx.exception.read().decode("utf-8"))
+                self.assertEqual(err_payload["error"], "storage_full")
+                self.assertEqual(
+                    full_ctx.exception.headers["Access-Control-Allow-Origin"],
+                    "https://exmind.hljup.cn",
+                )
+
+                with urlopen(f"{base}/api/share/files/{first['fileId']}") as resp:
+                    self.assertEqual(resp.status, 200)
+                    self.assertEqual(resp.read(), b"a" * 20)
+
+                # Deleting via deleteToken frees byte quota immediately
+                with urlopen(
+                    Request(
+                        f"{base}/api/share/files/{first['fileId']}",
+                        method="DELETE",
+                        headers={"X-Share-Delete-Token": first["deleteToken"]},
+                    )
+                ) as resp:
+                    self.assertEqual(resp.status, 200)
+
+                with upload_bytes(b"b" * 20, "second.bin") as resp:
+                    self.assertEqual(resp.status, 201)
+            finally:
+                server.shutdown()
+                server.server_close()
 
     def test_share_file_upload_inflight_quota_returns_507(self):
         with tempfile.TemporaryDirectory() as tmpdir:
