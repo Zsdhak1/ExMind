@@ -8,15 +8,19 @@ daily server metric counters. Designed to run comfortably inside MemoryMax=128M.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+import contextlib
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
+from pathlib import Path
 import re
 import sqlite3
 import threading
 import time
 from typing import Any
+import weakref
 
 INSTALL_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 FINGERPRINT_PATTERN = re.compile(r"^[0-9a-f]{16}$")
@@ -48,6 +52,7 @@ ERROR_EVENTS_MAX_ROWS = 10000
 DAILY_ACTIVE_MAX_AGE_DAYS = 90
 SERVER_METRICS_MAX_AGE_DAYS = 180
 PRUNE_INTERVAL_SECONDS = 3600.0
+METRICS_FLUSH_INTERVAL_SECONDS = 2.0
 
 # Defense-in-depth scrubbers (order matters: specific tokens/headers before URLs).
 _RE_BEARER = re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._\-~+/]+=*")
@@ -294,11 +299,27 @@ def _share_pct(count: int, total: int) -> float:
 class TelemetryStore:
     """Thread-safe SQLite store for heartbeats, error groups, and server metrics."""
 
-    def __init__(self, db_path: str) -> None:
+    def __init__(
+        self,
+        db_path: str,
+        *,
+        flush_interval_seconds: float = METRICS_FLUSH_INTERVAL_SECONDS,
+    ) -> None:
         self._db_path = db_path
         self._is_memory = db_path == ":memory:"
+        self._read_uri = (
+            ""
+            if self._is_memory
+            else f"{Path(os.path.abspath(db_path)).as_uri()}?mode=ro"
+        )
         self._lock = threading.Lock()
+        self._metrics_lock = threading.Lock()
+        self._pending_metrics: dict[tuple[str, str], int] = {}
+        self._flushing_metrics: dict[tuple[str, str], int] = {}
         self._last_prune_at = 0.0
+        self._closed = False
+        self._flush_interval_seconds = max(0.01, float(flush_interval_seconds))
+        self._stop_event = threading.Event()
         if not self._is_memory:
             parent = os.path.dirname(db_path)
             if parent:
@@ -310,6 +331,132 @@ class TelemetryStore:
         )
         self._conn.row_factory = sqlite3.Row
         self._init_schema()
+        self._maintenance_thread = threading.Thread(
+            target=self._maintenance_loop,
+            args=(weakref.ref(self), self._stop_event, self._flush_interval_seconds),
+            name="telemetry-maintenance",
+            daemon=True,
+        )
+        self._maintenance_thread.start()
+
+    def _open_read_conn(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(
+            self._read_uri,
+            uri=True,
+            check_same_thread=False,
+            isolation_level=None,
+        )
+        try:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA query_only=ON")
+            conn.execute("PRAGMA cache_size=-2000")
+            conn.execute("PRAGMA busy_timeout=5000")
+        except Exception:
+            conn.close()
+            raise
+        return conn
+
+    @contextlib.contextmanager
+    def _read_connection(self) -> Iterator[sqlite3.Connection]:
+        if self._is_memory:
+            with self._lock:
+                yield self._conn
+            return
+        conn = self._open_read_conn()
+        try:
+            yield conn
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _maintenance_loop(
+        store_ref: weakref.ref[TelemetryStore],
+        stop_event: threading.Event,
+        interval_seconds: float,
+    ) -> None:
+        while not stop_event.wait(interval_seconds):
+            store = store_ref()
+            if store is None:
+                return
+            try:
+                store._run_maintenance_tick()
+            except Exception:
+                pass
+            finally:
+                del store
+
+    def _run_maintenance_tick(self) -> None:
+        self._flush_pending_metrics()
+        self._maybe_prune_background()
+
+    def _flush_pending_metrics(self) -> int:
+        with self._lock:
+            if self._closed:
+                return 0
+            return self._flush_pending_metrics_locked()
+
+    def _flush_pending_metrics_locked(self) -> int:
+        """Flush buffered server metric deltas. Caller must hold self._lock."""
+        with self._metrics_lock:
+            if not self._pending_metrics:
+                return 0
+            batch = self._pending_metrics
+            self._pending_metrics = {}
+            self._flushing_metrics = batch
+
+        items = [
+            (day, metric, delta)
+            for (day, metric), delta in batch.items()
+            if delta != 0
+        ]
+        if not items:
+            with self._metrics_lock:
+                self._flushing_metrics = {}
+            return 0
+
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            self._conn.executemany(
+                """
+                INSERT INTO server_metrics_daily (day, metric, count)
+                VALUES (?, ?, ?)
+                ON CONFLICT(day, metric) DO UPDATE SET
+                    count = count + excluded.count
+                """,
+                items,
+            )
+            self._conn.execute("COMMIT")
+        except Exception:
+            try:
+                self._conn.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+            with self._metrics_lock:
+                for key, delta in batch.items():
+                    new_val = self._pending_metrics.get(key, 0) + delta
+                    if new_val == 0:
+                        self._pending_metrics.pop(key, None)
+                    else:
+                        self._pending_metrics[key] = new_val
+                self._flushing_metrics = {}
+            raise
+
+        with self._metrics_lock:
+            self._flushing_metrics = {}
+        return len(items)
+
+    def _snapshot_pending_metrics(self) -> dict[tuple[str, str], int]:
+        with self._metrics_lock:
+            if not self._pending_metrics and not self._flushing_metrics:
+                return {}
+            snapshot = dict(self._flushing_metrics)
+            for key, delta in self._pending_metrics.items():
+                new_val = snapshot.get(key, 0) + delta
+                if new_val == 0:
+                    snapshot.pop(key, None)
+                else:
+                    snapshot[key] = new_val
+            return snapshot
 
     def _init_schema(self) -> None:
         with self._lock:
@@ -419,10 +566,22 @@ class TelemetryStore:
                 """
             )
 
-    def _maybe_prune_locked(self, now: float) -> None:
+    def _maybe_prune_background(self) -> None:
+        now = time.time()
         if now - self._last_prune_at < PRUNE_INTERVAL_SECONDS:
             return
-        self._prune_locked(now)
+        with self._lock:
+            if self._closed:
+                return
+            if now - self._last_prune_at < PRUNE_INTERVAL_SECONDS:
+                return
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                self._prune_locked(now)
+                self._conn.execute("COMMIT")
+            except Exception:
+                self._conn.execute("ROLLBACK")
+                raise
 
     def _prune_locked(self, now: float) -> dict[str, int]:
         self._last_prune_at = now
@@ -463,6 +622,7 @@ class TelemetryStore:
     def prune(self, *, now: float | None = None) -> dict[str, int]:
         ts = time.time() if now is None else float(now)
         with self._lock:
+            self._flush_pending_metrics_locked()
             self._conn.execute("BEGIN IMMEDIATE")
             try:
                 result = self._prune_locked(ts)
@@ -530,7 +690,6 @@ class TelemetryStore:
                     """,
                     (day, install_id, version, platform, channel),
                 )
-                self._maybe_prune_locked(ts)
                 self._conn.execute("COMMIT")
             except Exception:
                 self._conn.execute("ROLLBACK")
@@ -676,7 +835,6 @@ class TelemetryStore:
                             fingerprint,
                         ),
                     )
-                self._maybe_prune_locked(ts)
                 self._conn.execute("COMMIT")
             except Exception:
                 self._conn.execute("ROLLBACK")
@@ -694,17 +852,13 @@ class TelemetryStore:
             return
         ts = time.time() if now is None else float(now)
         day = _utc_day(ts)
-        with self._lock:
-            self._conn.execute(
-                """
-                INSERT INTO server_metrics_daily (day, metric, count)
-                VALUES (?, ?, ?)
-                ON CONFLICT(day, metric) DO UPDATE SET
-                    count = count + excluded.count
-                """,
-                (day, key, inc),
-            )
-            self._maybe_prune_locked(ts)
+        pending_key = (day, key)
+        with self._metrics_lock:
+            new_val = self._pending_metrics.get(pending_key, 0) + inc
+            if new_val == 0:
+                self._pending_metrics.pop(pending_key, None)
+            else:
+                self._pending_metrics[pending_key] = new_val
 
     def get_overview(
         self, days: int = 7, *, now: float | None = None
@@ -719,32 +873,32 @@ class TelemetryStore:
         safe_days = 0 if days == 0 else max(1, min(365, int(days)))
         range_cutoff = _day_offset(ts, -(safe_days - 1)) if safe_days > 0 else ""
 
-        with self._lock:
+        with self._read_connection() as conn:
             dau = int(
-                self._conn.execute(
+                conn.execute(
                     "SELECT COUNT(DISTINCT install_id) FROM daily_active WHERE day = ?",
                     (today,),
                 ).fetchone()[0]
             )
             wau = int(
-                self._conn.execute(
+                conn.execute(
                     "SELECT COUNT(DISTINCT install_id) FROM daily_active WHERE day >= ? AND day <= ?",
                     (day_7_cutoff, today),
                 ).fetchone()[0]
             )
             mau = int(
-                self._conn.execute(
+                conn.execute(
                     "SELECT COUNT(DISTINCT install_id) FROM daily_active WHERE day >= ? AND day <= ?",
                     (day_30_cutoff, today),
                 ).fetchone()[0]
             )
             total_devices = int(
-                self._conn.execute("SELECT COUNT(*) FROM devices").fetchone()[0]
+                conn.execute("SELECT COUNT(*) FROM devices").fetchone()[0]
             )
 
             if safe_days == 0:
                 active_in_range = total_devices
-                vp_rows = self._conn.execute(
+                vp_rows = conn.execute(
                     """
                     SELECT version, platform, COUNT(*) AS cnt
                     FROM devices
@@ -752,7 +906,7 @@ class TelemetryStore:
                     ORDER BY cnt DESC, version DESC, platform ASC
                     """
                 ).fetchall()
-                plat_rows = self._conn.execute(
+                plat_rows = conn.execute(
                     """
                     SELECT platform, COUNT(*) AS cnt
                     FROM devices
@@ -760,7 +914,7 @@ class TelemetryStore:
                     ORDER BY cnt DESC, platform ASC
                     """
                 ).fetchall()
-                chan_rows = self._conn.execute(
+                chan_rows = conn.execute(
                     """
                     SELECT channel, COUNT(*) AS cnt
                     FROM devices
@@ -780,7 +934,7 @@ class TelemetryStore:
                     ) latest
                     ON da.install_id = latest.install_id AND da.day = latest.max_day
                 """
-                vp_rows = self._conn.execute(
+                vp_rows = conn.execute(
                     f"""
                     SELECT version, platform, COUNT(*) AS cnt
                     FROM ({latest_cte})
@@ -789,7 +943,7 @@ class TelemetryStore:
                     """,
                     (range_cutoff, today),
                 ).fetchall()
-                plat_rows = self._conn.execute(
+                plat_rows = conn.execute(
                     f"""
                     SELECT platform, COUNT(*) AS cnt
                     FROM ({latest_cte})
@@ -798,7 +952,7 @@ class TelemetryStore:
                     """,
                     (range_cutoff, today),
                 ).fetchall()
-                chan_rows = self._conn.execute(
+                chan_rows = conn.execute(
                     f"""
                     SELECT channel, COUNT(*) AS cnt
                     FROM ({latest_cte})
@@ -809,7 +963,7 @@ class TelemetryStore:
                 ).fetchall()
                 active_in_range = sum(int(r["cnt"]) for r in vp_rows)
 
-            today_err_row = self._conn.execute(
+            today_err_row = conn.execute(
                 """
                 SELECT COUNT(*) AS cnt, COUNT(DISTINCT install_id) AS devs
                 FROM error_events
@@ -821,7 +975,7 @@ class TelemetryStore:
             today_error_devices = int(today_err_row["devs"]) if today_err_row else 0
 
             open_error_groups = int(
-                self._conn.execute(
+                conn.execute(
                     "SELECT COUNT(*) FROM error_groups WHERE status = 'open'"
                 ).fetchone()[0]
             )
@@ -838,7 +992,7 @@ class TelemetryStore:
                 }
                 for d in trend_days
             }
-            for row in self._conn.execute(
+            for row in conn.execute(
                 """
                 SELECT day, COUNT(DISTINCT install_id) AS cnt
                 FROM daily_active
@@ -851,7 +1005,7 @@ class TelemetryStore:
                     trend_map[row["day"]]["activeDevices"] = int(row["cnt"])
 
             trend_start_epoch = _utc_day_start(ts - 13 * 86400.0)
-            for row in self._conn.execute(
+            for row in conn.execute(
                 """
                 SELECT strftime('%Y-%m-%d', created_at, 'unixepoch') AS day, COUNT(*) AS cnt
                 FROM error_events
@@ -863,7 +1017,9 @@ class TelemetryStore:
                 if row["day"] in trend_map:
                     trend_map[row["day"]]["errors"] = int(row["cnt"])
 
-            for row in self._conn.execute(
+            pending_metrics = self._snapshot_pending_metrics()
+
+            for row in conn.execute(
                 """
                 SELECT day, metric, count
                 FROM server_metrics_daily
@@ -879,7 +1035,7 @@ class TelemetryStore:
                         entry["oauthV2"] = int(row["count"])
 
             def _sum_metric(metric: str, start_day: str) -> int:
-                row = self._conn.execute(
+                row = conn.execute(
                     """
                     SELECT COALESCE(SUM(count), 0)
                     FROM server_metrics_daily
@@ -900,7 +1056,7 @@ class TelemetryStore:
             }
 
             server_metrics_7d: dict[str, int] = {}
-            for row in self._conn.execute(
+            for row in conn.execute(
                 """
                 SELECT metric, SUM(count) AS total
                 FROM server_metrics_daily
@@ -911,6 +1067,37 @@ class TelemetryStore:
                 (day_7_cutoff, today),
             ).fetchall():
                 server_metrics_7d[str(row["metric"])] = int(row["total"])
+
+        if pending_metrics:
+            for (day, metric), delta in pending_metrics.items():
+                if day > today or delta == 0:
+                    continue
+                entry = trend_map.get(day)
+                if entry is not None:
+                    if metric == "oauth_v1_start":
+                        entry["oauthV1"] += delta
+                    elif metric == "oauth_v2_start":
+                        entry["oauthV2"] += delta
+                if metric == "oauth_v1_start":
+                    if day >= day_7_cutoff:
+                        oauth_stats["v1_7d"] += delta
+                    if day >= day_30_cutoff:
+                        oauth_stats["v1_30d"] += delta
+                    if day == today:
+                        oauth_stats["today_v1"] += delta
+                elif metric == "oauth_v2_start":
+                    if day >= day_7_cutoff:
+                        oauth_stats["v2_7d"] += delta
+                    if day >= day_30_cutoff:
+                        oauth_stats["v2_30d"] += delta
+                    if day == today:
+                        oauth_stats["today_v2"] += delta
+                elif metric == "oauth_web_login":
+                    if day >= day_7_cutoff:
+                        oauth_stats["web_7d"] += delta
+                if day >= day_7_cutoff:
+                    server_metrics_7d[metric] = server_metrics_7d.get(metric, 0) + delta
+            server_metrics_7d = dict(sorted(server_metrics_7d.items()))
 
         version_counts: dict[str, int] = {}
         version_breakdown: list[dict[str, Any]] = []
@@ -1016,13 +1203,13 @@ class TelemetryStore:
                 params.extend([pattern, pattern, pattern, pattern])
 
         where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-        with self._lock:
-            total_row = self._conn.execute(
+        with self._read_connection() as conn:
+            total_row = conn.execute(
                 f"SELECT COUNT(*) FROM error_groups {where_sql}",
                 tuple(params),
             ).fetchone()
             total = int(total_row[0]) if total_row else 0
-            rows = self._conn.execute(
+            rows = conn.execute(
                 f"""
                 SELECT fingerprint, error_type, message, source,
                        first_seen_at, last_seen_at, occurrence_count,
@@ -1063,8 +1250,8 @@ class TelemetryStore:
         if not FINGERPRINT_PATTERN.match(fp):
             return None
         safe_limit = max(1, min(100, int(limit)))
-        with self._lock:
-            grp = self._conn.execute(
+        with self._read_connection() as conn:
+            grp = conn.execute(
                 """
                 SELECT fingerprint, error_type, message, source,
                        sample_stack, sample_context,
@@ -1078,7 +1265,7 @@ class TelemetryStore:
             ).fetchone()
             if grp is None:
                 return None
-            event_rows = self._conn.execute(
+            event_rows = conn.execute(
                 """
                 SELECT id, install_id, version, build_id, platform, os_version,
                        channel, source, error_type, message, stack, context_json,
@@ -1166,5 +1353,15 @@ class TelemetryStore:
         return total
 
     def close(self) -> None:
+        self._stop_event.set()
+        thread = self._maintenance_thread
+        if thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=5.0)
         with self._lock:
-            self._conn.close()
+            if self._closed:
+                return
+            try:
+                self._flush_pending_metrics_locked()
+            finally:
+                self._closed = True
+                self._conn.close()
