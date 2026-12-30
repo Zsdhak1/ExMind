@@ -287,10 +287,27 @@ class TreeLayoutEngine {
   /// 节点下方独立悬浮 Harness 胶囊预留的垂直空间（6px 间距 + 22px 胶囊高度）。
   static const double harnessCapsuleReserve = 28.0;
 
+  /// 外框顶部与标题胶囊预留空间（外框上扩 22px + 胶囊上探 11px = 33px，取 36px 保证零碰撞）。
+  static const double boundaryTopReserve = 36.0;
+
+  /// 外框底部与左右两侧预留空间（对应 ResolvedBoundaryGeometry 14px/16px 膨胀）。
+  static const double boundaryBottomReserve = 14.0;
+  static const double boundarySideReserve = 16.0;
+
+  /// 概要花括号与总结卡片外侧水平预留空间（花括号 18 + 尖端 16 + 间距 8 + 最大卡片宽 168）。
+  static const double summarySideReserve = 210.0;
+
+  /// 概要总结卡片垂直冗余预留（防止多行概要卡片在单行节点上挤压相邻同级）。
+  static const double summaryVerticalReserve = 8.0;
+
+  /// 节点右上角徽标（AI 审阅胶囊 / 自由定位图钉）顶部预留空间，避免紧凑模式 (vGap=10) 裁剪。
+  static const double badgeTopReserve = 10.0;
+
   LayoutResult compute(
     MindMapProject project, {
     Color rootPrimary = const Color(0xFF2563EB),
     String? overrideRootId,
+    Set<String> pendingAiNodeIds = const <String>{},
   }) {
     final effectiveRootId =
         (overrideRootId != null && project.nodes.containsKey(overrideRootId))
@@ -470,6 +487,72 @@ class TreeLayoutEngine {
       isOrgChart ? 0 : (structure == MapStructure.logicLeft ? -1 : 1),
     );
 
+    final boundaryNodeIds = <String>{
+      for (final b in project.boundaries) ...b.nodeIds,
+    };
+    final summaryChildIds = <String>{
+      for (final s in project.summaries)
+        for (final cid in s.childIds)
+          if (project.nodes[cid]?.parentId == s.parentId) cid,
+    };
+
+    Rect applyAnnotationClearance(
+      String nodeId,
+      MindNode node,
+      Rect ownRect,
+      Rect baseAutoBounds,
+    ) {
+      var adjusted = baseAutoBounds;
+      if (node.isFreePositioned || pendingAiNodeIds.contains(nodeId)) {
+        adjusted = Rect.fromLTRB(
+          adjusted.left,
+          math.min(adjusted.top, ownRect.top - badgeTopReserve),
+          adjusted.right,
+          adjusted.bottom,
+        );
+      }
+
+      var extraLeft = 0.0;
+      var extraTop = 0.0;
+      var extraRight = 0.0;
+      var extraBottom = 0.0;
+
+      if (boundaryNodeIds.contains(nodeId)) {
+        extraTop = math.max(extraTop, boundaryTopReserve);
+        extraBottom = math.max(extraBottom, boundaryBottomReserve);
+        extraLeft = math.max(extraLeft, boundarySideReserve);
+        extraRight = math.max(extraRight, boundarySideReserve);
+      }
+
+      if (summaryChildIds.contains(nodeId)) {
+        extraTop = math.max(extraTop, summaryVerticalReserve);
+        extraBottom = math.max(extraBottom, summaryVerticalReserve);
+        if (isOrgChart) {
+          extraLeft = math.max(extraLeft, summarySideReserve);
+          extraRight = math.max(extraRight, summarySideReserve);
+        } else {
+          final bool summaryOnLeft = (branchSide[nodeId] ?? 1) < 0 &&
+              structure != MapStructure.logicRight &&
+              structure != MapStructure.brace;
+          if (summaryOnLeft) {
+            extraLeft = math.max(extraLeft, summarySideReserve);
+          } else {
+            extraRight = math.max(extraRight, summarySideReserve);
+          }
+        }
+      }
+
+      if (extraLeft > 0 || extraTop > 0 || extraRight > 0 || extraBottom > 0) {
+        adjusted = Rect.fromLTRB(
+          adjusted.left - extraLeft,
+          adjusted.top - extraTop,
+          adjusted.right + extraRight,
+          adjusted.bottom + extraBottom,
+        );
+      }
+      return adjusted;
+    }
+
     final visiting = <String>{};
 
     _SubtreeLayout layoutSubtree(String nodeId) {
@@ -490,10 +573,12 @@ class TreeLayoutEngine {
         final visibleChildren = visibleChildrenMap[nodeId] ?? const <String>[];
 
         if (visibleChildren.isEmpty) {
+          final leafAutoBounds =
+              applyAnnotationClearance(nodeId, node, ownRect, ownRect);
           return _SubtreeLayout(
             nodeId: nodeId,
             ownRect: ownRect,
-            autoBounds: ownRect,
+            autoBounds: leafAutoBounds,
             allBounds: ownRect,
             isFreeRoot: node.isFreePositioned,
             freeSubtreeBounds: node.isFreePositioned ? ownRect : null,
@@ -645,10 +730,13 @@ class TreeLayoutEngine {
           }
         }
 
+        final finalAutoBounds =
+            applyAnnotationClearance(nodeId, node, ownRect, baseAutoBounds);
+
         return _SubtreeLayout(
           nodeId: nodeId,
           ownRect: ownRect,
-          autoBounds: baseAutoBounds,
+          autoBounds: finalAutoBounds,
           allBounds: allBounds,
           isFreeRoot: node.isFreePositioned,
           freeSubtreeBounds:

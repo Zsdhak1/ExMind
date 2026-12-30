@@ -127,6 +127,7 @@ class NodeCard extends StatefulWidget {
     required this.onDragEnd,
     required this.onDragCancel,
     this.minEditHeight,
+    this.maxEditHeight,
   });
 
   final VoidCallback? onOpenPdfPip;
@@ -153,6 +154,7 @@ class NodeCard extends StatefulWidget {
   final bool expandLeft;
   final bool allowOfficeAutomation;
   final double? minEditHeight;
+  final double? maxEditHeight;
 
   final VoidCallback onTap;
   final VoidCallback onDoubleTap;
@@ -612,7 +614,16 @@ class _NodeCardState extends State<NodeCard> {
         Expanded(
           child: widget.isEditing
               ? ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 280),
+                  constraints: BoxConstraints(
+                    maxHeight: math.max(
+                      36.0,
+                      (widget.maxEditHeight ?? 280.0) -
+                          (isRoot ? 28.0 : 22.0) -
+                          shapePadY * 2 -
+                          (hasFooterMeta ? 24.0 : 0.0) -
+                          (widget.node.harness != null ? 28.0 : 0.0),
+                    ),
+                  ),
                   child: SingleChildScrollView(
                     child: TextField(
                       controller: _textController,
@@ -973,170 +984,199 @@ class _NodeCardState extends State<NodeCard> {
               ),
             ),
           ),
-          if (widget.isPendingAi && !widget.isEditing)
+          if ((widget.isPendingAi && !widget.isEditing) ||
+              widget.node.isFreePositioned)
             Positioned(
-              right: -6,
-              top: -10,
-              child: ExMindTooltip(
-                message: widget.isPendingAiKept
-                    ? 'AI 新节点（已勾选保留，点击取消保留）'
-                    : 'AI 新节点（将丢弃，点击重新勾选保留）',
-                child: MouseRegion(
-                  cursor: SystemMouseCursors.click,
-                  child: GestureDetector(
-                    key: ValueKey('pending_ai_toggle_${widget.node.id}'),
-                    behavior: HitTestBehavior.opaque,
-                    onTap: widget.onTogglePendingAiKeep,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 2.5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: widget.isPendingAiKept
-                            ? scheme.primary
-                            : (isDark
-                                ? const Color(0xFF27272A)
-                                : const Color(0xFFF4F4F5)),
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(
-                          color: widget.isPendingAiKept
-                              ? scheme.primary
-                              : scheme.outlineVariant,
-                          width: 1,
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.16),
-                            blurRadius: 4,
-                          ),
-                        ],
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        spacing: 3,
-                        children: [
-                          AetherIcon(
-                            widget.isPendingAiKept
-                                ? AetherIcons.check
-                                : AetherIcons.close,
-                            size: 10.5,
-                            color: widget.isPendingAiKept
-                                ? scheme.onPrimary
-                                : scheme.onSurfaceVariant,
-                          ),
-                          Text(
-                            widget.isPendingAiKept ? '保留' : '丢弃',
-                            style: TextStyle(
-                              fontSize: 9.5,
-                              fontWeight: FontWeight.w700,
-                              color: widget.isPendingAiKept
-                                  ? scheme.onPrimary
-                                  : scheme.onSurfaceVariant,
-                              height: 1.0,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          if (widget.node.isFreePositioned)
-            Positioned(
-              right: -5,
+              key: ValueKey('node_corner_badges_${widget.node.id}'),
+              right: 2,
               top: -6,
-              child: IgnorePointer(
-                child: Container(
-                  padding: const EdgeInsets.all(2.5),
-                  decoration: BoxDecoration(
-                    color: isDark ? const Color(0xFF1E293B) : Colors.white,
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: accent.withValues(alpha: 0.65),
-                      width: 1,
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.14),
-                        blurRadius: 3,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.center,
+                spacing: 4,
+                children: [
+                  if (widget.node.isFreePositioned)
+                    IgnorePointer(
+                      child: Container(
+                        key: ValueKey('free_pin_badge_${widget.node.id}'),
+                        padding: const EdgeInsets.all(2.5),
+                        decoration: BoxDecoration(
+                          color: isDark ? const Color(0xFF1E293B) : Colors.white,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: accent.withValues(alpha: 0.65),
+                            width: 1,
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.14),
+                              blurRadius: 3,
+                            ),
+                          ],
+                        ),
+                        child: AetherIcon(
+                          AetherIcons.pushPin,
+                          size: 10,
+                          color: accent,
+                        ),
                       ),
-                    ],
-                  ),
-                  child: AetherIcon(AetherIcons.pushPin, size: 10, color: accent),
-                ),
-              ),
-            ),
-          if (widget.isEditing &&
-              MediaQuery.sizeOf(context).width >= 600.0 &&
-              MediaQuery.viewInsetsOf(context).bottom <= 80.0)
-            Positioned(
-              left: 0,
-              bottom: -24,
-              child: IgnorePointer(
-                child: Container(
-                  key: const ValueKey('inline_edit_hint'),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: (isDark
-                            ? const Color(0xFF1F1F22)
-                            : const Color(0xFF18181B))
-                        .withValues(alpha: 0.88),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: const Text(
-                    'Enter 提交 · Ctrl+Enter 换行 · Esc 取消',
-                    style: TextStyle(
-                      fontSize: 10.5,
-                      color: Color(0xFFE4E4E7),
-                      height: 1.2,
                     ),
-                  ),
-                ),
+                  if (widget.isPendingAi && !widget.isEditing)
+                    ExMindTooltip(
+                      message: widget.isPendingAiKept
+                          ? 'AI 新节点（已勾选保留，点击取消保留）'
+                          : 'AI 新节点（将丢弃，点击重新勾选保留）',
+                      child: AetherTouchHitArea(
+                        key: ValueKey('pending_ai_toggle_${widget.node.id}'),
+                        minHitSize: (MediaQuery.sizeOf(context).width < 600.0 ||
+                                AetherTheme.modalityOf(context).hoverSuppressed)
+                            ? 44.0
+                            : 28.0,
+                        hapticStyle: AetherHapticStyle.selection,
+                        onTap: widget.onTogglePendingAiKeep,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2.5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: widget.isPendingAiKept
+                                ? scheme.primary
+                                : (isDark
+                                    ? const Color(0xFF27272A)
+                                    : const Color(0xFFF4F4F5)),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: widget.isPendingAiKept
+                                  ? scheme.primary
+                                  : scheme.outlineVariant,
+                              width: 1,
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.16),
+                                blurRadius: 4,
+                              ),
+                            ],
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            spacing: 3,
+                            children: [
+                              AetherIcon(
+                                widget.isPendingAiKept
+                                    ? AetherIcons.check
+                                    : AetherIcons.close,
+                                size: 10.5,
+                                color: widget.isPendingAiKept
+                                    ? scheme.onPrimary
+                                    : scheme.onSurfaceVariant,
+                              ),
+                              Text(
+                                widget.isPendingAiKept ? '保留' : '丢弃',
+                                style: TextStyle(
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: widget.isPendingAiKept
+                                      ? scheme.onPrimary
+                                      : scheme.onSurfaceVariant,
+                                  height: 1.0,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ),
         ],
     );
 
     final harness = widget.node.harness;
-    final minCardH = math.max(
+    final rawMinCardH = math.max(
       0.0,
       (widget.minEditHeight ?? 0.0) - (harness != null ? 28.0 : 0.0),
+    );
+    final minCardH = widget.maxEditHeight != null
+        ? math.min(
+            rawMinCardH,
+            math.max(
+              0.0,
+              widget.maxEditHeight! - (harness != null ? 28.0 : 0.0),
+            ),
+          )
+        : rawMinCardH;
+    final showEditHint = widget.isEditing &&
+        MediaQuery.sizeOf(context).width >= 600.0 &&
+        MediaQuery.viewInsetsOf(context).bottom <= 80.0;
+    final bodyColumn = Column(
+      mainAxisSize: widget.isEditing ? MainAxisSize.min : MainAxisSize.max,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Flexible(
+          fit: widget.isEditing ? FlexFit.loose : FlexFit.tight,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight: widget.isEditing ? minCardH : 0.0,
+            ),
+            child: cardStack,
+          ),
+        ),
+        if (harness != null) ...[
+          const SizedBox(height: 6),
+          SizedBox(
+            height: 22,
+            child: Center(
+              child: _NodeHarnessCapsule(
+                binding: harness,
+                onTap: widget.onTapHarness,
+              ),
+            ),
+          ),
+        ],
+      ],
     );
     return AnimatedOpacity(
       duration: const Duration(milliseconds: 140),
       opacity: widget.isBeingDragged ? 0.32 : (widget.isDimmed ? 0.22 : 1.0),
-      child: Column(
-        mainAxisSize: widget.isEditing ? MainAxisSize.min : MainAxisSize.max,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Flexible(
-            fit: widget.isEditing ? FlexFit.loose : FlexFit.tight,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                minHeight: widget.isEditing ? minCardH : 0.0,
-              ),
-              child: cardStack,
-            ),
-          ),
-          if (harness != null) ...[
-            const SizedBox(height: 6),
-            SizedBox(
-              height: 22,
-              child: Center(
-                child: _NodeHarnessCapsule(
-                  binding: harness,
-                  onTap: widget.onTapHarness,
+      child: showEditHint
+          ? Stack(
+              clipBehavior: Clip.none,
+              children: [
+                bodyColumn,
+                Positioned(
+                  left: 0,
+                  bottom: -26,
+                  child: IgnorePointer(
+                    child: Container(
+                      key: const ValueKey('inline_edit_hint'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: (isDark
+                                ? const Color(0xFF1F1F22)
+                                : const Color(0xFF18181B))
+                            .withValues(alpha: 0.88),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: const Text(
+                        'Enter 提交 · Ctrl+Enter 换行 · Esc 取消',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          color: Color(0xFFE4E4E7),
+                          height: 1.2,
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
-              ),
-            ),
-          ],
-        ],
-      ),
+              ],
+            )
+          : bodyColumn,
     );
   }
 }
