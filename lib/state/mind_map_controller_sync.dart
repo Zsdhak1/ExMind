@@ -629,6 +629,80 @@ extension MindMapControllerGitHubSync on MindMapController {
     return jsonEncode(local.toJson()) != jsonEncode(remote.toJson());
   }
 
+  /// 将收集箱暂存项目同步到 GitHub；若检测到远端冲突则按节点 ID 只增不覆合并并重推，绝不静默丢数。
+  Future<GitHubPushResult> syncInboxProjectWithGitHub({
+    bool silent = true,
+  }) async {
+    if (_disposed ||
+        !_githubSyncConfig.enabled ||
+        !_githubSyncConfig.isConfigured) {
+      return const GitHubPushResult(
+        outcome: GitHubPushOutcome.failed,
+        projectId: MindMapController.inboxProjectId,
+        message: '未启用 GitHub 同步',
+      );
+    }
+
+    return _withProjectWriteLock(MindMapController.inboxProjectId, () async {
+      final localInbox = _inboxProject ??
+          await _storage.loadProject(MindMapController.inboxProjectId);
+      if (localInbox == null) {
+        return const GitHubPushResult(
+          outcome: GitHubPushOutcome.failed,
+          projectId: MindMapController.inboxProjectId,
+          message: '收集箱为空',
+        );
+      }
+
+      final knownSha =
+          _githubSyncConfig.remoteShas[MindMapController.inboxProjectId];
+      var res = await _githubSyncService.pushProject(
+        _githubSyncConfig,
+        localInbox,
+        knownRemoteSha: knownSha,
+        forceOverwrite: false,
+      );
+
+      var finalProject = localInbox;
+      if (res.outcome == GitHubPushOutcome.conflict &&
+          res.remoteProject != null) {
+        final merged = GitHubSyncService.mergeInboxProjectsAppendOnly(
+          local: localInbox,
+          remote: res.remoteProject!,
+        );
+        await _storage.saveProject(merged);
+        _inboxProject = merged;
+        finalProject = merged;
+        res = await _githubSyncService.pushProject(
+          _githubSyncConfig,
+          merged,
+          knownRemoteSha: res.remoteSha,
+          forceOverwrite: false,
+        );
+      }
+
+      if (res.outcome == GitHubPushOutcome.synced) {
+        final nextShas = Map<String, String>.from(_githubSyncConfig.remoteShas);
+        if (res.remoteSha != null && res.remoteSha!.isNotEmpty) {
+          nextShas[MindMapController.inboxProjectId] = res.remoteSha!;
+        }
+        final nextHashes =
+            Map<String, String>.from(_githubSyncConfig.syncedContentHashes)
+              ..[MindMapController.inboxProjectId] =
+                  computeProjectSemanticHash(finalProject);
+        _githubSyncConfig = _githubSyncConfig.copyWith(
+          lastSyncedAt: DateTime.now().toUtc(),
+          lastSyncMessage: silent ? _githubSyncConfig.lastSyncMessage : res.message,
+          remoteShas: Map<String, String>.unmodifiable(nextShas),
+          syncedContentHashes: Map<String, String>.unmodifiable(nextHashes),
+        );
+        await _persistSyncStateImmediately();
+        _safeNotify();
+      }
+      return res;
+    });
+  }
+
   /// 将当前活动项目推送到 GitHub（支持 SHA 冲突检测与强制覆盖）。
   Future<GitHubPushResult> pushActiveProjectToGitHub({
     bool forceOverwrite = false,
@@ -1034,6 +1108,26 @@ extension MindMapControllerGitHubSync on MindMapController {
 
       for (final item in pulled) {
         final p = item.project;
+        if (p.id == MindMapController.inboxProjectId) {
+          await _withProjectWriteLock(p.id, () async {
+            final localInbox =
+                _inboxProject ?? await _storage.loadProject(p.id);
+            final mergedInbox = localInbox == null
+                ? p
+                : GitHubSyncService.mergeInboxProjectsAppendOnly(
+                    local: localInbox,
+                    remote: p,
+                  );
+            await _storage.saveProject(mergedInbox);
+            _inboxProject = mergedInbox;
+            if (item.remoteSha.isNotEmpty) {
+              nextShas[p.id] = item.remoteSha;
+            }
+            nextHashes[p.id] = computeProjectSemanticHash(mergedInbox);
+            _bumpProjectRevision(p.id);
+          });
+          continue;
+        }
         await _withProjectWriteLock(p.id, () async {
           final localProject = (_activeProject?.id == p.id)
               ? _activeProject

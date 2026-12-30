@@ -46,11 +46,13 @@ class TrayManager {
   static constexpr UINT kTrayIconId = 1;
   static constexpr UINT kTrayCallbackMessage = WM_APP + 0x201;
   static constexpr UINT_PTR kForceQuitTimerId = 0x4501;
+  static constexpr int kQuickCaptureHotKeyId = 0x4510;
   static constexpr UINT kMenuShowWindow = 41001;
   static constexpr UINT kMenuMcpStatus = 41002;
   static constexpr UINT kMenuCopyMcpUrl = 41003;
   static constexpr UINT kMenuTrimMemory = 41004;
   static constexpr UINT kMenuQuitApp = 41005;
+  static constexpr UINT kMenuQuickCapture = 41006;
 
   void HandleMethodCall(
       const flutter::MethodCall<flutter::EncodableValue>& method_call,
@@ -67,6 +69,9 @@ class TrayManager {
   void HideWindowNow(bool show_balloon,
                      const std::wstring& balloon_title,
                      const std::wstring& balloon_message);
+  void ShowQuickCaptureOverlayNow();
+  void HideQuickCaptureOverlayNow(bool return_to_tray);
+  void UnregisterQuickCaptureHotKey();
   void QuitNow();
 
   static int64_t GetWorkingSetBytes();
@@ -83,6 +88,13 @@ class TrayManager {
   bool force_quit_ = false;
   bool is_hidden_ = false;
   bool mcp_running_ = false;
+  bool hotkey_registered_ = false;
+  UINT hotkey_modifiers_ = 0;
+  UINT hotkey_vk_ = 0;
+  std::wstring hotkey_label_ = L"Ctrl+Alt+N";
+  bool quick_capture_overlay_active_ = false;
+  bool has_saved_window_placement_ = false;
+  WINDOWPLACEMENT saved_window_placement_{};
   std::wstring tooltip_ = L"ExMind";
   std::wstring mcp_url_ = L"http://127.0.0.1:47831/mcp";
   UINT wm_taskbar_created_ = 0;

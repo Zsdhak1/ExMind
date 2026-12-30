@@ -22,11 +22,14 @@ class MainActivity : FlutterActivity() {
         private const val CHANNEL = "exmind/android_platform"
         private const val REQ_PICK_FILES = 48101
         private const val REQ_SAVE_FILE = 48102
+        private const val MAX_SHARED_FILE_BYTES = 25L * 1024L * 1024L
+        private const val MAX_SHARED_FILES_PER_BATCH = 20
     }
 
     private val ioExecutor = Executors.newSingleThreadExecutor()
     private var platformChannel: MethodChannel? = null
     private var pendingOAuthCallbackUri: String? = null
+    private val pendingSharedPayloads = mutableListOf<Map<String, Any>>()
     private var pendingPickResult: MethodChannel.Result? = null
     private var pendingPickSubdir: String = "attachments"
     private var pendingSaveResult: MethodChannel.Result? = null
@@ -42,6 +45,8 @@ class MainActivity : FlutterActivity() {
         // 消费 exmind://auth 回调后清除 intent.data，避免 Flutter 默认深链路由向 MaterialApp 推入未知路由
         if (handleIncomingOAuthIntent(intent)) {
             intent?.data = null
+        } else if (handleIncomingShareIntent(intent)) {
+            intent?.action = Intent.ACTION_MAIN
         }
         super.onCreate(savedInstanceState)
     }
@@ -51,8 +56,101 @@ class MainActivity : FlutterActivity() {
             setIntent(Intent(intent).apply { data = null })
             return
         }
+        if (handleIncomingShareIntent(intent)) {
+            setIntent(Intent(intent).apply { action = Intent.ACTION_MAIN })
+            return
+        }
         super.onNewIntent(intent)
         setIntent(intent)
+    }
+
+    private fun handleIncomingShareIntent(intent: Intent?): Boolean {
+        val action = intent?.action ?: return false
+        if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) {
+            return false
+        }
+        val mimeType = intent.type.orEmpty()
+        val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+        val sharedSubject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim().orEmpty()
+
+        val uris = mutableListOf<Uri>()
+        if (action == Intent.ACTION_SEND) {
+            @Suppress("DEPRECATION")
+            val singleUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                intent.getParcelableExtra(Intent.EXTRA_STREAM)
+            }
+            if (singleUri != null) {
+                uris.add(singleUri)
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            val multiUris = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
+            }
+            if (multiUris != null) {
+                uris.addAll(multiUris.take(MAX_SHARED_FILES_PER_BATCH))
+            }
+        }
+
+        if (sharedText.isEmpty() && sharedSubject.isEmpty() && uris.isEmpty()) {
+            return false
+        }
+
+        if (uris.isEmpty()) {
+            dispatchSharedPayload(
+                mapOf(
+                    "text" to sharedText,
+                    "subject" to sharedSubject,
+                    "mimeType" to mimeType,
+                    "files" to emptyList<Map<String, Any>>(),
+                ),
+            )
+            return true
+        }
+
+        if (ioExecutor.isShutdown) return true
+        val targetDir = File(filesDir, "inbox_shares")
+        ioExecutor.execute {
+            targetDir.mkdirs()
+            val copiedFiles = mutableListOf<Map<String, Any>>()
+            for (uri in uris) {
+                copyUriToPrivateFile(
+                    uri,
+                    targetDir,
+                    maxBytes = MAX_SHARED_FILE_BYTES,
+                )?.let { copiedFiles.add(it) }
+            }
+            if (sharedText.isEmpty() && sharedSubject.isEmpty() && copiedFiles.isEmpty()) {
+                return@execute
+            }
+            val payload = mapOf<String, Any>(
+                "text" to sharedText,
+                "subject" to sharedSubject,
+                "mimeType" to mimeType,
+                "files" to copiedFiles,
+            )
+            runOnUiThread {
+                if (!isDestroyed && !isFinishing) {
+                    dispatchSharedPayload(payload)
+                }
+            }
+        }
+        return true
+    }
+
+    private fun dispatchSharedPayload(payload: Map<String, Any>) {
+        val channel = platformChannel
+        if (channel != null) {
+            channel.invokeMethod("onSharedPayload", payload)
+        } else {
+            synchronized(pendingSharedPayloads) {
+                pendingSharedPayloads.add(payload)
+            }
+        }
     }
 
     private fun handleIncomingOAuthIntent(intent: Intent?): Boolean {
@@ -76,6 +174,15 @@ class MainActivity : FlutterActivity() {
                         val pending = pendingOAuthCallbackUri
                         pendingOAuthCallbackUri = null
                         result.success(pending)
+                    }
+
+                    "consumePendingSharedPayloads" -> {
+                        val snapshot = synchronized(pendingSharedPayloads) {
+                            val copy = pendingSharedPayloads.toList()
+                            pendingSharedPayloads.clear()
+                            copy
+                        }
+                        result.success(snapshot)
                     }
 
                     "openExternalUrl" -> {
@@ -279,7 +386,7 @@ class MainActivity : FlutterActivity() {
             }
             ioExecutor.execute {
                 targetDir.mkdirs()
-                val out = mutableListOf<Map<String, String>>()
+                val out = mutableListOf<Map<String, Any>>()
                 for (uri in uris) {
                     copyUriToPrivateFile(uri, targetDir)?.let { out.add(it) }
                 }
@@ -340,23 +447,61 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun copyUriToPrivateFile(uri: Uri, targetDir: File): Map<String, String>? {
+    private fun queryFileSize(uri: Uri): Long? {
         return try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst() && !cursor.isNull(0)) cursor.getLong(0) else null
+                }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun copyUriToPrivateFile(
+        uri: Uri,
+        targetDir: File,
+        maxBytes: Long? = null,
+    ): Map<String, Any>? {
+        return try {
+            if (maxBytes != null) {
+                val reportedSize = queryFileSize(uri)
+                if (reportedSize != null && reportedSize > maxBytes) {
+                    return null
+                }
+            }
             val rawName = queryDisplayName(uri)?.takeIf { it.isNotBlank() }
                 ?: "file_${UUID.randomUUID().toString().substring(0, 8)}"
             val safeName = rawName.replace(Regex("[\\\\/:*?\"<>|]"), "_")
             val uniquePrefix = UUID.randomUUID().toString().substring(0, 6)
             val destFile = File(targetDir, "${uniquePrefix}_$safeName")
+            var totalWritten = 0L
+            var exceeded = false
             contentResolver.openInputStream(uri)?.use { input ->
                 FileOutputStream(destFile).use { output ->
-                    input.copyTo(output)
+                    val buffer = ByteArray(16 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        totalWritten += read
+                        if (maxBytes != null && totalWritten > maxBytes) {
+                            exceeded = true
+                            break
+                        }
+                        output.write(buffer, 0, read)
+                    }
                 }
             } ?: return null
+            if (exceeded) {
+                destFile.delete()
+                return null
+            }
             val mime = contentResolver.getType(uri).orEmpty()
             mapOf(
                 "name" to rawName,
                 "path" to destFile.absolutePath,
                 "mimeType" to mime,
+                "sizeBytes" to totalWritten,
             )
         } catch (_: Exception) {
             null

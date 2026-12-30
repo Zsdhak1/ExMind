@@ -7,6 +7,7 @@ import 'package:flutter/services.dart' show MethodCall, MethodChannel;
 import 'package:flutter/widgets.dart' show ChangeNotifier, ValueNotifier, WidgetsBinding;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/quick_capture_hotkey.dart';
 import '../state/mind_map_controller.dart';
 import 'harness_bridge_service.dart';
 import 'media_preview_service.dart';
@@ -27,6 +28,10 @@ class DesktopTrayService extends ChangeNotifier {
 
   static const String channelName = 'exmind/desktop_tray';
   static const String prefBalloonShown = 'exmind.tray.balloonShown';
+  static const String prefQuickCaptureHotkeyEnabled =
+      'exmind.tray.quickCaptureHotkeyEnabled';
+  static const String prefQuickCaptureHotkey =
+      'exmind.tray.quickCaptureHotkey';
   static const int backgroundImageCacheMaxBytes = 1 << 20; // 1 MB
   static const int backgroundImageCacheMaxCount = 20;
 
@@ -39,6 +44,10 @@ class DesktopTrayService extends ChangeNotifier {
   /// 当为 `true` 时，`ExMindApp` 会卸载完整 `WorkbenchPage` 以释放画布与 GPU 资源。
   final ValueNotifier<bool> headlessModeListenable = ValueNotifier<bool>(false);
 
+  /// 当为 `true` 时显示轻量快速捕获浮条（无头模式下仅挂载捕获浮条，保持 `WorkbenchPage` 卸载）。
+  final ValueNotifier<bool> quickCaptureOverlayListenable =
+      ValueNotifier<bool>(false);
+
   MindMapController? _controller;
   VoidCallback? _controllerListener;
   Timer? _trimTimer;
@@ -46,6 +55,12 @@ class DesktopTrayService extends ChangeNotifier {
   bool _launchAtStartup = false;
   bool _balloonShownLoaded = false;
   bool _balloonShown = false;
+  bool _hotkeyPrefsLoaded = false;
+  bool _quickCaptureHotkeyEnabled = true;
+  QuickCaptureHotkey _quickCaptureHotkey = QuickCaptureHotkey.defaultHotkey;
+  bool _quickCaptureHotkeyRegistered = false;
+  bool _quickCaptureHotkeyConflict = false;
+  String? _quickCaptureHotkeyError;
   bool _quitting = false;
   int? _lastMemoryUsageBytes;
   int? _savedImageCacheMaxBytes;
@@ -60,8 +75,14 @@ class DesktopTrayService extends ChangeNotifier {
       (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows);
 
   bool get isHeadlessMode => headlessModeListenable.value;
+  bool get isQuickCaptureOverlayOpen => quickCaptureOverlayListenable.value;
   bool get launchAtStartup => _launchAtStartup;
   int? get lastMemoryUsageBytes => _lastMemoryUsageBytes;
+  bool get quickCaptureHotkeyEnabled => _quickCaptureHotkeyEnabled;
+  QuickCaptureHotkey get quickCaptureHotkey => _quickCaptureHotkey;
+  bool get quickCaptureHotkeyRegistered => _quickCaptureHotkeyRegistered;
+  bool get quickCaptureHotkeyConflict => _quickCaptureHotkeyConflict;
+  String? get quickCaptureHotkeyError => _quickCaptureHotkeyError;
 
   /// 绑定控制器并注册原生托盘回调。可在 `ExMindApp.initState()` 中幂等调用。
   void attach({
@@ -94,7 +115,9 @@ class DesktopTrayService extends ChangeNotifier {
 
   Future<void> _initAsync(MindMapController controller) async {
     await _ensureBalloonPrefLoaded();
+    await _ensureHotkeyPrefsLoaded();
     await syncConfig(controller, force: true);
+    await _syncQuickCaptureHotKeyToNative();
     await refreshLaunchAtStartup();
     await refreshMemoryUsage();
   }
@@ -131,6 +154,9 @@ class DesktopTrayService extends ChangeNotifier {
         return null;
       case 'onShowWindowRequested':
         await wakeFromTray();
+        return null;
+      case 'onQuickCaptureRequested':
+        await openQuickCaptureOverlay();
         return null;
       case 'onTrimMemoryRequested':
         if (ctrl != null && headlessModeListenable.value) {
@@ -171,6 +197,148 @@ class DesktopTrayService extends ChangeNotifier {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool(prefBalloonShown, true);
     } catch (_) {}
+  }
+
+  Future<void> _ensureHotkeyPrefsLoaded() async {
+    if (_hotkeyPrefsLoaded) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      _quickCaptureHotkeyEnabled =
+          prefs.getBool(prefQuickCaptureHotkeyEnabled) ?? true;
+      final saved = prefs.getString(prefQuickCaptureHotkey);
+      _quickCaptureHotkey =
+          QuickCaptureHotkey.tryParse(saved) ?? QuickCaptureHotkey.defaultHotkey;
+      _hotkeyPrefsLoaded = true;
+    } catch (_) {
+      _hotkeyPrefsLoaded = true;
+    }
+  }
+
+  Future<void> _saveHotkeyPrefs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(
+        prefQuickCaptureHotkeyEnabled,
+        _quickCaptureHotkeyEnabled,
+      );
+      await prefs.setString(
+        prefQuickCaptureHotkey,
+        _quickCaptureHotkey.displayLabel,
+      );
+    } catch (_) {}
+  }
+
+  /// 更新 Windows 全局快速捕获快捷键开关或组合键，并检测系统热键冲突。
+  Future<bool> configureQuickCaptureHotkey({
+    bool? enabled,
+    QuickCaptureHotkey? hotkey,
+  }) async {
+    await _ensureHotkeyPrefsLoaded();
+    if (enabled != null) {
+      _quickCaptureHotkeyEnabled = enabled;
+    }
+    if (hotkey != null && hotkey.isValid) {
+      _quickCaptureHotkey = hotkey;
+    }
+    await _saveHotkeyPrefs();
+    return _syncQuickCaptureHotKeyToNative();
+  }
+
+  Future<bool> _syncQuickCaptureHotKeyToNative() async {
+    if (!isSupported) {
+      _quickCaptureHotkeyRegistered = false;
+      _quickCaptureHotkeyConflict = false;
+      _quickCaptureHotkeyError = null;
+      notifyListeners();
+      return false;
+    }
+    final res = await _safeInvoke<Map<Object?, Object?>>(
+      'registerQuickCaptureHotKey',
+      _quickCaptureHotkey.toChannelArgs(enabled: _quickCaptureHotkeyEnabled),
+    );
+    if (!_quickCaptureHotkeyEnabled) {
+      _quickCaptureHotkeyRegistered = false;
+      _quickCaptureHotkeyConflict = false;
+      _quickCaptureHotkeyError = null;
+      notifyListeners();
+      return true;
+    }
+    if (res == null) {
+      _quickCaptureHotkeyRegistered = false;
+      _quickCaptureHotkeyConflict = false;
+      _quickCaptureHotkeyError = null;
+      notifyListeners();
+      return false;
+    }
+    final registered = res['registered'] == true;
+    final conflict = res['conflict'] == true;
+    _quickCaptureHotkeyRegistered = registered;
+    _quickCaptureHotkeyConflict = conflict;
+    if (conflict) {
+      _quickCaptureHotkeyError =
+          '快捷键 ${_quickCaptureHotkey.displayLabel} 已被其他应用占用，请在设置中更换组合键';
+    } else if (!registered) {
+      _quickCaptureHotkeyError =
+          '注册全局快捷键 ${_quickCaptureHotkey.displayLabel} 失败，请尝试其他组合键';
+    } else {
+      _quickCaptureHotkeyError = null;
+    }
+    notifyListeners();
+    return registered;
+  }
+
+  /// 打开轻量快速捕获浮条：
+  /// - 无头托盘模式下保持 `isHeadlessMode == true` 且不恢复 `imageCache` 上限，绝不挂载 `WorkbenchPage`；
+  /// - 前台模式下直接在画布顶部居中展示浮动捕获栏。
+  Future<void> openQuickCaptureOverlay() async {
+    _trimTimer?.cancel();
+    _trimTimer = null;
+    if (!quickCaptureOverlayListenable.value) {
+      quickCaptureOverlayListenable.value = true;
+      notifyListeners();
+    }
+    if (!isSupported) return;
+
+    if (headlessModeListenable.value) {
+      final completer = Completer<void>();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!completer.isCompleted) completer.complete();
+      });
+      WidgetsBinding.instance.scheduleFrame();
+      await completer.future.timeout(
+        const Duration(milliseconds: 200),
+        onTimeout: () {},
+      );
+      await _safeInvoke<void>('showQuickCaptureOverlay');
+    } else {
+      await _safeInvoke<void>('showQuickCaptureOverlay');
+    }
+  }
+
+  /// 关闭快速捕获浮条；若处于无头托盘模式，则重新隐藏窗口、清理缓存并回收工作集内存。
+  Future<void> dismissQuickCaptureOverlay() async {
+    final wasOpen = quickCaptureOverlayListenable.value;
+    if (wasOpen) {
+      quickCaptureOverlayListenable.value = false;
+      notifyListeners();
+    }
+    if (!isSupported) return;
+
+    if (headlessModeListenable.value) {
+      await _safeInvoke<void>(
+        'hideQuickCaptureOverlay',
+        const <String, Object?>{'returnToTray': true},
+      );
+      _evictFlutterCaches(capForBackground: true);
+      if (_trimDelay == Duration.zero) {
+        await trimMemoryNow();
+      } else {
+        _trimTimer?.cancel();
+        _trimTimer = Timer(_trimDelay, () {
+          unawaited(trimMemoryNow());
+        });
+      }
+    }
   }
 
   Future<T?> _safeInvoke<T>(String method, [Object? arguments]) async {
@@ -229,6 +397,10 @@ class DesktopTrayService extends ChangeNotifier {
       headlessModeListenable.value = true;
       notifyListeners();
     }
+    if (quickCaptureOverlayListenable.value) {
+      quickCaptureOverlayListenable.value = false;
+      notifyListeners();
+    }
 
     await controller.releaseMemoryForBackgroundTray();
     _evictFlutterCaches(capForBackground: true);
@@ -268,6 +440,9 @@ class DesktopTrayService extends ChangeNotifier {
     _trimTimer = null;
 
     _restoreImageCacheLimits();
+    if (quickCaptureOverlayListenable.value) {
+      quickCaptureOverlayListenable.value = false;
+    }
     final wasHeadless = headlessModeListenable.value;
     if (wasHeadless) {
       headlessModeListenable.value = false;
@@ -394,9 +569,16 @@ class DesktopTrayService extends ChangeNotifier {
     detach();
     _restoreImageCacheLimits();
     headlessModeListenable.value = false;
+    quickCaptureOverlayListenable.value = false;
     _launchAtStartup = false;
     _balloonShownLoaded = false;
     _balloonShown = false;
+    _hotkeyPrefsLoaded = false;
+    _quickCaptureHotkeyEnabled = true;
+    _quickCaptureHotkey = QuickCaptureHotkey.defaultHotkey;
+    _quickCaptureHotkeyRegistered = false;
+    _quickCaptureHotkeyConflict = false;
+    _quickCaptureHotkeyError = null;
     _quitting = false;
     _lastMemoryUsageBytes = null;
   }

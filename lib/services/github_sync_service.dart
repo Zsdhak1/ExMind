@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 
 import '../models/github_sync_config.dart';
 import '../models/mind_map_project.dart';
+import '../models/mind_node.dart';
 import '../models/sync_conflict_diff.dart';
 import 'file_path_security.dart';
 
@@ -144,6 +145,75 @@ class GitHubSyncService {
   static const Duration _httpTimeout = Duration(seconds: 30);
   static const int maxBinaryUploadBytes = 20 * 1024 * 1024;
   final http.Client _client;
+
+  /// 对收集箱暂存项目执行只增不覆（append-only by unique node ID）合并：
+  /// 保留本地与远端的所有未归档条目，避免多端并发捕获触发覆盖或静默丢数。
+  static MindMapProject mergeInboxProjectsAppendOnly({
+    required MindMapProject local,
+    required MindMapProject remote,
+  }) {
+    final rootId = local.rootNodeId;
+    final localRoot = local.nodes[rootId];
+    final remoteRoot = remote.nodes[remote.rootNodeId];
+
+    final mergedNodes = <String, MindNode>{};
+    final orderedChildIds = <String>[];
+    final seenChildIds = <String>{};
+
+    void absorbItem(MindNode node) {
+      if (node.id == rootId || node.id == remote.rootNodeId) return;
+      final existing = mergedNodes[node.id];
+      if (existing == null) {
+        mergedNodes[node.id] = node.copyWith(parentId: rootId);
+      } else if (node.updatedAt.isAfter(existing.updatedAt)) {
+        mergedNodes[node.id] = node.copyWith(parentId: rootId);
+      }
+      if (seenChildIds.add(node.id)) {
+        orderedChildIds.add(node.id);
+      }
+    }
+
+    if (localRoot != null) {
+      for (final cid in localRoot.childrenIds) {
+        final node = local.nodes[cid];
+        if (node != null) absorbItem(node);
+      }
+    }
+    for (final node in local.nodes.values) {
+      absorbItem(node);
+    }
+
+    if (remoteRoot != null) {
+      for (final cid in remoteRoot.childrenIds) {
+        final node = remote.nodes[cid];
+        if (node != null) absorbItem(node);
+      }
+    }
+    for (final node in remote.nodes.values) {
+      absorbItem(node);
+    }
+
+    final now = DateTime.now().toUtc();
+    final baseRoot = localRoot ??
+        remoteRoot ??
+        MindNode(id: rootId, title: local.name, createdAt: now, updatedAt: now);
+    mergedNodes[rootId] = baseRoot.copyWith(
+      id: rootId,
+      childrenIds: orderedChildIds,
+      updatedAt: now,
+    );
+
+    final primarySheet = local.resolvedSheets.first.copyWith(
+      rootNodeId: rootId,
+      nodes: mergedNodes,
+    );
+    return local.copyWith(
+      nodes: mergedNodes,
+      sheets: <MindCanvasSheet>[primarySheet],
+      activeSheetId: primarySheet.id,
+      updatedAt: now,
+    );
+  }
 
   /// 将项目 ID、文件 ID 与原始文件名清洗后拼接为仓库内安全的资产路径。
   static String buildAssetRemotePath(

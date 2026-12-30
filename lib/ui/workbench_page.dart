@@ -5,7 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:aether_ui/aether_ui.dart';
 import 'package:aether_window/aether_window.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show ValueListenable, kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -48,6 +48,7 @@ import 'github_auth_dialog.dart';
 import 'global_search_dialog.dart';
 import 'harness_widgets.dart';
 import 'import_export_dialog.dart';
+import 'inbox_triage_tab.dart';
 import 'project_history_dialog.dart';
 import 'left_global_sidebar.dart';
 import 'mobile_workbench_hud.dart';
@@ -57,6 +58,7 @@ import 'onboarding_guide_sheet.dart';
 import 'onboarding_overlay_layer.dart';
 import 'project_home_page.dart';
 import 'project_todo_floating_sidebar.dart';
+import 'quick_capture_bar.dart';
 import 'settings_page.dart';
 import 'share_links_manager_dialog.dart';
 import 'share_project_dialog.dart';
@@ -84,6 +86,8 @@ class WorkbenchPage extends StatefulWidget {
     this.enableAutoOnboarding,
     this.persistOnboarding,
     this.onboardingController,
+    this.quickCaptureOverlayListenable,
+    this.onDismissQuickCaptureOverlay,
   });
 
   final MindMapController controller;
@@ -91,6 +95,8 @@ class WorkbenchPage extends StatefulWidget {
   final bool? enableAutoOnboarding;
   final bool? persistOnboarding;
   final OnboardingController? onboardingController;
+  final ValueListenable<bool>? quickCaptureOverlayListenable;
+  final VoidCallback? onDismissQuickCaptureOverlay;
 
   @override
   State<WorkbenchPage> createState() => _WorkbenchPageState();
@@ -223,6 +229,13 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   String? _lastOnboardingFocusNodeId;
   int _lastOnboardingToastRevision = 0;
   int _lastCredentialWarningRevision = 0;
+  String? _lastInboxToastEvent;
+  final ValueNotifier<bool> _localQuickCaptureOpen = ValueNotifier<bool>(false);
+  late final Listenable _quickCaptureOpenListenable = Listenable.merge(<Listenable>[
+    _localQuickCaptureOpen,
+    if (widget.quickCaptureOverlayListenable != null)
+      widget.quickCaptureOverlayListenable!,
+  ]);
   bool _deferredDialogOpen = false;
   OnboardingMode _lastOnboardingMode = OnboardingMode.none;
   String? _trackedAnnotationProjectId;
@@ -476,6 +489,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     _centerOverlayAnim.addStatusListener(_onCenterOverlayAnimStatus);
     _homeTransitionAnim.addStatusListener(_onHomeTransitionAnimStatus);
     widget.controller.uiScaleListenable.addListener(_onUiScaleChanged);
+    widget.controller.inboxToastEventListenable.addListener(_onInboxToastEvent);
     widget.windowController?.addListener(_onWindowStateChanged);
   }
 
@@ -495,6 +509,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
       _onboardingController.dispose();
     }
     widget.controller.uiScaleListenable.removeListener(_onUiScaleChanged);
+    widget.controller.inboxToastEventListenable.removeListener(_onInboxToastEvent);
     widget.windowController?.removeListener(_onWindowStateChanged);
     _resizeHitReportTimer?.cancel();
     _rightPanelController
@@ -513,6 +528,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     _sheetTransitionAnim.dispose();
     _minimapNotifier.dispose();
     _canvasClearanceNotifier.dispose();
+    _localQuickCaptureOpen.dispose();
     _inspectorSheetController.dispose();
     _leftSheetController.dispose();
     _todoSheetController.dispose();
@@ -605,6 +621,24 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   void _onUiScaleChanged() {
     if (!mounted) return;
     _scheduleDebouncedHitRegionsReport();
+  }
+
+  void _onInboxToastEvent() {
+    if (!mounted) return;
+    final msg = widget.controller.inboxToastEventListenable.value;
+    if (msg == null || msg.isEmpty || msg == _lastInboxToastEvent) return;
+    _lastInboxToastEvent = msg;
+    AetherToastManager.of(context).show(
+      msg,
+      tone: AetherFeedbackTone.success,
+    );
+  }
+
+  void _dismissQuickCapture() {
+    if (_localQuickCaptureOpen.value) {
+      _localQuickCaptureOpen.value = false;
+    }
+    widget.onDismissQuickCaptureOverlay?.call();
   }
 
   void _scheduleDebouncedHitRegionsReport() {
@@ -2363,6 +2397,9 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                       onOpenMcpSettings: () =>
                           _openSettings(focusMcpSection: true),
                       onOpenDeliverablesHub: _openDeliverablesHub,
+                      onOpenQuickCapture: () {
+                        _localQuickCaptureOpen.value = true;
+                      },
                     ),
                   ),
                 ],
@@ -2598,31 +2635,69 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                     final inOpacity =
                                         active ? (0.24 + 0.76 * slideT) : 1.0;
 
-                                    return ClipRect(
-                                      child: ColoredBox(
-                                        color: backdropBg,
-                                        child: Transform.translate(
-                                          offset: active
-                                              ? Offset(
-                                                  dir * travel * (1.0 - slideT),
-                                                  0,
+                                      return DragTarget<InboxDragData>(
+                                        onAcceptWithDetails: (details) {
+                                          final activeProj = ctrl.activeProject;
+                                          if (activeProj == null) return;
+                                          final targetParent =
+                                              ctrl.selectedNodeId ??
+                                                  activeProj.rootNodeId;
+                                          unawaited(
+                                            ctrl
+                                                .moveInboxItemToProject(
+                                                  inboxNodeId:
+                                                      details.data.inboxNodeId,
+                                                  targetProjectId:
+                                                      activeProj.id,
+                                                  targetSheetId:
+                                                      activeProj.activeSheetId,
+                                                  targetParentNodeId:
+                                                      targetParent,
                                                 )
-                                              : Offset.zero,
-                                          child: Opacity(
-                                            opacity: inOpacity,
-                                            child: ImageFiltered(
-                                              enabled: inSigmaX > 0.15,
-                                              imageFilter: ui.ImageFilter.blur(
-                                                sigmaX: inSigmaX,
-                                                sigmaY: inSigmaY,
-                                                tileMode: ui.TileMode.clamp,
+                                                .then((createdId) {
+                                                  if (createdId != null &&
+                                                      mounted) {
+                                                    AetherToastManager.of(
+                                                      this.context,
+                                                    ).show(
+                                                      '已将「${details.data.title}」归档到当前分支',
+                                                      tone: AetherFeedbackTone
+                                                          .success,
+                                                    );
+                                                  }
+                                                }),
+                                          );
+                                        },
+                                        builder: (context, _, _) => ClipRect(
+                                          child: ColoredBox(
+                                            color: backdropBg,
+                                            child: Transform.translate(
+                                              offset: active
+                                                  ? Offset(
+                                                      dir *
+                                                          travel *
+                                                          (1.0 - slideT),
+                                                      0,
+                                                    )
+                                                  : Offset.zero,
+                                              child: Opacity(
+                                                opacity: inOpacity,
+                                                child: ImageFiltered(
+                                                  enabled: inSigmaX > 0.15,
+                                                  imageFilter:
+                                                      ui.ImageFilter.blur(
+                                                    sigmaX: inSigmaX,
+                                                    sigmaY: inSigmaY,
+                                                    tileMode:
+                                                        ui.TileMode.clamp,
+                                                  ),
+                                                  child: canvasChild!,
+                                                ),
                                               ),
-                                              child: canvasChild!,
                                             ),
                                           ),
                                         ),
-                                      ),
-                                    );
+                                      );
                                   },
                                 );
                               },
@@ -3443,6 +3518,40 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                           ),
                                         ),
                                       ),
+                                    // 4.8 顶部居中轻量快速捕获浮条（Quick Capture）
+                                    Positioned(
+                                      top: topOverlaysY,
+                                      left: leftOffset + leftSafe + 16,
+                                      right: rightOffset + rightSafe + 16,
+                                      child: ListenableBuilder(
+                                        listenable: _quickCaptureOpenListenable,
+                                        builder: (context, _) {
+                                          final open = _localQuickCaptureOpen
+                                                  .value ||
+                                              (widget
+                                                      .quickCaptureOverlayListenable
+                                                      ?.value ??
+                                                  false);
+                                          if (!open) {
+                                            return const SizedBox.shrink();
+                                          }
+                                          return Center(
+                                            child: QuickCaptureBar(
+                                              controller: ctrl,
+                                              onDismiss: _dismissQuickCapture,
+                                              onSaved: (node) {
+                                                AetherToastManager.of(context)
+                                                    .show(
+                                                  '已保存到收集箱：${node.title}',
+                                                  tone: AetherFeedbackTone
+                                                      .success,
+                                                );
+                                              },
+                                            ),
+                                          );
+                                        },
+                                      ),
+                                    ),
                                   ],
                                 );
                                 },

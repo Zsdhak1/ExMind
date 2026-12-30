@@ -27,6 +27,7 @@ import '../models/sync_conflict_diff.dart';
 import '../models/tutorial_project_factory.dart';
 import '../services/ai_document_reader_service.dart';
 import '../services/ai_service.dart';
+import '../services/android_platform_bridge.dart';
 import '../services/attachment_service.dart';
 import '../services/credential_store.dart';
 import '../services/github_sync_service.dart';
@@ -34,6 +35,7 @@ import '../services/global_search_service.dart';
 import '../services/harness_bridge_service.dart';
 import '../services/media_preview_service.dart';
 import '../services/online_file_service.dart';
+import '../services/quick_capture_classifier.dart';
 import '../services/share_relay_service.dart';
 import '../services/thumbnail_service.dart';
 import '../storage/storage_repository.dart';
@@ -44,6 +46,7 @@ part 'mind_map_controller_appearance.dart';
 part 'mind_map_controller_ai.dart';
 part 'mind_map_controller_harness.dart';
 part 'mind_map_controller_harness_edits.dart';
+part 'mind_map_controller_inbox.dart';
 part 'mind_map_controller_nodes.dart';
 part 'mind_map_controller_sync.dart';
 
@@ -206,6 +209,8 @@ class MindMapController extends ChangeNotifier {
         _onboardingCompleted = !persistAppearance;
 
   static const int _maxHistoryLength = 100;
+  static const String inboxProjectId = 'proj_exmind_inbox';
+  static const String inboxProjectName = '收集箱';
   static const Duration _saveDebounceDuration = Duration(milliseconds: 500);
   static const Uuid _uuid = Uuid();
   static const String _prefThemeMode = 'exmind.appearance.themeMode';
@@ -650,6 +655,10 @@ class MindMapController extends ChangeNotifier {
 
   List<_CopiedNodeTree> _copiedSubtrees = const <_CopiedNodeTree>[];
   String? _lastCopiedPlainText;
+  MindMapProject? _inboxProject;
+  final ValueNotifier<String?> _inboxToastEvent = ValueNotifier<String?>(null);
+
+  ValueListenable<String?> get inboxToastEventListenable => _inboxToastEvent;
 
   bool get isDisposed => _disposed;
   bool get usesEphemeralCredentialStore => _credentialStore.isEphemeral;
@@ -785,14 +794,19 @@ class MindMapController extends ChangeNotifier {
     return null;
   }
 
-  List<ProjectSummary> get allProjects => _index.projects;
-  List<ProjectSummary> get projects =>
-      _index.projects.where((p) => p.isActive).toList(growable: false);
+  List<ProjectSummary> get allProjects => _index.projects
+      .where((p) => p.id != inboxProjectId)
+      .toList(growable: false);
+  List<ProjectSummary> get projects => _index.projects
+      .where((p) => p.isActive && p.id != inboxProjectId)
+      .toList(growable: false);
   List<ProjectSummary> get starredProjects => _index.projects
-      .where((p) => p.isActive && p.isStarred)
+      .where((p) => p.isActive && p.isStarred && p.id != inboxProjectId)
       .toList(growable: false);
   List<ProjectSummary> get trashedProjects {
-    final list = _index.projects.where((p) => p.isTrashed).toList();
+    final list = _index.projects
+        .where((p) => p.isTrashed && p.id != inboxProjectId)
+        .toList();
     list.sort(
       (a, b) => (b.trashedAt ?? b.updatedAt)
           .compareTo(a.trashedAt ?? a.updatedAt),
@@ -1044,7 +1058,9 @@ class MindMapController extends ChangeNotifier {
       final loadedIndex = await _storage.loadIndex();
       _index = loadedIndex;
 
-      final activeList = _index.projects.where((p) => p.isActive).toList();
+      final activeList = _index.projects
+          .where((p) => p.isActive && p.id != inboxProjectId)
+          .toList();
       if (activeList.isEmpty) {
         final starter = MindMapProject.createStarter();
         await _persistNewProject(starter, switchToIt: true);
@@ -1064,6 +1080,8 @@ class MindMapController extends ChangeNotifier {
           _setSingleSelectionInternal(loadedProject.rootNodeId);
         }
       }
+
+      _inboxProject = await _storage.loadProject(inboxProjectId);
 
       if (enableLocalBridge && _mcpEnabled && _harnessBridge.supportsLocalServer) {
         await startLocalMcpServer();
@@ -2241,6 +2259,7 @@ class MindMapController extends ChangeNotifier {
     _lastHashedProject = null;
     _lastHashedProjectValue = null;
     GlobalSearchService.clearCache(this);
+    _inboxToastEvent.dispose();
     _aiService.close();
     _githubSyncService.close();
     unawaited(_harnessBridge.stop());

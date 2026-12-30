@@ -17,6 +17,8 @@ extension MindMapControllerHarness on MindMapController {
       findBindings: findBindingsPayload,
       focusNode: _handleBridgeFocusNode,
       toggleNodeDone: _handleBridgeToggleNodeDone,
+      listInboxItems: listInboxItemsPayload,
+      fileInboxItems: _handleBridgeFileInboxItems,
       getRevisionInfo: () => <String, dynamic>{
         'bootId': _bridgeBootId,
         'revision': _bridgeRevision,

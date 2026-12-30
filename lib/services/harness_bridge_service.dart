@@ -31,6 +31,8 @@ class HarnessBridgeCallbacks {
     this.focusNode,
     this.toggleNodeDone,
     this.getRevisionInfo,
+    this.listInboxItems,
+    this.fileInboxItems,
   });
 
   final FutureOr<Map<String, dynamic>> Function() listProjects;
@@ -61,6 +63,9 @@ class HarnessBridgeCallbacks {
   final FutureOr<Map<String, dynamic>> Function(Map<String, dynamic> args)?
       toggleNodeDone;
   final Map<String, dynamic> Function()? getRevisionInfo;
+  final FutureOr<Map<String, dynamic>> Function()? listInboxItems;
+  final FutureOr<Map<String, dynamic>> Function(Map<String, dynamic> args)?
+      fileInboxItems;
 }
 
 /// 反向跳转现场的执行结果。
@@ -175,6 +180,7 @@ class ExMindMcpProtocol {
     'focus_node',
     'node_toggle_done',
     'update_nodes',
+    'inbox_triage',
   ];
 
   /// 注入给连接本 MCP 的 Agent 的核心自举协作指引（随 initialize.instructions 返回）。
@@ -622,6 +628,39 @@ class ExMindMcpProtocol {
           },
         },
       },
+      <String, dynamic>{
+        'name': 'list_inbox_items',
+        'description':
+            '[整理快速捕获收集箱时调用] 列出所有待归档的收集箱条目（含 nodeId、title、kind、source 与链接）。',
+        'inputSchema': <String, dynamic>{
+          'type': 'object',
+          'properties': const <String, dynamic>{},
+        },
+      },
+      <String, dynamic>{
+        'name': 'file_inbox_items',
+        'description':
+            '[将收集箱条目批量归档到目标项目分支时调用] 按 moves 数组将指定收集箱条目移动到对应项目与父节点下并从收集箱移除。',
+        'inputSchema': <String, dynamic>{
+          'type': 'object',
+          'required': <String>['moves'],
+          'properties': <String, dynamic>{
+            'moves': <String, dynamic>{
+              'type': 'array',
+              'items': <String, dynamic>{
+                'type': 'object',
+                'required': <String>['inboxNodeId', 'targetProjectId'],
+                'properties': <String, dynamic>{
+                  'inboxNodeId': <String, dynamic>{'type': 'string'},
+                  'targetProjectId': <String, dynamic>{'type': 'string'},
+                  'targetSheetId': <String, dynamic>{'type': 'string'},
+                  'targetParentNodeId': <String, dynamic>{'type': 'string'},
+                },
+              },
+            },
+          },
+        },
+      },
     ];
   }
 
@@ -772,6 +811,20 @@ class ExMindMcpProtocol {
                 'ok': false,
                 'code': 'UNSUPPORTED',
                 'error': '当前服务端未启用 find_binding_by_session',
+              },
+        'list_inbox_items' => callbacks.listInboxItems != null
+            ? await callbacks.listInboxItems!()
+            : <String, dynamic>{
+                'ok': false,
+                'code': 'UNSUPPORTED',
+                'error': '当前服务端未启用 list_inbox_items',
+              },
+        'file_inbox_items' => callbacks.fileInboxItems != null
+            ? await callbacks.fileInboxItems!(args)
+            : <String, dynamic>{
+                'ok': false,
+                'code': 'UNSUPPORTED',
+                'error': '当前服务端未启用 file_inbox_items',
               },
         _ => throw ArgumentError('Unknown tool: $toolName'),
       };

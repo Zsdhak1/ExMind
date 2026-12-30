@@ -1,4 +1,4 @@
-﻿#ifndef PSAPI_VERSION
+#ifndef PSAPI_VERSION
 #define PSAPI_VERSION 2
 #endif
 
@@ -77,6 +77,19 @@ std::optional<std::string> LookupString(const flutter::EncodableMap& map,
   if (it == map.end()) return std::nullopt;
   if (const auto* val = std::get_if<std::string>(&it->second)) {
     return *val;
+  }
+  return std::nullopt;
+}
+
+std::optional<int64_t> LookupInt(const flutter::EncodableMap& map,
+                                 const char* key) {
+  auto it = map.find(flutter::EncodableValue(key));
+  if (it == map.end()) return std::nullopt;
+  if (const auto* val32 = std::get_if<int32_t>(&it->second)) {
+    return static_cast<int64_t>(*val32);
+  }
+  if (const auto* val64 = std::get_if<int64_t>(&it->second)) {
+    return *val64;
   }
   return std::nullopt;
 }
@@ -255,6 +268,77 @@ void TrayManager::HandleMethodCall(
     return;
   }
 
+  if (method == "registerQuickCaptureHotKey") {
+    bool enabled = true;
+    UINT modifiers = MOD_CONTROL | MOD_ALT;
+    UINT vk = 0x4E;  // 'N'
+    std::string label = "Ctrl+Alt+N";
+    if (args != nullptr) {
+      if (const auto val = LookupBool(*args, "enabled")) {
+        enabled = *val;
+      }
+      if (const auto mods = LookupInt(*args, "modifiers")) {
+        modifiers = static_cast<UINT>(*mods);
+      }
+      if (const auto key = LookupInt(*args, "vk")) {
+        vk = static_cast<UINT>(*key);
+      }
+      if (const auto lbl = LookupString(*args, "label")) {
+        label = *lbl;
+      }
+    }
+
+    UnregisterQuickCaptureHotKey();
+    hotkey_modifiers_ = modifiers;
+    hotkey_vk_ = vk;
+    hotkey_label_ = Utf8ToWide(label);
+
+    bool registered = false;
+    bool conflict = false;
+    int64_t error_code = 0;
+
+    if (enabled && hwnd_ != nullptr && modifiers != 0 && vk != 0) {
+      if (RegisterHotKey(hwnd_, kQuickCaptureHotKeyId,
+                         modifiers | MOD_NOREPEAT, vk) != FALSE) {
+        hotkey_registered_ = true;
+        registered = true;
+      } else {
+        const DWORD err = GetLastError();
+        error_code = static_cast<int64_t>(err);
+        conflict = (err == ERROR_HOTKEY_ALREADY_REGISTERED);
+      }
+    }
+
+    flutter::EncodableMap response;
+    response[flutter::EncodableValue("registered")] =
+        flutter::EncodableValue(registered);
+    response[flutter::EncodableValue("conflict")] =
+        flutter::EncodableValue(conflict);
+    response[flutter::EncodableValue("errorCode")] =
+        flutter::EncodableValue(error_code);
+    response[flutter::EncodableValue("label")] = flutter::EncodableValue(label);
+    result->Success(flutter::EncodableValue(response));
+    return;
+  }
+
+  if (method == "showQuickCaptureOverlay") {
+    ShowQuickCaptureOverlayNow();
+    result->Success();
+    return;
+  }
+
+  if (method == "hideQuickCaptureOverlay") {
+    bool return_to_tray = true;
+    if (args != nullptr) {
+      if (const auto val = LookupBool(*args, "returnToTray")) {
+        return_to_tray = *val;
+      }
+    }
+    HideQuickCaptureOverlayNow(return_to_tray);
+    result->Success();
+    return;
+  }
+
   result->NotImplemented();
 }
 
@@ -320,9 +404,26 @@ std::optional<LRESULT> TrayManager::HandleMessage(HWND hwnd,
     return 0;
   }
 
+  if (message == WM_HOTKEY &&
+      static_cast<int>(wparam) == kQuickCaptureHotKeyId) {
+    if (channel_) {
+      channel_->InvokeMethod("onQuickCaptureRequested", nullptr);
+    } else {
+      ShowQuickCaptureOverlayNow();
+    }
+    return 0;
+  }
+
   if (message == WM_COMMAND && HIWORD(wparam) == 0) {
     const UINT cmd = LOWORD(wparam);
     switch (cmd) {
+      case kMenuQuickCapture:
+        if (channel_) {
+          channel_->InvokeMethod("onQuickCaptureRequested", nullptr);
+        } else {
+          ShowQuickCaptureOverlayNow();
+        }
+        return 0;
       case kMenuShowWindow:
         if (channel_) {
           channel_->InvokeMethod("onShowWindowRequested", nullptr);
@@ -366,6 +467,7 @@ std::optional<LRESULT> TrayManager::HandleMessage(HWND hwnd,
 }
 
 void TrayManager::OnDestroy() {
+  UnregisterQuickCaptureHotKey();
   if (hwnd_ != nullptr) {
     KillTimer(hwnd_, kForceQuitTimerId);
   }
@@ -433,6 +535,11 @@ void TrayManager::ShowContextMenu() {
   HMENU menu = CreatePopupMenu();
   if (menu == nullptr) return;
 
+  std::wstring quick_capture_label = L"快速捕获";
+  if (!hotkey_label_.empty()) {
+    quick_capture_label += L" (" + hotkey_label_ + L")";
+  }
+  AppendMenuW(menu, MF_STRING, kMenuQuickCapture, quick_capture_label.c_str());
   AppendMenuW(menu, MF_STRING, kMenuShowWindow, L"打开 ExMind 主窗口");
   SetMenuDefaultItem(menu, kMenuShowWindow, FALSE);
 
@@ -487,9 +594,85 @@ void TrayManager::CopyMcpUrlToClipboard() const {
 
 void TrayManager::ShowWindowNow() {
   if (hwnd_ == nullptr) return;
+  if (quick_capture_overlay_active_) {
+    quick_capture_overlay_active_ = false;
+    SetWindowPos(hwnd_, HWND_NOTOPMOST, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    if (has_saved_window_placement_) {
+      SetWindowPlacement(hwnd_, &saved_window_placement_);
+      has_saved_window_placement_ = false;
+    }
+  }
   is_hidden_ = false;
   ShowWindow(hwnd_, IsIconic(hwnd_) ? SW_RESTORE : SW_SHOW);
   SetForegroundWindow(hwnd_);
+}
+
+void TrayManager::ShowQuickCaptureOverlayNow() {
+  if (hwnd_ == nullptr) return;
+  if (!quick_capture_overlay_active_ && is_hidden_) {
+    saved_window_placement_.length = sizeof(WINDOWPLACEMENT);
+    has_saved_window_placement_ =
+        GetWindowPlacement(hwnd_, &saved_window_placement_) != FALSE;
+
+    POINT cursor{};
+    GetCursorPos(&cursor);
+    HMONITOR monitor = MonitorFromPoint(cursor, MONITOR_DEFAULTTOPRIMARY);
+    MONITORINFO mi{};
+    mi.cbSize = sizeof(MONITORINFO);
+    RECT work_area{0, 0, 1280, 720};
+    if (GetMonitorInfoW(monitor, &mi) != FALSE) {
+      work_area = mi.rcWork;
+    }
+
+    HDC hdc = GetDC(hwnd_);
+    const int dpi = hdc != nullptr ? GetDeviceCaps(hdc, LOGPIXELSX) : 96;
+    if (hdc != nullptr) {
+      ReleaseDC(hwnd_, hdc);
+    }
+    const double scale = dpi > 0 ? static_cast<double>(dpi) / 96.0 : 1.0;
+    const int bar_width = std::min(
+        static_cast<int>(600.0 * scale),
+        static_cast<int>(work_area.right - work_area.left - 32));
+    const int bar_height = static_cast<int>(210.0 * scale);
+    const int x =
+        work_area.left + ((work_area.right - work_area.left - bar_width) / 2);
+    const int y = work_area.top + static_cast<int>(72.0 * scale);
+
+    quick_capture_overlay_active_ = true;
+    SetWindowPos(hwnd_, HWND_TOPMOST, x, y, bar_width, bar_height,
+                 SWP_SHOWWINDOW);
+    is_hidden_ = false;
+    SetForegroundWindow(hwnd_);
+    return;
+  }
+
+  ShowWindow(hwnd_, IsIconic(hwnd_) ? SW_RESTORE : SW_SHOW);
+  SetForegroundWindow(hwnd_);
+}
+
+void TrayManager::HideQuickCaptureOverlayNow(bool return_to_tray) {
+  if (hwnd_ == nullptr) return;
+  if (quick_capture_overlay_active_) {
+    quick_capture_overlay_active_ = false;
+    SetWindowPos(hwnd_, HWND_NOTOPMOST, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    if (has_saved_window_placement_) {
+      SetWindowPlacement(hwnd_, &saved_window_placement_);
+      has_saved_window_placement_ = false;
+    }
+  }
+  if (return_to_tray) {
+    ShowWindow(hwnd_, SW_HIDE);
+    is_hidden_ = true;
+  }
+}
+
+void TrayManager::UnregisterQuickCaptureHotKey() {
+  if (hotkey_registered_ && hwnd_ != nullptr) {
+    UnregisterHotKey(hwnd_, kQuickCaptureHotKeyId);
+  }
+  hotkey_registered_ = false;
 }
 
 void TrayManager::HideWindowNow(bool show_balloon,

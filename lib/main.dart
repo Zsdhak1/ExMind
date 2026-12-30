@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'models/ai_config.dart';
 import 'services/ai_service.dart';
+import 'services/android_platform_bridge.dart';
 import 'services/app_release_update_service.dart';
 import 'services/desktop_tray_service.dart';
 import 'services/telemetry_service.dart';
@@ -21,6 +22,7 @@ import 'storage/local_storage_factory.dart';
 import 'storage/storage_repository.dart';
 import 'theme/app_theme.dart';
 import 'theme/surface_tuning.dart';
+import 'ui/quick_capture_bar.dart';
 import 'ui/theme_transition_shell.dart';
 import 'ui/workbench_page.dart';
 
@@ -57,6 +59,7 @@ class ExMindApp extends StatefulWidget {
     this.persistOnboarding,
     this.startInBackground = false,
     this.headlessModeListenable,
+    this.quickCaptureOverlayListenable,
   });
 
   /// 允许测试时注入内存存档，避免读写本机真实目录。
@@ -83,6 +86,9 @@ class ExMindApp extends StatefulWidget {
   /// 可选注入的后台无头状态监听器（测试使用；正式环境复用 `DesktopTrayService.instance`）。
   final ValueListenable<bool>? headlessModeListenable;
 
+  /// 可选注入的快速捕获浮层状态监听器（测试使用；正式环境复用 `DesktopTrayService.instance`）。
+  final ValueListenable<bool>? quickCaptureOverlayListenable;
+
   @override
   State<ExMindApp> createState() => _ExMindAppState();
 }
@@ -91,6 +97,9 @@ class _ExMindAppState extends State<ExMindApp> {
   late final MindMapController _controller;
   late final AppLifecycleListener _lifecycleListener;
   late final ValueListenable<bool> _headlessListenable;
+  late final ValueListenable<bool> _quickCaptureOverlayListenable;
+  late final Listenable _homeModeListenable;
+  StreamSubscription<AndroidSharedPayload>? _androidShareSub;
   Widget? _cachedHomeWidget;
 
   // 缓存计算开销大的色板与 ThemeData，避免窗口拖动调尺寸时每帧重建全应用主题
@@ -137,6 +146,19 @@ class _ExMindAppState extends State<ExMindApp> {
         (widget.startInBackground && widget.storage != null
             ? ValueNotifier<bool>(true)
             : DesktopTrayService.instance.headlessModeListenable);
+    _quickCaptureOverlayListenable = widget.quickCaptureOverlayListenable ??
+        DesktopTrayService.instance.quickCaptureOverlayListenable;
+    _homeModeListenable = Listenable.merge(<Listenable>[
+      _headlessListenable,
+      _quickCaptureOverlayListenable,
+    ]);
+
+    if (AndroidPlatformBridge.isAndroid) {
+      _androidShareSub = AndroidPlatformBridge.sharedPayloads.listen((payload) {
+        unawaited(_controller.ingestAndroidSharedPayload(payload));
+      });
+      unawaited(_consumePendingAndroidShares());
+    }
 
     _lifecycleListener = AppLifecycleListener(
       onResume: () => unawaited(_controller.handleAppResumedForSync()),
@@ -170,6 +192,7 @@ class _ExMindAppState extends State<ExMindApp> {
         widget.storage != null) {
       (_headlessListenable as ValueNotifier<bool>).dispose();
     }
+    unawaited(_androidShareSub?.cancel());
     _lifecycleListener.dispose();
     widget.windowController?.dispose();
     _controller.dispose();
@@ -222,6 +245,23 @@ class _ExMindAppState extends State<ExMindApp> {
     if (window != null) {
       unawaited(window.setDarkMode(isDark));
     }
+  }
+
+  Future<void> _consumePendingAndroidShares() async {
+    final pending = await AndroidPlatformBridge.consumePendingSharedPayloads();
+    for (final payload in pending) {
+      if (!mounted) return;
+      await _controller.ingestAndroidSharedPayload(payload);
+    }
+  }
+
+  void _dismissQuickCaptureOverlay() {
+    if (widget.quickCaptureOverlayListenable is ValueNotifier<bool>) {
+      (widget.quickCaptureOverlayListenable as ValueNotifier<bool>).value =
+          false;
+      return;
+    }
+    unawaited(DesktopTrayService.instance.dismissQuickCaptureOverlay());
   }
 
   @override
@@ -288,11 +328,19 @@ class _ExMindAppState extends State<ExMindApp> {
           ),
         );
       },
-      home: ValueListenableBuilder<bool>(
-        valueListenable: _headlessListenable,
-        builder: (context, isHeadless, _) {
+      home: ListenableBuilder(
+        listenable: _homeModeListenable,
+        builder: (context, _) {
+          final isHeadless = _headlessListenable.value;
+          final isQuickCapture = _quickCaptureOverlayListenable.value;
           if (isHeadless) {
             _cachedHomeWidget = null;
+            if (isQuickCapture) {
+              return QuickCaptureHeadlessShell(
+                controller: _controller,
+                onDismiss: _dismissQuickCaptureOverlay,
+              );
+            }
             return const ColoredBox(
               key: ValueKey('tray_headless_placeholder'),
               color: Colors.transparent,
@@ -307,6 +355,8 @@ class _ExMindAppState extends State<ExMindApp> {
                   widget.enableAutoOnboarding ?? (widget.storage == null),
               persistOnboarding:
                   widget.persistOnboarding ?? (widget.storage == null),
+              quickCaptureOverlayListenable: _quickCaptureOverlayListenable,
+              onDismissQuickCaptureOverlay: _dismissQuickCaptureOverlay,
             ),
           );
         },

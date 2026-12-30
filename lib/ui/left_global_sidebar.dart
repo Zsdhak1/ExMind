@@ -11,8 +11,9 @@ import '../services/harness_bridge_service.dart';
 import '../state/mind_map_controller.dart';
 import '../theme/node_palette.dart';
 import 'exmind_tooltip.dart';
+import 'inbox_triage_tab.dart';
 
-/// 左侧可收起全局导航栏（三标签：大纲 / AI 监视 / 资料），与右侧检视器对称共享 AetherUI 视觉规范。
+/// 左侧可收起全局导航栏（四标签：大纲 / AI 监视 / 资料 / 收集箱），与右侧检视器对称共享 AetherUI 视觉规范。
 class LeftGlobalSidebar extends StatelessWidget {
   const LeftGlobalSidebar({
     super.key,
@@ -26,6 +27,7 @@ class LeftGlobalSidebar extends StatelessWidget {
     required this.onJumpBackHarness,
     required this.onOpenMcpSettings,
     required this.onOpenDeliverablesHub,
+    this.onOpenQuickCapture,
     this.isMobileSheet = false,
     this.onSelectSheet,
     this.onAddSheet,
@@ -43,6 +45,7 @@ class LeftGlobalSidebar extends StatelessWidget {
   final ValueChanged<String> onJumpBackHarness;
   final VoidCallback onOpenMcpSettings;
   final VoidCallback onOpenDeliverablesHub;
+  final VoidCallback? onOpenQuickCapture;
   final bool isMobileSheet;
   final ValueChanged<String>? onSelectSheet;
   final VoidCallback? onAddSheet;
@@ -53,6 +56,7 @@ class LeftGlobalSidebar extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = AetherTheme.colorsOf(context);
     final project = controller.activeProject;
+    final inboxCount = controller.inboxUnreadCount;
 
     return Material(
       type: isMobileSheet ? MaterialType.transparency : MaterialType.canvas,
@@ -66,16 +70,10 @@ class LeftGlobalSidebar extends StatelessWidget {
             child: Row(
               children: [
                 Expanded(
-                  child: AetherSegmentedControl<int>(
-                    size: AetherControlSize.small,
-                    dynamicLift: true,
-                    value: tabIndex,
-                    onChanged: onTabChanged,
-                    segments: const [
-                      AetherSegment<int>(value: 0, label: '大纲'),
-                      AetherSegment<int>(value: 1, label: 'AI 监视'),
-                      AetherSegment<int>(value: 2, label: '资料'),
-                    ],
+                  child: _LeftSidebarTabSwitcher(
+                    tabIndex: tabIndex,
+                    inboxCount: inboxCount,
+                    onTabChanged: onTabChanged,
                   ),
                 ),
                 const SizedBox(width: 4),
@@ -105,45 +103,200 @@ class LeftGlobalSidebar extends StatelessWidget {
           ],
           const AetherDivider(),
           Expanded(
-            child: project == null
-                ? const Center(child: AetherBusyIndicator(size: 24))
-                : switch (tabIndex) {
-                    1 => _AiMonitorTab(
-                        controller: controller,
-                        project: project,
-                        onFocusNode: onFocusNode,
-                        onOpenNodeDetails: onOpenNodeDetails,
-                        onJumpBackHarness: onJumpBackHarness,
-                        onOpenMcpSettings: onOpenMcpSettings,
-                      ),
-                    2 => _MaterialsTab(
-                        controller: controller,
-                        project: project,
-                        onFocusNode: onFocusNode,
-                      ),
-                    _ => _OutlineTab(
-                        controller: controller,
-                        project: project,
-                        onFocusNode: onFocusNode,
-                        onStartEditNode: onStartEditNode,
-                      ),
-                  },
+            child: tabIndex == 3
+                ? InboxTriageTab(
+                    controller: controller,
+                    onOpenQuickCapture: onOpenQuickCapture,
+                  )
+                : (project == null
+                    ? const Center(child: AetherBusyIndicator(size: 24))
+                    : switch (tabIndex) {
+                        1 => _AiMonitorTab(
+                            controller: controller,
+                            project: project,
+                            onFocusNode: onFocusNode,
+                            onOpenNodeDetails: onOpenNodeDetails,
+                            onJumpBackHarness: onJumpBackHarness,
+                            onOpenMcpSettings: onOpenMcpSettings,
+                          ),
+                        2 => _MaterialsTab(
+                            controller: controller,
+                            project: project,
+                            onFocusNode: onFocusNode,
+                          ),
+                        _ => _OutlineTab(
+                            controller: controller,
+                            project: project,
+                            onFocusNode: onFocusNode,
+                            onStartEditNode: onStartEditNode,
+                          ),
+                      }),
           ),
-          const AetherDivider(),
-          Padding(
-            padding: EdgeInsets.fromLTRB(12, 8, 12, isMobileSheet ? 10 : 12),
-            child: SizedBox(
-              width: double.infinity,
-              child: AetherButton(
-                label: '跨项目交付物汇总',
-                leadingIcon: AetherIcons.workspacePremium,
-                variant: AetherButtonVariant.tonal,
-                size: AetherControlSize.small,
-                onPressed: onOpenDeliverablesHub,
+          if (tabIndex != 3) ...[
+            const AetherDivider(),
+            Padding(
+              padding: EdgeInsets.fromLTRB(12, 8, 12, isMobileSheet ? 10 : 12),
+              child: SizedBox(
+                width: double.infinity,
+                child: AetherButton(
+                  label: '跨项目交付物汇总',
+                  leadingIcon: AetherIcons.workspacePremium,
+                  variant: AetherButtonVariant.tonal,
+                  size: AetherControlSize.small,
+                  onPressed: onOpenDeliverablesHub,
+                ),
               ),
             ),
-          ),
+          ],
         ],
+      ),
+    );
+  }
+}
+
+/// 左侧栏四标签分段切换器（大纲 / AI 监视 / 资料 / 收集箱 + 未归档计数角标）。
+class _LeftSidebarTabSwitcher extends StatelessWidget {
+  const _LeftSidebarTabSwitcher({
+    required this.tabIndex,
+    required this.inboxCount,
+    required this.onTabChanged,
+  });
+
+  final int tabIndex;
+  final int inboxCount;
+  final ValueChanged<int> onTabChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AetherTheme.colorsOf(context);
+    final isDark = colors.scheme.brightness == Brightness.dark;
+    const items = <({int index, String label, AetherIcons icon})>[
+      (index: 0, label: '大纲', icon: AetherIcons.accountTree),
+      (index: 1, label: 'AI 监视', icon: AetherIcons.monitoring),
+      (index: 2, label: '资料', icon: AetherIcons.folderOpen),
+      (index: 3, label: '收集箱', icon: AetherIcons.bolt),
+    ];
+
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainer,
+        borderRadius: BorderRadius.circular(11),
+        border: Border.all(
+          color: colors.outlineVariant.withValues(alpha: isDark ? 0.5 : 0.65),
+        ),
+      ),
+      child: Row(
+        children: [
+          for (final item in items)
+            Expanded(
+              child: _SidebarTabItem(
+                key: ValueKey('left_sidebar_tab_${item.index}'),
+                label: item.label,
+                icon: item.icon,
+                selected: tabIndex == item.index,
+                badgeCount: item.index == 3 ? inboxCount : 0,
+                onTap: () => onTabChanged(item.index),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SidebarTabItem extends StatelessWidget {
+  const _SidebarTabItem({
+    super.key,
+    required this.label,
+    required this.icon,
+    required this.selected,
+    required this.badgeCount,
+    required this.onTap,
+  });
+
+  final String label;
+  final AetherIcons icon;
+  final bool selected;
+  final int badgeCount;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AetherTheme.colorsOf(context);
+    final isDark = colors.scheme.brightness == Brightness.dark;
+
+    return Material(
+      color: selected ? colors.surfaceContainerLowest : Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(8),
+        side: selected
+            ? BorderSide(
+                color: colors.outlineVariant.withValues(
+                  alpha: isDark ? 0.55 : 0.65,
+                ),
+              )
+            : BorderSide.none,
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 2),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AetherIcon(
+                icon,
+                size: 14,
+                color: selected ? colors.primary : colors.onSurfaceVariant,
+              ),
+              const SizedBox(height: 2),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight:
+                            selected ? FontWeight.w600 : FontWeight.w500,
+                        color:
+                            selected ? colors.primary : colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  if (badgeCount > 0) ...[
+                    const SizedBox(width: 2),
+                    Container(
+                      key: const ValueKey('left_sidebar_inbox_badge'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 0.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: colors.primaryContainer,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        badgeCount > 99 ? '99+' : '$badgeCount',
+                        style: TextStyle(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w700,
+                          color: colors.primary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

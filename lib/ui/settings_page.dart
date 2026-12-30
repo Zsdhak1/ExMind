@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/ai_config.dart';
 import '../models/mind_node.dart';
+import '../models/quick_capture_hotkey.dart';
 import '../services/app_release_update_service.dart';
 import '../services/desktop_tray_service.dart';
 import '../services/github_oauth_helper.dart';
@@ -3528,6 +3529,114 @@ class _SettingsPageState extends State<SettingsPage> {
                               ),
                             ],
                           ),
+                          const AetherDivider(),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  spacing: 2,
+                                  children: [
+                                    Text(
+                                      '全局快速捕获快捷键',
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w500,
+                                        color: colors.onSurface,
+                                      ),
+                                    ),
+                                    Text(
+                                      '在任意窗口或托盘休眠时呼出轻量捕获栏，不唤醒完整画布（当前：${tray.quickCaptureHotkey.displayLabel}）',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: colors.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 16),
+                              AetherSwitch(
+                                key: const ValueKey(
+                                  'settings_quick_capture_hotkey_switch',
+                                ),
+                                value: tray.quickCaptureHotkeyEnabled,
+                                onChanged: (enabled) => unawaited(
+                                  tray.configureQuickCaptureHotkey(
+                                    enabled: enabled,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (tray.quickCaptureHotkeyEnabled) ...[
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: [
+                                for (final preset in QuickCaptureHotkey.presets)
+                                  AetherButton(
+                                    key: ValueKey(
+                                      'settings_hotkey_preset_${preset.displayLabel}',
+                                    ),
+                                    label: preset.displayLabel,
+                                    variant: tray.quickCaptureHotkey == preset
+                                        ? AetherButtonVariant.filled
+                                        : AetherButtonVariant.outlined,
+                                    size: AetherControlSize.small,
+                                    onPressed: () => unawaited(
+                                      tray.configureQuickCaptureHotkey(
+                                        enabled: true,
+                                        hotkey: preset,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            if (tray.quickCaptureHotkeyConflict ||
+                                (tray.quickCaptureHotkeyError
+                                        ?.trim()
+                                        .isNotEmpty ??
+                                    false))
+                              Container(
+                                key: const ValueKey(
+                                  'settings_quick_capture_hotkey_warning',
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: colors.scheme.errorContainer
+                                      .withValues(alpha: 0.55),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: colors.scheme.error
+                                        .withValues(alpha: 0.4),
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    AetherIcon(
+                                      AetherIcons.warning,
+                                      size: 16,
+                                      color: colors.scheme.error,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        tray.quickCaptureHotkeyError ??
+                                            '当前快捷键已被其他应用占用，请点击上方其他组合键重新绑定',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: colors.scheme.onErrorContainer,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                          ],
                           const AetherDivider(),
                           Wrap(
                             spacing: 8,
