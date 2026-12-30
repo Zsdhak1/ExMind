@@ -11,6 +11,7 @@ import 'ink_layer_painter.dart';
 import '../ui/exmind_glyphs.dart';
 import '../services/media_preview_service.dart';
 import '../services/thumbnail_service.dart';
+import '../theme/contrast_colors.dart';
 import '../ui/app_update_dialog.dart';
 import '../ui/exmind_tooltip.dart';
 import 'local_image_provider.dart';
@@ -56,19 +57,30 @@ class RichNodeCollapsedRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final badgeSurface = isDark ? const Color(0xFF1A2230) : scheme.surface;
     final payload = node.payload;
     String chipLabel;
-    Color chipColor = accentColor;
+    ({Color fg, Color bg, Color effectiveBg})? chipTone;
     if (node.kind == NodeKind.file) {
       final fileName = payload?.fileRef?.name ?? node.title;
       final badge = describeFileType(fileName, payload?.fileRef?.mimeType);
       chipLabel = badge.shortLabel;
-      chipColor = Color(badge.colorValue);
+      chipTone = ExMindContrast.fileTypeBadge(badge, surface: badgeSurface);
     } else if (node.kind == NodeKind.image) {
       chipLabel = '图片';
+      chipTone = ExMindContrast.tintedPill(
+        accent: accentColor,
+        surface: badgeSurface,
+      );
     } else {
       chipLabel = node.kind.label;
+      chipTone = ExMindContrast.tintedPill(
+        accent: accentColor,
+        surface: badgeSurface,
+      );
     }
 
     final fg = isInverted ? textColor : scheme.onSurface;
@@ -80,7 +92,9 @@ class RichNodeCollapsedRow extends StatelessWidget {
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
           decoration: BoxDecoration(
-            color: (isInverted ? textColor : chipColor).withValues(alpha: 0.14),
+            color: isInverted
+                ? textColor.withValues(alpha: 0.14)
+                : chipTone.bg,
             borderRadius: BorderRadius.circular(5),
           ),
           child: Row(
@@ -89,7 +103,7 @@ class RichNodeCollapsedRow extends StatelessWidget {
               AetherIcon(
                 iconForNodeKind(node.kind),
                 size: 12,
-                color: isInverted ? textColor : chipColor,
+                color: isInverted ? textColor : chipTone.fg,
               ),
               const SizedBox(width: 3),
               Text(
@@ -97,7 +111,7 @@ class RichNodeCollapsedRow extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 10,
                   fontWeight: FontWeight.w600,
-                  color: isInverted ? textColor : chipColor,
+                  color: isInverted ? textColor : chipTone.fg,
                 ),
               ),
             ],
@@ -430,12 +444,16 @@ class _FileBadgeCardView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final badgeSurface = isDark ? const Color(0xFF1A2230) : scheme.surface;
     final payload = node.payload;
     final fileRef = payload?.fileRef;
     final fileName = fileRef?.name ?? node.title;
     final badge = describeFileType(fileName, fileRef?.mimeType);
-    final badgeColor = Color(badge.colorValue);
+    final badgeTone =
+        ExMindContrast.fileTypeBadge(badge, surface: badgeSurface);
     final sizeText = formatFileSizeBytes(payload?.fileSizeBytes);
     final localPath = fileRef?.localPath?.trim();
     final hasOnlineSource =
@@ -458,7 +476,9 @@ class _FileBadgeCardView extends StatelessWidget {
           height: 38,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: (isInverted ? textColor : badgeColor).withValues(alpha: 0.14),
+            color: isInverted
+                ? textColor.withValues(alpha: 0.14)
+                : badgeTone.bg,
             borderRadius: BorderRadius.circular(8),
           ),
           child: Text(
@@ -468,7 +488,7 @@ class _FileBadgeCardView extends StatelessWidget {
               fontSize: badge.shortLabel.length > 3 ? 9.5 : 11,
               fontWeight: FontWeight.w700,
               letterSpacing: -0.2,
-              color: isInverted ? textColor : badgeColor,
+              color: isInverted ? textColor : badgeTone.fg,
             ),
           ),
         ),
@@ -834,7 +854,9 @@ class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
     final ref = payload?.fileRef;
     final fileName = ref?.name ?? widget.node.title;
     final badge = describeFileType(fileName, ref?.mimeType);
-    final badgeColor = Color(badge.colorValue);
+    final badgeSurface = isDark ? const Color(0xFF1A2230) : scheme.surface;
+    final badgeTone =
+        ExMindContrast.fileTypeBadge(badge, surface: badgeSurface);
 
     final fg = widget.isInverted ? widget.textColor : scheme.onSurface;
     final mutedFg = widget.isInverted
@@ -858,8 +880,9 @@ class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
                 decoration: BoxDecoration(
-                  color: (widget.isInverted ? widget.textColor : badgeColor)
-                      .withValues(alpha: 0.14),
+                  color: widget.isInverted
+                      ? widget.textColor.withValues(alpha: 0.14)
+                      : badgeTone.bg,
                   borderRadius: BorderRadius.circular(5),
                 ),
                 child: Text(
@@ -867,7 +890,7 @@ class _FileInlinePreviewViewState extends State<_FileInlinePreviewView> {
                   style: TextStyle(
                     fontSize: 10,
                     fontWeight: FontWeight.w700,
-                    color: widget.isInverted ? widget.textColor : badgeColor,
+                    color: widget.isInverted ? widget.textColor : badgeTone.fg,
                   ),
                 ),
               ),
