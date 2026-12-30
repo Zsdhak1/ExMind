@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:path_provider/path_provider.dart';
 
@@ -8,6 +9,76 @@ import '../models/node_chat.dart';
 import '../models/project_index.dart';
 import 'storage_repository.dart';
 
+const JsonEncoder _prettyJsonEncoder = JsonEncoder.withIndent('  ');
+
+Future<void> _encodeAndWriteProjectTempFile(
+  MindMapProject project,
+  String tempPath,
+) async {
+  final content = _prettyJsonEncoder.convert(project.toJson());
+  await File(tempPath).writeAsString(content, flush: true);
+}
+
+Future<void> _encodeAndWriteJsonMapTempFile(
+  Map<String, dynamic> data,
+  String tempPath,
+) async {
+  final content = _prettyJsonEncoder.convert(data);
+  await File(tempPath).writeAsString(content, flush: true);
+}
+
+Future<Map<String, dynamic>?> _readAndDecodeJsonMapFile(String path) async {
+  try {
+    final raw = await File(path).readAsString();
+    if (raw.trim().isEmpty) return null;
+    final decoded = jsonDecode(raw);
+    return decoded is Map<String, dynamic> ? decoded : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+Future<MindMapProject?> _readAndDecodeProjectFile(String path) async {
+  try {
+    final raw = await File(path).readAsString();
+    if (raw.trim().isEmpty) return null;
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map<String, dynamic>) return null;
+    return MindMapProject.fromJson(decoded);
+  } catch (_) {
+    return null;
+  }
+}
+
+Future<List<ProjectSummary>> _readProjectSummariesFromPaths(
+  List<String> paths,
+) async {
+  final summaries = <ProjectSummary>[];
+  for (final path in paths) {
+    final decoded = await _readAndDecodeJsonMapFile(path);
+    if (decoded == null) continue;
+    if (decoded['id'] is! String ||
+        (decoded['id'] as String).trim().isEmpty ||
+        decoded['nodes'] is! Map) {
+      continue;
+    }
+    try {
+      final project = MindMapProject.fromJson(decoded);
+      summaries.add(
+        ProjectSummary(
+          id: project.id,
+          name: project.name,
+          updatedAt: project.updatedAt,
+          nodeCount: project.nodes.length,
+        ),
+      );
+    } catch (_) {
+      // 跳过结构损坏的项目文件
+    }
+  }
+  return summaries;
+}
+
 ProjectStorageRepository createPlatformStorageRepository() =>
     IoProjectStorageRepository();
 
@@ -15,8 +86,6 @@ ProjectStorageRepository createPlatformStorageRepository() =>
 class IoProjectStorageRepository
     implements ProjectStorageRepository, ProjectExistenceStorage {
   IoProjectStorageRepository({this._rootDir});
-
-  static const JsonEncoder _prettyJson = JsonEncoder.withIndent('  ');
 
   Directory? _rootDir;
   int _writeSeq = 0;
@@ -57,18 +126,20 @@ class IoProjectStorageRepository
     return idx < 0 ? normalized : normalized.substring(idx + 1);
   }
 
-  Future<Map<String, dynamic>?> _tryDecodeJsonFile(File file) async {
-    try {
-      final raw = await file.readAsString();
-      if (raw.trim().isEmpty) return null;
-      final decoded = jsonDecode(raw);
-      return decoded is Map<String, dynamic> ? decoded : null;
-    } catch (_) {
-      return null;
-    }
+  Future<Map<String, dynamic>?> _tryDecodeJsonFile(File file) {
+    final path = file.path;
+    return Isolate.run(() => _readAndDecodeJsonMapFile(path));
   }
 
-  Future<Map<String, dynamic>?> _recoverFromBackup(File targetFile) async {
+  Future<MindMapProject?> _tryDecodeProjectFile(File file) {
+    final path = file.path;
+    return Isolate.run(() => _readAndDecodeProjectFile(path));
+  }
+
+  Future<T?> _recoverFromBackup<T>(
+    File targetFile,
+    Future<T?> Function(File file) decodeFile,
+  ) async {
     final parent = targetFile.parent;
     if (!await parent.exists()) return null;
 
@@ -107,7 +178,7 @@ class IoProjectStorageRepository
     });
 
     for (final candidate in candidates) {
-      final decoded = await _tryDecodeJsonFile(candidate.file);
+      final decoded = await decodeFile(candidate.file);
       if (decoded == null) continue;
       try {
         await candidate.file.rename(targetFile.path);
@@ -123,19 +194,21 @@ class IoProjectStorageRepository
 
   Future<Map<String, dynamic>?> _readJsonFile(File file) async {
     if (!await file.exists()) {
-      return _recoverFromBackup(file);
+      return _recoverFromBackup<Map<String, dynamic>>(file, _tryDecodeJsonFile);
     }
     return _tryDecodeJsonFile(file);
   }
 
-  Future<void> _writeJsonFile(File file, Map<String, dynamic> data) async {
-    final content = _prettyJson.convert(data);
+  Future<void> _writeAtomically(
+    File file,
+    Future<void> Function(String tempPath) writeTemp,
+  ) async {
     final seq = ++_writeSeq;
     final stamp = '${DateTime.now().microsecondsSinceEpoch}.$seq';
     final tempFile = File('${file.path}.$stamp.tmp');
-    await tempFile.writeAsString(content, flush: true);
 
     try {
+      await writeTemp(tempFile.path);
       try {
         await tempFile.rename(file.path);
       } on FileSystemException {
@@ -162,6 +235,14 @@ class IoProjectStorageRepository
     }
   }
 
+  Future<void> _writeJsonFile(File file, Map<String, dynamic> data) =>
+      _writeAtomically(
+        file,
+        (tempPath) => Isolate.run(
+          () => _encodeAndWriteJsonMapTempFile(data, tempPath),
+        ),
+      );
+
   Future<void> _quarantineCorruptFile(File file) async {
     if (!await file.exists()) return;
     final corruptPath =
@@ -181,32 +262,19 @@ class IoProjectStorageRepository
     final projectsDir = Directory('${root.path}${Platform.pathSeparator}projects');
     if (!await projectsDir.exists()) return ProjectIndex();
 
-    final summaries = <ProjectSummary>[];
+    final projectPaths = <String>[];
     await for (final entity in projectsDir.list()) {
       if (entity is! File) continue;
       final name = _fileName(entity.path);
       if (!name.endsWith('.json')) continue;
-      final decoded = await _tryDecodeJsonFile(entity);
-      if (decoded == null) continue;
-      if (decoded['id'] is! String ||
-          (decoded['id'] as String).trim().isEmpty ||
-          decoded['nodes'] is! Map) {
-        continue;
-      }
-      try {
-        final project = MindMapProject.fromJson(decoded);
-        summaries.add(
-          ProjectSummary(
-            id: project.id,
-            name: project.name,
-            updatedAt: project.updatedAt,
-            nodeCount: project.nodes.length,
-          ),
-        );
-      } catch (_) {
-        // 跳过结构损坏的项目文件
-      }
+      projectPaths.add(entity.path);
     }
+
+    if (projectPaths.isEmpty) return ProjectIndex();
+
+    final summaries = await Isolate.run(
+      () => _readProjectSummariesFromPaths(projectPaths),
+    );
 
     if (summaries.isEmpty) return ProjectIndex();
 
@@ -296,13 +364,10 @@ class IoProjectStorageRepository
     final file = File(
       '${dir.path}${Platform.pathSeparator}${_safeFileName(projectId)}.json',
     );
-    final json = await _readJsonFile(file);
-    if (json == null) return null;
-    try {
-      return MindMapProject.fromJson(json);
-    } catch (_) {
-      return null;
+    if (!await file.exists()) {
+      return _recoverFromBackup<MindMapProject>(file, _tryDecodeProjectFile);
     }
+    return _tryDecodeProjectFile(file);
   }
 
   @override
@@ -311,7 +376,12 @@ class IoProjectStorageRepository
     final file = File(
       '${dir.path}${Platform.pathSeparator}${_safeFileName(project.id)}.json',
     );
-    await _writeJsonFile(file, project.toJson());
+    await _writeAtomically(
+      file,
+      (tempPath) => Isolate.run(
+        () => _encodeAndWriteProjectTempFile(project, tempPath),
+      ),
+    );
   }
 
   @override

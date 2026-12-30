@@ -26,12 +26,16 @@ Object? _canonicalizeValue(Object? value, {bool stripUpdatedAt = true}) {
   return value;
 }
 
-/// 计算导图项目的语义内容 SHA-256 哈希（忽略项目与节点上的易变 `updatedAt`）。
-String computeProjectSemanticHash(MindMapProject project) {
-  final canonical = _canonicalizeValue(project.toJson(), stripUpdatedAt: true);
+/// 基于已序列化的项目 JSON Map 计算语义内容 SHA-256 哈希（忽略项目与节点上的易变 `updatedAt`）。
+String computeProjectSemanticHashFromJson(Map<String, dynamic> projectJson) {
+  final canonical = _canonicalizeValue(projectJson, stripUpdatedAt: true);
   final encoded = utf8.encode(jsonEncode(canonical));
   return sha256.convert(encoded).toString();
 }
+
+/// 计算导图项目的语义内容 SHA-256 哈希（忽略项目与节点上的易变 `updatedAt`）。
+String computeProjectSemanticHash(MindMapProject project) =>
+    computeProjectSemanticHashFromJson(project.toJson());
 
 /// 单节点冲突变更类型。
 enum SyncNodeChangeKind {
