@@ -175,8 +175,11 @@ class _GlobalSearchDialogState extends State<GlobalSearchDialog> {
             Row(
               children: [
                 Expanded(
+                  flex: 2,
                   child: Text(
                     '跨项目全局搜索',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w600,
@@ -184,12 +187,16 @@ class _GlobalSearchDialogState extends State<GlobalSearchDialog> {
                     ),
                   ),
                 ),
-                Text(
-                  '${_hits.length} 条',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: AetherTheme.of(context).colors.onSurfaceVariant,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+                Flexible(
+                  child: Text(
+                    '${_hits.length} 条',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: AetherTheme.of(context).colors.onSurfaceVariant,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
                   ),
                 ),
                 const SizedBox(width: 4),

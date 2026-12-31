@@ -16,6 +16,7 @@ import 'exmind_brand_mark.dart';
 import 'exmind_glyphs.dart';
 import 'exmind_tooltip.dart';
 import 'sync_conflict_audit_dialog.dart';
+import 'workbench_chrome_metrics.dart';
 
 /// 采用 GitHub 冲突中的云端版本并弹出结果提示。
 Future<void> acceptGitHubRemoteConflictWithToast(
@@ -890,6 +891,7 @@ class WorkbenchLeftHeaderPill extends StatelessWidget {
 
     return AetherFloatingBar(
       pill: false,
+      height: desktopFloatingBarHeight(context),
       elevation: 1,
       spacing: 0,
       padding: EdgeInsets.symmetric(horizontal: ultraCompact ? 4 : 6),
@@ -1440,6 +1442,7 @@ class WorkbenchCenterToolbarPill extends StatelessWidget {
 
     return AetherFloatingBar(
       pill: false,
+      height: desktopFloatingBarHeight(context),
       elevation: 1,
       spacing: isCompactLayout ? 1 : 2,
       padding: EdgeInsets.symmetric(horizontal: isCompactLayout ? 3 : 4),
@@ -1896,6 +1899,7 @@ class WorkbenchBottomStatusPill extends StatelessWidget {
 
     return AetherFloatingBar(
       pill: false,
+      height: desktopFloatingBarHeight(context),
       elevation: 1,
       spacing: 2,
       padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -1995,6 +1999,7 @@ class WorkbenchSheetTabsPill extends StatelessWidget {
     return AetherFloatingBar(
       key: const ValueKey('sheet_tabs_pill'),
       pill: false,
+      height: desktopFloatingBarHeight(context),
       elevation: 1,
       spacing: 2,
       padding: const EdgeInsets.symmetric(horizontal: 4),

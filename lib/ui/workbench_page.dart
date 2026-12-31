@@ -66,6 +66,7 @@ import 'share_project_dialog.dart';
 import 'shortcuts_cheatsheet_sheet.dart';
 import 'workbench_center_overlay.dart';
 import 'workbench_chrome.dart';
+import 'workbench_chrome_metrics.dart';
 
 part 'workbench_page_commands.dart';
 part 'workbench_page_media_io.dart';
@@ -125,6 +126,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   final GlobalKey _anchorTopRightDeliverablesKey = GlobalKey();
   final GlobalKey _anchorTopRightThemeKey = GlobalKey();
   final GlobalKey _anchorTodoPillKey = GlobalKey();
+  final GlobalKey _findBarKey = GlobalKey();
   late final StylusController _stylusController = StylusController(
     persistPreferences: widget.controller.persistAppearance,
   );
@@ -170,7 +172,14 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     },
   );
 
-  Widget _pdfWindow(MindNode node, Size size, double top, double bottom) {
+  Widget _pdfWindow(
+    MindNode node,
+    Size size,
+    double top,
+    double bottom, {
+    double left = 0.0,
+    double right = 0.0,
+  }) {
     final ctrl = widget.controller;
     return FloatingPdfPipWindow(
       key: ValueKey(node.id),
@@ -179,6 +188,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
       viewportSize: size,
       topSafeInset: top,
       bottomSafeInset: bottom,
+      leftSafeInset: left,
+      rightSafeInset: right,
       stylusController: _stylusController,
       pdfStrokes: [
         for (final stroke in ctrl.activeProject!.inkStrokes)
@@ -686,8 +697,45 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     _setHomePageVisible(false);
   }
 
+  static const double _overlayCoordinationMinCanvasWidth = 660.0;
+
   bool get _isMobileDrawerViewport => _lastWorkbenchWidth < 680.0;
   bool get _isMobilePhoneViewport => _lastWorkbenchWidth < 600.0;
+
+  double _currentRemainingCanvasWidth({
+    bool? leftSidebarOpen,
+    bool? inspectorOpen,
+  }) {
+    final safePad = mounted ? MediaQuery.paddingOf(context) : EdgeInsets.zero;
+    final isOverlayDrawer = _isMobileDrawerViewport;
+    final leftOpen = leftSidebarOpen ?? _showLeftSidebar;
+    final rightOpen = inspectorOpen ?? _showInspector;
+    final leftW = (!isOverlayDrawer && leftOpen)
+        ? _leftPanelController.width
+        : 0.0;
+    final rightW = (!isOverlayDrawer && rightOpen)
+        ? _rightPanelController.width
+        : 0.0;
+    return (_lastWorkbenchWidth -
+            (leftW + safePad.left + 16.0) -
+            (rightW + safePad.right + 16.0))
+        .clamp(0.0, double.infinity)
+        .toDouble();
+  }
+
+  bool _shouldCoordinateTopOverlays({
+    double? remainingCanvasWidth,
+    bool? leftSidebarOpen,
+    bool? inspectorOpen,
+  }) {
+    if (_isMobileDrawerViewport) return true;
+    final availW = remainingCanvasWidth ??
+        _currentRemainingCanvasWidth(
+          leftSidebarOpen: leftSidebarOpen,
+          inspectorOpen: inspectorOpen,
+        );
+    return availW < _overlayCoordinationMinCanvasWidth;
+  }
 
   void _syncMobileInspectorDetentForTab(int tabIndex) {
     if (!_isMobilePhoneViewport) return;
@@ -710,6 +758,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     if (_showInspector == visible && !tabChanged) return;
     final mobile = _isMobileDrawerViewport;
     final nextTab = tabIndex ?? _inspectorTabIndex;
+    final shouldCoordinate = visible &&
+        _shouldCoordinateTopOverlays(inspectorOpen: visible);
     setState(() {
       _showInspector = visible;
       if (tabIndex != null) _inspectorTabIndex = tabIndex;
@@ -717,6 +767,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         _showLeftSidebar = false;
         _showFloatingTodoSidebar = false;
         _showFindBar = false;
+      } else if (shouldCoordinate && _showFloatingTodoSidebar && _showFindBar) {
+        _showFloatingTodoSidebar = false;
       }
     });
     if (visible && mobile) {
@@ -733,6 +785,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     final tabChanged = tabIndex != null && tabIndex != _leftTabIndex;
     if (_showLeftSidebar == visible && !tabChanged) return;
     final mobile = _isMobileDrawerViewport;
+    final shouldCoordinate = visible &&
+        _shouldCoordinateTopOverlays(leftSidebarOpen: visible);
     setState(() {
       _showLeftSidebar = visible;
       if (tabIndex != null) _leftTabIndex = tabIndex;
@@ -740,6 +794,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
         _showInspector = false;
         _showFloatingTodoSidebar = false;
         _showFindBar = false;
+      } else if (shouldCoordinate && _showFloatingTodoSidebar && _showFindBar) {
+        _showFloatingTodoSidebar = false;
       }
     });
     if (visible && mobile) {
@@ -757,28 +813,34 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   void _setFloatingTodoVisible(bool visible) {
     if (_showFloatingTodoSidebar == visible) return;
     final mobile = _isMobileDrawerViewport;
+    final shouldCoordinate = visible && _shouldCoordinateTopOverlays();
     setState(() {
       _showFloatingTodoSidebar = visible;
       if (visible && mobile) {
         _showLeftSidebar = false;
         _showInspector = false;
         _showFindBar = false;
+      } else if (shouldCoordinate) {
+        _showFindBar = false;
       }
     });
-    if (visible && mobile) {
+    if (visible && (mobile || shouldCoordinate)) {
       widget.controller.clearSearchHighlights();
-      _syncMinimapState();
+      if (mobile) _syncMinimapState();
     }
   }
 
   void _setFindBarVisible(bool visible) {
     if (_showFindBar == visible) return;
     final mobile = _isMobileDrawerViewport;
+    final shouldCoordinate = visible && _shouldCoordinateTopOverlays();
     setState(() {
       _showFindBar = visible;
       if (visible && mobile) {
         _showLeftSidebar = false;
         _showInspector = false;
+        _showFloatingTodoSidebar = false;
+      } else if (shouldCoordinate) {
         _showFloatingTodoSidebar = false;
       }
     });
@@ -1704,6 +1766,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     bool isTopRightUltraCompact,
     bool isBottomStacked,
     bool isBottomCompactRight,
+    bool isTopOverlayTight,
   }) _computeSidebarInsets({
     required BoxConstraints box,
     required EdgeInsets safePad,
@@ -1749,6 +1812,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
       isTopRightUltraCompact: availTopW < (isTouch ? 615.0 : 515.0),
       isBottomStacked: availBottomW < (isTouch ? 540.0 : 450.0),
       isBottomCompactRight: availBottomW < (isTouch ? 760.0 : 640.0),
+      isTopOverlayTight: availBottomW < _overlayCoordinationMinCanvasWidth,
     );
   }
 
@@ -2299,6 +2363,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
           child: RepaintBoundary(
             child: AetherFloatingBar(
               pill: false,
+              height: desktopFloatingBarHeight(context),
               elevation: 1,
               spacing: 2,
               padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -2563,8 +2628,14 @@ class _WorkbenchPageState extends State<WorkbenchPage>
               child: Scaffold(
                 body: AetherWindowHitScope(
                   enabled: window != null && !ctrl.isLoading,
-                  titleBarHeight:
-                      (!rootIsPhone && isTouchDensity) ? 58.0 : 48.0,
+                  titleBarHeight: rootIsPhone
+                      ? 48.0
+                      : ((isTouchDensity ? 58.0 : 48.0) +
+                          (desktopTopBarHeight(
+                                context,
+                                isTouch: isTouchDensity,
+                              ) -
+                              (isTouchDensity ? 52.0 : 44.0))),
                   repaints: _hitRegionNotifier,
                   onHitRegionsChanged: (titleBarHeight, maxRect, rects, dpr) {
                     if (window == null) return;
@@ -2744,21 +2815,43 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                         (window != null && isPhoneMode)
                                             ? 40.0
                                             : 0.0;
+                                    final desktopTopBarH = desktopTopBarHeight(
+                                      context,
+                                      isTouch: isTouch,
+                                    );
+                                    final immersiveBarH =
+                                        immersiveExitPillHeight(
+                                      context,
+                                      isTouch: isTouch,
+                                    );
+                                    final mobileTopBarH =
+                                        mobileTopBarHeight(context);
+                                    final mobileBottomBarH =
+                                        mobileBottomBarHeight(context);
+                                    final desktopBarScaleDelta =
+                                        desktopTopBarH -
+                                            (isTouch ? 52.0 : 44.0);
                                     final topOverlaysY = isPhoneMode
                                         ? (topSafe +
                                             phoneWindowCaptionH +
-                                            60.0)
-                                        : (topSafe + (isTouch ? 66.0 : 56.0));
+                                            mobileTopBarH +
+                                            12.0)
+                                        : (topSafe +
+                                            4.0 +
+                                            desktopTopBarH +
+                                            (isTouch ? 10.0 : 8.0));
                                     final isBottomStacked =
                                         insets.isBottomStacked;
                                     final isBottomCompactRight =
                                         insets.isBottomCompactRight;
                                     final bottomReserveForTodo = isPhoneMode
-                                        ? (bottomSafe + 74.0)
+                                        ? (bottomSafe + mobileBottomBarH + 20.0)
                                         : bottomSafe +
                                             (isBottomStacked
-                                                ? (isTouch ? 128.0 : 108.0)
-                                                : (isTouch ? 76.0 : 64.0));
+                                                ? ((isTouch ? 128.0 : 108.0) +
+                                                    desktopBarScaleDelta * 2)
+                                                : ((isTouch ? 76.0 : 64.0) +
+                                                    desktopBarScaleDelta));
                                     final hideBottomBarsForKeyboard =
                                         keyboardOpen && isOverlayDrawerMode;
                                     final hideCollapsedTodoForKeyboard =
@@ -2768,9 +2861,27 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                         (isOverlayDrawerMode &&
                                             _showFindBar &&
                                             !_showFloatingTodoSidebar);
+                                    if (insets.isTopOverlayTight &&
+                                        _showFloatingTodoSidebar &&
+                                        _showFindBar) {
+                                      WidgetsBinding.instance
+                                          .addPostFrameCallback((_) {
+                                        if (mounted &&
+                                            _showFloatingTodoSidebar &&
+                                            _showFindBar &&
+                                            _shouldCoordinateTopOverlays()) {
+                                          setState(() {
+                                            _showFloatingTodoSidebar = false;
+                                          });
+                                        }
+                                      });
+                                    }
                                     final nextClearance = (
                                       top: _immersiveMode
-                                          ? (topSafe + 48.0)
+                                          ? (topSafe +
+                                              10.0 +
+                                              immersiveBarH +
+                                              6.0)
                                           : topOverlaysY,
                                       bottom: (_immersiveMode ||
                                               hideBottomBarsForKeyboard)
@@ -2799,6 +2910,259 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                             32.0)
                                         .clamp(220.0, 344.0)
                                         .toDouble();
+                                    final showSharedPreviewBanner =
+                                        ctrl.isViewingSharedProject &&
+                                            !_immersiveMode;
+                                    final showDrillDownBar = ctrl.isDrilledDown;
+                                    final showTodoOnLeft = !_immersiveMode &&
+                                        !isPhoneMode &&
+                                        !hideCollapsedTodoForKeyboard;
+                                    final topCenterLeftReserve = showTodoOnLeft
+                                        ? ((_showFloatingTodoSidebar
+                                                ? math.min(
+                                                    280.0,
+                                                    floatingOverlayMaxW,
+                                                  )
+                                                : 120.0) +
+                                            12.0)
+                                        : 0.0;
+                                    final topCenterRightReserve = _showFindBar
+                                        ? (floatingOverlayMaxW + 12.0)
+                                        : 0.0;
+                                    const sharedBannerMaxW = 640.0;
+                                    final topCenterExpectedW =
+                                        showSharedPreviewBanner
+                                            ? sharedBannerMaxW
+                                            : (showDrillDownBar
+                                                ? DrillDownBreadcrumbBar
+                                                    .estimateWidth(
+                                                    context,
+                                                    ctrl.drillDownBreadcrumb(),
+                                                    availBottomW,
+                                                  )
+                                                : 0.0);
+                                    final topCenterCenteredMargin =
+                                        (availBottomW - topCenterExpectedW) *
+                                            0.5;
+                                    final needsTopCenterLeftInset =
+                                        topCenterLeftReserve > 0 &&
+                                            topCenterCenteredMargin <
+                                                topCenterLeftReserve;
+                                    final needsTopCenterRightInset =
+                                        topCenterRightReserve > 0 &&
+                                            topCenterCenteredMargin <
+                                                topCenterRightReserve;
+                                    final desiredTopCenterLeftInset =
+                                        needsTopCenterLeftInset
+                                            ? topCenterLeftReserve
+                                            : 0.0;
+                                    final desiredTopCenterRightInset =
+                                        needsTopCenterRightInset
+                                            ? topCenterRightReserve
+                                            : 0.0;
+                                    final canFitTopCenterHorizontally =
+                                        availBottomW -
+                                                desiredTopCenterLeftInset -
+                                                desiredTopCenterRightInset >=
+                                            240.0;
+                                    final hasTopCenterSlot =
+                                        showSharedPreviewBanner ||
+                                            showDrillDownBar;
+                                    final stackTopCenterBelowFindBar =
+                                        hasTopCenterSlot &&
+                                            _showFindBar &&
+                                            !canFitTopCenterHorizontally;
+                                    final stackTopCenterBelowCollapsedTodo =
+                                        hasTopCenterSlot &&
+                                            !_showFindBar &&
+                                            !canFitTopCenterHorizontally &&
+                                            showTodoOnLeft &&
+                                            !_showFloatingTodoSidebar;
+                                    final topCenterExtraTopOffset =
+                                        stackTopCenterBelowCollapsedTodo
+                                            ? (scaledChromeBarHeight(
+                                                  context,
+                                                  baseHeight: 36.0,
+                                                  textLineBase: 16.0,
+                                                ) +
+                                                8.0)
+                                            : 0.0;
+                                    final topCenterLeftInset =
+                                        canFitTopCenterHorizontally
+                                            ? desiredTopCenterLeftInset
+                                            : ((stackTopCenterBelowFindBar ||
+                                                    stackTopCenterBelowCollapsedTodo)
+                                                ? 0.0
+                                                : math.min(
+                                                    desiredTopCenterLeftInset,
+                                                    math.max(
+                                                      0.0,
+                                                      availBottomW - 120.0,
+                                                    ),
+                                                  ));
+                                    final topCenterRightInset =
+                                        canFitTopCenterHorizontally
+                                            ? desiredTopCenterRightInset
+                                            : 0.0;
+                                    final Widget? topCenterSlotWidget =
+                                        hasTopCenterSlot
+                                            ? Column(
+                                                key: const ValueKey(
+                                                  'top_center_overlay_slot',
+                                                ),
+                                                mainAxisSize: MainAxisSize.min,
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.center,
+                                                spacing: 8,
+                                                children: [
+                                                  if (showSharedPreviewBanner)
+                                                    ConstrainedBox(
+                                                      constraints:
+                                                          const BoxConstraints(
+                                                        maxWidth:
+                                                            sharedBannerMaxW,
+                                                      ),
+                                                      child: AetherCard(
+                                                        key: const ValueKey(
+                                                          'shared_preview_banner',
+                                                        ),
+                                                        variant:
+                                                            AetherCardVariant
+                                                                .elevated,
+                                                        compact: true,
+                                                        magneticHover: false,
+                                                        elevateOnHover: false,
+                                                        padding:
+                                                            const EdgeInsets
+                                                                .symmetric(
+                                                          horizontal: 14,
+                                                          vertical: 8,
+                                                        ),
+                                                        child: Wrap(
+                                                          spacing: 10,
+                                                          runSpacing: 6,
+                                                          alignment:
+                                                              WrapAlignment
+                                                                  .spaceBetween,
+                                                          crossAxisAlignment:
+                                                              WrapCrossAlignment
+                                                                  .center,
+                                                          children: [
+                                                            Row(
+                                                              mainAxisSize:
+                                                                  MainAxisSize
+                                                                      .min,
+                                                              spacing: 8,
+                                                              children: [
+                                                                AetherIcon(
+                                                                  AetherIcons
+                                                                      .link,
+                                                                  size: 15,
+                                                                  color: colors
+                                                                      .primary,
+                                                                ),
+                                                                Flexible(
+                                                                  child: Text(
+                                                                    '正在预览分享导图「${project?.name ?? ''}」（临时中转 · 未保存到本地）',
+                                                                    maxLines: 2,
+                                                                    overflow:
+                                                                        TextOverflow
+                                                                            .ellipsis,
+                                                                    style:
+                                                                        TextStyle(
+                                                                      fontSize:
+                                                                          12.5,
+                                                                      fontWeight:
+                                                                          FontWeight
+                                                                              .w600,
+                                                                      color: colors
+                                                                          .onSurface,
+                                                                    ),
+                                                                  ),
+                                                                ),
+                                                              ],
+                                                            ),
+                                                            Wrap(
+                                                              spacing: 6,
+                                                              runSpacing: 6,
+                                                              crossAxisAlignment:
+                                                                  WrapCrossAlignment
+                                                                      .center,
+                                                              children: [
+                                                                AetherButton(
+                                                                  key: const ValueKey(
+                                                                    'save_shared_to_exmind_btn',
+                                                                  ),
+                                                                  label: _savingSharedPreview
+                                                                      ? '保存中...'
+                                                                      : '保存到我的 ExMind',
+                                                                  leadingIcon:
+                                                                      AetherIcons
+                                                                          .download,
+                                                                  variant:
+                                                                      AetherButtonVariant
+                                                                          .filled,
+                                                                  size:
+                                                                      AetherControlSize
+                                                                          .small,
+                                                                  onPressed: _savingSharedPreview
+                                                                      ? null
+                                                                      : () => unawaited(
+                                                                          _handleSaveSharedPreview(),
+                                                                        ),
+                                                                ),
+                                                                AetherButton(
+                                                                  key: const ValueKey(
+                                                                    'exit_shared_preview_btn',
+                                                                  ),
+                                                                  label: '退出预览',
+                                                                  variant:
+                                                                      AetherButtonVariant
+                                                                          .text,
+                                                                  tone: AetherTone
+                                                                      .neutral,
+                                                                  size:
+                                                                      AetherControlSize
+                                                                          .small,
+                                                                  onPressed:
+                                                                      _handleExitSharedPreview,
+                                                                ),
+                                                              ],
+                                                            ),
+                                                          ],
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  if (showDrillDownBar)
+                                                    DrillDownBreadcrumbBar(
+                                                      breadcrumb: ctrl
+                                                          .drillDownBreadcrumb(),
+                                                      onSelectAncestor: (id) =>
+                                                          ctrl.exitDrillDown(
+                                                        toAncestorId: id,
+                                                      ),
+                                                      onExit:
+                                                          ctrl.exitDrillDown,
+                                                    ),
+                                                ],
+                                              )
+                                            : null;
+                                    final Widget? findBarWidget = _showFindBar
+                                        ? CanvasFindBar(
+                                            key: _findBarKey,
+                                            controller: ctrl,
+                                            maxWidth: floatingOverlayMaxW,
+                                            onJumpToNode: _focusAndRevealNode,
+                                            onClose: () =>
+                                                _setFindBarVisible(false),
+                                            onReplacedToast: (msg) =>
+                                                AetherToastManager.of(context)
+                                                    .show(
+                                              msg,
+                                              tone: AetherFeedbackTone.success,
+                                            ),
+                                          )
+                                        : null;
 
                                   return Stack(
                                   children: [
@@ -2827,6 +3191,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                         viewportBox.biggest,
                                         nextClearance.top,
                                         nextClearance.bottom,
+                                        left: leftOffset + leftSafe,
+                                        right: rightOffset + rightSafe,
                                       ),
                                     // 2. Windows 顶部透明拖拽/双击最大化带（位于浮岛下方、画布上方；窄窗手机布局下仅占顶部 40px 窗控带）
                                     if (window != null)
@@ -2836,7 +3202,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                         right: rightOffset,
                                         height: isPhoneMode
                                             ? 40.0
-                                            : (isTouch ? 60.0 : 52.0),
+                                            : (desktopTopBarH + 8.0),
                                         child: WorkbenchWindowDragStrip(
                                           window: window,
                                         ),
@@ -2901,7 +3267,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                         top: topSafe + 4,
                                         left: leftOffset + leftSafe + 16,
                                         right: topRightInset,
-                                        height: isTouch ? 52.0 : 44.0,
+                                        height: desktopTopBarH,
                                         child: isTopCentered
                                             ? Row(
                                                 children: [
@@ -3042,7 +3408,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                                 'immersive_exit_pill',
                                               ),
                                               pill: true,
-                                              height: isTouch ? 40 : 32,
+                                              height: immersiveBarH,
                                               elevation: 1,
                                               spacing: 6,
                                               padding:
@@ -3055,12 +3421,18 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                                   size: 14,
                                                   color: colors.primary,
                                                 ),
-                                                Text(
-                                                  '沉浸画布模式',
-                                                  style: TextStyle(
-                                                    fontSize: 12,
-                                                    fontWeight: FontWeight.w600,
-                                                    color: colors.onSurface,
+                                                Flexible(
+                                                  child: Text(
+                                                    '沉浸画布模式',
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                      fontSize: 12,
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                      color: colors.onSurface,
+                                                    ),
                                                   ),
                                                 ),
                                                 AetherButton(
@@ -3367,153 +3739,48 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                           ),
                                         ),
                                       ),
-                                    // 4.55 在线分享临时预览横幅（顶部居中，支持一键保存到本地 ExMind 或退出预览）
-                                    if (ctrl.isViewingSharedProject &&
-                                        !_immersiveMode)
+                                    // 4.55–4.7 顶部居中叠加槽与查找条：宽屏时独立排布，极窄屏无法水平避让时纵向堆叠在查找条下方避免重叠
+                                    if (stackTopCenterBelowFindBar)
                                       Positioned(
                                         top: topOverlaysY,
                                         left: leftOffset + leftSafe + 16,
                                         right: rightOffset + rightSafe + 16,
-                                        child: Center(
-                                          child: ConstrainedBox(
-                                            constraints: const BoxConstraints(
-                                              maxWidth: 640,
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.stretch,
+                                          spacing: 8,
+                                          children: [
+                                            Align(
+                                              alignment: Alignment.topRight,
+                                              child: findBarWidget!,
                                             ),
-                                            child: AetherCard(
-                                              key: const ValueKey(
-                                                'shared_preview_banner',
-                                              ),
-                                              variant: AetherCardVariant.elevated,
-                                              compact: true,
-                                              magneticHover: false,
-                                              elevateOnHover: false,
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                horizontal: 14,
-                                                vertical: 8,
-                                              ),
-                                              child: Wrap(
-                                                spacing: 10,
-                                                runSpacing: 6,
-                                                alignment:
-                                                    WrapAlignment.spaceBetween,
-                                                crossAxisAlignment:
-                                                    WrapCrossAlignment.center,
-                                                children: [
-                                                  Row(
-                                                    mainAxisSize:
-                                                        MainAxisSize.min,
-                                                    spacing: 8,
-                                                    children: [
-                                                      AetherIcon(
-                                                        AetherIcons.link,
-                                                        size: 15,
-                                                        color: colors.primary,
-                                                      ),
-                                                      Flexible(
-                                                        child: Text(
-                                                          '正在预览分享导图「${project?.name ?? ''}」（临时中转 · 未保存到本地）',
-                                                          maxLines: 2,
-                                                          overflow: TextOverflow
-                                                              .ellipsis,
-                                                          style: TextStyle(
-                                                            fontSize: 12.5,
-                                                            fontWeight:
-                                                                FontWeight.w600,
-                                                            color: colors
-                                                                .onSurface,
-                                                          ),
-                                                        ),
-                                                      ),
-                                                    ],
-                                                  ),
-                                                  Wrap(
-                                                    spacing: 6,
-                                                    runSpacing: 6,
-                                                    crossAxisAlignment:
-                                                        WrapCrossAlignment
-                                                            .center,
-                                                    children: [
-                                                      AetherButton(
-                                                        key: const ValueKey(
-                                                          'save_shared_to_exmind_btn',
-                                                        ),
-                                                        label: _savingSharedPreview
-                                                            ? '保存中...'
-                                                            : '保存到我的 ExMind',
-                                                        leadingIcon:
-                                                            AetherIcons.download,
-                                                        variant:
-                                                            AetherButtonVariant
-                                                                .filled,
-                                                        size: AetherControlSize
-                                                            .small,
-                                                        onPressed:
-                                                            _savingSharedPreview
-                                                                ? null
-                                                                : () => unawaited(
-                                                                    _handleSaveSharedPreview(),
-                                                                  ),
-                                                      ),
-                                                      AetherButton(
-                                                        key: const ValueKey(
-                                                          'exit_shared_preview_btn',
-                                                        ),
-                                                        label: '退出预览',
-                                                        variant:
-                                                            AetherButtonVariant
-                                                                .text,
-                                                        tone:
-                                                            AetherTone.neutral,
-                                                        size: AetherControlSize
-                                                            .small,
-                                                        onPressed:
-                                                            _handleExitSharedPreview,
-                                                      ),
-                                                    ],
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                          ),
+                                            topCenterSlotWidget!,
+                                          ],
                                         ),
-                                      ),
-                                    // 4.6 专注当前分支（Drill Down）顶部居中面包屑导航条
-                                    if (ctrl.isDrilledDown)
-                                      Positioned(
-                                        top: topOverlaysY,
-                                        left: leftOffset + leftSafe + 16,
-                                        right: rightOffset + rightSafe + 16,
-                                        child: Center(
-                                          child: DrillDownBreadcrumbBar(
-                                            breadcrumb:
-                                                ctrl.drillDownBreadcrumb(),
-                                            onSelectAncestor: (id) => ctrl
-                                                .exitDrillDown(
-                                                    toAncestorId: id),
-                                            onExit: ctrl.exitDrillDown,
-                                          ),
+                                      )
+                                    else ...[
+                                      if (topCenterSlotWidget != null)
+                                        Positioned(
+                                          top: topOverlaysY +
+                                              topCenterExtraTopOffset,
+                                          left: leftOffset +
+                                              leftSafe +
+                                              16 +
+                                              topCenterLeftInset,
+                                          right: rightOffset +
+                                              rightSafe +
+                                              16 +
+                                              topCenterRightInset,
+                                          child: topCenterSlotWidget,
                                         ),
-                                      ),
-                                    // 4.7 画布右上角轻量查找、筛选与批量替换条（Ctrl+F）
-                                    if (_showFindBar)
-                                      Positioned(
-                                        top: topOverlaysY,
-                                        right: rightOffset + rightSafe + 16,
-                                        child: CanvasFindBar(
-                                          controller: ctrl,
-                                          maxWidth: floatingOverlayMaxW,
-                                          onJumpToNode: _focusAndRevealNode,
-                                          onClose: () =>
-                                              _setFindBarVisible(false),
-                                          onReplacedToast: (msg) =>
-                                              AetherToastManager.of(context)
-                                                  .show(
-                                            msg,
-                                            tone: AetherFeedbackTone.success,
-                                          ),
+                                      if (findBarWidget != null)
+                                        Positioned(
+                                          top: topOverlaysY,
+                                          right: rightOffset + rightSafe + 16,
+                                          child: findBarWidget,
                                         ),
-                                      ),
+                                    ],
                                   ],
                                 );
                                 },

@@ -290,6 +290,7 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
                     ),
                     const SizedBox(width: 8),
                     Expanded(
+                      flex: 2,
                       child: Text(
                         sizeText.isEmpty ? fileName : '$fileName · $sizeText',
                         maxLines: 1,
@@ -301,14 +302,18 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
                       ),
                     ),
                     const SizedBox(width: 6),
-                    Text(
-                      statusLabel,
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w500,
-                        color: (hasRelayUrl || syncedGitHub)
-                            ? colors.primary
-                            : colors.onSurfaceVariant,
+                    Flexible(
+                      child: Text(
+                        statusLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w500,
+                          color: (hasRelayUrl || syncedGitHub)
+                              ? colors.primary
+                              : colors.onSurfaceVariant,
+                        ),
                       ),
                     ),
                   ],
@@ -681,23 +686,31 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
                     children: [
                       Row(
                         children: [
-                          Text(
-                            '子任务进度',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              color: colors.onSurfaceVariant,
+                          Flexible(
+                            child: Text(
+                              '子任务进度',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: colors.onSurfaceVariant,
+                              ),
                             ),
                           ),
                           const Spacer(),
-                          Text(
-                            '${progress.done} / ${progress.total}',
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w500,
-                              color: colors.onSurface,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
+                          Flexible(
+                            child: Text(
+                              '${progress.done} / ${progress.total}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w500,
+                                color: colors.onSurface,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
                             ),
                           ),
                         ],

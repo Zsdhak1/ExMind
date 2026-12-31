@@ -786,12 +786,16 @@ class _OnboardingGuideSheetState extends State<OnboardingGuideSheet> {
             children: [
               AetherIcon(icon, size: 15, color: colors.scheme.primary),
               const SizedBox(width: 7),
-              Text(
-                title,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: colors.onSurface,
+              Flexible(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: colors.onSurface,
+                  ),
                 ),
               ),
             ],

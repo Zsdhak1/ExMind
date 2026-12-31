@@ -5,6 +5,7 @@ import '../canvas/stylus_state.dart';
 import '../models/mind_ink_stroke.dart';
 import 'exmind_glyphs.dart';
 import 'exmind_tooltip.dart';
+import 'workbench_chrome_metrics.dart';
 
 class StylusFloatingToolbar extends StatelessWidget {
   const StylusFloatingToolbar({
@@ -105,6 +106,7 @@ class StylusFloatingToolbar extends StatelessWidget {
         glyph: glyph,
         selected: c.activeTool == kind,
       );
+      final barHeight = stylusToolbarHeight(context);
       return IgnorePointer(
         key: const ValueKey('stylus_floating_toolbar'),
         ignoring: c.isActivelyDrawing,
@@ -113,11 +115,11 @@ class StylusFloatingToolbar extends StatelessWidget {
           duration: const Duration(milliseconds: 140),
           child: c.toolbarCollapsed
               ? AetherFloatingBar(
-                  height: 48,
+                  height: barHeight,
                   padding: EdgeInsets.zero,
                   children: [
                     SizedBox.square(
-                      dimension: 48,
+                      dimension: barHeight,
                       child: _button(
                         'stylus_collapsed_orb',
                         '展开笔盒',
@@ -132,7 +134,7 @@ class StylusFloatingToolbar extends StatelessWidget {
                     maxWidth: MediaQuery.sizeOf(context).width,
                   ),
                   child: AetherFloatingBar(
-                    height: 48,
+                    height: barHeight,
                     pill: false,
                     padding: const EdgeInsets.symmetric(horizontal: 4),
                     children: [

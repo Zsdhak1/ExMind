@@ -381,12 +381,16 @@ class NodeHarnessSection extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 6),
-                    Text(
-                      _formatUpdatedAt(binding.updatedAt),
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        color: colors.onSurfaceVariant.withValues(alpha: 0.78),
-                        fontFeatures: const [FontFeature.tabularFigures()],
+                    Flexible(
+                      child: Text(
+                        _formatUpdatedAt(binding.updatedAt),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          color: colors.onSurfaceVariant.withValues(alpha: 0.78),
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
                       ),
                     ),
                   ],
@@ -453,6 +457,7 @@ class NodeHarnessSection extends StatelessWidget {
                         Row(
                           children: [
                             Expanded(
+                              flex: 2,
                               child: Text(
                                 '执行清单 (TodoList)',
                                 maxLines: 1,
@@ -465,15 +470,19 @@ class NodeHarnessSection extends StatelessWidget {
                               ),
                             ),
                             const SizedBox(width: 8),
-                            Text(
-                              '${binding.doneTodoCount}/${binding.totalTodoCount}',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: statusTone.fg,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
+                            Flexible(
+                              child: Text(
+                                '${binding.doneTodoCount}/${binding.totalTodoCount}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: statusTone.fg,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
                               ),
                             ),
                           ],

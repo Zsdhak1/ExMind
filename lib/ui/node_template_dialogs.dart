@@ -811,6 +811,7 @@ class _RichNodeEditorDialogState extends State<RichNodeEditorDialog> {
               const Text('达成进度', style: TextStyle(fontSize: 12)),
               const SizedBox(width: 10),
               Expanded(
+                flex: 2,
                 child: AetherSlider(
                   value: _metricProgress,
                   min: 0,
@@ -820,11 +821,15 @@ class _RichNodeEditorDialogState extends State<RichNodeEditorDialog> {
                 ),
               ),
               const SizedBox(width: 8),
-              Text(
-                '${(_metricProgress * 100).round()}%',
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontFeatures: [FontFeature.tabularFigures()],
+              Flexible(
+                child: Text(
+                  '${(_metricProgress * 100).round()}%',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
                 ),
               ),
             ],
