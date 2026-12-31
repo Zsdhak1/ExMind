@@ -438,6 +438,16 @@ class _MindMapCanvasState extends State<MindMapCanvas>
   int? _presentationSwipePointerId;
   Offset? _presentationSwipeStartLocal;
   Offset? _presentationSwipeLastLocal;
+  DateTime? _presentationSwipeStartTime;
+  String? _presentationSwipeMode; // null | 'swipe' | 'pan'
+
+  void _clearPresentationSwipeTracking() {
+    _presentationSwipePointerId = null;
+    _presentationSwipeStartLocal = null;
+    _presentationSwipeLastLocal = null;
+    _presentationSwipeStartTime = null;
+    _presentationSwipeMode = null;
+  }
   Color _lastCanvasBg = Colors.white;
 
   Size _viewportSize = Size.zero;
@@ -559,6 +569,7 @@ class _MindMapCanvasState extends State<MindMapCanvas>
     _pinchLastFocal = (pts[0] + pts[1]) * 0.5;
     _isMultiTouchActive = true;
     _suppressTouchAfterPinch = true;
+    _clearPresentationSwipeTracking();
     _isBlankTouchPanning = false;
     _blankTouchLastLocal = null;
     _endMarquee();
@@ -779,6 +790,7 @@ class _MindMapCanvasState extends State<MindMapCanvas>
     List<AetherMenuEntry> items,
     Offset globalPosition,
   ) {
+    if (widget.controller.isPresenting) return;
     setState(() {
       _handleMenuItems = items;
     });
@@ -812,6 +824,7 @@ class _MindMapCanvasState extends State<MindMapCanvas>
   }
 
   void _openNodeContextMenu(String nodeId, Offset globalPosition) {
+    if (widget.controller.isPresenting) return;
     final project = widget.controller.activeProject;
     if (project == null || !project.nodes.containsKey(nodeId)) return;
     final items = _buildNodeContextMenuItems(project, nodeId);
@@ -833,6 +846,7 @@ class _MindMapCanvasState extends State<MindMapCanvas>
   }
 
   void _resetTransientInteractionState({bool fromBuild = false}) {
+    _clearPresentationSwipeTracking();
     _activeStylusPointerId = null;
     _cancelPen(defer: fromBuild);
     final hadSelectedEdge = _selectedEdgeChildId != null;
@@ -3276,6 +3290,7 @@ class _MindMapCanvasState extends State<MindMapCanvas>
 
   void _handleContextAction(String nodeId, NodeContextAction action) {
     final ctrl = widget.controller;
+    if (ctrl.isPresenting) return;
     switch (action) {
       case NodeContextAction.addChild:
         ctrl.addChildNode(nodeId);
@@ -3686,11 +3701,19 @@ class _MindMapCanvasState extends State<MindMapCanvas>
                   node: project.nodes[entry.key]!,
                   allowOfficeAutomation: !widget.controller.isViewingSharedProject,
                   stylusController: widget.stylusController,
-                  onOpenPdfPip: widget.onOpenPdfPip == null
-                      ? null : () => widget.onOpenPdfPip!(entry.key),
+                  onOpenPdfPip: (widget.onOpenPdfPip == null ||
+                          widget.controller.isPresenting)
+                      ? null
+                      : () => widget.onOpenPdfPip!(entry.key),
                   pdfPageStrokes: pageInk[entry.key] ?? const <MindInkStroke>[],
-                  onAddPdfStroke: widget.controller.addInkStroke,
-                  onErasePdfStrokes: widget.controller.removeInkStrokesByIds,
+                  onAddPdfStroke: (stroke) {
+                    if (widget.controller.isPresenting) return;
+                    widget.controller.addInkStroke(stroke);
+                  },
+                  onErasePdfStrokes: (ids) {
+                    if (widget.controller.isPresenting) return;
+                    widget.controller.removeInkStrokesByIds(ids);
+                  },
                   depth: layout.depths[entry.key] ?? 0,
                   accentColor: NodePalette.resolveBranchColor(
                     project,
@@ -3796,10 +3819,16 @@ class _MindMapCanvasState extends State<MindMapCanvas>
                   },
                   isMultiTouchActive: () =>
                       _isMultiTouchActive || _suppressTouchAfterPinch,
-                  onToggleDone: () => widget.controller.toggleDone(entry.key),
-                  onToggleCollapse: () =>
-                      widget.controller.toggleCollapse(entry.key),
+                  onToggleDone: () {
+                    if (widget.controller.isPresenting) return;
+                    widget.controller.toggleDone(entry.key);
+                  },
+                  onToggleCollapse: () {
+                    if (widget.controller.isPresenting) return;
+                    widget.controller.toggleCollapse(entry.key);
+                  },
                   onToggleNoteExpanded: () {
+                    if (widget.controller.isPresenting) return;
                     if (cs.showAllNotes) {
                       widget.onEditNote(entry.key);
                     } else {
@@ -3813,38 +3842,49 @@ class _MindMapCanvasState extends State<MindMapCanvas>
                       _handleContextAction(entry.key, action),
                   onOpenContextMenu: (globalPos) =>
                       _openNodeContextMenu(entry.key, globalPos),
-                  onTapHarness: widget.onTapHarnessChip == null
+                  onTapHarness: (widget.onTapHarnessChip == null ||
+                          widget.controller.isPresenting)
                       ? null
                       : () => widget.onTapHarnessChip!(entry.key),
-                  onToggleContentCollapsed: () =>
-                      widget.controller.toggleNodeContentCollapsed(entry.key),
-                  onSetFileDisplayMode: (mode) =>
-                      widget.controller.setFileNodeDisplayMode(entry.key, mode),
+                  onToggleContentCollapsed: () {
+                    if (widget.controller.isPresenting) return;
+                    widget.controller.toggleNodeContentCollapsed(entry.key);
+                  },
+                  onSetFileDisplayMode: (mode) {
+                    if (widget.controller.isPresenting) return;
+                    widget.controller.setFileNodeDisplayMode(entry.key, mode);
+                  },
                   onChangeFilePage: (
                     page, {
                     int? pageCount,
                     double? aspectRatio,
-                  }) =>
-                      widget.controller.setFileNodePreviewPage(
-                    entry.key,
-                    page,
-                    pageCount: pageCount,
-                    aspectRatio: aspectRatio,
-                  ),
+                  }) {
+                    if (widget.controller.isPresenting) return;
+                    widget.controller.setFileNodePreviewPage(
+                      entry.key,
+                      page,
+                      pageCount: pageCount,
+                      aspectRatio: aspectRatio,
+                    );
+                  },
                   onOpenFileExternal: widget.onOpenFileNodeExternal == null
                       ? null
                       : () => widget.onOpenFileNodeExternal!(entry.key),
                   onOpenMediaLightbox: widget.onOpenMediaLightbox == null
                       ? null
                       : () => widget.onOpenMediaLightbox!(entry.key),
-                  onRelocateMedia: widget.onRelocateNodeMedia == null
+                  onRelocateMedia: (widget.onRelocateNodeMedia == null ||
+                          widget.controller.isPresenting)
                       ? null
                       : () => widget.onRelocateNodeMedia!(entry.key),
                   onResolveOnlineFileBytes:
                       widget.controller.resolveOnlineFileBytesForNode,
-                  onToggleChecklistItem: (itemId) => widget.controller
-                      .toggleChecklistItem(entry.key, itemId),
-                  onEditRichContent: widget.onEditRichNodeContent == null
+                  onToggleChecklistItem: (itemId) {
+                    if (widget.controller.isPresenting) return;
+                    widget.controller.toggleChecklistItem(entry.key, itemId);
+                  },
+                  onEditRichContent: (widget.onEditRichNodeContent == null ||
+                          widget.controller.isPresenting)
                       ? null
                       : () => widget.onEditRichNodeContent!(entry.key),
                   onOpenLinkExternal: widget.onOpenLinkNodeExternal == null
@@ -4035,8 +4075,10 @@ class _MindMapCanvasState extends State<MindMapCanvas>
                       child: AetherTouchHitArea(
                         minHitSize: isTouchViewport ? 44.0 : 28.0,
                         hapticStyle: AetherHapticStyle.selection,
-                        onTap: () =>
-                            widget.controller.toggleCollapse(entry.key),
+                        onTap: widget.controller.isPresenting
+                            ? null
+                            : () =>
+                                widget.controller.toggleCollapse(entry.key),
                         child: Center(
                           child: Container(
                             height: 22,
@@ -4435,10 +4477,17 @@ class _MindMapCanvasState extends State<MindMapCanvas>
         _cancelCameraAnimation();
         if (widget.controller.isPresenting &&
             !widget.controller.presentationSession.isLaserActive &&
-            event.kind == PointerDeviceKind.touch) {
+            event.kind == PointerDeviceKind.touch &&
+            !_isMultiTouchActive &&
+            !_suppressTouchAfterPinch &&
+            _activeTouchPointers.isEmpty) {
           _presentationSwipePointerId = event.pointer;
           _presentationSwipeStartLocal = event.localPosition;
           _presentationSwipeLastLocal = event.localPosition;
+          _presentationSwipeStartTime = DateTime.now();
+          _presentationSwipeMode = null;
+        } else if (event.kind == PointerDeviceKind.touch) {
+          _clearPresentationSwipeTracking();
         }
         if (_startPen(event)) return;
         if (!widget.controller.isEditing) {
@@ -4484,8 +4533,20 @@ class _MindMapCanvasState extends State<MindMapCanvas>
           _samplePen(gesture, event);
           return;
         }
-        if (_presentationSwipePointerId == event.pointer) {
+        if (_isMultiTouchActive ||
+            _suppressTouchAfterPinch ||
+            _activeTouchPointers.length >= 2) {
+          _clearPresentationSwipeTracking();
+        } else if (_presentationSwipePointerId == event.pointer &&
+            _presentationSwipeStartLocal != null) {
           _presentationSwipeLastLocal = event.localPosition;
+          if (_presentationSwipeMode == null) {
+            final delta = event.localPosition - _presentationSwipeStartLocal!;
+            if (delta.distance >= 14.0) {
+              _presentationSwipeMode =
+                  delta.dx.abs() >= delta.dy.abs() * 1.5 ? 'swipe' : 'pan';
+            }
+          }
         }
         if (event.kind == PointerDeviceKind.touch &&
             _activeTouchPointers.containsKey(event.pointer)) {
@@ -4513,16 +4574,26 @@ class _MindMapCanvasState extends State<MindMapCanvas>
         if (_presentationSwipePointerId == event.pointer) {
           final start = _presentationSwipeStartLocal;
           final end = _presentationSwipeLastLocal ?? event.localPosition;
-          _presentationSwipePointerId = null;
-          _presentationSwipeStartLocal = null;
-          _presentationSwipeLastLocal = null;
+          final startTime = _presentationSwipeStartTime;
+          final swipeMode = _presentationSwipeMode;
+          _clearPresentationSwipeTracking();
           if (start != null &&
+              swipeMode == 'swipe' &&
               widget.controller.isPresenting &&
               !widget.controller.presentationSession.isLaserActive &&
-              !_isMultiTouchActive) {
+              !_isMultiTouchActive &&
+              !_suppressTouchAfterPinch) {
             final delta = end - start;
-            if (delta.dx.abs() >= 56.0 &&
-                delta.dx.abs() >= delta.dy.abs() * 1.4) {
+            final elapsedMs = startTime == null
+                ? 0
+                : DateTime.now().difference(startTime).inMilliseconds;
+            final velocityPxPerSec =
+                delta.dx.abs() / math.max(1, elapsedMs) * 1000.0;
+            final isIntentionalSwipe =
+                elapsedMs <= 600 || velocityPxPerSec >= 200.0;
+            if (isIntentionalSwipe &&
+                delta.dx.abs() >= 56.0 &&
+                delta.dx.abs() >= delta.dy.abs() * 1.5) {
               if (delta.dx < 0) {
                 widget.onPresentationSwipeNext?.call();
               } else {
@@ -4545,9 +4616,7 @@ class _MindMapCanvasState extends State<MindMapCanvas>
       },
       onPointerCancel: (event) {
         if (_presentationSwipePointerId == event.pointer) {
-          _presentationSwipePointerId = null;
-          _presentationSwipeStartLocal = null;
-          _presentationSwipeLastLocal = null;
+          _clearPresentationSwipeTracking();
         }
         _endPen(event);
         if (event.kind == PointerDeviceKind.touch) {
@@ -4654,6 +4723,9 @@ class _MindMapCanvasState extends State<MindMapCanvas>
                       if (widget.controller.isEditing) {
                         FocusManager.instance.primaryFocus?.unfocus();
                       }
+                      if (widget.controller.isPresenting) {
+                        return;
+                      }
                       // 优先检测是否直接点中某条分支连线：命中则选中连线并弹出连线样式条
                       final worldTap =
                           (details.localPosition - _panOffset) / _scale;
@@ -4672,9 +4744,6 @@ class _MindMapCanvasState extends State<MindMapCanvas>
                       }
                       if (_selectedEdgeChildId != null) {
                         _setSelectedEdgeChildId(null);
-                      }
-                      if (widget.controller.isPresenting) {
-                        return;
                       }
                       final now = DateTime.now();
                       final prevAt = _lastBlankTapAt;
@@ -4698,6 +4767,7 @@ class _MindMapCanvasState extends State<MindMapCanvas>
                       widget.controller.clearSelection();
                     },
                     onLongPressStart: (details) {
+                      if (widget.controller.isPresenting) return;
                       if (_isFingerTouch(_blankDragKind) && _isPalmRejected) return;
                       if (_isMultiTouchActive || _suppressTouchAfterPinch) {
                         return;
@@ -4711,9 +4781,11 @@ class _MindMapCanvasState extends State<MindMapCanvas>
                       _blankMenuController.openAt(details.globalPosition);
                     },
                     onSecondaryTapDown: (details) {
+                      if (widget.controller.isPresenting) return;
                       _blankSecondaryDownGlobal = details.globalPosition;
                     },
                     onSecondaryTapUp: (details) {
+                      if (widget.controller.isPresenting) return;
                       final downPos = _blankSecondaryDownGlobal;
                       _blankSecondaryDownGlobal = null;
                       if (downPos != null &&
@@ -4740,6 +4812,12 @@ class _MindMapCanvasState extends State<MindMapCanvas>
                       if (_isStylusKind(kind)) return;
                       if (_isFingerTouch(kind)) {
                         if (_isPalmRejected) return;
+                        if (widget.controller.isPresenting &&
+                            !widget.controller.presentationSession.isLaserActive &&
+                            _presentationSwipeMode != 'pan') {
+                          _blankTouchLastLocal = details.localPosition;
+                          return;
+                        }
                         _isBlankTouchPanning = true;
                         _isCanvasPanning.value = true;
                         final prev =
@@ -4751,6 +4829,7 @@ class _MindMapCanvasState extends State<MindMapCanvas>
                         }
                         return;
                       }
+                      if (widget.controller.isPresenting) return;
                       _beginMarquee(
                         _marqueeStartLocal ?? details.localPosition,
                         details.localPosition,
@@ -4764,6 +4843,18 @@ class _MindMapCanvasState extends State<MindMapCanvas>
                       if (_isMultiTouchActive || _suppressTouchAfterPinch) {
                         return;
                       }
+                      if (_isFingerTouch(_blankDragKind) &&
+                          widget.controller.isPresenting &&
+                          !widget.controller.presentationSession.isLaserActive) {
+                        if (_presentationSwipeMode != 'pan') {
+                          _blankTouchLastLocal = details.localPosition;
+                          return;
+                        }
+                        if (!_isBlankTouchPanning) {
+                          _isBlankTouchPanning = true;
+                          _isCanvasPanning.value = true;
+                        }
+                      }
                       if (_isBlankTouchPanning) {
                         final prev =
                             _blankTouchLastLocal ?? details.localPosition;
@@ -4774,6 +4865,7 @@ class _MindMapCanvasState extends State<MindMapCanvas>
                         }
                         return;
                       }
+                      if (widget.controller.isPresenting) return;
                       _updateMarquee(details.localPosition);
                     },
                     onPanEnd: (_) {

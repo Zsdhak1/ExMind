@@ -3691,6 +3691,9 @@ extension MindMapControllerNodes on MindMapController {
   String? addSheet({String? title}) {
     final project = _activeProject;
     if (project == null) return null;
+    if (_presentationSession.isActive) {
+      exitPresentation(notify: false);
+    }
     final synced = List<MindCanvasSheet>.from(project.resolvedSheets);
     final now = DateTime.now().toUtc();
     final newId = 'sheet_${MindMapController._uuid.v4().substring(0, 8)}';
@@ -3750,6 +3753,9 @@ extension MindMapControllerNodes on MindMapController {
     final synced = project.resolvedSheets;
     final targetIdx = synced.indexWhere((s) => s.id == sheetId);
     if (targetIdx < 0) return false;
+    if (_presentationSession.isActive) {
+      exitPresentation(notify: false);
+    }
     final target = synced[targetIdx];
 
     _swapSheetUndoStacks(project.activeSheetId, target.id);
@@ -3811,6 +3817,9 @@ extension MindMapControllerNodes on MindMapController {
     if (synced.length <= 1) return false;
     final idx = synced.indexWhere((s) => s.id == sheetId);
     if (idx < 0) return false;
+    if (_presentationSession.isActive) {
+      exitPresentation(notify: false);
+    }
 
     synced.removeAt(idx);
     _sheetUndoStacks.remove(sheetId);

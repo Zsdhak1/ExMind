@@ -8,7 +8,7 @@ extension MindMapControllerPresentation on MindMapController {
 
   MindNode? get presentationActiveNode {
     final id = presentationActiveNodeId;
-    final project = _activeProject;
+    final project = activeProject;
     if (id == null || project == null) return null;
     return project.nodes[id];
   }
@@ -95,18 +95,20 @@ extension MindMapControllerPresentation on MindMapController {
     );
   }
 
-  /// Temporarily expands [nodeId] and all of its collapsed ancestors in-memory
-  /// without mutating undo stacks, dirty flags, timestamps, or saving to disk.
+  /// Temporarily reveals [nodeId] and all of its collapsed ancestors via an
+  /// in-memory presentation overlay without mutating [_activeProject], undo
+  /// stacks, dirty flags, timestamps, or risking autosave disk pollution.
   void _revealNodeForPresentationInMemory(String nodeId) {
     final project = _activeProject;
     if (project == null) return;
     final target = project.nodes[nodeId];
     if (target == null) return;
 
-    Map<String, MindNode>? updatedNodes;
+    var changed = false;
     if (target.isCollapsed && target.hasChildren) {
-      updatedNodes ??= Map<String, MindNode>.from(project.nodes);
-      updatedNodes[target.id] = target.copyWith(isCollapsed: false);
+      if (_presentationExpandedNodeIds.add(target.id)) {
+        changed = true;
+      }
     }
 
     MindNode? current = target;
@@ -116,38 +118,24 @@ extension MindMapControllerPresentation on MindMapController {
       if (!visited.add(parentId)) break;
       final parent = project.nodes[parentId];
       if (parent == null) break;
-      if (parent.isCollapsed) {
-        updatedNodes ??= Map<String, MindNode>.from(project.nodes);
-        updatedNodes[parent.id] = parent.copyWith(isCollapsed: false);
+      if (parent.isCollapsed && _presentationExpandedNodeIds.add(parent.id)) {
+        changed = true;
       }
       current = parent;
     }
 
-    if (updatedNodes != null) {
-      _activeProject = project.copyWith(nodes: updatedNodes);
+    if (changed) {
+      _presentationViewProject = null;
+      _presentationViewSource = null;
     }
   }
 
-  /// Restores the exact collapse states captured before entering presentation
-  /// mode without mutating undo stacks, dirty flags, or triggering saves.
-  void _restorePresentationCollapsedStatesInMemory(
-    Set<String> savedCollapsedIds,
-  ) {
-    final project = _activeProject;
-    if (project == null) return;
-    Map<String, MindNode>? updatedNodes;
-    for (final entry in project.nodes.entries) {
-      final shouldBeCollapsed = savedCollapsedIds.contains(entry.key);
-      if (entry.value.isCollapsed != shouldBeCollapsed) {
-        updatedNodes ??= Map<String, MindNode>.from(project.nodes);
-        updatedNodes[entry.key] = entry.value.copyWith(
-          isCollapsed: shouldBeCollapsed,
-        );
-      }
-    }
-    if (updatedNodes != null) {
-      _activeProject = project.copyWith(nodes: updatedNodes);
-    }
+  /// Clears the in-memory presentation expansion overlay so [activeProject]
+  /// immediately reflects the untouched [_activeProject] collapse states.
+  void _clearPresentationExpandedOverlay() {
+    _presentationExpandedNodeIds.clear();
+    _presentationViewProject = null;
+    _presentationViewSource = null;
   }
 
   /// Enters native canvas presentation walkthrough mode.
@@ -179,6 +167,7 @@ extension MindMapControllerPresentation on MindMapController {
 
     // Clear drill-down during presentation so spatial context stays visible.
     _drillDownRootId = null;
+    _clearPresentationExpandedOverlay();
 
     final activeId = resolved.visibleSteps[initialIndex];
     _revealNodeForPresentationInMemory(activeId);
@@ -210,7 +199,7 @@ extension MindMapControllerPresentation on MindMapController {
     final session = _presentationSession;
     _presentationSession = PresentationSessionState.inactive;
 
-    _restorePresentationCollapsedStatesInMemory(session.savedCollapsedNodeIds);
+    _clearPresentationExpandedOverlay();
     isFocusBranchMode = session.savedFocusBranchMode;
     _drillDownRootId = session.savedDrillDownRootId;
 

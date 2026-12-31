@@ -95,6 +95,7 @@ extension _WorkbenchCommandsExt on _WorkbenchPageState {
         hw.isShiftPressed &&
         !hw.isAltPressed &&
         event.logicalKey == LogicalKeyboardKey.keyK &&
+        !widget.controller.isPresenting &&
         !_paletteController.isOpen &&
         !_isProjectMenuOpen &&
         !_isCanvasContextMenuOpen) {
@@ -132,6 +133,19 @@ extension _WorkbenchCommandsExt on _WorkbenchPageState {
         }
       }
       return false;
+    }
+
+    if (!isPrimaryMod &&
+        !hw.isAltPressed &&
+        !hw.isShiftPressed &&
+        event.logicalKey == LogicalKeyboardKey.f5 &&
+        !widget.controller.isPresenting &&
+        !_isProjectMenuOpen &&
+        !_isCanvasContextMenuOpen &&
+        !_paletteController.isOpen &&
+        !widget.controller.isEditing) {
+      _startPresentationMode();
+      return true;
     }
 
     if (_isProjectMenuOpen ||
@@ -182,11 +196,8 @@ extension _WorkbenchCommandsExt on _WorkbenchPageState {
           return true;
         }
       }
-      return !isPrimaryMod && !isAlt;
-    }
-
-    if (!isPrimaryMod && !isAlt && !isShift && key == LogicalKeyboardKey.f5) {
-      _startPresentationMode();
+      // Consume all remaining keys (including Ctrl+/Alt+ shortcuts) during
+      // presentation so no editing or destructive shortcut can leak through.
       return true;
     }
 

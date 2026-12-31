@@ -150,7 +150,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   Widget _inkToolbar(MindMapController ctrl) => ListenableBuilder(
     listenable: _stylusController,
     builder: (context, _) {
-      if (_stylusController.mode != StylusInteractionMode.ink) {
+      if (ctrl.isPresenting ||
+          _stylusController.mode != StylusInteractionMode.ink) {
         return const SizedBox.shrink();
       }
       return StylusFloatingToolbar(
@@ -327,6 +328,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   bool _showFindBar = false;
   bool _showMinimap = false;
   bool _immersiveMode = false;
+  bool _wasPresenting = false;
   bool _savedImmersiveBeforePresentation = false;
   ({Offset pan, double scale})? _savedCameraBeforePresentation;
   final PresentationLaserController _presentationLaserController =
@@ -1002,6 +1004,20 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   }
 
   void _onControllerChangedForDeferred() {
+    final isPresentingNow = widget.controller.isPresenting;
+    if (_wasPresenting && !isPresentingNow) {
+      _wasPresenting = false;
+      _presentationLaserController.clear();
+      final restoreImmersive = _savedImmersiveBeforePresentation;
+      _savedCameraBeforePresentation = null;
+      if (mounted && _immersiveMode != restoreImmersive) {
+        setState(() => _immersiveMode = restoreImmersive);
+      }
+      _scheduleHitRegionsReport();
+    } else if (isPresentingNow) {
+      _wasPresenting = true;
+    }
+
     if (widget.controller.credentialWarningRevision !=
         _lastCredentialWarningRevision) {
       _lastCredentialWarningRevision =
@@ -1574,6 +1590,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     final ctrl = widget.controller;
     if (ctrl.isPresenting) return;
     if (ctrl.activeProject == null) return;
+    FocusManager.instance.primaryFocus?.unfocus();
     _savedCameraBeforePresentation =
         _viewportController.captureCameraTransform();
     _savedImmersiveBeforePresentation = _immersiveMode;
@@ -1582,8 +1599,18 @@ class _WorkbenchPageState extends State<WorkbenchPage>
       _savedCameraBeforePresentation = null;
       return;
     }
-    if (!_immersiveMode) {
-      setState(() => _immersiveMode = true);
+    _wasPresenting = true;
+    final needsUiSync =
+        !_immersiveMode || _showFindBar || _pipPdfNodeId != null;
+    if (_showFindBar) {
+      ctrl.clearSearchHighlights();
+    }
+    if (needsUiSync) {
+      setState(() {
+        _immersiveMode = true;
+        _showFindBar = false;
+        _pipPdfNodeId = null;
+      });
     }
     _scheduleHitRegionsReport();
     _frameCurrentPresentationStep(animate: true);
@@ -1592,6 +1619,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   void _exitPresentationMode() {
     final ctrl = widget.controller;
     if (!ctrl.isPresenting) return;
+    _wasPresenting = false;
     _presentationLaserController.clear();
     final savedCamera = _savedCameraBeforePresentation;
     final restoreImmersive = _savedImmersiveBeforePresentation;
@@ -2895,7 +2923,9 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                       right: rightOffset + rightSafe,
                                       child: Center(child: _inkToolbar(ctrl)),
                                     ),
-                                    if (project?.nodes[_pipPdfNodeId] case final MindNode pipNode)
+                                    if (project?.nodes[_pipPdfNodeId]
+                                            case final MindNode pipNode
+                                        when !ctrl.isPresenting)
                                       _pdfWindow(
                                         pipNode,
                                         viewportBox.biggest,
@@ -3668,7 +3698,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                         ),
                                       ),
                                     // 4.7 画布右上角轻量查找、筛选与批量替换条（Ctrl+F）
-                                    if (_showFindBar)
+                                    if (_showFindBar && !ctrl.isPresenting)
                                       Positioned(
                                         top: topOverlaysY,
                                         right: rightOffset + rightSafe + 16,

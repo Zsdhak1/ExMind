@@ -62,7 +62,9 @@ extension _MindMapCanvasStylusExt on _MindMapCanvasState {
   void _hoverPen(PointerHoverEvent? e) {
     final c = widget.stylusController;
     final old = _stylusOverlayNotifier.value;
-    if (e == null || c == null ||
+    if (widget.controller.isPresenting ||
+        e == null ||
+        c == null ||
         (!_isStylusKind(e.kind) &&
             !(e.kind == PointerDeviceKind.mouse &&
                 c.mode == StylusInteractionMode.ink))) {
@@ -127,6 +129,9 @@ extension _MindMapCanvasStylusExt on _MindMapCanvasState {
         _syncPinchStart();
         return true;
       }
+      if (widget.controller.isPresenting) return false;
+    } else if (widget.controller.isPresenting) {
+      return false;
     } else if (mouse) {
       if (_gesture != null || _activeStylusPointerId != null) {
         _claimPointer(e.pointer);
