@@ -20,6 +20,16 @@ extension AiContextScopeX on AiContextScope {
         AiContextScope.branchSubtree => '当前分支',
         AiContextScope.wholeMap => '整张导图',
       };
+
+  static AiContextScope fromRaw(Object? raw) {
+    final lower = (raw ?? '').toString().trim().toLowerCase();
+    return switch (lower) {
+      'branchsubtree' => AiContextScope.branchSubtree,
+      'wholemap' => AiContextScope.wholeMap,
+      'nodeonly' => AiContextScope.nodeOnly,
+      _ => AiContextScope.nodeOnly,
+    };
+  }
 }
 
 /// 单个文件 / 图片 / 链接上下文源的读取结果状态。

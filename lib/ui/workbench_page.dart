@@ -39,6 +39,7 @@ import '../services/word_markdown_converter.dart';
 import '../state/mind_map_controller.dart';
 import '../state/onboarding_controller.dart';
 import '../theme/node_palette.dart';
+import '../theme/surface_tuning.dart';
 import 'ai_assistant_widgets.dart';
 import 'app_update_dialog.dart';
 import 'canvas_find_bar.dart';
@@ -86,6 +87,7 @@ class WorkbenchPage extends StatefulWidget {
     this.enableAutoOnboarding,
     this.persistOnboarding,
     this.onboardingController,
+    this.initialShareId,
   });
 
   final MindMapController controller;
@@ -93,6 +95,7 @@ class WorkbenchPage extends StatefulWidget {
   final bool? enableAutoOnboarding;
   final bool? persistOnboarding;
   final OnboardingController? onboardingController;
+  final String? initialShareId;
 
   @override
   State<WorkbenchPage> createState() => _WorkbenchPageState();
@@ -303,7 +306,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   String? _cmdCacheSelectedId;
   bool? _cmdCacheIsDark;
   bool? _cmdCacheFocusMode;
-  bool? _cmdCacheLighting;
+  SurfaceStyle? _cmdCacheSurfaceStyle;
   double? _cmdCacheUiScale;
   AetherDensity? _cmdCacheDensity;
   bool? _cmdCacheLeftSidebar;
@@ -342,6 +345,9 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   bool _returnToDeliverablesAfterSettings = false;
   bool _autoOnboardingTriggered = false;
   bool _checkedInitialShareUrl = false;
+  bool _hasInitialShareUrl = false;
+  bool _workspaceLayoutHydrated = false;
+  bool _startupViewApplied = false;
   bool _savingSharedPreview = false;
   String? _lightboxNodeId;
 
@@ -538,6 +544,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
 
   void _toggleMinimap() {
     setState(() => _showMinimap = !_showMinimap);
+    widget.controller.setWorkspaceMinimapVisible(_showMinimap);
     _syncMinimapState();
   }
 
@@ -715,6 +722,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     if (visible && mobile) {
       widget.controller.clearSearchHighlights();
       _syncMobileInspectorDetentForTab(nextTab);
+    } else if (!mobile) {
+      widget.controller.setWorkspaceInspectorVisible(visible);
     }
     _syncMinimapState();
     _scheduleHitRegionsReport();
@@ -736,6 +745,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     if (visible && mobile) {
       widget.controller.clearSearchHighlights();
       _syncMinimapState();
+    } else if (!mobile) {
+      widget.controller.setWorkspaceLeftSidebarVisible(visible);
     }
     _scheduleHitRegionsReport();
     if (visible && (tabIndex ?? _leftTabIndex) == 1) {
@@ -917,6 +928,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   void _onOnboardingChanged() {
     if (!mounted) return;
     _maybeAutoStartFirstRunOnboarding();
+    _maybeApplyStartupView();
 
     final prevMode = _lastOnboardingMode;
     final nextMode = _onboardingController.activeMode;
@@ -1457,9 +1469,60 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   void _maybeLoadInitialSharedUrl() {
     if (_checkedInitialShareUrl) return;
     _checkedInitialShareUrl = true;
-    final shareId = readInitialShareIdFromBrowserUrl();
+    final shareId = widget.initialShareId ?? readInitialShareIdFromBrowserUrl();
     if (shareId == null || shareId.isEmpty) return;
+    _hasInitialShareUrl = true;
     unawaited(_fetchInitialShareById(shareId));
+  }
+
+  void _hydrateWorkspaceLayoutOnce() {
+    if (_workspaceLayoutHydrated || widget.controller.isLoading || !mounted) {
+      return;
+    }
+    _workspaceLayoutHydrated = true;
+    final ctrl = widget.controller;
+    final mobile = _isMobileDrawerViewport;
+    final nextMinimap = ctrl.workspaceMinimapVisible;
+    final nextLeft = mobile ? false : ctrl.workspaceLeftSidebarVisible;
+    final nextInspector = mobile ? false : ctrl.workspaceInspectorVisible;
+    if (_showMinimap == nextMinimap &&
+        _showLeftSidebar == nextLeft &&
+        _showInspector == nextInspector) {
+      return;
+    }
+    setState(() {
+      _showMinimap = nextMinimap;
+      _showLeftSidebar = nextLeft;
+      _showInspector = nextInspector;
+    });
+    _syncMinimapState();
+    _scheduleHitRegionsReport();
+  }
+
+  void _maybeApplyStartupView() {
+    if (_startupViewApplied ||
+        !_workspaceLayoutHydrated ||
+        widget.controller.isLoading ||
+        !mounted) {
+      return;
+    }
+    if (_allowAutoOnboarding && !_onboardingController.isInitialized) {
+      return;
+    }
+    _startupViewApplied = true;
+    if (widget.controller.startupView != StartupViewMode.projectHome) {
+      return;
+    }
+    if (_hasInitialShareUrl || widget.controller.isViewingSharedProject) {
+      return;
+    }
+    if (_onboardingController.isActive || _autoOnboardingTriggered) {
+      return;
+    }
+    if (_activeCenterOverlay != null || _hasModalAbove) {
+      return;
+    }
+    _setHomePageVisible(true);
   }
 
   Future<void> _fetchInitialShareById(String shareId) async {
@@ -1527,6 +1590,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     if (mobile) {
       widget.controller.clearSearchHighlights();
       _syncMobileInspectorDetentForTab(tabIndex);
+    } else {
+      widget.controller.setWorkspaceInspectorVisible(true);
     }
     _syncMinimapState();
     _scheduleHitRegionsReport();
@@ -1550,6 +1615,8 @@ class _WorkbenchPageState extends State<WorkbenchPage>
     if (mobile) {
       widget.controller.clearSearchHighlights();
       _syncMobileInspectorDetentForTab(2);
+    } else {
+      widget.controller.setWorkspaceInspectorVisible(true);
     }
     _syncMinimapState();
     _scheduleHitRegionsReport();
@@ -1963,9 +2030,11 @@ class _WorkbenchPageState extends State<WorkbenchPage>
             if (!mounted) return;
             notifyWebFirstFrameReady();
             _maybeLoadInitialSharedUrl();
-            if (!ctrl.isViewingSharedProject) {
+            _hydrateWorkspaceLayoutOnce();
+            if (!_hasInitialShareUrl && !ctrl.isViewingSharedProject) {
               _maybeAutoStartFirstRunOnboarding();
             }
+            _maybeApplyStartupView();
           });
         }
 

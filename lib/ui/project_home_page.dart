@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/mind_map_project.dart';
 import '../models/project_index.dart';
 import '../state/mind_map_controller.dart';
+export '../state/mind_map_controller.dart' show ProjectSortOrder;
 import 'exmind_brand_mark.dart';
 import 'exmind_dialog.dart';
 import 'exmind_tooltip.dart';
@@ -19,13 +20,6 @@ enum ProjectHomeSection {
   all,
   starred,
   trash,
-}
-
-/// 项目网格排序方式。
-enum ProjectSortOrder {
-  updatedDesc,
-  nameAsc,
-  nodeCountDesc,
 }
 
 /// ExMind 统一项目管理主页（双栏桌面工作空间 + 移动端自适应抽屉）。
@@ -90,11 +84,17 @@ class ProjectHomePage extends StatefulWidget {
 
 class _ProjectHomePageState extends State<ProjectHomePage> {
   ProjectHomeSection _section = ProjectHomeSection.recent;
-  ProjectSortOrder _sortOrder = ProjectSortOrder.updatedDesc;
   bool _workspaceExpanded = true;
   bool _searchExpanded = false;
   bool _mobileDrawerOpen = false;
   String _searchQuery = '';
+
+  ProjectSortOrder get _sortOrder => widget.controller.projectHomeSortOrder;
+
+  void _setSortOrder(ProjectSortOrder order) {
+    widget.controller.setProjectHomeSortOrder(order);
+    setState(() {});
+  }
 
   final AetherTextFieldController _searchController =
       AetherTextFieldController();
@@ -841,23 +841,20 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
                         AetherMenuItem(
                           '最近更新',
                           checked: _sortOrder == ProjectSortOrder.updatedDesc,
-                          onPressed: () => setState(
-                            () => _sortOrder = ProjectSortOrder.updatedDesc,
-                          ),
+                          onPressed: () =>
+                              _setSortOrder(ProjectSortOrder.updatedDesc),
                         ),
                         AetherMenuItem(
                           '按名称排序',
                           checked: _sortOrder == ProjectSortOrder.nameAsc,
-                          onPressed: () => setState(
-                            () => _sortOrder = ProjectSortOrder.nameAsc,
-                          ),
+                          onPressed: () =>
+                              _setSortOrder(ProjectSortOrder.nameAsc),
                         ),
                         AetherMenuItem(
                           '按节点数量',
                           checked: _sortOrder == ProjectSortOrder.nodeCountDesc,
-                          onPressed: () => setState(
-                            () => _sortOrder = ProjectSortOrder.nodeCountDesc,
-                          ),
+                          onPressed: () =>
+                              _setSortOrder(ProjectSortOrder.nodeCountDesc),
                         ),
                       ],
                       trigger: (_, open) => ExMindTooltip(
@@ -1102,23 +1099,17 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
             AetherMenuItem(
               '最近更新',
               checked: _sortOrder == ProjectSortOrder.updatedDesc,
-              onPressed: () => setState(
-                () => _sortOrder = ProjectSortOrder.updatedDesc,
-              ),
+              onPressed: () => _setSortOrder(ProjectSortOrder.updatedDesc),
             ),
             AetherMenuItem(
               '按名称排序',
               checked: _sortOrder == ProjectSortOrder.nameAsc,
-              onPressed: () => setState(
-                () => _sortOrder = ProjectSortOrder.nameAsc,
-              ),
+              onPressed: () => _setSortOrder(ProjectSortOrder.nameAsc),
             ),
             AetherMenuItem(
               '按节点数量',
               checked: _sortOrder == ProjectSortOrder.nodeCountDesc,
-              onPressed: () => setState(
-                () => _sortOrder = ProjectSortOrder.nodeCountDesc,
-              ),
+              onPressed: () => _setSortOrder(ProjectSortOrder.nodeCountDesc),
             ),
           ],
         ),
