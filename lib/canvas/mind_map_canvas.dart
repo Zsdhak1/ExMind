@@ -4861,17 +4861,57 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                       final pan = _camera.pan;
                       final scale = _camera.scale;
                       final effectiveScale = scale.clamp(0.85, 1.35);
+                      final mediaSize = MediaQuery.sizeOf(context);
                       final viewInsetBottom =
                           MediaQuery.viewInsetsOf(context).bottom;
+                      final viewportWidth = _viewportSize.width > 0
+                          ? _viewportSize.width
+                          : mediaSize.width;
                       final viewportHeight = _viewportSize.height > 0
                           ? _viewportSize.height
-                          : MediaQuery.sizeOf(context).height;
+                          : mediaSize.height;
                       final viewportAvailableHeight =
                           math.max(120.0, viewportHeight - viewInsetBottom);
                       final maxScreenEditorHeight =
                           math.min(280.0, viewportAvailableHeight * 0.45);
-                      final screenLeft = editRect.left * scale + pan.dx;
-                      final screenTop = editRect.top * scale + pan.dy;
+                      const edgeMargin = 12.0;
+                      final showEditHint =
+                          mediaSize.width >= 600.0 && viewInsetBottom <= 80.0;
+                      final editorLogicalWidth = math.min(
+                        editRect.width,
+                        math.max(
+                          120.0,
+                          (viewportWidth - edgeMargin * 2) / effectiveScale,
+                        ),
+                      );
+                      final scaledEditorWidth =
+                          editorLogicalWidth * effectiveScale;
+                      final hintReserve =
+                          showEditHint ? 28.0 * effectiveScale : 0.0;
+                      final estimatedScreenHeight = math.min(
+                            editRect.height * effectiveScale,
+                            maxScreenEditorHeight,
+                          ) +
+                          hintReserve;
+                      final rawScreenLeft = editRect.left * scale + pan.dx;
+                      final rawScreenTop = editRect.top * scale + pan.dy;
+                      final maxLeft = math.max(
+                        edgeMargin,
+                        viewportWidth - edgeMargin - scaledEditorWidth,
+                      );
+                      final maxTop = math.max(
+                        edgeMargin,
+                        viewportAvailableHeight -
+                            edgeMargin -
+                            estimatedScreenHeight,
+                      );
+                      final screenLeft =
+                          rawScreenLeft.clamp(edgeMargin, maxLeft).toDouble();
+                      final screenTop =
+                          rawScreenTop.clamp(edgeMargin, maxTop).toDouble();
+                      final alignHintRight = showEditHint &&
+                          screenLeft + 360.0 * effectiveScale >
+                              viewportWidth - edgeMargin;
                       return Stack(
                         clipBehavior: Clip.none,
                         children: [
@@ -4883,7 +4923,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                               scale: effectiveScale,
                               alignment: Alignment.topLeft,
                               child: SizedBox(
-                                width: editRect.width,
+                                width: editorLogicalWidth,
                                 child: NodeCard(
                                   node: project.nodes[editId]!,
                                   allowOfficeAutomation:
@@ -4912,6 +4952,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                                   minEditHeight: editRect.height,
                                   maxEditHeight:
                                       maxScreenEditorHeight / effectiveScale,
+                                  alignEditHintRight: alignHintRight,
                                   isDimmed: hasFocusFilter &&
                                       !focusedIds.contains(editId),
                                   isBeingDragged: false,

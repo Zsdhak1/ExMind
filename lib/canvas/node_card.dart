@@ -135,6 +135,7 @@ class NodeCard extends StatefulWidget {
     required this.onDragCancel,
     this.minEditHeight,
     this.maxEditHeight,
+    this.alignEditHintRight = false,
   });
 
   final VoidCallback? onOpenPdfPip;
@@ -162,6 +163,7 @@ class NodeCard extends StatefulWidget {
   final bool allowOfficeAutomation;
   final double? minEditHeight;
   final double? maxEditHeight;
+  final bool alignEditHintRight;
 
   final VoidCallback onTap;
   final VoidCallback onDoubleTap;
@@ -582,7 +584,7 @@ class _NodeCardState extends State<NodeCard> {
       fontFamilyFallback: fontFallback,
     );
 
-    final contentChild = Row(
+    Widget buildContentChild({double editTextMaxHeight = 280.0}) => Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (widget.node.isTask) ...[
@@ -630,19 +632,7 @@ class _NodeCardState extends State<NodeCard> {
           child: widget.isEditing
               ? ConstrainedBox(
                   constraints: BoxConstraints(
-                    maxHeight: math.max(
-                      36.0,
-                      (widget.maxEditHeight ?? 280.0) -
-                          (isRoot ? 28.0 : 22.0) -
-                          NodeShapeGeometry.perSideInsets(
-                                shape,
-                                width: 220.0,
-                                height: widget.maxEditHeight ?? 280.0,
-                              ).vertical *
-                              2 -
-                          (hasFooterMeta ? 24.0 : 0.0) -
-                          (widget.node.harness != null ? 28.0 : 0.0),
-                    ),
+                    maxHeight: math.max(36.0, editTextMaxHeight),
                   ),
                   child: Listener(
                     onPointerSignal: (event) {
@@ -800,7 +790,7 @@ class _NodeCardState extends State<NodeCard> {
         onEditContent: widget.onEditRichContent ?? () {},
       );
     } else {
-      primaryBody = contentChild;
+      primaryBody = buildContentChild();
     }
 
     final bool richNeedsExpand = isRichNonEditing &&
@@ -995,6 +985,49 @@ class _NodeCardState extends State<NodeCard> {
               isRichNonEditing ? 10.0 : (isRoot ? 14.0 : 11.0) + 2.2;
           final basePadV =
               isRichNonEditing ? 8.0 : (hasFooterMeta ? 6.0 : 8.0) + 2.2;
+          const defaultNoteMaxH = kNodeInlineNoteMaxHeight +
+              kNodeInlineNotePadV * 2 +
+              kNodeInlineNoteBorderChrome;
+          final cardMaxH = widget.maxEditHeight == null
+              ? null
+              : math.max(
+                  48.0,
+                  widget.maxEditHeight! - (harness != null ? 28.0 : 0.0),
+                );
+          var editTextMaxH = 280.0;
+          var noteMaxH = defaultNoteMaxH;
+          var renderInlineNote = showInlineNote;
+          if (widget.isEditing && cardMaxH != null) {
+            final verticalPadTotal = (basePadV + shapeInsets.vertical) * 2.0;
+            final footerReserve = hasFooterMeta ? 24.0 : 0.0;
+            final innerBudget = math.max(
+              36.0,
+              cardMaxH - verticalPadTotal - footerReserve,
+            );
+            if (showInlineNote) {
+              final maxNoteSpace = innerBudget - 36.0 - kNodeInlineNoteTopGap;
+              if (maxNoteSpace >= 32.0) {
+                noteMaxH = math.min(
+                  defaultNoteMaxH,
+                  math.max(32.0, (innerBudget - kNodeInlineNoteTopGap) * 0.42),
+                );
+                editTextMaxH = math.max(
+                  36.0,
+                  innerBudget - kNodeInlineNoteTopGap - noteMaxH,
+                );
+                renderInlineNote = true;
+              } else {
+                noteMaxH = 0.0;
+                editTextMaxH = innerBudget;
+                renderInlineNote = false;
+              }
+            } else {
+              editTextMaxH = innerBudget;
+            }
+          }
+          final effectivePrimaryBody = widget.isEditing
+              ? buildContentChild(editTextMaxHeight: editTextMaxH)
+              : primaryBody;
           final content = Padding(
             padding: EdgeInsets.symmetric(
               horizontal: basePadH + shapeInsets.horizontal,
@@ -1007,20 +1040,18 @@ class _NodeCardState extends State<NodeCard> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 if (widget.isEditing)
-                  primaryBody
+                  effectivePrimaryBody
                 else if (richNeedsExpand)
-                  Expanded(child: primaryBody)
+                  Expanded(child: effectivePrimaryBody)
                 else
-                  Flexible(child: primaryBody),
-                if (showInlineNote) ...[
+                  Flexible(child: effectivePrimaryBody),
+                if (renderInlineNote) ...[
                   const SizedBox(height: kNodeInlineNoteTopGap),
                   Container(
                     key: ValueKey('node_inline_note_${widget.node.id}'),
                     width: double.infinity,
-                    constraints: const BoxConstraints(
-                      maxHeight: kNodeInlineNoteMaxHeight +
-                          kNodeInlineNotePadV * 2 +
-                          kNodeInlineNoteBorderChrome,
+                    constraints: BoxConstraints(
+                      maxHeight: noteMaxH,
                     ),
                     decoration: BoxDecoration(
                       color: isSolid
@@ -1402,7 +1433,8 @@ class _NodeCardState extends State<NodeCard> {
               children: [
                 bodyColumn,
                 Positioned(
-                  left: 0,
+                  left: widget.alignEditHintRight ? null : 0,
+                  right: widget.alignEditHintRight ? 0 : null,
                   bottom: -26,
                   child: IgnorePointer(
                     child: Container(

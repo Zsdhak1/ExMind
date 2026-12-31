@@ -244,6 +244,175 @@ void main() {
       expect(plainGap, closeTo(10.0, 0.01));
       expect(pendingGap, greaterThanOrEqualTo(20.0 - 0.01));
     });
+
+    test('多节点外框按分组整体外包盒处理：无内部空洞、logicRight 保持列对齐且不与外部节点重叠', () {
+      for (final compact in <bool>[false, true]) {
+        final expectedVGap = compact ? 10.0 : engine.verticalGap;
+        final project = MindMapProject(
+          id: 'multi_boundary_$compact',
+          name: 'multi_boundary',
+          rootNodeId: 'root',
+          canvasStyle: CanvasStyle(
+            structure: MapStructure.logicRight,
+            compactLayout: compact,
+          ),
+          nodes: <String, MindNode>{
+            'root': _fixedNode(
+              'root',
+              '根节点',
+              childrenIds: const <String>['c1', 'c2', 'c3', 'c4'],
+            ),
+            'c1': _fixedNode('c1', '节点一', parentId: 'root'),
+            'c2': _fixedNode('c2', '节点二', parentId: 'root'),
+            'c3': _fixedNode('c3', '节点三', parentId: 'root'),
+            'c4': _fixedNode('c4', '节点四', parentId: 'root'),
+          },
+          boundaries: <MindBoundary>[
+            MindBoundary(
+              id: 'b_group',
+              nodeIds: const <String>['c2', 'c3'],
+              title: '多节点分组外框',
+            ),
+          ],
+        );
+
+        final layout = engine.compute(project);
+        final r1 = layout.nodeRects['c1']!;
+        final r2 = layout.nodeRects['c2']!;
+        final r3 = layout.nodeRects['c3']!;
+        final r4 = layout.nodeRects['c4']!;
+
+        // 1. 同外框内相邻成员之间保持标准 vGap，无额外内部空洞
+        expect(r3.top - r2.bottom, closeTo(expectedVGap, 0.01));
+        // 2. logicRight 列对齐不受外框左右膨胀破坏
+        expect(r2.left, closeTo(r1.left, 0.01));
+        expect(r3.left, closeTo(r1.left, 0.01));
+        expect(r4.left, closeTo(r1.left, 0.01));
+
+        // 3. 外框本体与 33px 上探标题胶囊与外部同级节点零重叠
+        final b = MindAnnotationsResolver.resolveBoundaries(
+          project,
+          layout,
+          const Color(0xFF2563EB),
+        ).single;
+        final pillRect = Rect.fromLTWH(b.rect.left + 10, b.rect.top - 11, 140, 20);
+        expect(b.rect.overlaps(r1), isFalse);
+        expect(pillRect.overlaps(r1), isFalse);
+        expect(b.rect.overlaps(r4), isFalse);
+      }
+    });
+
+    test('组织结构图同一概要内多个相邻节点保持标准 orgHGap（不拉开 +420px），且与外部兄弟零重叠', () {
+      for (final compact in <bool>[false, true]) {
+        final expectedOrgHGap = compact ? 14.0 : 24.0;
+        final project = MindMapProject(
+          id: 'org_multi_summary_$compact',
+          name: 'org_multi_summary',
+          rootNodeId: 'root',
+          canvasStyle: CanvasStyle(
+            structure: MapStructure.orgChart,
+            compactLayout: compact,
+          ),
+          nodes: <String, MindNode>{
+            'root': _fixedNode(
+              'root',
+              '根节点',
+              childrenIds: const <String>['c1', 'c2', 'c3', 'c4'],
+            ),
+            'c1': _fixedNode('c1', '左外部', parentId: 'root'),
+            'c2': _fixedNode('c2', '概要一', parentId: 'root'),
+            'c3': _fixedNode('c3', '概要二', parentId: 'root'),
+            'c4': _fixedNode('c4', '右外部', parentId: 'root'),
+          },
+          summaries: <MindSummary>[
+            MindSummary(
+              id: 's_pair',
+              parentId: 'root',
+              childIds: const <String>['c2', 'c3'],
+              title: '组合概要卡片',
+            ),
+          ],
+        );
+
+        final layout = engine.compute(project);
+        final r1 = layout.nodeRects['c1']!;
+        final r2 = layout.nodeRects['c2']!;
+        final r3 = layout.nodeRects['c3']!;
+        final r4 = layout.nodeRects['c4']!;
+
+        // 1. 同一概要内相邻成员仅间隔标准 orgHGap，不再被拉开 +420px
+        expect(r3.left - r2.right, closeTo(expectedOrgHGap, 0.01));
+        // 2. 同行水平对齐
+        expect(r2.top, closeTo(r1.top, 0.01));
+        expect(r3.top, closeTo(r1.top, 0.01));
+        expect(r4.top, closeTo(r1.top, 0.01));
+
+        // 3. 概要卡片与外部兄弟节点零重叠
+        final s = MindAnnotationsResolver.resolveSummaries(
+          project,
+          layout,
+          const Color(0xFF2563EB),
+        ).single;
+        final cardRect = s.isLeftSide
+            ? Rect.fromLTWH(s.tipPoint.dx - 8 - 168, s.tipPoint.dy - 17, 168, 36)
+            : Rect.fromLTWH(s.tipPoint.dx + 8, s.tipPoint.dy - 17, 168, 36);
+        expect(cardRect.overlaps(r1), isFalse);
+        expect(cardRect.overlaps(r4), isFalse);
+      }
+    });
+
+    test('子树内部多节点外框的外包盒同步传递到上层分支，避免与相邻主分支重叠', () {
+      final project = MindMapProject(
+        id: 'nested_boundary_prop',
+        name: 'nested_boundary_prop',
+        rootNodeId: 'root',
+        canvasStyle: const CanvasStyle(
+          structure: MapStructure.logicRight,
+          compactLayout: true,
+        ),
+        nodes: <String, MindNode>{
+          'root': _fixedNode(
+            'root',
+            '根',
+            childrenIds: const <String>['b1', 'b2'],
+          ),
+          'b1': _fixedNode(
+            'b1',
+            '分支一',
+            parentId: 'root',
+            childrenIds: const <String>['a1', 'a2'],
+          ),
+          'a1': _fixedNode('a1', '子一', parentId: 'b1'),
+          'a2': _fixedNode('a2', '子二', parentId: 'b1'),
+          'b2': _fixedNode(
+            'b2',
+            '分支二',
+            parentId: 'root',
+            childrenIds: const <String>['x1'],
+          ),
+          'x1': _fixedNode('x1', '相邻子节点', parentId: 'b2'),
+        },
+        boundaries: <MindBoundary>[
+          MindBoundary(
+            id: 'b_nested',
+            nodeIds: const <String>['a1', 'a2'],
+            title: '子分支分组',
+          ),
+        ],
+      );
+
+      final layout = engine.compute(project);
+      final b = MindAnnotationsResolver.resolveBoundaries(
+        project,
+        layout,
+        const Color(0xFF2563EB),
+      ).single;
+
+      expect(layout.nodeRects['a2']!.top - layout.nodeRects['a1']!.bottom, closeTo(10.0, 0.01));
+      expect(layout.nodeRects['b1']!.left, closeTo(layout.nodeRects['b2']!.left, 0.01));
+      expect(b.rect.overlaps(layout.nodeRects['x1']!), isFalse);
+      expect(b.rect.overlaps(layout.nodeRects['b2']!), isFalse);
+    });
   });
 
   group('画布注解锚定、徽标防重叠、折叠按钮对齐与行内编辑缩放钳位', () {
@@ -538,6 +707,118 @@ void main() {
       // 快捷键提示条严格位于编辑器（含下方 Harness 胶囊）底部之下，零重叠
       expect(hintRect.top, greaterThanOrEqualTo(editingCardRect.bottom));
       expect(hintRect.overlaps(editingCardRect), isFalse);
+    });
+
+    testWidgets('展开行内备注 (showInlineNote) 与菱形内边距节点在 2.5x 编辑时高度严格受视口上限约束', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(1440, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(ExMindApp(storage: _MemStorage()));
+      await tester.pumpAndSettle();
+
+      final canvas = tester.widget<MindMapCanvas>(find.byType(MindMapCanvas));
+      final ctrl = canvas.controller;
+      final vp = canvas.viewportController;
+
+      final longTitle =
+          List<String>.generate(16, (i) => '多行标题第 ${i + 1} 行内容').join('\n');
+      final longNote =
+          List<String>.generate(18, (i) => '- 展开备注列表项 ${i + 1}：用于验证行内编辑高度口径').join('\n');
+      ctrl.renameNode('stage_1', longTitle);
+      ctrl.updateNodeDetails(nodeId: 'stage_1', note: longNote, dueDate: null);
+      ctrl.toggleNodeNoteExpanded('stage_1', expanded: true);
+
+      for (var i = 0; i < 30 && vp.scale < 2.49; i++) {
+        vp.zoomIn();
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+
+      final overlayFinder =
+          find.byKey(const ValueKey('inline_editor_overlay_layer'));
+      final editingCardFinder = find.descendant(
+        of: overlayFinder,
+        matching: find.byType(NodeCard),
+      );
+      final hintFinder = find.byKey(const ValueKey('inline_edit_hint'));
+
+      for (final shape in <NodeShape>[NodeShape.roundedRect, NodeShape.diamond]) {
+        ctrl.updateNodeStyle('stage_1', (s) => s.copyWith(shape: shape));
+        ctrl.startEditing('stage_1');
+        await tester.pumpAndSettle();
+
+        final editingCardRect = tester.getRect(editingCardFinder);
+        final hintRect = tester.getRect(hintFinder);
+
+        expect(
+          editingCardRect.height,
+          lessThanOrEqualTo(280.0 + 12.0),
+          reason: 'shape=$shape 展开备注时行内编辑器屏幕高度应受 maxScreenEditorHeight 约束',
+        );
+        expect(editingCardRect.height, lessThanOrEqualTo(900.0 * 0.45));
+        expect(hintRect.top, greaterThanOrEqualTo(editingCardRect.bottom));
+        expect(hintRect.overlaps(editingCardRect), isFalse);
+
+        ctrl.stopEditing();
+        await tester.pumpAndSettle();
+      }
+    });
+
+    testWidgets('0.25x 缩放下靠近视口边缘节点放大编辑时钳位在视口内不飞出屏幕', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(1440, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(ExMindApp(storage: _MemStorage()));
+      await tester.pumpAndSettle();
+
+      final canvas = tester.widget<MindMapCanvas>(find.byType(MindMapCanvas));
+      final ctrl = canvas.controller;
+      final vp = canvas.viewportController;
+
+      for (var i = 0; i < 20 && vp.scale > 0.26; i++) {
+        vp.zoomOut();
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+      expect(vp.scale, closeTo(0.25, 0.02));
+
+      final overlayFinder =
+          find.byKey(const ValueKey('inline_editor_overlay_layer'));
+      final editingCardFinder = find.descendant(
+        of: overlayFinder,
+        matching: find.byType(NodeCard),
+      );
+      final hintFinder = find.byKey(const ValueKey('inline_edit_hint'));
+
+      // 分别将节点推至极右下与极左上边界外，验证 0.25x -> 0.85x 放大编辑始终钳位在视口内
+      for (final edgeOffset in const <Offset>[
+        Offset(4800, 3200),
+        Offset(-4800, -3200),
+      ]) {
+        ctrl.beginFreeDrag('stage_1', Offset.zero);
+        ctrl.updateFreePositionLive('stage_1', edgeOffset);
+        ctrl.startEditing('stage_1');
+        await tester.pumpAndSettle();
+
+        final overlayRect = tester.getRect(overlayFinder);
+        final cardRect = tester.getRect(editingCardFinder);
+        final hintRect = tester.getRect(hintFinder);
+
+        expect(cardRect.left, greaterThanOrEqualTo(overlayRect.left));
+        expect(cardRect.top, greaterThanOrEqualTo(overlayRect.top));
+        expect(cardRect.right, lessThanOrEqualTo(overlayRect.right));
+        expect(cardRect.bottom, lessThanOrEqualTo(overlayRect.bottom));
+        expect(hintRect.left, greaterThanOrEqualTo(overlayRect.left));
+        expect(hintRect.right, lessThanOrEqualTo(overlayRect.right));
+        expect(hintRect.bottom, lessThanOrEqualTo(overlayRect.bottom));
+
+        ctrl.stopEditing();
+        await tester.pumpAndSettle();
+      }
     });
   });
 }
