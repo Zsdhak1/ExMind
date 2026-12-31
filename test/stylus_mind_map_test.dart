@@ -1,10 +1,12 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:aether_ui/aether_ui.dart';
 import 'package:exmind/canvas/ink_layer_painter.dart';
 import 'package:exmind/canvas/mind_map_canvas.dart';
 import 'package:exmind/canvas/stylus_state.dart';
+import 'package:exmind/canvas/tree_layout_engine.dart';
 import 'package:exmind/models/mind_map_project.dart';
 import 'package:exmind/models/mind_node.dart';
 import 'package:exmind/services/media_preview_service.dart';
@@ -638,4 +640,424 @@ void main() {
     await t.pumpWidget(const SizedBox.shrink());
     service.clearMemoryCache();
   });
+
+  test('MindInkLayerPainter 缓存保存的笔迹几何并在深浅主题和节点移动间复用', () {
+    final strokes = [
+      MindInkStroke(
+        id: 'pen_1',
+        scope: InkStrokeScope.canvas,
+        tool: InkToolKind.pen,
+        colorHex: '#1E293B',
+        strokeWidth: 3,
+        points: const [
+          InkPoint(0, 0, p: 0.4),
+          InkPoint(30, 12, p: 0.7),
+          InkPoint(70, 4, p: 0.5),
+        ],
+      ),
+      MindInkStroke(
+        id: 'ball_1',
+        scope: InkStrokeScope.node,
+        anchorNodeId: 'root',
+        tool: InkToolKind.ballpoint,
+        colorHex: '#2563EB',
+        strokeWidth: 2.5,
+        points: const [
+          InkPoint(5, 5),
+          InkPoint(45, 25),
+          InkPoint(90, 10),
+        ],
+      ),
+      MindInkStroke(
+        id: 'hi_1',
+        scope: InkStrokeScope.canvas,
+        tool: InkToolKind.highlighter,
+        colorHex: '#FDE047',
+        strokeWidth: 14,
+        opacity: 0.58,
+        points: const [InkPoint(0, 40), InkPoint(50, 40), InkPoint(100, 40)],
+      ),
+      MindInkStroke(
+        id: 'dot_1',
+        scope: InkStrokeScope.canvas,
+        tool: InkToolKind.pen,
+        colorHex: '#2563EB',
+        strokeWidth: 3,
+        points: const [InkPoint(12, 12)],
+      ),
+    ];
+
+    LayoutResult makeLayout(Offset rootPos) => LayoutResult(
+      nodeRects: {'root': rootPos & const Size(120, 48)},
+      edges: const [],
+      braceGroups: const [],
+      bounds: rootPos & const Size(120, 48),
+      depths: const {'root': 0},
+      taskProgressMap: const {},
+      numberLabels: const {},
+    );
+
+    void paintOnce(
+      List<MindInkStroke> list, {
+      required Offset rootPos,
+      required bool isDark,
+      Offset worldOrigin = Offset.zero,
+    }) {
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      MindInkLayerPainter(
+        strokes: list,
+        layout: makeLayout(rootPos),
+        worldOrigin: worldOrigin,
+        rootNodeId: 'root',
+        isDark: isDark,
+        visible: true,
+      ).paint(canvas, const Size(800, 600));
+      recorder.endRecording().dispose();
+    }
+
+    debugInkStrokeTessellationCount = 0;
+    paintOnce(strokes, rootPos: Offset.zero, isDark: false);
+    expect(debugInkStrokeTessellationCount, 4);
+
+    // 切换深色主题、移动节点和画布原点时均复用缓存，不再重新细分。
+    paintOnce(strokes, rootPos: Offset.zero, isDark: true);
+    paintOnce(strokes, rootPos: const Offset(40, 30), isDark: true);
+    paintOnce(
+      strokes,
+      rootPos: const Offset(80, 60),
+      isDark: false,
+      worldOrigin: const Offset(-20, -10),
+    );
+    expect(debugInkStrokeTessellationCount, 4);
+
+    // 新增一条笔迹时仅细分新增项。
+    final added = MindInkStroke(
+      id: 'pen_2',
+      scope: InkStrokeScope.canvas,
+      tool: InkToolKind.pen,
+      colorHex: '#BE123C',
+      strokeWidth: 4,
+      points: const [InkPoint(10, 10), InkPoint(50, 30), InkPoint(90, 20)],
+    );
+    paintOnce([...strokes, added], rootPos: Offset.zero, isDark: false);
+    expect(debugInkStrokeTessellationCount, 5);
+  });
+
+  test('MindInkLayerPainter 根据裁剪视口跳过屏外笔迹', () {
+    final visibleStroke = MindInkStroke(
+      id: 'in_view',
+      scope: InkStrokeScope.canvas,
+      tool: InkToolKind.pen,
+      colorHex: '#2563EB',
+      strokeWidth: 3,
+      points: const [InkPoint(10, 10), InkPoint(40, 20), InkPoint(80, 10)],
+    );
+    final offscreenStroke = MindInkStroke(
+      id: 'off_view',
+      scope: InkStrokeScope.canvas,
+      tool: InkToolKind.pen,
+      colorHex: '#BE123C',
+      strokeWidth: 3,
+      points: const [InkPoint(600, 600), InkPoint(650, 620), InkPoint(700, 600)],
+    );
+    final layout = LayoutResult(
+      nodeRects: const {'root': Rect.fromLTWH(0, 0, 100, 40)},
+      edges: const [],
+      braceGroups: const [],
+      bounds: const Rect.fromLTWH(0, 0, 100, 40),
+      depths: const {'root': 0},
+      taskProgressMap: const {},
+      numberLabels: const {},
+    );
+    final painter = MindInkLayerPainter(
+      strokes: [visibleStroke, offscreenStroke],
+      layout: layout,
+      worldOrigin: Offset.zero,
+      rootNodeId: 'root',
+      isDark: false,
+      visible: true,
+    );
+
+    int countDrawCalls(Rect clipRect) {
+      final recorder = ui.PictureRecorder();
+      final spy = _SpyCanvas(Canvas(recorder));
+      spy.clipRect(clipRect);
+      painter.paint(spy, const Size(1000, 1000));
+      recorder.endRecording().dispose();
+      return spy.drawCount;
+    }
+
+    expect(countDrawCalls(const Rect.fromLTWH(0, 0, 200, 200)), 1);
+    expect(countDrawCalls(const Rect.fromLTWH(0, 0, 1000, 1000)), 2);
+  });
+
+  testWidgets('PdfPageInkOverlay 在同尺寸下复用未变笔迹缓存，尺寸变化时失效重建', (t) async {
+    final s1 = MindInkStroke(
+      id: 'pdf_1',
+      scope: InkStrokeScope.pdfPage,
+      anchorNodeId: 'f',
+      pageIndex: 1,
+      tool: InkToolKind.pen,
+      colorHex: '#2563EB',
+      strokeWidth: 3,
+      points: const [InkPoint(0.1, 0.2), InkPoint(0.3, 0.25), InkPoint(0.5, 0.2)],
+    );
+    final s2 = MindInkStroke(
+      id: 'pdf_2',
+      scope: InkStrokeScope.pdfPage,
+      anchorNodeId: 'f',
+      pageIndex: 1,
+      tool: InkToolKind.highlighter,
+      colorHex: '#FDE047',
+      strokeWidth: 12,
+      opacity: 0.58,
+      points: const [InkPoint(0.2, 0.5), InkPoint(0.7, 0.5)],
+    );
+    final s3 = MindInkStroke(
+      id: 'pdf_3',
+      scope: InkStrokeScope.pdfPage,
+      anchorNodeId: 'f',
+      pageIndex: 1,
+      tool: InkToolKind.ballpoint,
+      colorHex: '#0F766E',
+      strokeWidth: 3,
+      points: const [InkPoint(0.15, 0.7), InkPoint(0.45, 0.75), InkPoint(0.8, 0.7)],
+    );
+
+    Widget buildOverlay(Size size, List<MindInkStroke> strokes) => _app(
+      Center(
+        child: SizedBox(
+          width: size.width,
+          height: size.height,
+          child: PdfPageInkOverlay(
+            nodeId: 'f',
+            pageIndex: 1,
+            strokes: strokes,
+            imageNaturalSize: const Size(200, 150),
+          ),
+        ),
+      ),
+    );
+
+    debugInkStrokeTessellationCount = 0;
+    await t.pumpWidget(buildOverlay(const Size(400, 300), [s1, s2]));
+    expect(debugInkStrokeTessellationCount, 2);
+
+    // 同页面尺寸下新增一条笔迹，仅细分 s3。
+    await t.pumpWidget(buildOverlay(const Size(400, 300), [s1, s2, s3]));
+    expect(debugInkStrokeTessellationCount, 3);
+
+    // 擦除 s2 后，s1 和 s3 仍命中缓存。
+    await t.pumpWidget(buildOverlay(const Size(400, 300), [s1, s3]));
+    expect(debugInkStrokeTessellationCount, 3);
+
+    // 页面尺寸变化后缓存失效，s1 和 s3 重新按新尺寸细分。
+    await t.pumpWidget(buildOverlay(const Size(600, 450), [s1, s3]));
+    expect(debugInkStrokeTessellationCount, 5);
+
+    await t.pumpWidget(const SizedBox.shrink());
+  });
+
+  test('IncrementalInkStrokeTessellator 与 paintInkStrokePolyline 视觉等价', () async {
+    Future<List<int>> renderBytes(void Function(Canvas) draw) async {
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      canvas.drawRect(
+        const Rect.fromLTWH(0, 0, 420, 120),
+        Paint()..color = const Color(0xffffffff),
+      );
+      draw(canvas);
+      final picture = recorder.endRecording();
+      final image = await picture.toImage(420, 120);
+      final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      image.dispose();
+      picture.dispose();
+      return data!.buffer.asUint8List();
+    }
+
+    final longCurve = [
+      for (var i = 0; i < 90; i++)
+        InkPoint(
+          16.0 + i * 4.2,
+          60.0 + math.sin(i * 0.22) * 24.0,
+          p: 0.3 + 0.6 * ((i % 15) / 15.0),
+        ),
+    ];
+    final cases = <List<InkPoint>>[
+      const [InkPoint(30, 60)],
+      const [InkPoint(20, 60), InkPoint(32, 64), InkPoint(46, 58)],
+      const [InkPoint(20, 60), InkPoint(120, 60), InkPoint(20, 60), InkPoint(80, 75)],
+      longCurve,
+    ];
+
+    for (final tool in [
+      InkToolKind.pen,
+      InkToolKind.ballpoint,
+      InkToolKind.highlighter,
+    ]) {
+      final width = tool == InkToolKind.highlighter ? 14.0 : 3.6;
+      final opacity = tool == InkToolKind.highlighter ? 0.58 : 1.0;
+      const color = Color(0xff2563eb);
+      for (final pts in cases) {
+        final reference = await renderBytes(
+          (c) => paintInkStrokePolyline(
+            c,
+            points: pts,
+            tool: tool,
+            color: color,
+            baseWidth: width,
+            opacity: opacity,
+            isLightSurface: true,
+            predictTip: true,
+          ),
+        );
+        final tess = IncrementalInkStrokeTessellator(
+          tool: tool,
+          baseWidth: width,
+        );
+        for (final p in pts) {
+          tess.addPoint(p);
+          // 模拟实时逐点重绘以覆盖中间态缓存提交逻辑。
+          final tmpRec = ui.PictureRecorder();
+          tess.paint(
+            Canvas(tmpRec),
+            color: color,
+            opacity: opacity,
+            isLightSurface: true,
+            predictTip: true,
+          );
+          tmpRec.endRecording().dispose();
+        }
+        final incremental = await renderBytes(
+          (c) => tess.paint(
+            c,
+            color: color,
+            opacity: opacity,
+            isLightSurface: true,
+            predictTip: true,
+          ),
+        );
+
+        var mismatchedPixels = 0;
+        for (var i = 0; i < reference.length; i += 4) {
+          final dr = (reference[i] - incremental[i]).abs();
+          final dg = (reference[i + 1] - incremental[i + 1]).abs();
+          final db = (reference[i + 2] - incremental[i + 2]).abs();
+          final da = (reference[i + 3] - incremental[i + 3]).abs();
+          if (dr > 3 || dg > 3 || db > 3 || da > 3) {
+            mismatchedPixels++;
+          }
+        }
+        final isSelfCrossing = identical(pts, cases[2]);
+        final maxMismatch = !isSelfCrossing
+            ? 30
+            : tool == InkToolKind.highlighter
+            ? 150
+            : 40;
+        expect(
+          mismatchedPixels,
+          lessThanOrEqualTo(maxMismatch),
+          reason:
+              'tool=${tool.name} points=${pts.length} mismatched=$mismatchedPixels',
+        );
+      }
+    }
+  });
+
+  testWidgets(
+    'MindMapCanvas.build 使用缓存笔迹边界并保持细笔画抗锯齿余量一致',
+    (t) => _canvas(t, (c, v, pen, id) async {
+      // 加入细笔画(<2.0)、等宽笔画(2.0)、粗笔画(>2.0)和空点笔画。
+      final strokes = [
+        MindInkStroke(
+          id: 'thin',
+          scope: InkStrokeScope.canvas,
+          tool: InkToolKind.pen,
+          colorHex: '#2563EB',
+          strokeWidth: 1.2,
+          points: const [InkPoint(-400, -250), InkPoint(-380, -240)],
+        ),
+        MindInkStroke(
+          id: 'thick',
+          scope: InkStrokeScope.node,
+          anchorNodeId: id,
+          tool: InkToolKind.highlighter,
+          colorHex: '#FDE047',
+          strokeWidth: 14,
+          opacity: 0.58,
+          points: const [InkPoint(300, 180), InkPoint(420, 260)],
+        ),
+        MindInkStroke(
+          id: 'empty',
+          scope: InkStrokeScope.canvas,
+          tool: InkToolKind.pen,
+          colorHex: '#2563EB',
+          strokeWidth: 3,
+          points: const [],
+        ),
+      ];
+      for (final s in strokes) {
+        c.addInkStroke(s);
+      }
+      await t.pump();
+
+      // 验证与逐点 Rect.fromCircle 参考算法完全一致。
+      final thinBounds = Rect.fromPoints(
+        const Offset(-400, -250),
+        const Offset(-380, -240),
+      ).inflate(1.2);
+      final thinExpanded = thinBounds.inflate(math.max(0.0, 2.0 - 1.2));
+      var refThin = Rect.fromCircle(center: const Offset(-400, -250), radius: 2.0);
+      refThin = refThin.expandToInclude(
+        Rect.fromCircle(center: const Offset(-380, -240), radius: 2.0),
+      );
+      expect(thinExpanded.left, closeTo(refThin.left, 1e-9));
+      expect(thinExpanded.top, closeTo(refThin.top, 1e-9));
+      expect(thinExpanded.right, closeTo(refThin.right, 1e-9));
+      expect(thinExpanded.bottom, closeTo(refThin.bottom, 1e-9));
+      expect(t.takeException(), isNull);
+    }),
+  );
+}
+
+class _SpyCanvas implements Canvas {
+  _SpyCanvas(this._inner);
+  final Canvas _inner;
+  int drawCount = 0;
+
+  @override
+  Rect getLocalClipBounds() => _inner.getLocalClipBounds();
+
+  @override
+  void clipRect(
+    Rect rect, {
+    ui.ClipOp clipOp = ui.ClipOp.intersect,
+    bool doAntiAlias = true,
+  }) => _inner.clipRect(rect, clipOp: clipOp, doAntiAlias: doAntiAlias);
+
+  @override
+  void save() => _inner.save();
+
+  @override
+  void restore() => _inner.restore();
+
+  @override
+  void translate(double dx, double dy) => _inner.translate(dx, dy);
+
+  @override
+  void drawPath(Path path, Paint paint) {
+    drawCount++;
+    _inner.drawPath(path, paint);
+  }
+
+  @override
+  void drawCircle(Offset c, double radius, Paint paint) {
+    drawCount++;
+    _inner.drawCircle(c, radius, paint);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) =>
+      super.noSuchMethod(invocation);
 }

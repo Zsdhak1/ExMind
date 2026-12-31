@@ -6,6 +6,7 @@
 
 #include <memory>
 
+#include "clipboard_bridge.h"
 #include "tray_manager.h"
 #include "win32_window.h"
 
@@ -34,6 +35,9 @@ class FlutterWindow : public Win32Window {
 
   // Native Windows notification area icon & low-memory keep-alive controller.
   std::unique_ptr<TrayManager> tray_manager_;
+
+  // Native Win32 rich clipboard bridge (CF_UNICODETEXT / CF_HTML / MathML).
+  std::unique_ptr<ClipboardBridge> clipboard_bridge_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_
