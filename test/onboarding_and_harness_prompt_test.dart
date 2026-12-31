@@ -7,6 +7,7 @@ import 'package:exmind/models/node_chat.dart';
 import 'package:exmind/models/project_index.dart';
 import 'package:exmind/services/ai_service.dart';
 import 'package:exmind/services/harness_bridge_service.dart';
+import 'package:exmind/services/harness_bridge_service_web.dart';
 import 'package:exmind/services/harness_prompt_builder.dart';
 import 'package:exmind/state/mind_map_controller.dart';
 import 'package:exmind/storage/storage_repository.dart';
@@ -674,6 +675,85 @@ void main() {
       await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
 
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        '不支持本地 MCP 时隐藏本地 MCP 分类，focusMcpSection 回退到外观与布局且不渲染自配置卡片与模拟上报按钮',
+        (tester) async {
+      final controller = MindMapController(
+        storage: _MemStorage(),
+        persistAppearance: false,
+        enableLocalBridge: false,
+        harnessBridge: WebHarnessBridgeService(),
+      );
+      await controller.initialize();
+      addTearDown(controller.dispose);
+      expect(controller.supportsLocalMcpServer, isFalse);
+
+      await tester.binding.setSurfaceSize(const Size(880, 760));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      Widget buildHost({required bool focusMcp}) => AetherTheme(
+            data: AppTheme.aetherLight(),
+            child: MaterialApp(
+              theme: AppTheme.light(),
+              home: Scaffold(
+                body: AetherToastManager(
+                  child: SettingsPage(
+                    controller: controller,
+                    focusMcpSection: focusMcp,
+                  ),
+                ),
+              ),
+            ),
+          );
+
+      // 1) 桌面宽屏以 focusMcpSection: true 打开 -> 隐藏本地 MCP 导航，回退至外观与布局
+      await tester.pumpWidget(buildHost(focusMcp: true));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('settings_nav_mcp')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('settings_nav_appearance')),
+        findsOneWidget,
+      );
+      expect(find.text('明暗主题'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('settings_harness_self_setup_card')),
+        findsNothing,
+      );
+      expect(find.text('手动接入配置片段'), findsNothing);
+      expect(find.text('模拟上报到当前节点'), findsNothing);
+
+      // 2) 窄屏手机顶部横向分类栏同样隐藏 settings_nav_mcp
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('settings_mobile_category_bar')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('settings_nav_mcp')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('settings_harness_self_setup_card')),
+        findsNothing,
+      );
+
+      // 3) didUpdateWidget 从 false 切换为 focusMcpSection: true -> 仍安全回退到外观与布局
+      await tester.pumpWidget(buildHost(focusMcp: false));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('settings_nav_ai')));
+      await tester.pumpAndSettle();
+
+      await tester.pumpWidget(buildHost(focusMcp: true));
+      await tester.pumpAndSettle();
+      expect(find.text('明暗主题'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('settings_harness_self_setup_card')),
+        findsNothing,
+      );
+      expect(find.text('模拟上报到当前节点'), findsNothing);
       expect(tester.takeException(), isNull);
     });
   });

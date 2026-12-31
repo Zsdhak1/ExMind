@@ -293,13 +293,11 @@ class _ExMindAppState extends State<ExMindApp> {
               };
               _syncWindowDarkMode(brightness == Brightness.dark);
 
-              final isCompactPhoneViewport =
-                  MediaQuery.sizeOf(context).width < 600.0;
               // 手机窄屏在默认标准密度下自动提升为触控密度（44dp 舒适热区），用户显式选择紧凑密度时尊重偏好
-              final effectiveDensity = (isCompactPhoneViewport &&
-                      _controller.density == AetherDensity.standard)
-                  ? AetherDensity.touch
-                  : _controller.density;
+              final effectiveDensity = AppTheme.resolveEffectiveDensity(
+                _controller.density,
+                viewportWidth: MediaQuery.sizeOf(context).width,
+              );
 
               final resolved = _resolveCachedTheme(
                 brightness: brightness,
