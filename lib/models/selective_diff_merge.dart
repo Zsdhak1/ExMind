@@ -102,6 +102,12 @@ class SelectiveMergeSelection {
         const <SelectiveNodeRef, SelectiveMergeSource>{},
     Map<SelectiveNodeRef, SelectiveMergeSource> nodeChoices =
         const <SelectiveNodeRef, SelectiveMergeSource>{},
+    Map<String, SelectiveMergeSource> sheetTitleChoices =
+        const <String, SelectiveMergeSource>{},
+    Map<String, SelectiveMergeSource> sheetStyleChoices =
+        const <String, SelectiveMergeSource>{},
+    Map<String, SelectiveMergeSource> sheetAnnotationChoices =
+        const <String, SelectiveMergeSource>{},
     this.projectNameSource,
     this.layoutModeSource,
     this.parentRepairStrategy = ParentRepairStrategy.restoreAncestors,
@@ -109,12 +115,21 @@ class SelectiveMergeSelection {
         branchChoices =
             Map<SelectiveNodeRef, SelectiveMergeSource>.unmodifiable(branchChoices),
         nodeChoices =
-            Map<SelectiveNodeRef, SelectiveMergeSource>.unmodifiable(nodeChoices);
+            Map<SelectiveNodeRef, SelectiveMergeSource>.unmodifiable(nodeChoices),
+        sheetTitleChoices =
+            Map<String, SelectiveMergeSource>.unmodifiable(sheetTitleChoices),
+        sheetStyleChoices =
+            Map<String, SelectiveMergeSource>.unmodifiable(sheetStyleChoices),
+        sheetAnnotationChoices =
+            Map<String, SelectiveMergeSource>.unmodifiable(sheetAnnotationChoices);
 
   final SelectiveMergeSource defaultSource;
   final Map<String, SelectiveMergeSource> sheetChoices;
   final Map<SelectiveNodeRef, SelectiveMergeSource> branchChoices;
   final Map<SelectiveNodeRef, SelectiveMergeSource> nodeChoices;
+  final Map<String, SelectiveMergeSource> sheetTitleChoices;
+  final Map<String, SelectiveMergeSource> sheetStyleChoices;
+  final Map<String, SelectiveMergeSource> sheetAnnotationChoices;
   final SelectiveMergeSource? projectNameSource;
   final SelectiveMergeSource? layoutModeSource;
   final ParentRepairStrategy parentRepairStrategy;
@@ -125,7 +140,11 @@ class SelectiveMergeSelection {
       layoutModeSource == SelectiveMergeSource.incoming ||
       sheetChoices.values.any((s) => s == SelectiveMergeSource.incoming) ||
       branchChoices.values.any((s) => s == SelectiveMergeSource.incoming) ||
-      nodeChoices.values.any((s) => s == SelectiveMergeSource.incoming);
+      nodeChoices.values.any((s) => s == SelectiveMergeSource.incoming) ||
+      sheetTitleChoices.values.any((s) => s == SelectiveMergeSource.incoming) ||
+      sheetStyleChoices.values.any((s) => s == SelectiveMergeSource.incoming) ||
+      sheetAnnotationChoices.values
+          .any((s) => s == SelectiveMergeSource.incoming);
 }
 
 /// 选择性差异合并结果，包含合并后的完整项目与所有图结构修复明细。
@@ -351,26 +370,53 @@ class SelectiveDiffMergeEngine {
       return null;
     }
 
-    final preferredRootId = baseSheet?.rootNodeId ?? incomingSheet!.rootNodeId;
-    final sheetTitle = sheetChoice == SelectiveMergeSource.incoming
+    final titleSource =
+        selection.sheetTitleChoices[sheetId] ?? sheetChoice ?? selection.defaultSource;
+    final sheetTitle = titleSource == SelectiveMergeSource.incoming
         ? (incomingSheet?.title ?? baseSheet!.title)
         : (baseSheet?.title ?? incomingSheet!.title);
+
+    final preferIncomingRoot =
+        (sheetChoice ?? selection.defaultSource) == SelectiveMergeSource.incoming ||
+            baseSheet == null;
+    final preferredRootId = _resolvePreferredRootId(
+      sheetId: sheetId,
+      baseSheet: baseSheet,
+      incomingSheet: incomingSheet,
+      chosenNodes: chosenNodes,
+      selection: selection,
+      preferIncomingRoot: preferIncomingRoot,
+    );
 
     // 确保根节点存在。
     String rootNodeId = preferredRootId;
     if (!chosenNodes.containsKey(rootNodeId)) {
-      final fallbackRoot = baseSheet?.nodes[rootNodeId] ??
-          incomingSheet?.nodes[rootNodeId] ??
-          (incomingSheet != null
-              ? incomingSheet.nodes[incomingSheet.rootNodeId]
-              : null) ??
-          (baseSheet != null ? baseSheet.nodes[baseSheet.rootNodeId] : null);
+      final MindNode? fallbackRoot;
+      if (preferIncomingRoot) {
+        fallbackRoot = incomingSheet?.nodes[rootNodeId] ??
+            baseSheet?.nodes[rootNodeId] ??
+            (incomingSheet != null
+                ? incomingSheet.nodes[incomingSheet.rootNodeId]
+                : null) ??
+            (baseSheet != null ? baseSheet.nodes[baseSheet.rootNodeId] : null);
+      } else {
+        fallbackRoot = baseSheet.nodes[rootNodeId] ??
+            incomingSheet?.nodes[rootNodeId] ??
+            baseSheet.nodes[baseSheet.rootNodeId] ??
+            (incomingSheet != null
+                ? incomingSheet.nodes[incomingSheet.rootNodeId]
+                : null);
+      }
       if (fallbackRoot != null) {
         rootNodeId = fallbackRoot.id;
         chosenNodes[rootNodeId] = fallbackRoot.copyWith(parentId: null);
-        chosenSource[rootNodeId] = baseSheet?.nodes.containsKey(rootNodeId) == true
-            ? SelectiveMergeSource.base
-            : SelectiveMergeSource.incoming;
+        chosenSource[rootNodeId] = preferIncomingRoot
+            ? (incomingSheet?.nodes.containsKey(rootNodeId) == true
+                ? SelectiveMergeSource.incoming
+                : SelectiveMergeSource.base)
+            : (baseSheet.nodes.containsKey(rootNodeId)
+                ? SelectiveMergeSource.base
+                : SelectiveMergeSource.incoming);
         if (baseSheet != null && incomingSheet != null) {
           repairs.add(
             SelectiveMergeRepair(
@@ -619,8 +665,16 @@ class SelectiveDiffMergeEngine {
       for (final e in chosenSource.entries)
         if (e.value == SelectiveMergeSource.incoming) e.key,
     };
-    final preferIncomingSheetMeta = sheetChoice == SelectiveMergeSource.incoming ||
-        (baseSheet == null && incomingSheet != null);
+    final baseSelectedNodeIds = <String>{
+      for (final e in chosenSource.entries)
+        if (e.value == SelectiveMergeSource.base) e.key,
+    };
+    final explicitAnnotationChoice = selection.sheetAnnotationChoices[sheetId];
+    final annotationSource =
+        explicitAnnotationChoice ?? sheetChoice ?? selection.defaultSource;
+    final preferIncomingAnnotations =
+        annotationSource == SelectiveMergeSource.incoming ||
+            (baseSheet == null && incomingSheet != null);
 
     var droppedAnnotations = 0;
 
@@ -629,7 +683,9 @@ class SelectiveDiffMergeEngine {
       incomingSheet: incomingSheet,
       validNodeIds: validNodeIds,
       incomingSelectedNodeIds: incomingSelectedNodeIds,
-      preferIncoming: preferIncomingSheetMeta,
+      baseSelectedNodeIds: baseSelectedNodeIds,
+      preferIncoming: preferIncomingAnnotations,
+      explicitChoice: explicitAnnotationChoice,
       onDropped: () => droppedAnnotations++,
     );
 
@@ -638,7 +694,9 @@ class SelectiveDiffMergeEngine {
       incomingSheet: incomingSheet,
       validNodeIds: validNodeIds,
       incomingSelectedNodeIds: incomingSelectedNodeIds,
-      preferIncoming: preferIncomingSheetMeta,
+      baseSelectedNodeIds: baseSelectedNodeIds,
+      preferIncoming: preferIncomingAnnotations,
+      explicitChoice: explicitAnnotationChoice,
       onDropped: () => droppedAnnotations++,
     );
 
@@ -647,7 +705,9 @@ class SelectiveDiffMergeEngine {
       incomingSheet: incomingSheet,
       reconciledNodes: reconciledNodes,
       incomingSelectedNodeIds: incomingSelectedNodeIds,
-      preferIncoming: preferIncomingSheetMeta,
+      baseSelectedNodeIds: baseSelectedNodeIds,
+      preferIncoming: preferIncomingAnnotations,
+      explicitChoice: explicitAnnotationChoice,
       onDropped: () => droppedAnnotations++,
     );
 
@@ -657,11 +717,18 @@ class SelectiveDiffMergeEngine {
       incomingSheet: incomingSheet,
       validNodeIds: validNodeIds,
       incomingSelectedNodeIds: incomingSelectedNodeIds,
-      preferIncoming: preferIncomingSheetMeta,
+      baseSelectedNodeIds: baseSelectedNodeIds,
+      preferIncoming: preferIncomingAnnotations,
+      explicitChoice: explicitAnnotationChoice,
       onDropped: () => droppedInk++,
     );
 
-    final templateSheet = preferIncomingSheetMeta
+    final styleSource =
+        selection.sheetStyleChoices[sheetId] ?? sheetChoice ?? selection.defaultSource;
+    final preferIncomingStyle =
+        styleSource == SelectiveMergeSource.incoming ||
+            (baseSheet == null && incomingSheet != null);
+    final templateSheet = preferIncomingStyle
         ? (incomingSheet ?? baseSheet!)
         : (baseSheet ?? incomingSheet!);
 
@@ -750,33 +817,118 @@ class SelectiveDiffMergeEngine {
     return null;
   }
 
+  static String _resolvePreferredRootId({
+    required String sheetId,
+    required MindCanvasSheet? baseSheet,
+    required MindCanvasSheet? incomingSheet,
+    required Map<String, MindNode> chosenNodes,
+    required SelectiveMergeSelection selection,
+    required bool preferIncomingRoot,
+  }) {
+    if (baseSheet == null) return incomingSheet!.rootNodeId;
+    if (incomingSheet == null) return baseSheet.rootNodeId;
+    final baseRootId = baseSheet.rootNodeId;
+    final incomingRootId = incomingSheet.rootNodeId;
+    if (baseRootId == incomingRootId) return baseRootId;
+
+    final hasBaseRoot = chosenNodes.containsKey(baseRootId);
+    final hasIncomingRoot = chosenNodes.containsKey(incomingRootId);
+    if (hasIncomingRoot && !hasBaseRoot) {
+      return incomingRootId;
+    }
+    if (hasBaseRoot && !hasIncomingRoot) {
+      return baseRootId;
+    }
+    if (hasBaseRoot && hasIncomingRoot) {
+      final baseParent = chosenNodes[baseRootId]!.parentId;
+      final incomingParent = chosenNodes[incomingRootId]!.parentId;
+      if (incomingParent == null && baseParent != null) {
+        return incomingRootId;
+      }
+      if (baseParent == null && incomingParent != null) {
+        return baseRootId;
+      }
+      final incomingRootChoice = selection.nodeChoices[
+          SelectiveNodeRef(sheetId: sheetId, nodeId: incomingRootId)];
+      final baseRootChoice = selection.nodeChoices[
+          SelectiveNodeRef(sheetId: sheetId, nodeId: baseRootId)];
+      if (incomingRootChoice == SelectiveMergeSource.incoming &&
+          baseRootChoice != SelectiveMergeSource.base) {
+        return incomingRootId;
+      }
+      return preferIncomingRoot ? incomingRootId : baseRootId;
+    }
+    return preferIncomingRoot ? incomingRootId : baseRootId;
+  }
+
   static List<MindRelationship> _reconcileRelationships({
     required MindCanvasSheet? baseSheet,
     required MindCanvasSheet? incomingSheet,
     required Set<String> validNodeIds,
     required Set<String> incomingSelectedNodeIds,
+    required Set<String> baseSelectedNodeIds,
     required bool preferIncoming,
+    required SelectiveMergeSource? explicitChoice,
     required void Function() onDropped,
   }) {
     final byId = <String, MindRelationship>{};
-    if (baseSheet != null && !preferIncoming) {
-      for (final rel in baseSheet.relationships) {
-        byId[rel.id] = rel;
-      }
-    }
-    if (incomingSheet != null) {
-      for (final rel in incomingSheet.relationships) {
-        final touchesIncoming =
-            incomingSelectedNodeIds.contains(rel.sourceNodeId) ||
-                incomingSelectedNodeIds.contains(rel.targetNodeId);
-        if (preferIncoming || touchesIncoming) {
+    if (explicitChoice == SelectiveMergeSource.incoming) {
+      if (incomingSheet != null) {
+        for (final rel in incomingSheet.relationships) {
           byId[rel.id] = rel;
         }
       }
-    }
-    if (baseSheet != null && preferIncoming) {
-      for (final rel in baseSheet.relationships) {
-        byId.putIfAbsent(rel.id, () => rel);
+    } else if (explicitChoice == SelectiveMergeSource.base) {
+      if (baseSheet != null) {
+        for (final rel in baseSheet.relationships) {
+          byId[rel.id] = rel;
+        }
+      }
+    } else if (preferIncoming) {
+      if (incomingSheet != null) {
+        for (final rel in incomingSheet.relationships) {
+          byId[rel.id] = rel;
+        }
+      }
+      // 仅保留两端均显式留在本地（未被传入覆盖）的关系，避免复活传入端已删除的关系。
+      if (baseSheet != null) {
+        for (final rel in baseSheet.relationships) {
+          final exclusivelyBase =
+              baseSelectedNodeIds.contains(rel.sourceNodeId) &&
+                  baseSelectedNodeIds.contains(rel.targetNodeId);
+          if (exclusivelyBase) {
+            byId.putIfAbsent(rel.id, () => rel);
+          }
+        }
+      }
+    } else {
+      final incomingIds = <String>{
+        if (incomingSheet != null)
+          for (final rel in incomingSheet.relationships) rel.id,
+      };
+      if (baseSheet != null) {
+        for (final rel in baseSheet.relationships) {
+          // 若关系两端节点均已切换为传入版本，且传入版本中该关系已被删除，则传播删除。
+          final bothSwitchedToIncoming =
+              incomingSelectedNodeIds.contains(rel.sourceNodeId) &&
+                  incomingSelectedNodeIds.contains(rel.targetNodeId);
+          if (incomingSheet != null &&
+              bothSwitchedToIncoming &&
+              !incomingIds.contains(rel.id)) {
+            continue;
+          }
+          byId[rel.id] = rel;
+        }
+      }
+      if (incomingSheet != null) {
+        for (final rel in incomingSheet.relationships) {
+          final touchesIncoming =
+              incomingSelectedNodeIds.contains(rel.sourceNodeId) ||
+                  incomingSelectedNodeIds.contains(rel.targetNodeId);
+          if (touchesIncoming) {
+            byId[rel.id] = rel;
+          }
+        }
       }
     }
 
@@ -799,27 +951,68 @@ class SelectiveDiffMergeEngine {
     required MindCanvasSheet? incomingSheet,
     required Set<String> validNodeIds,
     required Set<String> incomingSelectedNodeIds,
+    required Set<String> baseSelectedNodeIds,
     required bool preferIncoming,
+    required SelectiveMergeSource? explicitChoice,
     required void Function() onDropped,
   }) {
     final byId = <String, MindBoundary>{};
-    if (baseSheet != null && !preferIncoming) {
-      for (final b in baseSheet.boundaries) {
-        byId[b.id] = b;
-      }
-    }
-    if (incomingSheet != null) {
-      for (final b in incomingSheet.boundaries) {
-        final touchesIncoming =
-            b.nodeIds.any((id) => incomingSelectedNodeIds.contains(id));
-        if (preferIncoming || touchesIncoming) {
+    if (explicitChoice == SelectiveMergeSource.incoming) {
+      if (incomingSheet != null) {
+        for (final b in incomingSheet.boundaries) {
           byId[b.id] = b;
         }
       }
-    }
-    if (baseSheet != null && preferIncoming) {
-      for (final b in baseSheet.boundaries) {
-        byId.putIfAbsent(b.id, () => b);
+    } else if (explicitChoice == SelectiveMergeSource.base) {
+      if (baseSheet != null) {
+        for (final b in baseSheet.boundaries) {
+          byId[b.id] = b;
+        }
+      }
+    } else if (preferIncoming) {
+      if (incomingSheet != null) {
+        for (final b in incomingSheet.boundaries) {
+          byId[b.id] = b;
+        }
+      }
+      if (baseSheet != null) {
+        for (final b in baseSheet.boundaries) {
+          final surviving =
+              b.nodeIds.where(validNodeIds.contains).toList(growable: false);
+          final exclusivelyBase = surviving.isNotEmpty &&
+              surviving.every(baseSelectedNodeIds.contains);
+          if (exclusivelyBase) {
+            byId.putIfAbsent(b.id, () => b);
+          }
+        }
+      }
+    } else {
+      final incomingIds = <String>{
+        if (incomingSheet != null)
+          for (final b in incomingSheet.boundaries) b.id,
+      };
+      if (baseSheet != null) {
+        for (final b in baseSheet.boundaries) {
+          final surviving =
+              b.nodeIds.where(validNodeIds.contains).toList(growable: false);
+          final allSwitchedToIncoming = surviving.isNotEmpty &&
+              surviving.every(incomingSelectedNodeIds.contains);
+          if (incomingSheet != null &&
+              allSwitchedToIncoming &&
+              !incomingIds.contains(b.id)) {
+            continue;
+          }
+          byId[b.id] = b;
+        }
+      }
+      if (incomingSheet != null) {
+        for (final b in incomingSheet.boundaries) {
+          final touchesIncoming =
+              b.nodeIds.any((id) => incomingSelectedNodeIds.contains(id));
+          if (touchesIncoming) {
+            byId[b.id] = b;
+          }
+        }
       }
     }
 
@@ -845,27 +1038,73 @@ class SelectiveDiffMergeEngine {
     required MindCanvasSheet? incomingSheet,
     required Map<String, MindNode> reconciledNodes,
     required Set<String> incomingSelectedNodeIds,
+    required Set<String> baseSelectedNodeIds,
     required bool preferIncoming,
+    required SelectiveMergeSource? explicitChoice,
     required void Function() onDropped,
   }) {
     final byId = <String, MindSummary>{};
-    if (baseSheet != null && !preferIncoming) {
-      for (final s in baseSheet.summaries) {
-        byId[s.id] = s;
-      }
-    }
-    if (incomingSheet != null) {
-      for (final s in incomingSheet.summaries) {
-        final touchesIncoming = incomingSelectedNodeIds.contains(s.parentId) ||
-            s.childIds.any((id) => incomingSelectedNodeIds.contains(id));
-        if (preferIncoming || touchesIncoming) {
+    if (explicitChoice == SelectiveMergeSource.incoming) {
+      if (incomingSheet != null) {
+        for (final s in incomingSheet.summaries) {
           byId[s.id] = s;
         }
       }
-    }
-    if (baseSheet != null && preferIncoming) {
-      for (final s in baseSheet.summaries) {
-        byId.putIfAbsent(s.id, () => s);
+    } else if (explicitChoice == SelectiveMergeSource.base) {
+      if (baseSheet != null) {
+        for (final s in baseSheet.summaries) {
+          byId[s.id] = s;
+        }
+      }
+    } else if (preferIncoming) {
+      if (incomingSheet != null) {
+        for (final s in incomingSheet.summaries) {
+          byId[s.id] = s;
+        }
+      }
+      if (baseSheet != null) {
+        for (final s in baseSheet.summaries) {
+          final survivingChildren = s.childIds
+              .where(reconciledNodes.containsKey)
+              .toList(growable: false);
+          final exclusivelyBase = baseSelectedNodeIds.contains(s.parentId) &&
+              survivingChildren.isNotEmpty &&
+              survivingChildren.every(baseSelectedNodeIds.contains);
+          if (exclusivelyBase) {
+            byId.putIfAbsent(s.id, () => s);
+          }
+        }
+      }
+    } else {
+      final incomingIds = <String>{
+        if (incomingSheet != null)
+          for (final s in incomingSheet.summaries) s.id,
+      };
+      if (baseSheet != null) {
+        for (final s in baseSheet.summaries) {
+          final survivingChildren = s.childIds
+              .where(reconciledNodes.containsKey)
+              .toList(growable: false);
+          final allSwitchedToIncoming =
+              incomingSelectedNodeIds.contains(s.parentId) &&
+                  survivingChildren.isNotEmpty &&
+                  survivingChildren.every(incomingSelectedNodeIds.contains);
+          if (incomingSheet != null &&
+              allSwitchedToIncoming &&
+              !incomingIds.contains(s.id)) {
+            continue;
+          }
+          byId[s.id] = s;
+        }
+      }
+      if (incomingSheet != null) {
+        for (final s in incomingSheet.summaries) {
+          final touchesIncoming = incomingSelectedNodeIds.contains(s.parentId) ||
+              s.childIds.any((id) => incomingSelectedNodeIds.contains(id));
+          if (touchesIncoming) {
+            byId[s.id] = s;
+          }
+        }
       }
     }
 
@@ -900,32 +1139,59 @@ class SelectiveDiffMergeEngine {
     required MindCanvasSheet? incomingSheet,
     required Set<String> validNodeIds,
     required Set<String> incomingSelectedNodeIds,
+    required Set<String> baseSelectedNodeIds,
     required bool preferIncoming,
+    required SelectiveMergeSource? explicitChoice,
     required void Function() onDropped,
   }) {
     final byId = <String, MindInkStroke>{};
-    if (baseSheet != null && !preferIncoming) {
-      for (final stroke in baseSheet.inkStrokes) {
-        byId[stroke.id] = stroke;
-      }
-    }
-    if (incomingSheet != null) {
-      for (final stroke in incomingSheet.inkStrokes) {
-        final shouldTake = preferIncoming ||
-            (stroke.scope != InkStrokeScope.canvas &&
-                stroke.anchorNodeId != null &&
-                incomingSelectedNodeIds.contains(stroke.anchorNodeId));
-        if (shouldTake) {
+    if (explicitChoice == SelectiveMergeSource.incoming) {
+      if (incomingSheet != null) {
+        for (final stroke in incomingSheet.inkStrokes) {
           byId[stroke.id] = stroke;
         }
       }
-    }
-    if (baseSheet != null && preferIncoming) {
-      for (final stroke in baseSheet.inkStrokes) {
-        if (stroke.scope != InkStrokeScope.canvas &&
-            stroke.anchorNodeId != null &&
-            !incomingSelectedNodeIds.contains(stroke.anchorNodeId)) {
-          byId.putIfAbsent(stroke.id, () => stroke);
+    } else if (explicitChoice == SelectiveMergeSource.base) {
+      if (baseSheet != null) {
+        for (final stroke in baseSheet.inkStrokes) {
+          byId[stroke.id] = stroke;
+        }
+      }
+    } else if (preferIncoming) {
+      if (incomingSheet != null) {
+        for (final stroke in incomingSheet.inkStrokes) {
+          byId[stroke.id] = stroke;
+        }
+      }
+      if (baseSheet != null) {
+        for (final stroke in baseSheet.inkStrokes) {
+          if (stroke.scope != InkStrokeScope.canvas &&
+              stroke.anchorNodeId != null &&
+              baseSelectedNodeIds.contains(stroke.anchorNodeId)) {
+            byId.putIfAbsent(stroke.id, () => stroke);
+          }
+        }
+      }
+    } else {
+      if (baseSheet != null) {
+        for (final stroke in baseSheet.inkStrokes) {
+          // 若锚定节点已切换为传入版本，则该节点的墨迹以传入版本为准（传播删除）。
+          if (stroke.scope != InkStrokeScope.canvas &&
+              stroke.anchorNodeId != null &&
+              incomingSelectedNodeIds.contains(stroke.anchorNodeId)) {
+            continue;
+          }
+          byId[stroke.id] = stroke;
+        }
+      }
+      if (incomingSheet != null) {
+        for (final stroke in incomingSheet.inkStrokes) {
+          final shouldTake = stroke.scope != InkStrokeScope.canvas &&
+              stroke.anchorNodeId != null &&
+              incomingSelectedNodeIds.contains(stroke.anchorNodeId);
+          if (shouldTake) {
+            byId[stroke.id] = stroke;
+          }
         }
       }
     }

@@ -122,6 +122,14 @@ class _SyncConflictAuditBodyState extends State<_SyncConflictAuditBody> {
   _SyncAuditFilter _auditFilter = _SyncAuditFilter.all;
   final Map<SelectiveNodeRef, SelectiveMergeSource> _nodeChoices =
       <SelectiveNodeRef, SelectiveMergeSource>{};
+  SelectiveMergeSource _projectNameChoice = SelectiveMergeSource.base;
+  SelectiveMergeSource _layoutModeChoice = SelectiveMergeSource.base;
+  final Map<String, SelectiveMergeSource> _sheetTitleChoices =
+      <String, SelectiveMergeSource>{};
+  final Map<String, SelectiveMergeSource> _sheetStyleChoices =
+      <String, SelectiveMergeSource>{};
+  final Map<String, SelectiveMergeSource> _sheetAnnotationChoices =
+      <String, SelectiveMergeSource>{};
   String? _choicesConflictKey;
   bool _busy = false;
   String? _feedbackText;
@@ -163,6 +171,11 @@ class _SyncConflictAuditBodyState extends State<_SyncConflictAuditBody> {
     if (_choicesConflictKey != key) {
       _choicesConflictKey = key;
       _nodeChoices.clear();
+      _projectNameChoice = SelectiveMergeSource.base;
+      _layoutModeChoice = SelectiveMergeSource.base;
+      _sheetTitleChoices.clear();
+      _sheetStyleChoices.clear();
+      _sheetAnnotationChoices.clear();
     }
     if (diff == null) return;
     final validRefs = <SelectiveNodeRef>{};
@@ -172,6 +185,37 @@ class _SyncConflictAuditBodyState extends State<_SyncConflictAuditBody> {
       _nodeChoices.putIfAbsent(ref, () => SelectiveMergeSource.base);
     }
     _nodeChoices.removeWhere((ref, _) => !validRefs.contains(ref));
+
+    final validTitleSheets = <String>{};
+    final validStyleSheets = <String>{};
+    final validAnnotationSheets = <String>{};
+    for (final meta in diff.sheetMetaChanges) {
+      if (meta.titleChanged) {
+        validTitleSheets.add(meta.sheetId);
+        _sheetTitleChoices.putIfAbsent(
+          meta.sheetId,
+          () => SelectiveMergeSource.base,
+        );
+      }
+      if (meta.canvasStyleChanged || meta.layoutModeChanged) {
+        validStyleSheets.add(meta.sheetId);
+        _sheetStyleChoices.putIfAbsent(
+          meta.sheetId,
+          () => SelectiveMergeSource.base,
+        );
+      }
+      if (meta.annotationsChanged || meta.inkStrokesChanged) {
+        validAnnotationSheets.add(meta.sheetId);
+        _sheetAnnotationChoices.putIfAbsent(
+          meta.sheetId,
+          () => SelectiveMergeSource.base,
+        );
+      }
+    }
+    _sheetTitleChoices.removeWhere((id, _) => !validTitleSheets.contains(id));
+    _sheetStyleChoices.removeWhere((id, _) => !validStyleSheets.contains(id));
+    _sheetAnnotationChoices
+        .removeWhere((id, _) => !validAnnotationSheets.contains(id));
   }
 
   SelectiveMergeSource _choiceForItem(SyncNodeDiffItem item) {
@@ -189,14 +233,26 @@ class _SyncConflictAuditBodyState extends State<_SyncConflictAuditBody> {
 
   void _setBulkChoice(
     Iterable<SyncNodeDiffItem> items,
-    SelectiveMergeSource source,
-  ) {
+    SelectiveMergeSource source, {
+    String? sheetId,
+  }) {
     setState(() {
       for (final item in items) {
         _nodeChoices[SelectiveNodeRef(
           sheetId: item.sheetId,
           nodeId: item.nodeId,
         )] = source;
+      }
+      if (sheetId != null) {
+        if (_sheetTitleChoices.containsKey(sheetId)) {
+          _sheetTitleChoices[sheetId] = source;
+        }
+        if (_sheetStyleChoices.containsKey(sheetId)) {
+          _sheetStyleChoices[sheetId] = source;
+        }
+        if (_sheetAnnotationChoices.containsKey(sheetId)) {
+          _sheetAnnotationChoices[sheetId] = source;
+        }
       }
       _feedbackText = null;
     });
@@ -213,10 +269,26 @@ class _SyncConflictAuditBodyState extends State<_SyncConflictAuditBody> {
         SelectiveNodeRef(sheetId: item.sheetId, nodeId: item.nodeId):
             _choiceForItem(item),
     };
+    final hasSheetLayoutChoice =
+        diff.sheetMetaChanges.any((m) => m.layoutModeChanged);
     final res = await widget.controller.resolveConflictSelectively(
       SelectiveMergeSelection(
         defaultSource: SelectiveMergeSource.base,
         nodeChoices: choices,
+        projectNameSource: diff.nameChanged ? _projectNameChoice : null,
+        layoutModeSource:
+            diff.layoutModeChanged && !hasSheetLayoutChoice
+                ? _layoutModeChoice
+                : null,
+        sheetTitleChoices: Map<String, SelectiveMergeSource>.of(
+          _sheetTitleChoices,
+        ),
+        sheetStyleChoices: Map<String, SelectiveMergeSource>.of(
+          _sheetStyleChoices,
+        ),
+        sheetAnnotationChoices: Map<String, SelectiveMergeSource>.of(
+          _sheetAnnotationChoices,
+        ),
       ),
     );
     if (!mounted) return;
@@ -407,13 +479,39 @@ class _SyncConflictAuditBodyState extends State<_SyncConflictAuditBody> {
     }
     var selectedLocalCount = 0;
     var selectedRemoteCount = 0;
+    void tallyChoice(SelectiveMergeSource source) {
+      if (source == SelectiveMergeSource.incoming) {
+        selectedRemoteCount++;
+      } else {
+        selectedLocalCount++;
+      }
+    }
+
+    final hasSheetLayoutChoice =
+        diff != null && diff.sheetMetaChanges.any((m) => m.layoutModeChanged);
+    final hasMetaChanges = diff != null &&
+        (diff.nameChanged ||
+            diff.layoutModeChanged ||
+            diff.sheetMetaChanges.isNotEmpty);
+    final hasMergeableChanges =
+        diff != null && (diff.nodeChanges.isNotEmpty || hasMetaChanges);
+
     if (diff != null) {
       for (final item in diff.nodeChanges) {
-        if (_choiceForItem(item) == SelectiveMergeSource.incoming) {
-          selectedRemoteCount++;
-        } else {
-          selectedLocalCount++;
-        }
+        tallyChoice(_choiceForItem(item));
+      }
+      if (diff.nameChanged) tallyChoice(_projectNameChoice);
+      if (diff.layoutModeChanged && !hasSheetLayoutChoice) {
+        tallyChoice(_layoutModeChoice);
+      }
+      for (final s in _sheetTitleChoices.values) {
+        tallyChoice(s);
+      }
+      for (final s in _sheetStyleChoices.values) {
+        tallyChoice(s);
+      }
+      for (final s in _sheetAnnotationChoices.values) {
+        tallyChoice(s);
       }
     }
 
@@ -464,6 +562,8 @@ class _SyncConflictAuditBodyState extends State<_SyncConflictAuditBody> {
               );
             },
           ),
+        if (diff != null && hasMetaChanges)
+          _buildMetaDiffSection(context, diff, hasSheetLayoutChoice),
         if (diff != null && diff.nodeChanges.isNotEmpty) ...[
           AetherSegmentedControl<_SyncDiffFilter>(
             key: const ValueKey('sync_diff_filter_segment'),
@@ -573,6 +673,7 @@ class _SyncConflictAuditBodyState extends State<_SyncConflictAuditBody> {
                               : () => _setBulkChoice(
                                     entry.value.items,
                                     SelectiveMergeSource.base,
+                                    sheetId: entry.key,
                                   ),
                         ),
                         AetherButton(
@@ -586,6 +687,7 @@ class _SyncConflictAuditBodyState extends State<_SyncConflictAuditBody> {
                               : () => _setBulkChoice(
                                     entry.value.items,
                                     SelectiveMergeSource.incoming,
+                                    sheetId: entry.key,
                                   ),
                         ),
                       ],
@@ -595,15 +697,18 @@ class _SyncConflictAuditBodyState extends State<_SyncConflictAuditBody> {
             ),
           ConstrainedBox(
             constraints: BoxConstraints(
-              maxHeight:
-                  (MediaQuery.sizeOf(context).height * 0.40).clamp(220.0, 360.0),
+              maxHeight: (MediaQuery.sizeOf(context).height *
+                      (hasMetaChanges ? 0.26 : 0.40))
+                  .clamp(160.0, hasMetaChanges ? 220.0 : 360.0),
             ),
             child: ListView.separated(
               shrinkWrap: true,
               itemCount: filteredItems.length,
               separatorBuilder: (_, _) => const SizedBox(height: 8),
               itemBuilder: (context, idx) => _SyncDiffItemCard(
-                key: ValueKey('sync_diff_item_${filteredItems[idx].nodeId}'),
+                key: ValueKey(
+                  'sync_diff_item_${filteredItems[idx].sheetId}_${filteredItems[idx].nodeId}',
+                ),
                 item: filteredItems[idx],
                 choice: _choiceForItem(filteredItems[idx]),
                 onChoiceChanged: _busy
@@ -648,7 +753,7 @@ class _SyncConflictAuditBodyState extends State<_SyncConflictAuditBody> {
               AetherButton(
                 key: const ValueKey('sync_conflict_keep_both_btn'),
                 label: '保留两份（推荐）',
-                variant: diff != null && diff.nodeChanges.isNotEmpty
+                variant: hasMergeableChanges
                     ? AetherButtonVariant.tonal
                     : AetherButtonVariant.filled,
                 tone: AetherTone.primary,
@@ -656,7 +761,7 @@ class _SyncConflictAuditBodyState extends State<_SyncConflictAuditBody> {
                 loading: _busy,
                 onPressed: _busy ? null : _handleKeepBoth,
               ),
-            if (hasBothProjects && diff != null && diff.nodeChanges.isNotEmpty)
+            if (hasBothProjects && hasMergeableChanges)
               AetherButton(
                 key: const ValueKey('sync_conflict_selective_merge_btn'),
                 label: '应用合并',
@@ -669,6 +774,170 @@ class _SyncConflictAuditBodyState extends State<_SyncConflictAuditBody> {
           ],
         ),
       ],
+    );
+  }
+
+  Widget _buildMetaDiffSection(
+    BuildContext context,
+    SyncProjectDiff diff,
+    bool hasSheetLayoutChoice,
+  ) {
+    final colors = AetherTheme.colorsOf(context);
+    final rows = <Widget>[];
+
+    Widget buildChoiceRow({
+      required Key controlKey,
+      required String label,
+      required String detail,
+      required SelectiveMergeSource value,
+      required ValueChanged<SelectiveMergeSource> onChanged,
+    }) {
+      return Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        runSpacing: 4,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 6,
+            children: [
+              AetherTag(
+                label: label,
+                tone: AetherTone.warning,
+                size: AetherControlSize.small,
+              ),
+              Flexible(
+                child: Text(
+                  detail,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: colors.onSurface,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          AetherSegmentedControl<SelectiveMergeSource>(
+            key: controlKey,
+            size: AetherControlSize.small,
+            value: value,
+            onChanged: _busy ? null : onChanged,
+            segments: const [
+              AetherSegment<SelectiveMergeSource>(
+                value: SelectiveMergeSource.base,
+                label: '本地',
+              ),
+              AetherSegment<SelectiveMergeSource>(
+                value: SelectiveMergeSource.incoming,
+                label: '云端',
+              ),
+            ],
+          ),
+        ],
+      );
+    }
+
+    if (diff.nameChanged) {
+      rows.add(
+        buildChoiceRow(
+          controlKey: const ValueKey('sync_diff_meta_project_name'),
+          label: '项目名称',
+          detail: '${diff.localName} → ${diff.remoteName}',
+          value: _projectNameChoice,
+          onChanged: (v) => setState(() {
+            _projectNameChoice = v;
+            _feedbackText = null;
+          }),
+        ),
+      );
+    }
+    if (diff.layoutModeChanged && !hasSheetLayoutChoice) {
+      rows.add(
+        buildChoiceRow(
+          controlKey: const ValueKey('sync_diff_meta_layout_mode'),
+          label: '排版模式',
+          detail: '本地与云端排版模式不同',
+          value: _layoutModeChoice,
+          onChanged: (v) => setState(() {
+            _layoutModeChoice = v;
+            _feedbackText = null;
+          }),
+        ),
+      );
+    }
+    for (final meta in diff.sheetMetaChanges) {
+      if (meta.titleChanged) {
+        rows.add(
+          buildChoiceRow(
+            controlKey: ValueKey('sync_diff_meta_title_${meta.sheetId}'),
+            label: '画布标题',
+            detail: '${meta.localTitle} → ${meta.remoteTitle}',
+            value:
+                _sheetTitleChoices[meta.sheetId] ?? SelectiveMergeSource.base,
+            onChanged: (v) => setState(() {
+              _sheetTitleChoices[meta.sheetId] = v;
+              _feedbackText = null;
+            }),
+          ),
+        );
+      }
+      if (meta.canvasStyleChanged || meta.layoutModeChanged) {
+        final kind = meta.canvasStyleChanged && meta.layoutModeChanged
+            ? '样式与排版'
+            : (meta.canvasStyleChanged ? '画布样式' : '排版模式');
+        rows.add(
+          buildChoiceRow(
+            controlKey: ValueKey('sync_diff_meta_style_${meta.sheetId}'),
+            label: kind,
+            detail: '画布「${meta.displayTitle}」',
+            value:
+                _sheetStyleChoices[meta.sheetId] ?? SelectiveMergeSource.base,
+            onChanged: (v) => setState(() {
+              _sheetStyleChoices[meta.sheetId] = v;
+              _feedbackText = null;
+            }),
+          ),
+        );
+      }
+      if (meta.annotationsChanged || meta.inkStrokesChanged) {
+        final kind = meta.annotationsChanged && meta.inkStrokesChanged
+            ? '标注与墨迹'
+            : (meta.annotationsChanged ? '画布标注' : '画布墨迹');
+        rows.add(
+          buildChoiceRow(
+            controlKey: ValueKey('sync_diff_meta_annotations_${meta.sheetId}'),
+            label: kind,
+            detail: '画布「${meta.displayTitle}」',
+            value: _sheetAnnotationChoices[meta.sheetId] ??
+                SelectiveMergeSource.base,
+            onChanged: (v) => setState(() {
+              _sheetAnnotationChoices[meta.sheetId] = v;
+              _feedbackText = null;
+            }),
+          ),
+        );
+      }
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainer,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 136),
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 6,
+            children: rows,
+          ),
+        ),
+      ),
     );
   }
 

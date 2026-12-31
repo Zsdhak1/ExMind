@@ -916,12 +916,12 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const ValueKey('sync_conflict_keep_both_btn')), findsOneWidget);
-      expect(find.byKey(const ValueKey('sync_diff_item_n1')), findsOneWidget);
+      expect(find.byKey(const ValueKey('sync_diff_item_sheet_1_n1')), findsOneWidget);
 
       await tester.tap(find.textContaining('仅本地'));
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('sync_diff_item_n_local')), findsOneWidget);
-      expect(find.byKey(const ValueKey('sync_diff_item_n_remote')), findsNothing);
+      expect(find.byKey(const ValueKey('sync_diff_item_sheet_1_n_local')), findsOneWidget);
+      expect(find.byKey(const ValueKey('sync_diff_item_sheet_1_n_remote')), findsNothing);
 
       await tester.tap(find.text('同步审计 (1)'));
       await tester.pumpAndSettle();

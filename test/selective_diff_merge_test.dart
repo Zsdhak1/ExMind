@@ -673,6 +673,198 @@ void main() {
       expect(res.droppedInvalidAnnotationsCount, 3);
       expect(res.droppedInvalidInkCount, 1);
     });
+
+    test('标注与墨迹合并传播删除（含整画布切换与按节点切换）', () {
+      final t = DateTime.utc(2026, 12, 28, 10, 0);
+      final base = MindMapProject(
+        id: 'proj_ann_del',
+        name: '标注删除传播测试',
+        rootNodeId: 'root',
+        nodes: <String, MindNode>{
+          'root': MindNode(
+            id: 'root',
+            title: '根',
+            childrenIds: const ['a', 'b'],
+            createdAt: t,
+            updatedAt: t,
+          ),
+          'a': MindNode(
+            id: 'a',
+            parentId: 'root',
+            title: '节点 A',
+            createdAt: t,
+            updatedAt: t,
+          ),
+          'b': MindNode(
+            id: 'b',
+            parentId: 'root',
+            title: '节点 B',
+            createdAt: t,
+            updatedAt: t,
+          ),
+        },
+        relationships: const <MindRelationship>[
+          MindRelationship(
+            id: 'rel_deleted_in_remote',
+            sourceNodeId: 'a',
+            targetNodeId: 'b',
+            label: '待删除关系',
+          ),
+        ],
+        boundaries: <MindBoundary>[
+          MindBoundary(
+            id: 'bnd_deleted_in_remote',
+            nodeIds: const ['a', 'b'],
+            title: '待删除外框',
+          ),
+        ],
+        summaries: <MindSummary>[
+          MindSummary(
+            id: 'sum_deleted_in_remote',
+            parentId: 'root',
+            childIds: const ['a', 'b'],
+            title: '待删除概要',
+          ),
+        ],
+        inkStrokes: <MindInkStroke>[
+          MindInkStroke(
+            id: 'ink_canvas_old',
+            scope: InkStrokeScope.canvas,
+            colorHex: '#2563EB',
+            strokeWidth: 2,
+            points: const [InkPoint(0, 0), InkPoint(10, 10)],
+          ),
+          MindInkStroke(
+            id: 'ink_a_deleted',
+            scope: InkStrokeScope.node,
+            anchorNodeId: 'a',
+            colorHex: '#10B981',
+            strokeWidth: 2,
+            points: const [InkPoint(1, 1), InkPoint(5, 5)],
+          ),
+        ],
+        createdAt: t,
+        updatedAt: t,
+      );
+
+      // remote 删除了上述所有标注与墨迹
+      final remote = base.copyWith(
+        relationships: const <MindRelationship>[],
+        boundaries: const <MindBoundary>[],
+        summaries: const <MindSummary>[],
+        inkStrokes: const <MindInkStroke>[],
+      );
+
+      // 1) 整张画布采用 incoming -> 必须传播所有标注与墨迹删除，不得从 base 复活
+      final sheetMerged = SelectiveDiffMergeEngine.merge(
+        base: base,
+        incoming: remote,
+        selection: SelectiveMergeSelection(
+          sheetChoices: const <String, SelectiveMergeSource>{
+            MindMapProject.defaultSheetId: SelectiveMergeSource.incoming,
+          },
+        ),
+      );
+      expect(sheetMerged.project.relationships, isEmpty);
+      expect(sheetMerged.project.boundaries, isEmpty);
+      expect(sheetMerged.project.summaries, isEmpty);
+      expect(sheetMerged.project.inkStrokes, isEmpty);
+
+      // 2) 按节点将 root/a/b 切为 incoming -> 关联的 relationship/boundary/summary/node-ink 删除同样传播
+      final nodeMerged = SelectiveDiffMergeEngine.merge(
+        base: base,
+        incoming: remote,
+        selection: SelectiveMergeSelection(
+          nodeChoices: <SelectiveNodeRef, SelectiveMergeSource>{
+            const SelectiveNodeRef(
+              sheetId: MindMapProject.defaultSheetId,
+              nodeId: 'root',
+            ): SelectiveMergeSource.incoming,
+            const SelectiveNodeRef(
+              sheetId: MindMapProject.defaultSheetId,
+              nodeId: 'a',
+            ): SelectiveMergeSource.incoming,
+            const SelectiveNodeRef(
+              sheetId: MindMapProject.defaultSheetId,
+              nodeId: 'b',
+            ): SelectiveMergeSource.incoming,
+          },
+        ),
+      );
+      expect(nodeMerged.project.relationships, isEmpty);
+      expect(nodeMerged.project.boundaries, isEmpty);
+      expect(nodeMerged.project.summaries, isEmpty);
+      expect(
+        nodeMerged.project.inkStrokes.where((s) => s.anchorNodeId == 'a'),
+        isEmpty,
+      );
+    });
+
+    test('根节点变更时采用新根不会复活旧根或降级新根', () {
+      final t = DateTime.utc(2026, 12, 28, 10, 0);
+      final base = MindMapProject(
+        id: 'proj_root_change',
+        name: '根节点变更测试',
+        rootNodeId: 'old_root',
+        nodes: <String, MindNode>{
+          'old_root': MindNode(
+            id: 'old_root',
+            title: '旧根节点',
+            childrenIds: const ['c1'],
+            createdAt: t,
+            updatedAt: t,
+          ),
+          'c1': MindNode(
+            id: 'c1',
+            parentId: 'old_root',
+            title: '旧子节点',
+            createdAt: t,
+            updatedAt: t,
+          ),
+        },
+        createdAt: t,
+        updatedAt: t,
+      );
+      final incoming = MindMapProject(
+        id: 'proj_root_change',
+        name: '根节点变更测试',
+        rootNodeId: 'new_root',
+        nodes: <String, MindNode>{
+          'new_root': MindNode(
+            id: 'new_root',
+            title: '新根节点',
+            childrenIds: const ['c2'],
+            createdAt: t,
+            updatedAt: t,
+          ),
+          'c2': MindNode(
+            id: 'c2',
+            parentId: 'new_root',
+            title: '新子节点',
+            createdAt: t,
+            updatedAt: t,
+          ),
+        },
+        createdAt: t,
+        updatedAt: t,
+      );
+
+      final res = SelectiveDiffMergeEngine.merge(
+        base: base,
+        incoming: incoming,
+        selection: SelectiveMergeSelection(
+          sheetChoices: const <String, SelectiveMergeSource>{
+            MindMapProject.defaultSheetId: SelectiveMergeSource.incoming,
+          },
+        ),
+      );
+      _expectResolvedSheetsInvariant(res.project);
+      expect(res.project.rootNodeId, 'new_root');
+      expect(res.project.nodes.containsKey('old_root'), isFalse);
+      expect(res.project.nodes['new_root']!.parentId, isNull);
+      expect(res.project.nodes['c2']!.parentId, 'new_root');
+      expect(res.hasRepairs, isFalse);
+    });
   });
 
   group('UI 与控制器集成测试', () {
@@ -976,6 +1168,447 @@ void main() {
       // 移动端窄屏零溢出检查
       await tester.binding.setSurfaceSize(const Size(360, 720));
       await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('ProjectHistoryDialog 父分支勾选后可拆解取消子节点勾选，且 addedLocal 勾选触发删除确认',
+        (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1024, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final storage = InMemoryStorageRepository();
+      final ctrl = MindMapController(
+        storage: storage,
+        persistAppearance: false,
+        enableLocalBridge: false,
+      );
+      await ctrl.initialize();
+      addTearDown(ctrl.dispose);
+
+      // 构造父分支 + 两个子节点并保存快照
+      final branchId = ctrl.addChildNode('root', startEdit: false)!;
+      ctrl.renameNode(branchId, '研发父分支');
+      final subA = ctrl.addChildNode(branchId, startEdit: false)!;
+      ctrl.renameNode(subA, '保留子项 A');
+      final subB = ctrl.addChildNode(branchId, startEdit: false)!;
+      ctrl.renameNode(subB, '取消勾选子项 B');
+      await ctrl.flushSave();
+
+      final snapMeta = await ctrl.createProjectSnapshot(reason: '拆解测试快照');
+      expect(snapMeta, isNotNull);
+
+      // 删除整个父分支，并新增一个当前独有节点（addedLocal）
+      ctrl.deleteNode(branchId);
+      final localNewId = ctrl.addChildNode('root', startEdit: false)!;
+      ctrl.renameNode(localNewId, '当前新增节点');
+      await ctrl.flushSave();
+
+      await tester.pumpWidget(
+        _wrapApp(
+          Builder(
+            builder: (ctx) => Center(
+              child: AetherButton(
+                key: const ValueKey('open_history_btn_2'),
+                label: '打开历史快照',
+                onPressed: () => showProjectHistoryDialog(
+                  ctx,
+                  controller: ctrl,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(const ValueKey('open_history_btn_2')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(ValueKey('expand_snapshot_${snapMeta!.id}')));
+      await tester.pumpAndSettle();
+
+      // 1) 勾选父分支，再点击取消子项 B 的勾选（验证不会卡死）
+      final branchCb = find.byKey(
+        ValueKey('history_select_node_${snapMeta.id}_sheet_1_$branchId'),
+      );
+      final subACb = find.byKey(
+        ValueKey('history_select_node_${snapMeta.id}_sheet_1_$subA'),
+      );
+      final subBCb = find.byKey(
+        ValueKey('history_select_node_${snapMeta.id}_sheet_1_$subB'),
+      );
+      await tester.ensureVisible(branchCb);
+      await tester.tap(branchCb);
+      await tester.pumpAndSettle();
+      expect(tester.widget<AetherCheckBox>(subBCb).value, isTrue);
+
+      await tester.ensureVisible(subBCb);
+      await tester.tap(subBCb);
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<AetherCheckBox>(branchCb).value, isTrue);
+      expect(tester.widget<AetherCheckBox>(subACb).value, isTrue);
+      expect(tester.widget<AetherCheckBox>(subBCb).value, isFalse);
+
+      // 恢复所选项：应仅恢复 branchId 与 subA，不恢复 subB
+      final applyBtn =
+          find.byKey(ValueKey('selective_restore_btn_${snapMeta.id}'));
+      await tester.ensureVisible(applyBtn);
+      await tester.tap(applyBtn);
+      await tester.pumpAndSettle();
+
+      expect(ctrl.activeProject!.nodes.containsKey(branchId), isTrue);
+      expect(ctrl.activeProject!.nodes.containsKey(subA), isTrue);
+      expect(ctrl.activeProject!.nodes.containsKey(subB), isFalse);
+      expect(ctrl.activeProject!.nodes.containsKey(localNewId), isTrue);
+
+      // 2) 勾选 addedLocal 节点：按钮应提示删除，并弹出破坏性二次确认弹窗
+      final localNewCb = find.byKey(
+        ValueKey('history_select_node_${snapMeta.id}_sheet_1_$localNewId'),
+      );
+      await tester.ensureVisible(localNewCb);
+      await tester.tap(localNewCb);
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('删除所选新增'), findsOneWidget);
+      await tester.ensureVisible(applyBtn);
+      await tester.tap(applyBtn);
+      await tester.pumpAndSettle();
+
+      // 二次确认弹窗出现，确认前节点尚未删除
+      expect(find.text('确认删除当前新增节点？'), findsOneWidget);
+      expect(ctrl.activeProject!.nodes.containsKey(localNewId), isTrue);
+
+      await tester.tap(find.text('确认应用'));
+      await tester.pumpAndSettle();
+
+      expect(ctrl.activeProject!.nodes.containsKey(localNewId), isFalse);
+      expect(ctrl.canUndo, isTrue);
+      ctrl.undo();
+      expect(ctrl.activeProject!.nodes.containsKey(localNewId), isTrue);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets(
+        'SyncConflictAuditDialog 多画布同 nodeId 无 Key 冲突，且支持项目名/画布标题/样式/纯标注选择性合并',
+        (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1024, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final t1 = DateTime.utc(2026, 12, 28, 10, 0);
+      final t2 = DateTime.utc(2026, 12, 28, 11, 0);
+
+      MindCanvasSheet makeSheet(
+        String id,
+        String title,
+        String rootTitle, {
+        CanvasStyle style = const CanvasStyle(),
+        List<MindRelationship> rels = const <MindRelationship>[],
+      }) {
+        return MindCanvasSheet(
+          id: id,
+          title: title,
+          rootNodeId: 'root',
+          canvasStyle: style,
+          relationships: rels,
+          nodes: <String, MindNode>{
+            'root': MindNode(
+              id: 'root',
+              title: rootTitle,
+              childrenIds: const ['c1'],
+              createdAt: t1,
+              updatedAt: t1,
+            ),
+            'c1': MindNode(
+              id: 'c1',
+              parentId: 'root',
+              title: '子节点',
+              createdAt: t1,
+              updatedAt: t1,
+            ),
+          },
+        );
+      }
+
+      // 两张画布都用 nodeId = 'root'，同时修改项目名、画布标题、样式与标注
+      final localSheet1 = makeSheet('sheet_1', '本地画布1', '本地根1');
+      final localSheet2 = makeSheet('sheet_2', '画布2', '本地根2');
+      final local = MindMapProject(
+        id: 'proj_meta_conflict',
+        name: '本地项目名',
+        rootNodeId: 'root',
+        nodes: localSheet1.nodes,
+        activeSheetId: 'sheet_1',
+        sheets: <MindCanvasSheet>[localSheet1, localSheet2],
+        createdAt: t1,
+        updatedAt: t1,
+      );
+
+      final remoteSheet1 = makeSheet(
+        'sheet_1',
+        '云端画布1',
+        '云端根1',
+        style: const CanvasStyle(structure: MapStructure.mindMap),
+        rels: const <MindRelationship>[
+          MindRelationship(
+            id: 'rel_remote_only',
+            sourceNodeId: 'root',
+            targetNodeId: 'c1',
+            label: '云端联系',
+          ),
+        ],
+      );
+      final remoteSheet2 = makeSheet('sheet_2', '画布2', '云端根2');
+      final remote = MindMapProject(
+        id: 'proj_meta_conflict',
+        name: '云端项目名',
+        rootNodeId: 'root',
+        canvasStyle: remoteSheet1.canvasStyle,
+        nodes: remoteSheet1.nodes,
+        relationships: remoteSheet1.relationships,
+        activeSheetId: 'sheet_1',
+        sheets: <MindCanvasSheet>[remoteSheet1, remoteSheet2],
+        createdAt: t1,
+        updatedAt: t2,
+      );
+
+      final storage = InMemoryStorageRepository();
+      await storage.saveProject(local);
+      await storage.saveIndex(
+        ProjectIndex(
+          lastActiveProjectId: local.id,
+          projects: <ProjectSummary>[
+            ProjectSummary(
+              id: local.id,
+              name: local.name,
+              updatedAt: local.updatedAt,
+              nodeCount: local.nodes.length,
+            ),
+          ],
+        ),
+      );
+
+      final mock = MockClient((req) async {
+        if (req.method == 'GET') {
+          return _jsonResp({
+            'sha': 'sha_remote_meta',
+            'content': base64Encode(utf8.encode(jsonEncode(remote.toJson()))),
+          }, 200);
+        }
+        if (req.method == 'PUT') {
+          return _jsonResp({
+            'content': {'sha': 'sha_merged_meta'},
+          }, 200);
+        }
+        return _jsonResp({'message': 'unexpected'}, 500);
+      });
+
+      final ctrl = MindMapController(
+        storage: storage,
+        githubSyncService: GitHubSyncService(client: mock),
+        persistAppearance: false,
+        enableLocalBridge: false,
+      );
+      await ctrl.initialize();
+      addTearDown(ctrl.dispose);
+
+      ctrl.updateGitHubSyncConfig(
+        GitHubSyncConfig(
+          enabled: true,
+          owner: 'alice',
+          repo: 'exmind-vault',
+          token: 'ghp_tok',
+          remoteShas: <String, String>{local.id: 'sha_v1'},
+        ),
+      );
+      await ctrl.pushActiveProjectToGitHub();
+
+      await tester.pumpWidget(
+        _wrapApp(
+          Builder(
+            builder: (ctx) => Center(
+              child: AetherButton(
+                key: const ValueKey('open_meta_sync_btn'),
+                label: '打开多画布冲突弹窗',
+                onPressed: () => showSyncConflictAuditDialog(
+                  ctx,
+                  controller: ctrl,
+                  initialTab: 0,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(const ValueKey('open_meta_sync_btn')));
+      await tester.pumpAndSettle();
+
+      // 验证两张画布的 root 卡片各自具备带 sheetId 的唯一 ValueKey 且无异常
+      expect(
+        find.byKey(const ValueKey('sync_diff_item_sheet_1_root')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('sync_diff_item_sheet_2_root')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+
+      // 将项目名、画布1标题、画布1样式、画布1标注全部选为云端
+      for (final key in const <Key>[
+        ValueKey('sync_diff_meta_project_name'),
+        ValueKey('sync_diff_meta_title_sheet_1'),
+        ValueKey('sync_diff_meta_style_sheet_1'),
+        ValueKey('sync_diff_meta_annotations_sheet_1'),
+      ]) {
+        final ctrlFinder = find.byKey(key);
+        expect(ctrlFinder, findsOneWidget);
+        await tester.tap(find.descendant(of: ctrlFinder, matching: find.text('云端')));
+        await tester.pumpAndSettle();
+      }
+
+      await tester.tap(
+        find.byKey(const ValueKey('sync_conflict_selective_merge_btn')),
+      );
+      await tester.pumpAndSettle();
+
+      final merged = ctrl.activeProject!;
+      expect(merged.name, '云端项目名');
+      expect(merged.resolvedSheets.first.title, '云端画布1');
+      expect(merged.canvasStyle.structure, MapStructure.mindMap);
+      expect(merged.relationships.map((r) => r.id), equals(['rel_remote_only']));
+      expect(merged.nodes['root']!.title, '本地根1');
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('SyncConflictAuditDialog 纯标注变更（无节点变更）仍展示应用合并并可传播标注删除',
+        (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1024, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final t1 = DateTime.utc(2026, 12, 28, 10, 0);
+      final t2 = DateTime.utc(2026, 12, 28, 11, 0);
+      final local = MindMapProject(
+        id: 'proj_pure_ann',
+        name: '纯标注冲突',
+        rootNodeId: 'root',
+        nodes: <String, MindNode>{
+          'root': MindNode(
+            id: 'root',
+            title: '根',
+            childrenIds: const ['a'],
+            createdAt: t1,
+            updatedAt: t1,
+          ),
+          'a': MindNode(
+            id: 'a',
+            parentId: 'root',
+            title: '节点 A',
+            createdAt: t1,
+            updatedAt: t1,
+          ),
+        },
+        relationships: const <MindRelationship>[
+          MindRelationship(
+            id: 'rel_local_only',
+            sourceNodeId: 'root',
+            targetNodeId: 'a',
+            label: '本地联系',
+          ),
+        ],
+        createdAt: t1,
+        updatedAt: t1,
+      );
+      // 远端删除了 rel_local_only，节点完全相同
+      final remote = local.copyWith(
+        relationships: const <MindRelationship>[],
+        updatedAt: t2,
+      );
+
+      final storage = InMemoryStorageRepository();
+      await storage.saveProject(local);
+      await storage.saveIndex(
+        ProjectIndex(
+          lastActiveProjectId: local.id,
+          projects: <ProjectSummary>[
+            ProjectSummary(
+              id: local.id,
+              name: local.name,
+              updatedAt: local.updatedAt,
+              nodeCount: local.nodes.length,
+            ),
+          ],
+        ),
+      );
+      final mock = MockClient((req) async {
+        if (req.method == 'GET') {
+          return _jsonResp({
+            'sha': 'sha_remote_ann',
+            'content': base64Encode(utf8.encode(jsonEncode(remote.toJson()))),
+          }, 200);
+        }
+        if (req.method == 'PUT') {
+          return _jsonResp({
+            'content': {'sha': 'sha_merged_ann'},
+          }, 200);
+        }
+        return _jsonResp({'message': 'unexpected'}, 500);
+      });
+
+      final ctrl = MindMapController(
+        storage: storage,
+        githubSyncService: GitHubSyncService(client: mock),
+        persistAppearance: false,
+        enableLocalBridge: false,
+      );
+      await ctrl.initialize();
+      addTearDown(ctrl.dispose);
+
+      ctrl.updateGitHubSyncConfig(
+        GitHubSyncConfig(
+          enabled: true,
+          owner: 'alice',
+          repo: 'exmind-vault',
+          token: 'ghp_tok',
+          remoteShas: <String, String>{local.id: 'sha_v1'},
+        ),
+      );
+      await ctrl.pushActiveProjectToGitHub();
+
+      await tester.pumpWidget(
+        _wrapApp(
+          Builder(
+            builder: (ctx) => Center(
+              child: AetherButton(
+                key: const ValueKey('open_pure_ann_sync_btn'),
+                label: '打开纯标注冲突弹窗',
+                onPressed: () => showSyncConflictAuditDialog(
+                  ctx,
+                  controller: ctrl,
+                  initialTab: 0,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(const ValueKey('open_pure_ann_sync_btn')));
+      await tester.pumpAndSettle();
+
+      final annChoice =
+          find.byKey(const ValueKey('sync_diff_meta_annotations_sheet_1'));
+      expect(annChoice, findsOneWidget);
+      await tester.tap(find.descendant(of: annChoice, matching: find.text('云端')));
+      await tester.pumpAndSettle();
+
+      final mergeBtn =
+          find.byKey(const ValueKey('sync_conflict_selective_merge_btn'));
+      expect(mergeBtn, findsOneWidget);
+      await tester.tap(mergeBtn);
+      await tester.pumpAndSettle();
+
+      expect(ctrl.activeProject!.relationships, isEmpty);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     });
