@@ -6,6 +6,7 @@ import 'package:exmind/models/project_index.dart';
 import 'package:exmind/state/mind_map_controller.dart';
 import 'package:exmind/storage/storage_repository.dart';
 import 'package:exmind/theme/app_theme.dart';
+import 'package:exmind/ui/outline_editor_view.dart';
 import 'package:exmind/ui/workbench_page.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -473,6 +474,229 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(680, 844));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('split_pane_divider')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('切画布/切项目卸载行时 dispose 不写回控制器，不覆写新画布同 ID 节点且无生命周期异常',
+      (tester) async {
+    final ctrl = await _initController();
+    addTearDown(ctrl.dispose);
+
+    final project1Id = ctrl.activeProject!.id;
+    final project1RootId = ctrl.activeProject!.rootNodeId;
+    await ctrl.createProject('项目二');
+    final project2Id = ctrl.activeProject!.id;
+    final project2RootId = ctrl.activeProject!.rootNodeId;
+    final project2RootTitle = ctrl.activeProject!.nodes[project2RootId]!.title;
+    final project2RootNote = ctrl.activeProject!.nodes[project2RootId]!.note;
+    expect(project1RootId, project2RootId); // 两个项目拥有相同 root 节点 ID
+
+    // 切回项目 1
+    await ctrl.switchProject(project1Id);
+    expect(ctrl.activeProject!.id, project1Id);
+
+    await _pumpWorkbench(tester, ctrl, size: const Size(1360, 860));
+    await tester.tap(find.byKey(const ValueKey('view_mode_outline_btn')));
+    await tester.pumpAndSettle();
+
+    // 在项目 1 编辑 root 标题与备注但不失焦，保持脏草稿状态
+    final rootTitleField = find.byKey(ValueKey('outline_title_$project1RootId'));
+    await tester.tap(rootTitleField);
+    await tester.pumpAndSettle();
+    await tester.enterText(rootTitleField, '项目一未提交标题草稿');
+
+    await tester.tap(find.byKey(ValueKey('outline_toggle_note_$project1RootId')));
+    await tester.pumpAndSettle();
+    final rootNoteField =
+        find.byKey(ValueKey('outline_note_field_$project1RootId'));
+    await tester.tap(rootNoteField);
+    await tester.pumpAndSettle();
+    await tester.enterText(rootNoteField, '项目一未提交备注草稿');
+
+    // 直接切换到项目 2：旧行卸载/复用绝不能把项目 1 的文本覆写到项目 2 的同 ID root 节点
+    await ctrl.switchProject(project2Id);
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(ctrl.activeProject!.id, project2Id);
+    expect(ctrl.activeProject!.nodes[project2RootId]!.title, project2RootTitle);
+    expect(ctrl.activeProject!.nodes[project2RootId]!.note, project2RootNote);
+    expect(
+      tester
+          .widget<TextField>(
+            find.byKey(ValueKey('outline_title_$project2RootId')),
+          )
+          .controller!
+          .text,
+      project2RootTitle,
+    );
+
+    // 同画布切换子画布（Sheet）同样不触发异常
+    final sheet2Id = ctrl.addSheet(title: '第二画布');
+    expect(sheet2Id, isNotNull);
+    await tester.pumpAndSettle();
+    final sheet2RootId = ctrl.activeProject!.rootNodeId;
+    expect(tester.takeException(), isNull);
+
+    // 同画布编辑后切回导图视图，应无异常并正常保存同画布编辑
+    await tester.tap(find.byKey(ValueKey('outline_title_$sheet2RootId')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(ValueKey('outline_title_$sheet2RootId')),
+      '画布二更新标题',
+    );
+    await tester.tap(find.byKey(const ValueKey('view_mode_canvas_btn')));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(ctrl.activeProject!.nodes[sheet2RootId]!.title, '画布二更新标题');
+  });
+
+  testWidgets('标题与备注输入框存在未提交草稿时，Ctrl+Y / Ctrl+Shift+Z 仍能正常 Redo 不清空重做栈',
+      (tester) async {
+    final ctrl = await _initController();
+    addTearDown(ctrl.dispose);
+
+    final rootId = ctrl.activeProject!.rootNodeId;
+    final branchId = ctrl.activeProject!.nodes[rootId]!.childrenIds.first;
+    final originalTitle = ctrl.activeProject!.nodes[branchId]!.title;
+    final originalNote = ctrl.activeProject!.nodes[branchId]!.note;
+
+    await _pumpWorkbench(tester, ctrl, size: const Size(1360, 860));
+    await tester.tap(find.byKey(const ValueKey('view_mode_outline_btn')));
+    await tester.pumpAndSettle();
+
+    // 1) 标题场景：先提交一次修改并撤销，制造非空 redo 栈
+    final titleField = find.byKey(ValueKey('outline_title_$branchId'));
+    await tester.tap(titleField);
+    await tester.pumpAndSettle();
+    await tester.enterText(titleField, '已提交的新标题');
+    await tester.tap(find.byKey(ValueKey('outline_title_$rootId')));
+    await tester.pumpAndSettle();
+    expect(ctrl.activeProject!.nodes[branchId]!.title, '已提交的新标题');
+
+    ctrl.undo();
+    await tester.pumpAndSettle();
+    expect(ctrl.activeProject!.nodes[branchId]!.title, originalTitle);
+    expect(ctrl.canRedo, isTrue);
+
+    // 重新聚焦标题框并输入未提交脏草稿，然后按 Ctrl+Y
+    await tester.tap(titleField);
+    await tester.pumpAndSettle();
+    await tester.enterText(titleField, '临时脏草稿');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyY);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+
+    expect(ctrl.activeProject!.nodes[branchId]!.title, '已提交的新标题');
+    expect(
+      tester.widget<TextField>(titleField).controller!.text,
+      '已提交的新标题',
+    );
+
+    // 再次撤销并输入脏草稿，验证 Ctrl+Shift+Z 同样正常 Redo
+    ctrl.undo();
+    await tester.pumpAndSettle();
+    expect(ctrl.canRedo, isTrue);
+    await tester.enterText(titleField, '另一段脏草稿');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+
+    expect(ctrl.activeProject!.nodes[branchId]!.title, '已提交的新标题');
+
+    // 2) 备注场景：提交备注 -> 撤销 -> 输入未提交备注草稿 -> Ctrl+Y 重做成功
+    await tester.tap(find.byKey(ValueKey('outline_toggle_note_$branchId')));
+    await tester.pumpAndSettle();
+    final noteField = find.byKey(ValueKey('outline_note_field_$branchId'));
+    await tester.tap(noteField);
+    await tester.pumpAndSettle();
+    await tester.enterText(noteField, '已提交的备注内容');
+    await tester.tap(find.byKey(ValueKey('outline_title_$rootId')));
+    await tester.pumpAndSettle();
+    expect(ctrl.activeProject!.nodes[branchId]!.note, '已提交的备注内容');
+
+    ctrl.undo();
+    await tester.pumpAndSettle();
+    expect(ctrl.activeProject!.nodes[branchId]!.note, originalNote);
+    expect(ctrl.canRedo, isTrue);
+
+    await tester.tap(noteField);
+    await tester.pumpAndSettle();
+    await tester.enterText(noteField, '未提交备注草稿');
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyY);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+
+    expect(ctrl.activeProject!.nodes[branchId]!.note, '已提交的备注内容');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('大图虚拟化下点击视口外画布节点可滚动定位，且无关控制器通知不触发全量重建',
+      (tester) async {
+    final ctrl = await _initController();
+    addTearDown(ctrl.dispose);
+
+    final rootId = ctrl.activeProject!.rootNodeId;
+    late String farNodeId;
+    for (var i = 0; i < 90; i++) {
+      final id = ctrl.addChildNode(rootId, startEdit: false)!;
+      ctrl.renameNode(id, '大图分支节点 $i');
+      if (i == 85) farNodeId = id;
+    }
+    ctrl.selectNode(rootId);
+
+    final focusScopeNode = FocusScopeNode();
+    final scrollController = ScrollController();
+    addTearDown(focusScopeNode.dispose);
+    addTearDown(scrollController.dispose);
+
+    var buildCount = 0;
+    await tester.binding.setSurfaceSize(const Size(900, 520));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      _wrapApp(
+        Scaffold(
+          body: BidirectionalOutlineEditor(
+            controller: ctrl,
+            focusScopeNode: focusScopeNode,
+            scrollController: scrollController,
+            isSplitPane: true,
+            topClearance: 0,
+            bottomClearance: 0,
+            onDebugBuild: () => buildCount++,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 确认远端节点初始在视口外未被构建（虚拟化生效）
+    expect(find.byKey(ValueKey('outline_row_$farNodeId')), findsNothing);
+    final initialMountedFields = find.byType(TextField).evaluate().length;
+    expect(initialMountedFields, lessThan(40));
+
+    // 模拟在画布上点击远端节点（此时大纲无焦点）：应自动滚到视口内并挂载该行
+    ctrl.selectNode(farNodeId);
+    await tester.pumpAndSettle();
+
+    expect(scrollController.offset, greaterThan(500));
+    expect(find.byKey(ValueKey('outline_row_$farNodeId')), findsOneWidget);
+    // 滚动后依然保持虚拟化，仅挂载视口附近行，无持续累积泄漏
+    expect(find.byType(TextField).evaluate().length, lessThan(40));
+
+    // 无关通知（如画布编辑态切换）不改变 activeProject 与 selection，不应触发重建
+    final buildsBeforeUnrelated = buildCount;
+    ctrl.startEditing(farNodeId);
+    await tester.pump();
+    ctrl.stopEditing();
+    await tester.pump();
+    expect(buildCount, buildsBeforeUnrelated);
     expect(tester.takeException(), isNull);
   });
 }

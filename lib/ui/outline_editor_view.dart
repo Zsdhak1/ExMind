@@ -55,6 +55,7 @@ class BidirectionalOutlineEditor extends StatefulWidget {
     this.topClearance = 56.0,
     this.bottomClearance = 64.0,
     this.onRevealOnCanvas,
+    @visibleForTesting this.onDebugBuild,
   });
 
   final MindMapController controller;
@@ -64,6 +65,8 @@ class BidirectionalOutlineEditor extends StatefulWidget {
   final double topClearance;
   final double bottomClearance;
   final ValueChanged<String>? onRevealOnCanvas;
+  @visibleForTesting
+  final VoidCallback? onDebugBuild;
 
   @override
   State<BidirectionalOutlineEditor> createState() =>
@@ -73,7 +76,8 @@ class BidirectionalOutlineEditor extends StatefulWidget {
 class _BidirectionalOutlineEditorState
     extends State<BidirectionalOutlineEditor> {
   final TextEditingController _queryController = TextEditingController();
-  final Map<String, GlobalKey> _rowKeys = <String, GlobalKey>{};
+  final Map<String, ({BuildContext context, int index})> _mountedRows =
+      <String, ({BuildContext context, int index})>{};
   final Set<String> _expandedNoteNodeIds = <String>{};
 
   String _query = '';
@@ -81,12 +85,24 @@ class _BidirectionalOutlineEditorState
   String? _pendingFocusNodeId;
   bool _pendingSelectAll = false;
   int _focusRequestEpoch = 0;
+  int _scrollRequestEpoch = 0;
+
+  MindMapProject? _lastProject;
   String? _lastSelectedNodeId;
+  Set<String> _lastSelectedNodeIds = <String>{};
+
+  String? _cachedProjectId;
+  String? _cachedSheetId;
+  Map<String, MindNode>? _cachedNodes;
+  String? _cachedQuery;
+  _OutlineEditorFilter? _cachedFilter;
+  List<_OutlineEditorRowData> _cachedRows = const <_OutlineEditorRowData>[];
+  Map<String, TaskProgress> _cachedProgressMap = const <String, TaskProgress>{};
 
   @override
   void initState() {
     super.initState();
-    _lastSelectedNodeId = widget.controller.selectedNodeId;
+    _syncControllerSnapshot(widget.controller);
     widget.controller.addListener(_onControllerChanged);
   }
 
@@ -95,7 +111,8 @@ class _BidirectionalOutlineEditorState
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_onControllerChanged);
-      _lastSelectedNodeId = widget.controller.selectedNodeId;
+      _syncControllerSnapshot(widget.controller);
+      _invalidateRowCache();
       widget.controller.addListener(_onControllerChanged);
     }
   }
@@ -103,37 +120,215 @@ class _BidirectionalOutlineEditorState
   @override
   void dispose() {
     widget.controller.removeListener(_onControllerChanged);
+    _mountedRows.clear();
     _queryController.dispose();
     super.dispose();
   }
 
+  void _syncControllerSnapshot(MindMapController ctrl) {
+    _lastProject = ctrl.activeProject;
+    _lastSelectedNodeId = ctrl.selectedNodeId;
+    _lastSelectedNodeIds = Set<String>.from(ctrl.selectedNodeIds);
+  }
+
+  void _invalidateRowCache() {
+    _cachedProjectId = null;
+    _cachedSheetId = null;
+    _cachedNodes = null;
+    _cachedQuery = null;
+    _cachedFilter = null;
+  }
+
+  void _registerMountedRow(String nodeId, BuildContext rowContext, int index) {
+    _mountedRows[nodeId] = (context: rowContext, index: index);
+  }
+
+  void _unregisterMountedRow(String nodeId, BuildContext rowContext) {
+    final existing = _mountedRows[nodeId];
+    if (existing != null && identical(existing.context, rowContext)) {
+      _mountedRows.remove(nodeId);
+    }
+  }
+
   void _onControllerChanged() {
     if (!mounted) return;
-    final selectedId = widget.controller.selectedNodeId;
-    final selectionChanged = selectedId != _lastSelectedNodeId;
+    final ctrl = widget.controller;
+    final project = ctrl.activeProject;
+    final selectedId = ctrl.selectedNodeId;
+    final selectedIds = ctrl.selectedNodeIds;
+
+    final projectChanged = !identical(project, _lastProject);
+    final primarySelectionChanged = selectedId != _lastSelectedNodeId;
+    final multiSelectionChanged =
+        selectedIds.length != _lastSelectedNodeIds.length ||
+            !selectedIds.containsAll(_lastSelectedNodeIds);
+
+    if (!projectChanged &&
+        !primarySelectionChanged &&
+        !multiSelectionChanged) {
+      return;
+    }
+
+    final canvasSwitched = project?.id != _lastProject?.id ||
+        project?.activeSheetId != _lastProject?.activeSheetId;
+
+    _lastProject = project;
     _lastSelectedNodeId = selectedId;
+    _lastSelectedNodeIds = Set<String>.from(selectedIds);
+
+    if (canvasSwitched) {
+      _expandedNoteNodeIds.clear();
+      _pendingFocusNodeId = null;
+      _pendingSelectAll = false;
+      _scrollRequestEpoch++;
+    } else if (projectChanged && project != null) {
+      _expandedNoteNodeIds.removeWhere((id) => !project.nodes.containsKey(id));
+    }
+
     setState(() {});
-    if (selectionChanged &&
+    if (primarySelectionChanged &&
         selectedId != null &&
         !widget.focusScopeNode.hasFocus) {
       _scrollRowIntoView(selectedId);
     }
   }
 
+  List<_OutlineEditorRowData> _ensureRowsCache(MindMapProject project) {
+    final nodesChanged = _cachedProjectId != project.id ||
+        _cachedSheetId != project.activeSheetId ||
+        !identical(_cachedNodes, project.nodes);
+    final filterChanged = _cachedQuery != _query || _cachedFilter != _filter;
+    if (nodesChanged) {
+      _cachedProgressMap = project.computeAllTaskProgress();
+    }
+    if (nodesChanged || filterChanged) {
+      _cachedRows = _buildRows(project);
+      _cachedProjectId = project.id;
+      _cachedSheetId = project.activeSheetId;
+      _cachedNodes = project.nodes;
+      _cachedQuery = _query;
+      _cachedFilter = _filter;
+    }
+    return _cachedRows;
+  }
+
+  double _estimateRowTopOffset(
+    List<_OutlineEditorRowData> rows,
+    int targetIndex, {
+    required bool isTouch,
+    required bool isFiltering,
+  }) {
+    var offset = 10.0; // ListView top padding
+    final baseHeight = isTouch ? 46.0 : 36.0;
+    for (var i = 0; i < targetIndex; i++) {
+      final row = rows[i];
+      var h = row.node.isRoot ? baseHeight + 6.0 : baseHeight;
+      if (isFiltering &&
+          row.parentTitle != null &&
+          row.parentTitle!.isNotEmpty) {
+        h += 16.0;
+      }
+      final expanded = _expandedNoteNodeIds.contains(row.node.id);
+      if (expanded) {
+        h += 88.0;
+      } else if (row.node.hasNote) {
+        h += 20.0;
+      }
+      offset += h;
+    }
+    return offset;
+  }
+
   void _scrollRowIntoView(String nodeId) {
+    final epoch = ++_scrollRequestEpoch;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final rowCtx = _rowKeys[nodeId]?.currentContext;
-      if (rowCtx == null) return;
+      _performScrollRowIntoView(nodeId, epoch, remainingRefinements: 3);
+    });
+  }
+
+  void _performScrollRowIntoView(
+    String nodeId,
+    int epoch, {
+    required int remainingRefinements,
+  }) {
+    if (!mounted || epoch != _scrollRequestEpoch) return;
+
+    final mountedEntry = _mountedRows[nodeId];
+    if (mountedEntry != null && mountedEntry.context.mounted) {
       unawaited(
         Scrollable.ensureVisible(
-          rowCtx,
+          mountedEntry.context,
           duration: const Duration(milliseconds: 160),
           curve: Curves.easeOutCubic,
           alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
         ),
       );
-    });
+      return;
+    }
+
+    if (!widget.scrollController.hasClients) return;
+    final project = widget.controller.activeProject;
+    if (project == null) return;
+    final rows = _ensureRowsCache(project);
+    final targetIndex = rows.indexWhere((r) => r.node.id == nodeId);
+    if (targetIndex < 0) return;
+
+    final position = widget.scrollController.position;
+    final isTouch =
+        AetherTheme.metricsOf(context).density == AetherDensity.touch;
+    final isFiltering =
+        _query.trim().isNotEmpty || _filter != _OutlineEditorFilter.all;
+
+    double targetOffset;
+    if (remainingRefinements == 3 || _mountedRows.isEmpty) {
+      final estimatedTop = _estimateRowTopOffset(
+        rows,
+        targetIndex,
+        isTouch: isTouch,
+        isFiltering: isFiltering,
+      );
+      targetOffset = estimatedTop - position.viewportDimension * 0.35;
+    } else {
+      var minIdx = rows.length;
+      var maxIdx = -1;
+      for (final entry in _mountedRows.values) {
+        if (!entry.context.mounted) continue;
+        if (entry.index < minIdx) minIdx = entry.index;
+        if (entry.index > maxIdx) maxIdx = entry.index;
+      }
+      final avgRowHeight = isTouch ? 46.0 : 36.0;
+      if (maxIdx >= 0 && targetIndex > maxIdx) {
+        targetOffset = position.pixels +
+            (targetIndex - maxIdx) * avgRowHeight +
+            position.viewportDimension * 0.25;
+      } else if (minIdx < rows.length && targetIndex < minIdx) {
+        targetOffset = position.pixels -
+            (minIdx - targetIndex) * avgRowHeight -
+            position.viewportDimension * 0.25;
+      } else {
+        return;
+      }
+    }
+
+    final clamped = targetOffset.clamp(
+      position.minScrollExtent,
+      position.maxScrollExtent,
+    );
+    if ((clamped - position.pixels).abs() > 0.5) {
+      widget.scrollController.jumpTo(clamped);
+    } else if (remainingRefinements <= 0) {
+      return;
+    }
+
+    if (remainingRefinements > 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _performScrollRowIntoView(
+          nodeId,
+          epoch,
+          remainingRefinements: remainingRefinements - 1,
+        );
+      });
+    }
   }
 
   void _requestFocusForNode(String nodeId, {bool selectAll = false}) {
@@ -297,6 +492,7 @@ class _BidirectionalOutlineEditorState
 
   @override
   Widget build(BuildContext context) {
+    widget.onDebugBuild?.call();
     final colors = AetherTheme.colorsOf(context);
     final scheme = colors.scheme;
     final ctrl = widget.controller;
@@ -308,15 +504,12 @@ class _BidirectionalOutlineEditorState
       );
     }
 
-    final rows = _buildRows(project);
-    final progressMap = project.computeAllTaskProgress();
+    final rows = _ensureRowsCache(project);
+    final progressMap = _cachedProgressMap;
     final isFiltering =
         _query.trim().isNotEmpty || _filter != _OutlineEditorFilter.all;
     final isTouch =
         AetherTheme.metricsOf(context).density == AetherDensity.touch;
-
-    // 清理已删除节点的 rowKey，避免长期编辑后残留。
-    _rowKeys.removeWhere((id, _) => !project.nodes.containsKey(id));
 
     return FocusScope(
       node: widget.focusScopeNode,
@@ -378,12 +571,6 @@ class _BidirectionalOutlineEditorState
                             itemBuilder: (context, index) {
                               final row = rows[index];
                               final node = row.node;
-                              final rowKey = _rowKeys.putIfAbsent(
-                                node.id,
-                                () => GlobalKey(
-                                  debugLabel: 'outline_row_${node.id}',
-                                ),
-                              );
                               final isSelected = ctrl.isNodeSelected(node.id);
                               final accent = NodePalette.resolveBranchColor(
                                 project,
@@ -400,48 +587,48 @@ class _BidirectionalOutlineEditorState
                                   ? _focusRequestEpoch
                                   : 0;
 
-                              return KeyedSubtree(
-                                key: rowKey,
-                                child: _BidirectionalOutlineRow(
-                                  key: ValueKey('outline_row_${node.id}'),
-                                  controller: ctrl,
-                                  project: project,
-                                  node: node,
-                                  depth: row.depth,
-                                  indent: indent,
-                                  accent: accent,
-                                  isSelected: isSelected,
-                                  isFloating: row.isFloating,
-                                  isFiltering: isFiltering,
-                                  parentBreadcrumb:
-                                      isFiltering ? row.parentTitle : null,
-                                  progress: progress,
-                                  isNoteExpanded: isNoteExpanded,
-                                  focusEpoch: focusEpoch,
-                                  selectAllOnFocus: _pendingSelectAll,
-                                  onFocusConsumed: () {
-                                    if (_pendingFocusNodeId == node.id) {
-                                      _pendingFocusNodeId = null;
-                                      _pendingSelectAll = false;
-                                    }
-                                  },
-                                  onSelect: () => _selectAndSyncNode(node.id),
-                                  onAddSibling: () =>
-                                      _handleAddSibling(node.id),
-                                  onAddChild: () => _handleAddChild(node.id),
-                                  onIndent: () => _handleIndentNode(node.id),
-                                  onOutdent: () => _handleOutdentNode(node.id),
-                                  onReorder: (delta) =>
-                                      _handleReorderNode(node.id, delta),
-                                  onMoveVertical: (delta) =>
-                                      _handleMoveFocusVertical(
-                                    rows,
-                                    node.id,
-                                    delta,
-                                  ),
-                                  onToggleNoteExpanded: () =>
-                                      _toggleInlineNote(node.id),
+                              return _BidirectionalOutlineRow(
+                                key: ValueKey('outline_row_${node.id}'),
+                                controller: ctrl,
+                                project: project,
+                                node: node,
+                                rowIndex: index,
+                                depth: row.depth,
+                                indent: indent,
+                                accent: accent,
+                                isSelected: isSelected,
+                                isFloating: row.isFloating,
+                                isFiltering: isFiltering,
+                                parentBreadcrumb:
+                                    isFiltering ? row.parentTitle : null,
+                                progress: progress,
+                                isNoteExpanded: isNoteExpanded,
+                                focusEpoch: focusEpoch,
+                                selectAllOnFocus: _pendingSelectAll,
+                                onRowMounted: _registerMountedRow,
+                                onRowUnmounted: _unregisterMountedRow,
+                                onFocusConsumed: () {
+                                  if (_pendingFocusNodeId == node.id) {
+                                    _pendingFocusNodeId = null;
+                                    _pendingSelectAll = false;
+                                  }
+                                },
+                                onSelect: () => _selectAndSyncNode(node.id),
+                                onAddSibling: () =>
+                                    _handleAddSibling(node.id),
+                                onAddChild: () => _handleAddChild(node.id),
+                                onIndent: () => _handleIndentNode(node.id),
+                                onOutdent: () => _handleOutdentNode(node.id),
+                                onReorder: (delta) =>
+                                    _handleReorderNode(node.id, delta),
+                                onMoveVertical: (delta) =>
+                                    _handleMoveFocusVertical(
+                                  rows,
+                                  node.id,
+                                  delta,
                                 ),
+                                onToggleNoteExpanded: () =>
+                                    _toggleInlineNote(node.id),
                               );
                             },
                           ),
@@ -584,6 +771,7 @@ class _BidirectionalOutlineRow extends StatefulWidget {
     required this.controller,
     required this.project,
     required this.node,
+    required this.rowIndex,
     required this.depth,
     required this.indent,
     required this.accent,
@@ -595,6 +783,8 @@ class _BidirectionalOutlineRow extends StatefulWidget {
     required this.isNoteExpanded,
     required this.focusEpoch,
     required this.selectAllOnFocus,
+    required this.onRowMounted,
+    required this.onRowUnmounted,
     required this.onFocusConsumed,
     required this.onSelect,
     required this.onAddSibling,
@@ -609,6 +799,7 @@ class _BidirectionalOutlineRow extends StatefulWidget {
   final MindMapController controller;
   final MindMapProject project;
   final MindNode node;
+  final int rowIndex;
   final int depth;
   final double indent;
   final Color accent;
@@ -620,6 +811,9 @@ class _BidirectionalOutlineRow extends StatefulWidget {
   final bool isNoteExpanded;
   final int focusEpoch;
   final bool selectAllOnFocus;
+  final void Function(String nodeId, BuildContext context, int index)
+      onRowMounted;
+  final void Function(String nodeId, BuildContext context) onRowUnmounted;
   final VoidCallback onFocusConsumed;
   final VoidCallback onSelect;
   final VoidCallback onAddSibling;
@@ -635,21 +829,32 @@ class _BidirectionalOutlineRow extends StatefulWidget {
       _BidirectionalOutlineRowState();
 }
 
-class _BidirectionalOutlineRowState extends State<_BidirectionalOutlineRow> {
+class _BidirectionalOutlineRowState extends State<_BidirectionalOutlineRow>
+    with AutomaticKeepAliveClientMixin<_BidirectionalOutlineRow> {
   late final TextEditingController _titleController;
   late final FocusNode _titleFocusNode;
   late final TextEditingController _noteController;
   late final FocusNode _noteFocusNode;
 
+  late String _boundProjectId;
+  late String _boundSheetId;
+  late String _boundNodeId;
   late String _lastSyncedTitle;
   late String _lastSyncedNote;
   int _lastHandledFocusEpoch = 0;
+  bool _keepAlive = false;
   bool _hovered = false;
   DropZone? _activeDropZone;
 
   @override
+  bool get wantKeepAlive => _keepAlive;
+
+  @override
   void initState() {
     super.initState();
+    _boundProjectId = widget.project.id;
+    _boundSheetId = widget.project.activeSheetId;
+    _boundNodeId = widget.node.id;
     _lastSyncedTitle = widget.node.title;
     _lastSyncedNote = widget.node.note;
     _titleController = TextEditingController(text: widget.node.title);
@@ -663,30 +868,55 @@ class _BidirectionalOutlineRowState extends State<_BidirectionalOutlineRow> {
       onKeyEvent: _handleNoteKeyEvent,
     )..addListener(_onNoteFocusChanged);
 
+    widget.onRowMounted(_boundNodeId, context, widget.rowIndex);
     _maybeConsumeFocusRequest();
   }
 
   @override
   void didUpdateWidget(covariant _BidirectionalOutlineRow oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.node.title != _lastSyncedTitle) {
+    final canvasOrNodeChanged = widget.project.id != _boundProjectId ||
+        widget.project.activeSheetId != _boundSheetId ||
+        widget.node.id != _boundNodeId;
+    if (canvasOrNodeChanged) {
+      if (_boundNodeId != widget.node.id) {
+        widget.onRowUnmounted(_boundNodeId, context);
+      }
+      _boundProjectId = widget.project.id;
+      _boundSheetId = widget.project.activeSheetId;
+      _boundNodeId = widget.node.id;
       _lastSyncedTitle = widget.node.title;
-      if (_titleController.text != widget.node.title) {
-        _titleController.value = TextEditingValue(
-          text: widget.node.title,
-          selection: TextSelection.collapsed(offset: widget.node.title.length),
-        );
-      }
-    }
-    if (widget.node.note != _lastSyncedNote) {
       _lastSyncedNote = widget.node.note;
-      if (_noteController.text != widget.node.note) {
-        _noteController.value = TextEditingValue(
-          text: widget.node.note,
-          selection: TextSelection.collapsed(offset: widget.node.note.length),
-        );
+      _titleController.value = TextEditingValue(
+        text: widget.node.title,
+        selection: TextSelection.collapsed(offset: widget.node.title.length),
+      );
+      _noteController.value = TextEditingValue(
+        text: widget.node.note,
+        selection: TextSelection.collapsed(offset: widget.node.note.length),
+      );
+    } else {
+      if (widget.node.title != _lastSyncedTitle) {
+        _lastSyncedTitle = widget.node.title;
+        if (_titleController.text != widget.node.title) {
+          _titleController.value = TextEditingValue(
+            text: widget.node.title,
+            selection:
+                TextSelection.collapsed(offset: widget.node.title.length),
+          );
+        }
+      }
+      if (widget.node.note != _lastSyncedNote) {
+        _lastSyncedNote = widget.node.note;
+        if (_noteController.text != widget.node.note) {
+          _noteController.value = TextEditingValue(
+            text: widget.node.note,
+            selection: TextSelection.collapsed(offset: widget.node.note.length),
+          );
+        }
       }
     }
+    widget.onRowMounted(_boundNodeId, context, widget.rowIndex);
     _maybeConsumeFocusRequest();
   }
 
@@ -714,8 +944,7 @@ class _BidirectionalOutlineRowState extends State<_BidirectionalOutlineRow> {
 
   @override
   void dispose() {
-    _commitTitleIfDirty(notifyEvenIfUnmounted: false);
-    _commitNoteIfDirty(notifyEvenIfUnmounted: false);
+    widget.onRowUnmounted(_boundNodeId, context);
     _titleFocusNode.removeListener(_onTitleFocusChanged);
     _noteFocusNode.removeListener(_onNoteFocusChanged);
     _titleFocusNode.dispose();
@@ -725,47 +954,103 @@ class _BidirectionalOutlineRowState extends State<_BidirectionalOutlineRow> {
     super.dispose();
   }
 
+  void _syncKeepAlive() {
+    final next = _titleFocusNode.hasFocus || _noteFocusNode.hasFocus;
+    if (next != _keepAlive) {
+      _keepAlive = next;
+      updateKeepAlive();
+    }
+  }
+
   void _onTitleFocusChanged() {
+    if (!mounted) return;
     if (_titleFocusNode.hasFocus) {
       widget.onSelect();
     } else {
       _commitTitleIfDirty();
     }
+    _syncKeepAlive();
     if (mounted) setState(() {});
   }
 
   void _onNoteFocusChanged() {
+    if (!mounted) return;
     if (_noteFocusNode.hasFocus) {
       widget.onSelect();
     } else {
       _commitNoteIfDirty();
     }
+    _syncKeepAlive();
     if (mounted) setState(() {});
   }
 
-  void _commitTitleIfDirty({bool notifyEvenIfUnmounted = true}) {
+  bool get _canWriteToBoundNode {
+    if (!mounted) return false;
+    final active = widget.controller.activeProject;
+    if (active == null) return false;
+    return active.id == _boundProjectId &&
+        active.activeSheetId == _boundSheetId &&
+        active.nodes.containsKey(_boundNodeId);
+  }
+
+  void _commitTitleIfDirty() {
+    if (!_canWriteToBoundNode) return;
+    final currentNode = widget.controller.activeProject!.nodes[_boundNodeId]!;
     final raw = _titleController.text;
     final trimmed = raw.trim();
     if (trimmed.isEmpty) {
-      if (notifyEvenIfUnmounted && _titleController.text != widget.node.title) {
-        _titleController.text = widget.node.title;
+      if (_titleController.text != currentNode.title) {
+        _titleController.text = currentNode.title;
       }
       return;
     }
-    if (trimmed == widget.node.title) return;
+    if (trimmed == currentNode.title) return;
     _lastSyncedTitle = trimmed;
-    widget.controller.renameNode(widget.node.id, trimmed);
+    widget.controller.renameNode(_boundNodeId, trimmed);
   }
 
-  void _commitNoteIfDirty({bool notifyEvenIfUnmounted = true}) {
+  void _commitNoteIfDirty() {
+    if (!_canWriteToBoundNode) return;
+    final currentNode = widget.controller.activeProject!.nodes[_boundNodeId]!;
     final nextNote = _noteController.text;
-    if (nextNote == widget.node.note) return;
+    if (nextNote == currentNode.note) return;
     _lastSyncedNote = nextNote;
     widget.controller.updateNodeDetails(
-      nodeId: widget.node.id,
+      nodeId: _boundNodeId,
       note: nextNote,
-      dueDate: widget.node.dueDate,
+      dueDate: currentNode.dueDate,
     );
+  }
+
+  void _syncTextControllersFromActiveNode() {
+    final active = widget.controller.activeProject;
+    if (active == null ||
+        active.id != _boundProjectId ||
+        active.activeSheetId != _boundSheetId) {
+      return;
+    }
+    final latest = active.nodes[_boundNodeId];
+    if (latest == null) return;
+    _lastSyncedTitle = latest.title;
+    if (_titleController.text != latest.title) {
+      _titleController.value = TextEditingValue(
+        text: latest.title,
+        selection: TextSelection.collapsed(offset: latest.title.length),
+      );
+    }
+    _lastSyncedNote = latest.note;
+    if (_noteController.text != latest.note) {
+      _noteController.value = TextEditingValue(
+        text: latest.note,
+        selection: TextSelection.collapsed(offset: latest.note.length),
+      );
+    }
+  }
+
+  void _performRedo() {
+    if (!widget.controller.canRedo) return;
+    widget.controller.redo();
+    _syncTextControllersFromActiveNode();
   }
 
   bool get _isComposingTitle {
@@ -787,23 +1072,18 @@ class _BidirectionalOutlineRowState extends State<_BidirectionalOutlineRow> {
     if (isPrimaryMod && !isAlt) {
       if (key == LogicalKeyboardKey.keyZ) {
         if (isShift) {
-          _commitTitleIfDirty();
-          if (widget.controller.canRedo) {
-            widget.controller.redo();
-          }
+          _performRedo();
         } else {
           _commitTitleIfDirty();
           if (widget.controller.canUndo) {
             widget.controller.undo();
+            _syncTextControllersFromActiveNode();
           }
         }
         return KeyEventResult.handled;
       }
       if (key == LogicalKeyboardKey.keyY) {
-        _commitTitleIfDirty();
-        if (widget.controller.canRedo) {
-          widget.controller.redo();
-        }
+        _performRedo();
         return KeyEventResult.handled;
       }
     }
@@ -887,17 +1167,19 @@ class _BidirectionalOutlineRowState extends State<_BidirectionalOutlineRow> {
     }
     if (isPrimaryMod && !hw.isAltPressed) {
       if (key == LogicalKeyboardKey.keyZ) {
-        _commitNoteIfDirty();
         if (hw.isShiftPressed) {
-          if (widget.controller.canRedo) widget.controller.redo();
+          _performRedo();
         } else {
-          if (widget.controller.canUndo) widget.controller.undo();
+          _commitNoteIfDirty();
+          if (widget.controller.canUndo) {
+            widget.controller.undo();
+            _syncTextControllersFromActiveNode();
+          }
         }
         return KeyEventResult.handled;
       }
       if (key == LogicalKeyboardKey.keyY) {
-        _commitNoteIfDirty();
-        if (widget.controller.canRedo) widget.controller.redo();
+        _performRedo();
         return KeyEventResult.handled;
       }
     }
@@ -932,6 +1214,7 @@ class _BidirectionalOutlineRowState extends State<_BidirectionalOutlineRow> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final colors = AetherTheme.colorsOf(context);
     final scheme = colors.scheme;
     final isTouch =

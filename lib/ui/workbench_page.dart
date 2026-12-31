@@ -902,6 +902,9 @@ class _WorkbenchPageState extends State<WorkbenchPage>
 
   void _setViewMode(WorkbenchViewMode mode) {
     if (_viewMode == mode) return;
+    if (mode == WorkbenchViewMode.canvas && _outlineFocusScopeNode.hasFocus) {
+      _outlineFocusScopeNode.unfocus();
+    }
     if (mode != WorkbenchViewMode.canvas && widget.controller.isEditing) {
       widget.controller.stopEditing();
     }
@@ -1002,7 +1005,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                 final nextW =
                     (outlineW + details.delta.dx).clamp(minPaneWidth, maxOutlineW);
                 final nextRatio = (nextW / usableW).clamp(0.22, 0.72);
-                if ((nextRatio - _splitRatio).abs() > 0.001) {
+                if (nextRatio != _splitRatio) {
                   setState(() => _splitRatio = nextRatio);
                 }
               },
