@@ -71,6 +71,7 @@ class LayoutResult {
     required this.taskProgressMap,
     required this.numberLabels,
     this.branchSides = const <String, int>{},
+    this.wrappedFooterNodeIds = const <String>{},
   });
 
   final Map<String, Rect> nodeRects;
@@ -81,6 +82,7 @@ class LayoutResult {
   final Map<String, TaskProgress> taskProgressMap;
   final Map<String, String> numberLabels;
   final Map<String, int> branchSides;
+  final Set<String> wrappedFooterNodeIds;
 
   static const LayoutResult empty = LayoutResult(
     nodeRects: <String, Rect>{},
@@ -91,6 +93,7 @@ class LayoutResult {
     taskProgressMap: <String, TaskProgress>{},
     numberLabels: <String, String>{},
     branchSides: <String, int>{},
+    wrappedFooterNodeIds: <String>{},
   );
 }
 
@@ -282,8 +285,13 @@ class TreeLayoutEngine {
   static const int _maxSolverIterations = 28;
   static const int _escapeIterationThreshold = 14;
   static const int _maxNodeSizeCacheEntries = 2048;
-  static final LinkedHashMap<_NodeSizeCacheKey, Size> _nodeSizeCache =
-      LinkedHashMap<_NodeSizeCacheKey, Size>();
+  static const int _maxFooterMetaCacheEntries = 512;
+  static final LinkedHashMap<_NodeSizeCacheKey, ({Size size, bool wrapFooterMeta})>
+      _nodeSizeCache =
+      LinkedHashMap<_NodeSizeCacheKey, ({Size size, bool wrapFooterMeta})>();
+  static final LinkedHashMap<_FooterMetaCacheKey, NodeFooterMetaMetrics>
+      _footerMetaCache =
+      LinkedHashMap<_FooterMetaCacheKey, NodeFooterMetaMetrics>();
 
   /// 节点下方独立悬浮 Harness 胶囊预留的垂直空间（6px 间距 + 22px 胶囊高度）。
   static const double harnessCapsuleReserve = 28.0;
@@ -313,6 +321,7 @@ class TreeLayoutEngine {
 
     final progressMap = project.computeAllTaskProgress();
     final sizes = <String, Size>{};
+    final wrappedFooterNodeIds = <String>{};
     final depths = <String, int>{};
     final visibleChildrenMap = <String, List<String>>{};
     final numberLabels = <String, String>{};
@@ -345,7 +354,7 @@ class TreeLayoutEngine {
       }
 
       final progress = progressMap[nodeId] ?? TaskProgress.empty;
-      sizes[nodeId] = computeNodeSize(
+      final metrics = _computeNodeMetrics(
         node,
         progress,
         isRoot: depth == 0,
@@ -353,6 +362,10 @@ class TreeLayoutEngine {
         numberLabel: numberLabels[nodeId],
         textScaler: textScaler,
       );
+      sizes[nodeId] = metrics.size;
+      if (metrics.wrapFooterMeta) {
+        wrappedFooterNodeIds.add(nodeId);
+      }
 
       for (final cid in visibleChildren) {
         measureSizes(cid, depth + 1);
@@ -837,6 +850,7 @@ class TreeLayoutEngine {
       taskProgressMap: progressMap,
       numberLabels: numberLabels,
       branchSides: branchSide,
+      wrappedFooterNodeIds: wrappedFooterNodeIds,
     );
   }
 
@@ -1280,13 +1294,41 @@ class TreeLayoutEngine {
     String? fontFamily,
     List<String>? fontFamilyFallback,
   }) {
+    if (!progress.hasTasks &&
+        !hasNote &&
+        attachmentCount <= 0 &&
+        customPropCount <= 0 &&
+        dueDate == null) {
+      return NodeFooterMetaMetrics.empty;
+    }
+
+    final taskLabel =
+        progress.hasTasks ? '${progress.done}/${progress.total}' : '';
+    final dueLabel = dueDate != null
+        ? (dueDate.length >= 10 ? dueDate.substring(5, 10) : dueDate)
+        : '';
+    final cacheKey = _FooterMetaCacheKey(
+      taskLabel: taskLabel,
+      hasNote: hasNote,
+      attachmentCount: attachmentCount,
+      customPropCount: customPropCount,
+      dueLabel: dueLabel,
+      textScaler: textScaler,
+      fontFamily: fontFamily,
+    );
+    final cached = _footerMetaCache.remove(cacheKey);
+    if (cached != null) {
+      _footerMetaCache[cacheKey] = cached;
+      return cached;
+    }
+
     final itemWidths = <double>[];
     var singleRowW = 0.0;
     var rowHeight = 0.0;
 
     if (progress.hasTasks) {
       final s = _measureText(
-        '${progress.done}/${progress.total}',
+        taskLabel,
         fontSize: 10.5,
         fontWeight: FontWeight.w600,
         fontFamily: fontFamily,
@@ -1339,9 +1381,8 @@ class TreeLayoutEngine {
     }
 
     if (dueDate != null) {
-      final label = dueDate.length >= 10 ? dueDate.substring(5, 10) : dueDate;
       final s = _measureText(
-        label,
+        dueLabel,
         fontSize: 10.0,
         fontFamily: fontFamily,
         fontFamilyFallback: fontFamilyFallback,
@@ -1358,14 +1399,36 @@ class TreeLayoutEngine {
       return NodeFooterMetaMetrics.empty;
     }
 
-    return NodeFooterMetaMetrics(
+    final result = NodeFooterMetaMetrics(
       itemWidths: itemWidths,
       singleRowWidth: singleRowW + 6.0,
       rowHeight: rowHeight,
     );
+    if (_footerMetaCache.length >= _maxFooterMetaCacheEntries) {
+      _footerMetaCache.remove(_footerMetaCache.keys.first);
+    }
+    _footerMetaCache[cacheKey] = result;
+    return result;
   }
 
   Size computeNodeSize(
+    MindNode node,
+    TaskProgress progress, {
+    required bool isRoot,
+    CanvasStyle canvasStyle = const CanvasStyle(),
+    String? numberLabel,
+    TextScaler textScaler = TextScaler.noScaling,
+  }) =>
+      _computeNodeMetrics(
+        node,
+        progress,
+        isRoot: isRoot,
+        canvasStyle: canvasStyle,
+        numberLabel: numberLabel,
+        textScaler: textScaler,
+      ).size;
+
+  ({Size size, bool wrapFooterMeta}) _computeNodeMetrics(
     MindNode node,
     TaskProgress progress, {
     required bool isRoot,
@@ -1459,7 +1522,7 @@ class TreeLayoutEngine {
       return cached;
     }
 
-    final result = _computeNodeSizeUncached(
+    final result = _computeNodeMetricsUncached(
       node,
       progress: progress,
       hasHarness: hasHarness,
@@ -1478,7 +1541,7 @@ class TreeLayoutEngine {
     return result;
   }
 
-  Size _computeNodeSizeUncached(
+  ({Size size, bool wrapFooterMeta}) _computeNodeMetricsUncached(
     MindNode node, {
     required TaskProgress progress,
     required bool hasHarness,
@@ -1520,12 +1583,12 @@ class TreeLayoutEngine {
       ).height;
     }
 
+    var richFooterWrapped = false;
     double richFooterHeight(double innerContentW) {
       if (!hasFooterMeta) return 0.0;
-      return math.max(
-        24.0,
-        footerMeta.heightForWidth(math.max(48.0, innerContentW - 24.0)),
-      );
+      final footerInnerW = math.max(48.0, innerContentW - 24.0);
+      richFooterWrapped = !footerMeta.fitsSingleRow(footerInnerW);
+      return math.max(24.0, footerMeta.heightForWidth(footerInnerW));
     }
 
     double applyAutoRichFooterWidth(
@@ -1538,7 +1601,7 @@ class TreeLayoutEngine {
       return math.max(baseWidth, needed).clamp(baseWidth, maxWidth).toDouble();
     }
 
-    Size finishRichCard(
+    ({Size size, bool wrapFooterMeta}) finishRichCard(
       double innerW,
       double innerH, {
       double? fixedOuterW,
@@ -1546,7 +1609,10 @@ class TreeLayoutEngine {
       if (fixedOuterW != null) {
         final outerW = hasHarness ? math.max(fixedOuterW, 212.0) : fixedOuterW;
         final outerH = NodeShapeGeometry.expandHeight(shape, innerH);
-        return Size(outerW, outerH + harnessReserve);
+        return (
+          size: Size(outerW, outerH + harnessReserve),
+          wrapFooterMeta: richFooterWrapped,
+        );
       }
       final expanded = NodeShapeGeometry.expandSize(
         shape,
@@ -1555,7 +1621,10 @@ class TreeLayoutEngine {
       );
       final outerW =
           hasHarness ? math.max(expanded.width, 212.0) : expanded.width;
-      return Size(outerW, expanded.height + harnessReserve);
+      return (
+        size: Size(outerW, expanded.height + harnessReserve),
+        wrapFooterMeta: richFooterWrapped,
+      );
     }
 
     double richNoteContainerWidth(double baseW, {double? fixedOuterW}) {
@@ -2027,10 +2096,6 @@ class TreeLayoutEngine {
         titleIconChrome +=
             numberLabel.length * (textScaler.scale(fontSize) * 0.62) + 8.0;
       }
-      final footerH = math.max(
-        24.0,
-        footerMeta.rowHeight + NodeFooterMetaMetrics.topGap + 2.0,
-      );
       const bottomGap = 5.0;
       final capChordRatio = NodeShapeGeometry.ellipseChordRatio(
         NodeShapeGeometry.ellipseBandedCapRatio,
@@ -2043,6 +2108,10 @@ class TreeLayoutEngine {
         );
         final aIn = math.max(16.0, fixedOuterWidth / 2 - effRim);
         final titleCapW = math.max(48.0, 2.0 * aIn * capChordRatio);
+        final footerH = hasFooterMeta
+            ? math.max(24.0, footerMeta.heightForWidth(titleCapW))
+            : 24.0;
+        final wrapFooter = hasFooterMeta && !footerMeta.fitsSingleRow(titleCapW);
         final measuredTitle = measureNodeMarkdown(
           node.title,
           maxTextWidth: math.max(40.0, titleCapW - titleIconChrome - widthSafety),
@@ -2085,9 +2154,18 @@ class TreeLayoutEngine {
               ) /
               (2.0 * m.aIn);
         }
-        return Size(fixedOuterWidth, outerH + harnessReserve);
+        return (
+          size: Size(fixedOuterWidth, outerH + harnessReserve),
+          wrapFooterMeta: wrapFooter,
+        );
       }
 
+      final footerH = hasFooterMeta
+          ? math.max(
+              24.0,
+              footerMeta.rowHeight + NodeFooterMetaMetrics.topGap + 2.0,
+            )
+          : 24.0;
       final widthTier = node.style.widthTier ?? NodeWidthTier.standard;
       final minWidth = switch (widthTier) {
         NodeWidthTier.compact => isRoot ? 156.0 : 128.0,
@@ -2160,11 +2238,18 @@ class TreeLayoutEngine {
           (measuredTitle.width + titleIconChrome + widthSafety) /
                   capChordRatio +
               NodeShapeGeometry.ellipseBandedRim * 2;
+      final outerWForFooter = hasFooterMeta
+          ? (footerMeta.singleRowWidth + 4.0) / capChordRatio +
+              NodeShapeGeometry.ellipseBandedRim * 2
+          : 0.0;
       final outerW = math.max(
-        math.max(outerWForNote, outerWForTitle),
+        math.max(math.max(outerWForNote, outerWForTitle), outerWForFooter),
         hasHarness ? 212.0 : 180.0,
       );
-      return Size(outerW, outerH + harnessReserve);
+      return (
+        size: Size(outerW, outerH + harnessReserve),
+        wrapFooterMeta: false,
+      );
     }
 
     if (fixedOuterWidth != null) {
@@ -2204,7 +2289,10 @@ class TreeLayoutEngine {
       final innerHeight =
           math.max(minInnerCardHeight, measured.height + baseVerticalChrome);
       final outerHeight = NodeShapeGeometry.expandHeight(shape, innerHeight);
-      return Size(fixedOuterWidth, outerHeight + harnessReserve);
+      return (
+        size: Size(fixedOuterWidth, outerHeight + harnessReserve),
+        wrapFooterMeta: hasFooterMeta && !footerMeta.fitsSingleRow(footerInnerW),
+      );
     }
 
     final widthTier = node.style.widthTier ?? NodeWidthTier.standard;
@@ -2297,8 +2385,54 @@ class TreeLayoutEngine {
         hasHarness ? math.max(expanded.width, 212.0) : expanded.width;
     final totalHeight = expanded.height + harnessReserve;
 
-    return Size(outerWidth, totalHeight);
+    return (
+      size: Size(outerWidth, totalHeight),
+      wrapFooterMeta: hasFooterMeta && !footerMeta.fitsSingleRow(footerInnerW),
+    );
   }
+}
+
+class _FooterMetaCacheKey {
+  const _FooterMetaCacheKey({
+    required this.taskLabel,
+    required this.hasNote,
+    required this.attachmentCount,
+    required this.customPropCount,
+    required this.dueLabel,
+    required this.textScaler,
+    required this.fontFamily,
+  });
+
+  final String taskLabel;
+  final bool hasNote;
+  final int attachmentCount;
+  final int customPropCount;
+  final String dueLabel;
+  final TextScaler textScaler;
+  final String? fontFamily;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _FooterMetaCacheKey &&
+          taskLabel == other.taskLabel &&
+          hasNote == other.hasNote &&
+          attachmentCount == other.attachmentCount &&
+          customPropCount == other.customPropCount &&
+          dueLabel == other.dueLabel &&
+          textScaler == other.textScaler &&
+          fontFamily == other.fontFamily;
+
+  @override
+  int get hashCode => Object.hash(
+        taskLabel,
+        hasNote,
+        attachmentCount,
+        customPropCount,
+        dueLabel,
+        textScaler,
+        fontFamily,
+      );
 }
 
 /// 节点底部元信息行（任务进度、备注按钮、附件、自定义属性、截止日期）的精确测量结果。
@@ -2326,7 +2460,7 @@ class NodeFooterMetaMetrics {
   bool get isEmpty => itemWidths.isEmpty;
 
   bool fitsSingleRow(double innerWidth) =>
-      isEmpty || singleRowWidth <= innerWidth;
+      isEmpty || singleRowWidth <= innerWidth + 0.01;
 
   /// 计算给定内容宽度下底部元信息区所需的总垂直高度（含顶部 5px 间距）。
   double heightForWidth(double innerWidth) {

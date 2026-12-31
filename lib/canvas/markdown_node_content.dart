@@ -1540,14 +1540,19 @@ TextSpan _buildInlineSpan(
         if (seg.math)
           WidgetSpan(
             alignment: PlaceholderAlignment.middle,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 1.5),
-              child: MathFormulaWidget(
-                source: seg.text,
-                baseStyle: baseStyle.copyWith(
-                  color: seg.linkUrl != null ? linkColor : baseStyle.color,
+            child: MediaQuery.withNoTextScaling(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 1.5),
+                  child: MathFormulaWidget(
+                    source: seg.text,
+                    baseStyle: baseStyle.copyWith(
+                      color: seg.linkUrl != null ? linkColor : baseStyle.color,
+                    ),
+                    displayMode: false,
+                  ),
                 ),
-                displayMode: false,
               ),
             ),
           )
@@ -1588,9 +1593,14 @@ TextSpan _buildInlineSpan(
 
 List<PlaceholderDimensions> _buildPlaceholderDimensions(
   List<MdInlineSegment> segments,
-  TextStyle baseStyle,
-) {
+  TextStyle baseStyle, {
+  TextScaler textScaler = TextScaler.noScaling,
+}) {
   final dims = <PlaceholderDimensions>[];
+  final baseFs = baseStyle.fontSize ?? 14.0;
+  final scale = (textScaler == TextScaler.noScaling || baseFs <= 0)
+      ? 1.0
+      : textScaler.scale(baseFs) / baseFs;
   for (final seg in segments) {
     if (!seg.math) continue;
     final sz = measureMathFormula(
@@ -1600,7 +1610,7 @@ List<PlaceholderDimensions> _buildPlaceholderDimensions(
     );
     dims.add(
       PlaceholderDimensions(
-        size: Size(sz.width + 3.0, sz.height),
+        size: Size((sz.width + 3.0) * scale, sz.height * scale),
         alignment: PlaceholderAlignment.middle,
       ),
     );
@@ -1684,6 +1694,7 @@ Size _measureBlocks(
         expr,
         baseStyle: baseStyle,
         displayMode: true,
+        textScaler: textScaler,
       );
       maxWidth = math.max(maxWidth, math.min(safeMaxW, sz.width + 16.0));
       totalHeight += sz.height + 14.0;
@@ -1719,17 +1730,26 @@ Size _measureBlocks(
               textScaler: textScaler,
             )
           : () {
+              final quoteStyle = baseStyle.copyWith(fontStyle: FontStyle.italic);
               final tp = TextPainter(
                 text: _buildInlineSpan(
                   block.segments,
-                  baseStyle: baseStyle.copyWith(fontStyle: FontStyle.italic),
+                  baseStyle: quoteStyle,
                   accentColor: Colors.blue,
                   isInverted: false,
                 ),
                 textDirection: TextDirection.ltr,
                 textAlign: textAlign,
                 textScaler: textScaler,
-              )..layout(maxWidth: innerMaxW);
+              )
+                ..setPlaceholderDimensions(
+                  _buildPlaceholderDimensions(
+                    block.segments,
+                    quoteStyle,
+                    textScaler: textScaler,
+                  ),
+                )
+                ..layout(maxWidth: innerMaxW);
               final s = Size(tp.width, tp.height);
               tp.dispose();
               return s;
@@ -1762,7 +1782,11 @@ Size _measureBlocks(
           textScaler: textScaler,
         )
           ..setPlaceholderDimensions(
-            _buildPlaceholderDimensions(segs, effectiveCellStyle),
+            _buildPlaceholderDimensions(
+              segs,
+              effectiveCellStyle,
+              textScaler: textScaler,
+            ),
           )
           ..layout(maxWidth: math.max(20.0, maxCellW));
         final h = tp.height;
@@ -1783,7 +1807,11 @@ Size _measureBlocks(
           textScaler: textScaler,
         )
           ..setPlaceholderDimensions(
-            _buildPlaceholderDimensions(block.tableHeaders[c], headerStyle),
+            _buildPlaceholderDimensions(
+              block.tableHeaders[c],
+              headerStyle,
+              textScaler: textScaler,
+            ),
           )
           ..layout(maxWidth: _kTableMaxCellWidth - _kTableCellPadH * 2);
         colWidths[c] = math.max(
@@ -1807,7 +1835,11 @@ Size _measureBlocks(
             textScaler: textScaler,
           )
             ..setPlaceholderDimensions(
-              _buildPlaceholderDimensions(cellSegs, baseStyle),
+              _buildPlaceholderDimensions(
+                cellSegs,
+                baseStyle,
+                textScaler: textScaler,
+              ),
             )
             ..layout(maxWidth: _kTableMaxCellWidth - _kTableCellPadH * 2);
           colWidths[c] = math.max(
@@ -1882,7 +1914,11 @@ Size _measureBlocks(
       textScaler: textScaler,
     )
       ..setPlaceholderDimensions(
-        _buildPlaceholderDimensions(block.segments, style),
+        _buildPlaceholderDimensions(
+          block.segments,
+          style,
+          textScaler: textScaler,
+        ),
       )
       ..layout(maxWidth: availW);
 

@@ -135,6 +135,7 @@ class NodeCard extends StatefulWidget {
     required this.onDragEnd,
     required this.onDragCancel,
     this.minEditHeight,
+    this.wrapFooterMeta,
   });
 
   final VoidCallback? onOpenPdfPip;
@@ -161,6 +162,7 @@ class NodeCard extends StatefulWidget {
   final bool expandLeft;
   final bool allowOfficeAutomation;
   final double? minEditHeight;
+  final bool? wrapFooterMeta;
 
   final VoidCallback onTap;
   final VoidCallback onDoubleTap;
@@ -933,6 +935,12 @@ class _NodeCardState extends State<NodeCard> {
         isInverted: isSolid,
         invertedFg: textColor,
         accentColor: accent,
+        useWrap: widget.wrapFooterMeta ??
+            _shouldWrapEllipseFooterMeta(
+              context,
+              fontFamily: fontFamily,
+              fontFallback: fontFallback,
+            ),
         noteToggleFallbackBackdrop:
             isSolid ? fillColor.withValues(alpha: 0.92) : null,
       );
@@ -1078,18 +1086,19 @@ class _NodeCardState extends State<NodeCard> {
                     isInverted: isSolid,
                     invertedFg: textColor,
                     accentColor: accent,
-                    useWrap: _shouldWrapFooterMeta(
-                      context,
-                      availableInnerWidth: math.max(
-                        48.0,
-                        effectiveCardW -
-                            (basePadH + shapeInsets.horizontal) * 2 -
-                            4.0,
-                      ),
-                      isRichNonEditing: isRichNonEditing,
-                      fontFamily: fontFamily,
-                      fontFallback: fontFallback,
-                    ),
+                    useWrap: widget.wrapFooterMeta ??
+                        _shouldWrapFooterMeta(
+                          context,
+                          availableInnerWidth: math.max(
+                            48.0,
+                            effectiveCardW -
+                                (basePadH + shapeInsets.horizontal) * 2 -
+                                4.0,
+                          ),
+                          isRichNonEditing: isRichNonEditing,
+                          fontFamily: fontFamily,
+                          fontFallback: fontFallback,
+                        ),
                     noteToggleFallbackBackdrop: (isSolid &&
                             (shape == NodeShape.ellipse ||
                                 shape == NodeShape.diamond))
@@ -1433,6 +1442,39 @@ class _NodeCardState extends State<NodeCard> {
       fontFamilyFallback: fontFallback,
     );
     return !metrics.fitsSingleRow(availableInnerWidth);
+  }
+
+  bool _shouldWrapEllipseFooterMeta(
+    BuildContext context, {
+    required String? fontFamily,
+    required List<String>? fontFallback,
+  }) {
+    final fixedW = widget.node.style.fixedWidth;
+    if (fixedW == null) return false;
+    final effRim = math.min(
+      NodeShapeGeometry.ellipseBandedRim,
+      fixedW * 0.08,
+    );
+    final aIn = math.max(16.0, fixedW / 2 - effRim);
+    final capChordW = math.max(
+      48.0,
+      2.0 *
+          aIn *
+          NodeShapeGeometry.ellipseChordRatio(
+            NodeShapeGeometry.ellipseBandedCapRatio,
+          ),
+    );
+    final metrics = TreeLayoutEngine.measureFooterMeta(
+      progress: widget.progress,
+      hasNote: widget.node.hasNote,
+      attachmentCount: widget.node.attachments.length,
+      customPropCount: widget.node.customProps.length,
+      dueDate: widget.node.dueDate,
+      textScaler: MediaQuery.textScalerOf(context),
+      fontFamily: fontFamily,
+      fontFamilyFallback: fontFallback,
+    );
+    return !metrics.fitsSingleRow(capChordW);
   }
 }
 
@@ -2306,15 +2348,19 @@ class _RenderEllipseBandedCard extends RenderBox
       ),
       parentUsesSize: true,
     );
+    final titleSize = titleChild.size;
+    final maxFooterH = math.max(
+      32.0,
+      size.height - m.capPad * 2 - titleSize.height - _topGap - _bottomGap - 24.0,
+    );
     footerChild.layout(
       BoxConstraints(
         maxWidth: m.capChordWidth,
-        maxHeight: 32.0,
+        maxHeight: maxFooterH,
       ),
       parentUsesSize: true,
     );
 
-    final titleSize = titleChild.size;
     final footerSize = footerChild.size;
     final availNoteTop = m.capPad + titleSize.height + _topGap;
     final availNoteBot = size.height - m.capPad - footerSize.height - _bottomGap;

@@ -1,6 +1,7 @@
 import 'package:aether_ui/aether_ui.dart';
 import 'package:exmind/canvas/functional_node_bodies.dart';
 import 'package:exmind/canvas/markdown_node_content.dart';
+import 'package:exmind/canvas/math_formula_widget.dart';
 import 'package:exmind/canvas/mind_map_canvas.dart';
 import 'package:exmind/canvas/node_card.dart';
 import 'package:exmind/canvas/tree_layout_engine.dart';
@@ -675,6 +676,303 @@ void main() {
           textScaler: const TextScaler.linear(2.0),
         );
         expect(scaledMeasured.height, greaterThan(shortMeasured.height));
+      },
+    );
+
+    testWidgets(
+      'LaTeX inline and block math formulas scale measurement and render without overflow at 2.0x text scale',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(1600, 1000));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        const baseStyle = TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500);
+        const formula = r'\frac{a^2 + b^2}{\sqrt{c}}';
+        final sz1x = measureMathFormula(
+          formula,
+          baseStyle: baseStyle,
+          displayMode: false,
+          textScaler: TextScaler.noScaling,
+        );
+        final sz2x = measureMathFormula(
+          formula,
+          baseStyle: baseStyle,
+          displayMode: false,
+          textScaler: const TextScaler.linear(2.0),
+        );
+        expect(sz2x.width, greaterThan(sz1x.width * 1.4));
+        expect(sz2x.height, greaterThan(sz1x.height * 1.4));
+
+        const mdInline = r'Energy $E = \frac{mc^2}{\sqrt{1 - v^2/c^2}}$ ok';
+        const mdBlock =
+            r'$$' '\n' r'\sum_{i=1}^{n} \frac{x_i^2}{n}' '\n' r'$$';
+        final inline1x = measureNodeMarkdown(
+          mdInline,
+          maxTextWidth: 280.0,
+          baseFontSize: 13.5,
+          baseWeight: FontWeight.w500,
+        );
+        final inline2x = measureNodeMarkdown(
+          mdInline,
+          maxTextWidth: 280.0,
+          baseFontSize: 13.5,
+          baseWeight: FontWeight.w500,
+          textScaler: const TextScaler.linear(2.0),
+        );
+        expect(inline2x.height, greaterThan(inline1x.height));
+
+        final block1x = measureNodeMarkdown(
+          mdBlock,
+          maxTextWidth: 280.0,
+          baseFontSize: 13.5,
+          baseWeight: FontWeight.w500,
+        );
+        final block2x = measureNodeMarkdown(
+          mdBlock,
+          maxTextWidth: 280.0,
+          baseFontSize: 13.5,
+          baseWeight: FontWeight.w500,
+          textScaler: const TextScaler.linear(2.0),
+        );
+        expect(block2x.height, greaterThan(block1x.height));
+
+        final project = MindMapProject(
+          id: 'proj_math_scale',
+          name: 'Math Scale',
+          rootNodeId: 'root',
+          nodes: <String, MindNode>{
+            'root': MindNode(
+              id: 'root',
+              title: 'Root',
+              childrenIds: const <String>['math_inline', 'math_block'],
+            ),
+            'math_inline': MindNode(
+              id: 'math_inline',
+              parentId: 'root',
+              title: mdInline,
+            ),
+            'math_block': MindNode(
+              id: 'math_block',
+              parentId: 'root',
+              title: mdBlock,
+            ),
+          },
+        );
+
+        final controller = await _createController(project, addTearDown);
+        final viewport = CanvasViewportController();
+        await tester.pumpWidget(
+          _buildCanvasApp(
+            controller: controller,
+            viewportController: viewport,
+            textScaler: const TextScaler.linear(2.0),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(tester.takeException(), isNull);
+        for (final id in const <String>['math_inline', 'math_block']) {
+          final nodeFinder = find.byKey(ValueKey('node_$id'));
+          final nodeRect = tester.getRect(nodeFinder);
+          final mathFinder = find.descendant(
+            of: nodeFinder,
+            matching: find.byType(MathFormulaWidget),
+          );
+          expect(mathFinder, findsOneWidget);
+          _expectRectInside(
+            tester.getRect(mathFinder),
+            nodeRect,
+            reason: 'MathFormulaWidget in $id should stay inside card bounds at 2.0x',
+          );
+        }
+      },
+    );
+
+    testWidgets(
+      'ellipse banded cards auto-widen for footer badges and wrap without 32px clipping on narrow fixedWidth',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(1800, 1400));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final project = MindMapProject(
+          id: 'proj_ellipse_footer',
+          name: 'Ellipse Footer',
+          rootNodeId: 'root',
+          nodes: <String, MindNode>{
+            'root': MindNode(
+              id: 'root',
+              title: 'Root',
+              childrenIds: const <String>[
+                'ellipse_plain',
+                'ellipse_auto',
+                'ellipse_fixed',
+              ],
+            ),
+            'ellipse_plain': MindNode(
+              id: 'ellipse_plain',
+              parentId: 'root',
+              title: 'Hi',
+              note: 'Short ellipse note.',
+              isNoteExpanded: true,
+              style: const NodeStyle(shape: NodeShape.ellipse),
+            ),
+            'ellipse_auto': MindNode(
+              id: 'ellipse_auto',
+              parentId: 'root',
+              title: 'Hi',
+              note: 'Short ellipse note.',
+              isNoteExpanded: true,
+              dueDate: '2026-12-31',
+              attachments: const <AttachmentRef>[
+                AttachmentRef(id: 'a1', name: 'spec.pdf'),
+              ],
+              customProps: const <String, String>{'owner': 'alice'},
+              style: const NodeStyle(shape: NodeShape.ellipse),
+              childrenIds: const <String>['ea_t1', 'ea_t2'],
+            ),
+            'ea_t1': MindNode(
+              id: 'ea_t1',
+              parentId: 'ellipse_auto',
+              title: 'T1',
+              isTask: true,
+              isDone: true,
+            ),
+            'ea_t2': MindNode(
+              id: 'ea_t2',
+              parentId: 'ellipse_auto',
+              title: 'T2',
+              isTask: true,
+            ),
+            'ellipse_fixed': MindNode(
+              id: 'ellipse_fixed',
+              parentId: 'root',
+              title: 'Narrow Ellipse',
+              note: 'Note inside narrow fixed-width ellipse.',
+              isNoteExpanded: true,
+              dueDate: '2026-12-31',
+              attachments: const <AttachmentRef>[
+                AttachmentRef(id: 'a2', name: 'spec2.pdf'),
+              ],
+              customProps: const <String, String>{'owner': 'bob'},
+              style: const NodeStyle(
+                shape: NodeShape.ellipse,
+                fixedWidth: 220.0,
+              ),
+              childrenIds: const <String>['ef_t1', 'ef_t2'],
+            ),
+            'ef_t1': MindNode(
+              id: 'ef_t1',
+              parentId: 'ellipse_fixed',
+              title: 'T1',
+              isTask: true,
+              isDone: true,
+            ),
+            'ef_t2': MindNode(
+              id: 'ef_t2',
+              parentId: 'ellipse_fixed',
+              title: 'T2',
+              isTask: true,
+            ),
+          },
+        );
+
+        const engine = TreeLayoutEngine();
+        final layout15x = engine.compute(
+          project,
+          textScaler: const TextScaler.linear(1.5),
+        );
+        expect(
+          layout15x.nodeRects['ellipse_auto']!.width,
+          greaterThan(layout15x.nodeRects['ellipse_plain']!.width),
+          reason: 'Auto-sized ellipse should widen to fit all 5 footer badges',
+        );
+        expect(
+          layout15x.wrappedFooterNodeIds.contains('ellipse_auto'),
+          isFalse,
+        );
+        expect(
+          layout15x.wrappedFooterNodeIds.contains('ellipse_fixed'),
+          isTrue,
+          reason: 'Narrow fixedWidth ellipse should precompute wrapped footer',
+        );
+
+        final controller = await _createController(project, addTearDown);
+        final viewport = CanvasViewportController();
+        for (final scale in const <double>[1.0, 1.5]) {
+          await tester.pumpWidget(
+            _buildCanvasApp(
+              controller: controller,
+              viewportController: viewport,
+              textScaler: TextScaler.linear(scale),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(
+            tester.takeException(),
+            isNull,
+            reason: 'Expected zero overflow/clipping in ellipse cards at $scale',
+          );
+
+          final fixedFinder = find.byKey(const ValueKey('node_ellipse_fixed'));
+          final fixedRect = tester.getRect(fixedFinder);
+          final wrapFinder = find.descendant(
+            of: fixedFinder,
+            matching: find.byType(Wrap),
+          );
+          expect(
+            wrapFinder,
+            findsOneWidget,
+            reason: 'ellipseFooterChild must receive useWrap: true on narrow ellipse',
+          );
+          final wrapRect = tester.getRect(wrapFinder);
+          expect(
+            wrapRect.height,
+            greaterThan(32.0),
+            reason: 'Wrapped/scaled ellipse footer must not be clipped to 32.0px',
+          );
+          _expectRectInside(
+            wrapRect,
+            fixedRect,
+            reason: 'Wrapped ellipse footer must fit inside card bounds at $scale',
+          );
+
+          final autoFinder = find.byKey(const ValueKey('node_ellipse_auto'));
+          final autoRect = tester.getRect(autoFinder);
+          final autoDue = find.descendant(
+            of: autoFinder,
+            matching: find.text('12-31'),
+          );
+          expect(autoDue, findsOneWidget);
+          _expectRectInside(
+            tester.getRect(autoDue),
+            autoRect,
+            reason: 'Auto-widened ellipse footer badge must stay inside card at $scale',
+          );
+        }
+      },
+    );
+
+    test(
+      'TreeLayoutEngine caches measureFooterMeta at non-1.0x text scales',
+      () {
+        const progress = TaskProgress(total: 4, done: 2);
+        final first = TreeLayoutEngine.measureFooterMeta(
+          progress: progress,
+          hasNote: true,
+          attachmentCount: 2,
+          customPropCount: 1,
+          dueDate: '2026-12-31',
+          textScaler: const TextScaler.linear(1.5),
+        );
+        final second = TreeLayoutEngine.measureFooterMeta(
+          progress: progress,
+          hasNote: true,
+          attachmentCount: 2,
+          customPropCount: 1,
+          dueDate: '2026-12-31',
+          textScaler: const TextScaler.linear(1.5),
+        );
+        expect(identical(first, second), isTrue);
       },
     );
   });

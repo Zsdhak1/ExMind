@@ -3555,6 +3555,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                   numberLabel: layout.numberLabels[entry.key],
                   progress:
                       layout.taskProgressMap[entry.key] ?? TaskProgress.empty,
+                  wrapFooterMeta:
+                      layout.wrappedFooterNodeIds.contains(entry.key),
                   hiddenDescendantCount: project.nodes[entry.key]!.isCollapsed
                       ? widget.controller.countDescendants(entry.key)
                       : 0,
@@ -3757,6 +3759,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                   numberLabel: layout.numberLabels[editId],
                   progress:
                       layout.taskProgressMap[editId] ?? TaskProgress.empty,
+                  wrapFooterMeta: layout.wrappedFooterNodeIds.contains(editId),
                   hiddenDescendantCount: project.nodes[editId]!.isCollapsed
                       ? widget.controller.countDescendants(editId)
                       : 0,
@@ -4712,6 +4715,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                                           numberLabel: layout.numberLabels[id],
                                           progress: layout.taskProgressMap[id] ??
                                               TaskProgress.empty,
+                                          wrapFooterMeta: layout
+                                              .wrappedFooterNodeIds
+                                              .contains(id),
                                           hiddenDescendantCount: project
                                                   .nodes[id]!.isCollapsed
                                               ? widget.controller
