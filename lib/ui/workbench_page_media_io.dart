@@ -92,6 +92,19 @@ extension _WorkbenchMediaIoExt on _WorkbenchPageState {
           AetherToastManager.of(context)
               .show('已复制导出 Markdown 到剪贴板', tone: AetherFeedbackTone.success);
         }
+      case ImportExportAction.exportXmind:
+        final xmindBytes = MindMapIoCodec.exportProjectToXmind(project);
+        final saved = await ExportFileService.instance.saveBinaryFile(
+          suggestedFileName: '${project.name}.xmind',
+          bytes: xmindBytes,
+          filterLabel: '通用导图包',
+          extension: 'xmind',
+        );
+        if (!mounted || saved == null) return;
+        AetherToastManager.of(context).show(
+          '已导出 .xmind 导图包（${project.resolvedSheets.length} 张画布）：$saved',
+          tone: AetherFeedbackTone.success,
+        );
       case ImportExportAction.exportJson:
         final jsonText = MindMapIoCodec.exportProjectToJson(project);
         final saved = await ExportFileService.instance.saveTextFile(
@@ -136,8 +149,10 @@ extension _WorkbenchMediaIoExt on _WorkbenchPageState {
           await ctrl.importProject(imported);
           invalidateAllLocalFileExists();
           if (!mounted) return;
+          final sheetCount = imported.resolvedSheets.length;
+          final sheetHint = sheetCount > 1 ? '，$sheetCount 张画布' : '';
           AetherToastManager.of(context).show(
-            '已导入导图「${imported.name}」（共 ${imported.nodes.length} 个主题）',
+            '已导入导图「${imported.name}」（共 ${imported.nodes.length} 个主题$sheetHint）',
             tone: AetherFeedbackTone.success,
           );
         } catch (e) {

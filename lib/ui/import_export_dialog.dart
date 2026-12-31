@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:aether_ui/aether_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -5,6 +7,7 @@ enum ImportExportAction {
   exportPng,
   copyPng,
   exportMarkdown,
+  exportXmind,
   exportJson,
   importFile,
   exportWorkspaceBackup,
@@ -90,8 +93,12 @@ Future<ImportExportAction?> showImportExportDialog(
         );
       }
 
-      return SingleChildScrollView(
-        child: Column(
+      final maxBodyHeight =
+          math.max(260.0, math.min(520.0, MediaQuery.sizeOf(dialogCtx).height * 0.62));
+      return ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxBodyHeight),
+        child: SingleChildScrollView(
+          child: Column(
           key: const ValueKey('import_export_dialog'),
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -133,8 +140,16 @@ Future<ImportExportAction?> showImportExportDialog(
                     key: const ValueKey('action_export_markdown'),
                     icon: AetherIcons.article,
                     title: '导出 Markdown 大纲 (.md)',
-                    subtitle: '保留层级结构、任务复选框、备注与链接',
+                    subtitle: '保留多画布、任务复选框、代码、指标、标注与备注',
                     action: ImportExportAction.exportMarkdown,
+                  ),
+                  const AetherDivider(insetStart: 12, insetEnd: 12),
+                  actionItem(
+                    key: const ValueKey('action_export_xmind'),
+                    icon: AetherIcons.download,
+                    title: '导出通用导图包 (.xmind)',
+                    subtitle: '保留多画布、主题层级、备注、任务与外框概要联系线',
+                    action: ImportExportAction.exportXmind,
                   ),
                   const AetherDivider(insetStart: 12, insetEnd: 12),
                   actionItem(
@@ -212,6 +227,7 @@ Future<ImportExportAction?> showImportExportDialog(
               ),
             ),
           ],
+        ),
         ),
       );
     },
