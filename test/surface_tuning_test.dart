@@ -2,10 +2,7 @@ import 'package:aether_ui/aether_ui.dart';
 import 'package:aether_ui/surface_lab.dart';
 import 'package:exmind/main.dart';
 import 'package:exmind/state/mind_map_controller.dart';
-import 'package:exmind/theme/app_theme.dart';
 import 'package:exmind/theme/surface_tuning.dart';
-import 'package:exmind/ui/surface_tuning_panel.dart';
-import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -14,50 +11,121 @@ import 'models_and_controller_test.dart' show InMemoryStorageRepository;
 import 'test_finders.dart';
 
 void main() {
-  test('官方预设完整映射，异常存档安全回退', () {
-    for (final p in AetherSurfacePreset.values) {
-      final profile = AetherSurfaceLab.profileOf(p);
-      final tuning = SurfaceTuning.defaults.select(p);
-      expect(tuning.depth, profile.depth);
-      expect(tuning.lighting, profile.lighting);
+  test('官方预设完整映射，旧版偏好与异常存档安全迁移', () {
+    expect(SurfaceTuning.flat.preset, isNull);
+    expect(SurfaceTuning.flat.lightingEnabled, isFalse);
+    expect(SurfaceTuning.flat.profile, isNull);
+
+    for (final preset in AetherSurfacePreset.values) {
+      final profile = AetherSurfaceLab.profileOf(preset);
+      final tuning = SurfaceTuning.fromPreset(preset);
+      expect(tuning.preset, preset);
+      expect(tuning.lightingEnabled, isTrue);
+      expect(tuning.profile!.depth, profile.depth);
+      expect(tuning.profile!.lighting, profile.lighting);
     }
-    expect(SurfaceTuning.decode('{'), SurfaceTuning.defaults);
-    final tuning = SurfaceTuning.decode(
-      '{"preset":"custom","custom":{"pull":42,"gap":-3}}',
+
+    // 异常或旧版 custom 存档安全回退到默认轻柔档位
+    expect(SurfaceTuning.decodeLegacy('{'), SurfaceTuning.defaults);
+    expect(
+      SurfaceTuning.decodeLegacy(
+        '{"preset":"custom","custom":{"pull":42,"gap":-3},"shadowOnly":true}',
+      ),
+      SurfaceTuning.defaults,
     );
-    expect(tuning.depth.pull, 1);
-    expect(tuning.depth.gap, 0);
-    expect(tuning.depth.rebound, .35);
+
+    // 旧版关闭立体光影 -> 纯平
+    expect(
+      SurfaceTuning.migrate(
+        legacyLightingEnabled: false,
+        legacyFinishIndex: AetherFinish.dynamic.index,
+        legacyTuningRaw: '{"preset":"expressive"}',
+      ),
+      SurfaceTuning.flat,
+    );
+
+    // 旧版纯平材质 -> 纯平
+    expect(
+      SurfaceTuning.migrate(
+        legacyLightingEnabled: true,
+        legacyFinishIndex: AetherFinish.flat.index,
+        legacyTuningRaw: '{"preset":"standard"}',
+      ),
+      SurfaceTuning.flat,
+    );
+
+    // 旧版预设 -> 对应风格
+    expect(
+      SurfaceTuning.migrate(
+        legacyLightingEnabled: true,
+        legacyFinishIndex: AetherFinish.dynamic.index,
+        legacyTuningRaw: '{"preset":"standard","shadowOnly":true}',
+      ),
+      SurfaceTuning.standard,
+    );
+    expect(
+      SurfaceTuning.migrate(
+        legacyLightingEnabled: true,
+        legacyFinishIndex: AetherFinish.relief.index,
+        legacyTuningRaw: '{"preset":"expressive"}',
+      ),
+      SurfaceTuning.expressive,
+    );
+
+    // 新版风格键优先于旧版键
+    expect(
+      SurfaceTuning.migrate(
+        savedStyle: SurfaceStyle.expressive.name,
+        legacyLightingEnabled: false,
+        legacyFinishIndex: AetherFinish.flat.index,
+      ),
+      SurfaceTuning.expressive,
+    );
   });
 
-  testWidgets('本机偏好保存预设和上次自定义数值', (tester) async {
-    SharedPreferences.setMockInitialValues({});
+  testWidgets('本机偏好保存统一光影风格并正确迁移旧版键', (tester) async {
+    // 1. 模拟旧版关闭光影 -> 迁移为纯平
+    SharedPreferences.setMockInitialValues({
+      'exmind.appearance.surfaceLighting': false,
+      'exmind.appearance.surfaceFinish': AetherFinish.dynamic.index,
+      SurfaceTuning.legacyKey: '{"preset":"expressive"}',
+    });
     MindMapController create() => MindMapController(
       storage: InMemoryStorageRepository(),
       persistAppearance: true,
       enableLocalBridge: false,
     );
-    final first = create();
-    await first.initialize();
-    first.setSurfaceTuning(
-      SurfaceTuning.defaults
-          .change(SurfaceSetting.pull, .61)
-          .select(AetherSurfacePreset.standard),
-    );
-    await tester.pump(const Duration(milliseconds: 400));
-    first.dispose();
+    final migratedFlat = create();
+    addTearDown(migratedFlat.dispose);
+    await migratedFlat.initialize();
+    expect(migratedFlat.surfaceStyle, SurfaceStyle.flat);
+
+    // 2. 模拟旧版预设 -> 迁移为标准档
+    SharedPreferences.setMockInitialValues({
+      'exmind.appearance.surfaceLighting': true,
+      'exmind.appearance.surfaceFinish': AetherFinish.dynamic.index,
+      SurfaceTuning.legacyKey: '{"preset":"standard","shadowOnly":true}',
+    });
+    final migratedStandard = create();
+    addTearDown(migratedStandard.dispose);
+    await migratedStandard.initialize();
+    expect(migratedStandard.surfaceStyle, SurfaceStyle.standard);
+
+    // 3. 切换风格后持久化并在新实例恢复
+    migratedStandard.setSurfaceStyle(SurfaceStyle.expressive);
+    await tester.pump(const Duration(milliseconds: 500));
     final next = create();
     addTearDown(next.dispose);
     await next.initialize();
-    expect(next.surfaceTuning.value.preset, AetherSurfacePreset.standard);
-    expect(next.surfaceTuning.value.select(null).depth.pull, .61);
+    expect(next.surfaceStyle, SurfaceStyle.expressive);
   });
 
-  testWidgets('高级设置需主动展开，手动调节实时应用并支持恢复', (tester) async {
+  testWidgets('光影与手感页仅展示统一风格选择器、阻尼手感开关和 AI 画布动效开关', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1440, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(ExMindApp(storage: InMemoryStorageRepository()));
     await tester.pumpAndSettle();
+
     Future<void> tap(Finder f) async {
       await tester.ensureVisible(f);
       await tester.pumpAndSettle();
@@ -67,92 +135,75 @@ void main() {
 
     await tap(findExMindTooltip('外观与光影设置'));
     await tap(find.byKey(const ValueKey('settings_nav_surface')));
-    expect(find.text('随动幅度'), findsNothing);
-    final header = find.text('高级手感与光影');
-    await tap(header);
-    AetherSurfaceLab lab() => AetherSurfaceLab.maybeOf(tester.element(header))!;
-    expect(lab().depth!.pull, .25);
-    await tap(find.text('灵动'));
-    expect(lab().depth!.pull, .48);
-    final slider = find.byKey(const ValueKey(SurfaceSetting.pull));
-    await tester.ensureVisible(slider);
-    await tester.pumpAndSettle();
-    await tester.timedDragFrom(
-      tester.getTopLeft(slider) + Offset(36, tester.getSize(slider).height / 2),
-      const Offset(42, 0),
-      const Duration(milliseconds: 250),
+
+    final selector = find.byKey(const ValueKey('surface_style_selector'));
+    expect(selector, findsOneWidget);
+    expect(find.byKey(const ValueKey('tactile_motion_switch')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('ai_canvas_effects_switch')),
+      findsOneWidget,
     );
-    await tester.pumpAndSettle();
-    expect(lab().depth!.pull, lessThan(.48));
-    final readout = find.descendant(of: slider, matching: find.byType(Text));
-    await tap(readout.last);
-    // AUI 的数值同时支持单击和双击，等待单击手势确认。
-    await tester.pump(kDoubleTapTimeout);
-    await tester.pumpAndSettle();
-    expect(lab().depth!.pull, .25);
-    expect(lab().depth!.detent, .68);
-    await tap(find.text('轻柔'));
-    await tap(find.text('自定义'));
-    expect(lab().depth!.detent, .68);
-    await tap(find.text('恢复高级设置默认值'));
-    expect(lab().depth, SurfaceTuning.defaults.depth);
-    await tap(header);
+
+    // 确认不再渲染高级滑块面板、试玩区和 shadowOnly
+    expect(find.text('高级手感与光影'), findsNothing);
+    expect(find.text('实时手感试玩区'), findsNothing);
+    expect(find.text('仅使用动态投影'), findsNothing);
     expect(find.text('随动幅度'), findsNothing);
+    expect(find.byType(AetherSlider), findsNothing);
+
+    AetherSurfaceLab? lab() =>
+        AetherSurfaceLab.maybeOf(tester.element(selector));
+
+    // 默认轻柔预设
+    expect(lab(), isNotNull);
+    expect(
+      lab()!.depth,
+      AetherSurfaceLab.profileOf(AetherSurfacePreset.subtle).depth,
+    );
+    expect(lab()!.tactile, isTrue);
+
+    // 切换到标准与灵动预设
+    await tap(find.descendant(of: selector, matching: find.text('标准')));
+    expect(
+      lab()!.depth,
+      AetherSurfaceLab.profileOf(AetherSurfacePreset.standard).depth,
+    );
+
+    await tap(find.descendant(of: selector, matching: find.text('灵动')));
+    expect(
+      lab()!.depth,
+      AetherSurfaceLab.profileOf(AetherSurfacePreset.expressive).depth,
+    );
+
+    // 独立关闭阻尼与弹性手感：关闭触感但不出现 shadowOnly
+    await tap(find.byKey(const ValueKey('tactile_motion_switch')));
+    expect(lab(), isNotNull);
+    expect(lab()!.tactile, isFalse);
+    expect(lab()!.feel, isNull);
+    expect(find.text('仅使用动态投影'), findsNothing);
+
+    // 切换到纯平：直接关闭 AetherSurfaceLab 并隐藏阻尼手感开关
+    await tap(find.descendant(of: selector, matching: find.text('纯平')));
+    expect(lab(), isNull);
+    expect(find.byKey(const ValueKey('tactile_motion_switch')), findsNothing);
+    expect(
+      find.byKey(const ValueKey('ai_canvas_effects_switch')),
+      findsOneWidget,
+    );
   });
 
-  testWidgets('窄屏按材质和手感开关展示有效参数', (tester) async {
+  test('resetAppearanceSettings 会重置表面光影风格与阻尼手感为默认值', () {
     final c = MindMapController(
       storage: InMemoryStorageRepository(),
       persistAppearance: false,
     );
     addTearDown(c.dispose);
-    await tester.pumpWidget(
-      MaterialApp(
-        home: AetherTheme(
-          data: AppTheme.aetherLight(),
-          child: Scaffold(
-            body: SizedBox(
-              width: 268,
-              child: SingleChildScrollView(
-                child: ListenableBuilder(
-                  listenable: c,
-                  builder: (_, _) => SurfaceTuningPanel(controller: c),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-    await tester.tap(find.text('高级手感与光影'));
-    await tester.pumpAndSettle();
-    expect(find.text('随动幅度'), findsOneWidget);
+    c.setSurfaceStyle(SurfaceStyle.flat);
     c.setTactileMotionEnabled(false);
-    await tester.pumpAndSettle();
-    expect(find.text('随动幅度'), findsNothing);
-    await tester.tap(find.byType(AetherSwitch));
-    await tester.pumpAndSettle();
-    expect(find.text('动态投影增量'), findsOneWidget);
-    expect(find.text('实体厚度'), findsNothing);
-    c.setSurfaceFinish(AetherFinish.shadow);
-    await tester.pumpAndSettle();
-    expect(find.text('边缘高光'), findsNothing);
-    expect(find.text('阴影浓度'), findsOneWidget);
-  });
-
-  test('resetAppearanceSettings 会一并重置 surfaceTuning', () {
-    final c = MindMapController(
-      storage: InMemoryStorageRepository(),
-      persistAppearance: false,
-    );
-    addTearDown(c.dispose);
-    c.setSurfaceTuning(
-      SurfaceTuning.defaults
-          .change(SurfaceSetting.pull, .77)
-          .select(AetherSurfacePreset.standard),
-    );
-    expect(c.surfaceTuning.value, isNot(SurfaceTuning.defaults));
+    expect(c.surfaceStyle, SurfaceStyle.flat);
+    expect(c.tactileMotionEnabled, isFalse);
     c.resetAppearanceSettings();
-    expect(c.surfaceTuning.value, SurfaceTuning.defaults);
+    expect(c.surfaceStyle, SurfaceStyle.subtle);
+    expect(c.tactileMotionEnabled, isTrue);
   });
 }

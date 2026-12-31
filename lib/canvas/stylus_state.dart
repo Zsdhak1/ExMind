@@ -40,6 +40,16 @@ class StylusHoverState {
       Object.hash(viewportPos, inkTool, isEraser, radius, color);
 }
 
+abstract interface class LiveInkStrokePainter {
+  void paint(
+    Canvas canvas, {
+    required Color color,
+    required double opacity,
+    required bool isLightSurface,
+    bool predictTip = true,
+  });
+}
+
 class ActiveStylusStroke {
   const ActiveStylusStroke({
     required this.scope,
@@ -50,6 +60,7 @@ class ActiveStylusStroke {
     required this.strokeWidth,
     this.opacity = 1,
     required this.points,
+    this.tessellator,
   });
   final InkStrokeScope scope;
   final String? anchorNodeId;
@@ -58,6 +69,7 @@ class ActiveStylusStroke {
   final Color color;
   final double strokeWidth, opacity;
   final List<InkPoint> points;
+  final LiveInkStrokePainter? tessellator;
 }
 
 class ActiveBranchPullPreview {

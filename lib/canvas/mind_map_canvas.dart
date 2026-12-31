@@ -16,6 +16,7 @@ import 'ink_layer_painter.dart';
 import 'stylus_state.dart';
 import '../models/mind_node.dart';
 import '../state/mind_map_controller.dart';
+import '../theme/contrast_colors.dart';
 import '../theme/node_palette.dart';
 import '../ui/exmind_glyphs.dart';
 import '../ui/exmind_tooltip.dart';
@@ -3414,13 +3415,13 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       if (origin == null) continue;
 
       // 导出和复制共用场景边界，细笔画也要留出抗锯齿余量。
-      final radius = math.max(2.0, stroke.strokeWidth);
-      for (final point in stroke.points) {
-        final worldPt = origin + point.toOffset();
-        expandedBounds = expandedBounds.expandToInclude(
-          Rect.fromCircle(center: worldPt, radius: radius),
-        );
-      }
+      if (stroke.points.isEmpty) continue;
+      final localBounds = _localInkBounds(stroke);
+      final extraMargin = math.max(0.0, 2.0 - stroke.strokeWidth);
+      expandedBounds = expandedBounds.expandToInclude(
+        (extraMargin > 0 ? localBounds.inflate(extraMargin) : localBounds)
+            .shift(origin),
+      );
     }
     for (final b in resolvedBoundaries) {
       expandedBounds = expandedBounds.expandToInclude(b.rect);
@@ -4025,10 +4026,10 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                   ),
                   child: Text(
                     b.boundary.title,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w600,
-                      color: Colors.white,
+                      color: ExMindContrast.onSolid(b.color),
                       height: 1.2,
                     ),
                   ),
@@ -4183,34 +4184,43 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                       }
                     },
                     onPanCancel: () => setState(_clearRelDragState),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 7,
-                        vertical: 2.5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: isDark
+                    child: Builder(
+                      builder: (_) {
+                        final pillFill = isDark
                             ? const Color(0xFF1F2430).withValues(alpha: 0.94)
-                            : Colors.white.withValues(alpha: 0.96),
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(
-                          color: r.color.withValues(alpha: 0.72),
-                          width: 1.2,
-                        ),
-                      ),
-                      child: Text(
-                        r.relationship.label.isEmpty
-                            ? '联系'
-                            : r.relationship.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w600,
-                          color: r.color,
-                          height: 1.2,
-                        ),
-                      ),
+                            : Colors.white.withValues(alpha: 0.96);
+                        return Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2.5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: pillFill,
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: r.color.withValues(alpha: 0.72),
+                              width: 1.2,
+                            ),
+                          ),
+                          child: Text(
+                            r.relationship.label.isEmpty
+                                ? '联系'
+                                : r.relationship.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                              color: ExMindContrast.onBackdrop(
+                                r.color,
+                                canvasBg,
+                                fill: pillFill,
+                              ),
+                              height: 1.2,
+                            ),
+                          ),
+                        );
+                      },
                     ),
                   ),
                 ),
