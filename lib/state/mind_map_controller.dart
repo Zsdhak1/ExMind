@@ -240,6 +240,8 @@ class MindMapController extends ChangeNotifier {
   static const String _prefAiCanvasEffects = 'exmind.appearance.aiCanvasEffects';
   static const String _prefSingleCharTypeToEdit =
       'exmind.appearance.singleCharTypeToEdit';
+  static const String _prefDefaultCanvasStyle =
+      'exmind.appearance.defaultCanvasStyle';
   static const String _prefCanvasWheelMode = 'exmind.appearance.canvasWheelMode';
   static const String _prefCanvasBlankDoubleClickAction =
       'exmind.appearance.canvasBlankDoubleClickAction';
@@ -442,6 +444,7 @@ class MindMapController extends ChangeNotifier {
         MindMapProject.createEmpty(
           id: 'proj_${_uuid.v4().substring(0, 8)}',
           name: '我的第一个项目',
+          canvasStyle: _defaultCanvasStyle,
         ),
         switchToIt: true,
       );
@@ -491,6 +494,7 @@ class MindMapController extends ChangeNotifier {
   bool _tactileMotionEnabled = true;
   bool _aiCanvasEffectsEnabled = true;
   bool _singleCharTypeToEditEnabled = true;
+  CanvasStyle _defaultCanvasStyle = const CanvasStyle();
   CanvasWheelMode _canvasWheelMode = CanvasWheelMode.zoom;
   CanvasBlankDoubleClickAction _canvasBlankDoubleClickAction =
       CanvasBlankDoubleClickAction.createFloatingNode;
@@ -703,6 +707,7 @@ class MindMapController extends ChangeNotifier {
   bool get tactileMotionEnabled => _tactileMotionEnabled;
   bool get aiCanvasEffectsEnabled => _aiCanvasEffectsEnabled;
   bool get singleCharTypeToEditEnabled => _singleCharTypeToEditEnabled;
+  CanvasStyle get defaultCanvasStyle => _defaultCanvasStyle;
   CanvasWheelMode get canvasWheelMode => _canvasWheelMode;
   CanvasBlankDoubleClickAction get canvasBlankDoubleClickAction =>
       _canvasBlankDoubleClickAction;
@@ -1330,6 +1335,7 @@ class MindMapController extends ChangeNotifier {
     final project = MindMapProject.createEmpty(
       id: 'proj_${_uuid.v4().substring(0, 8)}',
       name: name,
+      canvasStyle: _defaultCanvasStyle,
     );
     await _persistNewProject(project, switchToIt: true);
     notifyListeners();
@@ -1461,6 +1467,7 @@ class MindMapController extends ChangeNotifier {
       final fresh = MindMapProject.createEmpty(
         id: 'proj_${_uuid.v4().substring(0, 8)}',
         name: '我的第一个项目',
+        canvasStyle: _defaultCanvasStyle,
       );
       await _persistNewProject(fresh, switchToIt: true);
       notifyListeners();
@@ -1546,6 +1553,7 @@ class MindMapController extends ChangeNotifier {
         final fresh = MindMapProject.createEmpty(
           id: 'proj_${_uuid.v4().substring(0, 8)}',
           name: '我的第一个项目',
+          canvasStyle: _defaultCanvasStyle,
         );
         await _persistNewProject(fresh, switchToIt: true);
         notifyListeners();

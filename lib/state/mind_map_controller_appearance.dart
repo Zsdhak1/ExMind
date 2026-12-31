@@ -54,6 +54,11 @@ extension MindMapControllerAppearance on MindMapController {
           prefs.getBool(MindMapController._prefAiCanvasEffects) ?? true;
       _singleCharTypeToEditEnabled =
           prefs.getBool(MindMapController._prefSingleCharTypeToEdit) ?? true;
+      final rawDefaultCanvasStyle =
+          prefs.get(MindMapController._prefDefaultCanvasStyle);
+      _defaultCanvasStyle = _decodeDefaultCanvasStyle(
+        rawDefaultCanvasStyle is String ? rawDefaultCanvasStyle : null,
+      );
       final wheelModeIdx = prefs.getInt(MindMapController._prefCanvasWheelMode);
       if (wheelModeIdx != null &&
           wheelModeIdx >= 0 &&
@@ -860,6 +865,10 @@ extension MindMapControllerAppearance on MindMapController {
         MindMapController._prefSingleCharTypeToEdit,
         _singleCharTypeToEditEnabled,
       );
+      await prefs.setString(
+        MindMapController._prefDefaultCanvasStyle,
+        _encodeDefaultCanvasStyle(_defaultCanvasStyle),
+      );
       await prefs.setInt(
         MindMapController._prefCanvasWheelMode,
         _canvasWheelMode.index,
@@ -1096,6 +1105,106 @@ extension MindMapControllerAppearance on MindMapController {
     _scheduleAppearanceSave();
   }
 
+  static CanvasStyle _sanitizeDefaultCanvasStyle(CanvasStyle style) {
+    final validScheme = NodePalette.colorSchemes.any(
+      (s) => s.id == style.colorSchemeId,
+    );
+    final validFont =
+        CanvasStyle.globalFontFamilies.contains(style.globalFontFamily);
+    return CanvasStyle(
+      structure: style.structure,
+      colorSchemeId: validScheme ? style.colorSchemeId : 'colorful',
+      globalFontFamily: validFont ? style.globalFontFamily : 'default',
+      showGrid: style.showGrid,
+      compactLayout: style.compactLayout,
+    );
+  }
+
+  static String _encodeDefaultCanvasStyle(CanvasStyle style) {
+    final normalized = _sanitizeDefaultCanvasStyle(style);
+    return jsonEncode(<String, dynamic>{
+      'structure': normalized.structure.name,
+      'colorSchemeId': normalized.colorSchemeId,
+      'globalFontFamily': normalized.globalFontFamily,
+      'showGrid': normalized.showGrid,
+      'compactLayout': normalized.compactLayout,
+    });
+  }
+
+  static CanvasStyle _decodeDefaultCanvasStyle(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return const CanvasStyle();
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return const CanvasStyle();
+
+      MapStructure structure = MapStructure.logicRight;
+      final rawStructure = decoded['structure'];
+      if (rawStructure is String) {
+        for (final value in MapStructure.values) {
+          if (value.name == rawStructure) {
+            structure = value;
+            break;
+          }
+        }
+      }
+
+      String colorSchemeId = 'colorful';
+      final rawScheme = decoded['colorSchemeId'];
+      if (rawScheme is String &&
+          NodePalette.colorSchemes.any((s) => s.id == rawScheme)) {
+        colorSchemeId = rawScheme;
+      }
+
+      final rawFont = decoded['globalFontFamily'];
+      final globalFontFamily = rawFont is String &&
+              CanvasStyle.globalFontFamilies.contains(rawFont)
+          ? rawFont
+          : 'default';
+
+      final rawShowGrid = decoded['showGrid'];
+      final showGrid = rawShowGrid is bool ? rawShowGrid : true;
+
+      final rawCompactLayout = decoded['compactLayout'];
+      final compactLayout = rawCompactLayout is bool ? rawCompactLayout : false;
+
+      return CanvasStyle(
+        structure: structure,
+        colorSchemeId: colorSchemeId,
+        globalFontFamily: globalFontFamily,
+        showGrid: showGrid,
+        compactLayout: compactLayout,
+      );
+    } catch (_) {
+      return const CanvasStyle();
+    }
+  }
+
+  void setDefaultCanvasStyle(CanvasStyle style) {
+    final normalized = _sanitizeDefaultCanvasStyle(style);
+    if (_defaultCanvasStyle == normalized) return;
+    _defaultCanvasStyle = normalized;
+    _bumpAppearanceRevision();
+    _safeNotify();
+    _scheduleAppearanceSave();
+  }
+
+  void updateDefaultCanvasStyle(
+    CanvasStyle Function(CanvasStyle current) updater,
+  ) {
+    setDefaultCanvasStyle(updater(_defaultCanvasStyle));
+  }
+
+  bool saveActiveCanvasStyleAsDefault() {
+    final active = _activeProject;
+    if (active == null) return false;
+    setDefaultCanvasStyle(active.canvasStyle);
+    return true;
+  }
+
+  void resetDefaultCanvasStyle() {
+    setDefaultCanvasStyle(const CanvasStyle());
+  }
+
   void setCanvasWheelMode(CanvasWheelMode mode) {
     if (_canvasWheelMode == mode) return;
     _canvasWheelMode = mode;
@@ -1149,6 +1258,7 @@ extension MindMapControllerAppearance on MindMapController {
     _tactileMotionEnabled = true;
     _aiCanvasEffectsEnabled = true;
     _singleCharTypeToEditEnabled = true;
+    _defaultCanvasStyle = const CanvasStyle();
     _startupView = StartupViewMode.lastProject;
     _canvasWheelMode = CanvasWheelMode.zoom;
     _canvasBlankDoubleClickAction =
