@@ -4247,15 +4247,37 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     final canvasContent = Listener(
       onPointerSignal: (event) {
         if (event is PointerScrollEvent) {
-          if (event.scrollDelta.dy == 0) return;
+          final hw = HardwareKeyboard.instance;
+          final zoomByWheel =
+              widget.controller.canvasWheelMode == CanvasWheelMode.zoom ||
+              hw.isControlPressed ||
+              hw.isMetaPressed;
+          if (zoomByWheel) {
+            if (event.scrollDelta.dy == 0) return;
+          } else {
+            if (event.scrollDelta == Offset.zero) return;
+          }
           GestureBinding.instance.pointerSignalResolver.register(
             event,
             (resolvedEvent) {
               if (!mounted || resolvedEvent is! PointerScrollEvent) return;
-              final dy = resolvedEvent.scrollDelta.dy;
-              if (dy == 0) return;
-              final factor = dy < 0 ? 1.1 : 1 / 1.1;
-              _setScale(_scale * factor, resolvedEvent.localPosition);
+              final hwNow = HardwareKeyboard.instance;
+              final zoomNow =
+                  widget.controller.canvasWheelMode == CanvasWheelMode.zoom ||
+                  hwNow.isControlPressed ||
+                  hwNow.isMetaPressed;
+              if (zoomNow) {
+                final dy = resolvedEvent.scrollDelta.dy;
+                if (dy == 0) return;
+                final factor = dy < 0 ? 1.1 : 1 / 1.1;
+                _setScale(_scale * factor, resolvedEvent.localPosition);
+              } else {
+                final delta = resolvedEvent.scrollDelta;
+                final panDelta = hwNow.isShiftPressed && delta.dx == 0
+                    ? Offset(-delta.dy, 0)
+                    : Offset(-delta.dx, -delta.dy);
+                _camera.panBy(panDelta);
+              }
             },
           );
         } else if (event is PointerScaleEvent) {
@@ -4499,9 +4521,16 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                               doubleTapTolerance) {
                         _lastBlankTapAt = null;
                         _lastBlankTapLocal = null;
-                        widget.controller.addFloatingNodeAt(
-                          _viewportToRelativeToRoot(details.localPosition),
-                        );
+                        switch (widget.controller.canvasBlankDoubleClickAction) {
+                          case CanvasBlankDoubleClickAction.createFloatingNode:
+                            widget.controller.addFloatingNodeAt(
+                              _viewportToRelativeToRoot(details.localPosition),
+                            );
+                          case CanvasBlankDoubleClickAction.fitToScreen:
+                            _fitToScreen();
+                          case CanvasBlankDoubleClickAction.none:
+                            break;
+                        }
                         return;
                       }
                       _lastBlankTapAt = now;
