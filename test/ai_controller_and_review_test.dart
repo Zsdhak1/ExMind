@@ -1063,4 +1063,216 @@ void main() {
       );
     });
   });
+
+  group('AI 上下文偏好持久化、编辑确认模式与温度范围测试', () {
+    test('aiContextScope 与 aiFetchWebLinks 写入本机偏好并在重启后准确恢复，且不污染导图 JSON',
+        () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final storage = _MemoryStorage();
+      final controller = MindMapController(
+        storage: storage,
+        aiService: _FakeEnhancedAiService(),
+        persistAppearance: true,
+        enableLocalBridge: false,
+      );
+      await controller.initialize();
+
+      expect(controller.aiContextScope, AiContextScope.nodeOnly);
+      expect(controller.aiFetchWebLinks, isFalse);
+
+      controller.setAiContextScope(AiContextScope.wholeMap);
+      controller.setAiFetchWebLinks(true);
+      controller.setAiEditConfirmationMode(
+        AiEditConfirmationMode.directApplyWithUndo,
+      );
+      controller.updateAiConfig(
+        controller.aiConfig.copyWith(temperature: 1.4),
+      );
+
+      await Future<void>.delayed(const Duration(milliseconds: 380));
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('exmind.ai.contextScope'), 'wholeMap');
+      expect(prefs.getBool('exmind.ai.fetchWebLinks'), isTrue);
+
+      // 确认导图项目 JSON 不包含任何 AI 本机偏好
+      final projectJson = jsonEncode(controller.activeProject!.toJson());
+      expect(projectJson, isNot(contains('editConfirmationMode')));
+      expect(projectJson, isNot(contains('aiContextScope')));
+      expect(projectJson, isNot(contains('aiFetchWebLinks')));
+
+      controller.dispose();
+
+      // 重新构造控制器验证完整重启恢复
+      final reloaded = MindMapController(
+        storage: storage,
+        aiService: _FakeEnhancedAiService(),
+        persistAppearance: true,
+        enableLocalBridge: false,
+      );
+      await reloaded.initialize();
+      addTearDown(reloaded.dispose);
+
+      expect(reloaded.aiContextScope, AiContextScope.wholeMap);
+      expect(reloaded.aiFetchWebLinks, isTrue);
+      expect(
+        reloaded.aiConfig.editConfirmationMode,
+        AiEditConfirmationMode.directApplyWithUndo,
+      );
+      expect(reloaded.aiConfig.temperature, closeTo(1.4, 1e-6));
+    });
+
+    test('缺失或无法识别的本机偏好值安全回退到默认配置，不抛异常', () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'exmind.ai.contextScope': 'unknown_scope_value',
+        'exmind.ai.fetchWebLinks': 'not_a_bool',
+        'exmind.ai.config_v2': jsonEncode(<String, dynamic>{
+          'baseUrl': 'https://api.deepseek.com/v1',
+          'model': 'deepseek-chat',
+          'temperature': 1.5,
+          'editConfirmationMode': 'legacy_invalid_mode',
+        }),
+      });
+      final controller = MindMapController(
+        storage: _MemoryStorage(),
+        aiService: _FakeEnhancedAiService(),
+        persistAppearance: true,
+        enableLocalBridge: false,
+      );
+      await controller.initialize();
+      addTearDown(controller.dispose);
+
+      expect(controller.aiContextScope, AiContextScope.nodeOnly);
+      expect(controller.aiFetchWebLinks, isFalse);
+      expect(
+        controller.aiConfig.editConfirmationMode,
+        AiEditConfirmationMode.reviewBeforeApply,
+      );
+      expect(controller.aiConfig.temperature, closeTo(1.5, 1e-6));
+
+      // 缺少 editConfirmationMode 字段的旧版 JSON 也默认回退到 reviewBeforeApply
+      final legacyDecoded = AiConfig.fromJson(const <String, dynamic>{
+        'baseUrl': 'https://api.openai.com/v1',
+        'model': 'gpt-4o-mini',
+      });
+      expect(
+        legacyDecoded.editConfirmationMode,
+        AiEditConfirmationMode.reviewBeforeApply,
+      );
+    });
+
+    test('reviewBeforeApply 与 directApplyWithUndo 分别控制三类 AI 写入并保留单步撤销与画布动效',
+        () async {
+      final storage = _MemoryStorage();
+      final ai = _FakeEnhancedAiService()
+        ..decomposeDrafts = const <AiDraftNode>[
+          AiDraftNode(title: '拆解子任务 A', isTask: true),
+          AiDraftNode(title: '拆解子任务 B', isTask: true),
+        ]
+        ..extractDrafts = const <AiDraftNode>[
+          AiDraftNode(title: '文档提炼分支 1'),
+        ];
+      final controller = await _createController(storage: storage, ai: ai);
+      addTearDown(controller.dispose);
+
+      final rootId = controller.activeProject!.rootNodeId;
+      final initialCount = controller.activeProject!.nodes.length;
+
+      // 默认模式为 reviewBeforeApply
+      expect(
+        controller.aiConfig.editConfirmationMode,
+        AiEditConfirmationMode.reviewBeforeApply,
+      );
+
+      // 1. reviewBeforeApply: 三类 AI 写入均进入待审阅
+      await controller.decomposeNodeWithAi(rootId);
+      expect(controller.hasPendingAiReview, isTrue);
+      controller.acceptAllPendingAiNodes();
+
+      final converted = controller.convertAiReplyToChildNodes(
+        rootId,
+        '- 回复建议 A\n- 回复建议 B',
+      );
+      expect(converted, 2);
+      expect(controller.hasPendingAiReview, isTrue);
+      controller.acceptAllPendingAiNodes();
+
+      await controller.extractBranchFromNodeDocument(rootId);
+      expect(controller.hasPendingAiReview, isTrue);
+      controller.acceptAllPendingAiNodes();
+
+      // 2. directApplyWithUndo: 三类 AI 写入均直接落盘、触发画布动效且支持单步撤销
+      controller.setAiEditConfirmationMode(
+        AiEditConfirmationMode.directApplyWithUndo,
+      );
+
+      // 2a. decomposeNodeWithAi
+      final beforeDecompose = controller.activeProject!.nodes.length;
+      final beforeDecomposeEffectId =
+          controller.aiCanvasEffectListenable.value?.id ?? 0;
+      final decomposed = await controller.decomposeNodeWithAi(rootId);
+      expect(decomposed, 2);
+      expect(controller.hasPendingAiReview, isFalse);
+      expect(controller.activeProject!.nodes.length, beforeDecompose + 2);
+      expect(
+        controller.aiCanvasEffectListenable.value?.kind,
+        AiCanvasEffectKind.nodesInserted,
+      );
+      expect(
+        controller.aiCanvasEffectListenable.value!.id,
+        greaterThan(beforeDecomposeEffectId),
+      );
+      controller.undo();
+      expect(controller.activeProject!.nodes.length, beforeDecompose);
+
+      // 2b. convertAiReplyToChildNodes
+      final beforeConvert = controller.activeProject!.nodes.length;
+      final beforeConvertEffectId =
+          controller.aiCanvasEffectListenable.value?.id ?? 0;
+      final directConverted = controller.convertAiReplyToChildNodes(
+        rootId,
+        '- 直接写入项 1\n- 直接写入项 2',
+      );
+      expect(directConverted, 2);
+      expect(controller.hasPendingAiReview, isFalse);
+      expect(controller.activeProject!.nodes.length, beforeConvert + 2);
+      expect(
+        controller.aiCanvasEffectListenable.value!.id,
+        greaterThan(beforeConvertEffectId),
+      );
+      controller.undo();
+      expect(controller.activeProject!.nodes.length, beforeConvert);
+
+      // 2c. extractBranchFromNodeDocument
+      final beforeExtract = controller.activeProject!.nodes.length;
+      final beforeExtractEffectId =
+          controller.aiCanvasEffectListenable.value?.id ?? 0;
+      final directExtracted =
+          await controller.extractBranchFromNodeDocument(rootId);
+      expect(directExtracted, 1);
+      expect(controller.hasPendingAiReview, isFalse);
+      expect(controller.activeProject!.nodes.length, beforeExtract + 1);
+      expect(
+        controller.aiCanvasEffectListenable.value!.id,
+        greaterThan(beforeExtractEffectId),
+      );
+      controller.undo();
+      expect(controller.activeProject!.nodes.length, beforeExtract);
+
+      // 3. 非 AI 的 Markdown 大纲粘贴在两种模式下均不进入待审阅
+      controller.setAiEditConfirmationMode(
+        AiEditConfirmationMode.reviewBeforeApply,
+      );
+      final beforePaste = controller.activeProject!.nodes.length;
+      final pasted = controller.pasteMarkdownSplitAsNodes(
+        '- 大纲项 1\n- 大纲项 2',
+        targetParentId: rootId,
+      );
+      expect(pasted, 2);
+      expect(controller.hasPendingAiReview, isFalse);
+      expect(controller.activeProject!.nodes.length, beforePaste + 2);
+      controller.undo();
+      expect(controller.activeProject!.nodes.length, beforePaste);
+      expect(initialCount, greaterThan(0));
+    });
+  });
 }

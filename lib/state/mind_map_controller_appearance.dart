@@ -102,6 +102,12 @@ extension MindMapControllerAppearance on MindMapController {
       } else {
         _loadLegacyAiConfig(prefs);
       }
+      _aiContextScope = AiContextScopeX.fromRaw(
+        prefs.get(MindMapController._prefAiContextScope),
+      );
+      final savedFetchWebLinks =
+          prefs.get(MindMapController._prefAiFetchWebLinks);
+      _aiFetchWebLinks = savedFetchWebLinks is bool ? savedFetchWebLinks : false;
       final migrationFailures = <String>[];
       final readFailures = <String>[];
       if (useCredentialStore) {
@@ -804,6 +810,14 @@ extension MindMapControllerAppearance on MindMapController {
       await prefs.setDouble(
         MindMapController._prefAiTemperature,
         _aiConfig.temperature,
+      );
+      await prefs.setString(
+        MindMapController._prefAiContextScope,
+        _aiContextScope.name,
+      );
+      await prefs.setBool(
+        MindMapController._prefAiFetchWebLinks,
+        _aiFetchWebLinks,
       );
       await prefs.setBool(MindMapController._prefMcpEnabled, _mcpEnabled);
       await prefs.setInt(MindMapController._prefMcpPort, _mcpPort);

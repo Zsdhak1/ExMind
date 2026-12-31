@@ -238,6 +238,8 @@ class MindMapController extends ChangeNotifier {
   static const String _prefAiModel = 'exmind.ai.model';
   static const String _prefAiTemperature = 'exmind.ai.temperature';
   static const String _prefAiConfigV2 = 'exmind.ai.config_v2';
+  static const String _prefAiContextScope = 'exmind.ai.contextScope';
+  static const String _prefAiFetchWebLinks = 'exmind.ai.fetchWebLinks';
   static const String _prefMcpEnabled = 'exmind.mcp.enabled';
   static const String _prefMcpPort = 'exmind.mcp.port';
   static const String _prefTrayKeepAlive = 'exmind.tray.keepAlive';
