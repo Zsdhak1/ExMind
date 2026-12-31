@@ -534,7 +534,9 @@ void main() {
 
       // 5. SettingsPage mobile nav pills & status badges at 360px with 1.5x and 2.0x scale
       await tester.binding.setSurfaceSize(const Size(360, 740));
+      double? categoryBarH1, categoryBarH2;
       for (final scaler in const [
+        TextScaler.noScaling,
         TextScaler.linear(1.5),
         TextScaler.linear(2.0),
       ]) {
@@ -546,7 +548,170 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
+        final barRect = tester.getRect(
+          find.byKey(const ValueKey('settings_mobile_category_bar')),
+        );
+        if (scaler == TextScaler.noScaling) {
+          categoryBarH1 = barRect.height;
+        } else if (scaler == const TextScaler.linear(2.0)) {
+          categoryBarH2 = barRect.height;
+        }
+        // Each mobile nav pill must have a finite bounded width so Flexible can truncate cleanly
+        final firstPill = tester.getRect(
+          find.byKey(const ValueKey('settings_nav_appearance')),
+        );
+        expect(firstPill.width, lessThanOrEqualTo(240.0 + 0.5));
+        expect(
+          firstPill.bottom,
+          lessThanOrEqualTo(barRect.bottom + 0.5),
+          reason: 'Mobile nav pill must not be clipped vertically by category bar at $scaler',
+        );
       }
+      expect(categoryBarH1, greaterThanOrEqualTo(48.0));
+      expect(
+        categoryBarH2!,
+        greaterThan(categoryBarH1!),
+        reason: 'settings_mobile_category_bar must expand vertically at 2.0x text scale',
+      );
+    },
+  );
+
+  testWidgets(
+    'AetherWindowHitScope.titleBarHeight and inner desktop AetherFloatingBar pills scale in lockstep at 2.0x',
+    (tester) async {
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+
+      final ctrl = await _createController();
+      addTearDown(ctrl.dispose);
+
+      double? titleBarH1, titleBarH2;
+      double? sheetTabsH1, sheetTabsH2;
+
+      for (final scaler in const [
+        TextScaler.noScaling,
+        TextScaler.linear(2.0),
+      ]) {
+        await tester.pumpWidget(
+          _wrapScaled(
+            WorkbenchPage(
+              controller: ctrl,
+              enableAutoOnboarding: false,
+              persistOnboarding: false,
+            ),
+            textScaler: scaler,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        final hitScope = tester.widget<AetherWindowHitScope>(
+          find.byType(AetherWindowHitScope),
+        );
+        final sheetTabsRect = tester.getRect(
+          find.byKey(const ValueKey('sheet_tabs_pill')),
+        );
+        if (scaler == TextScaler.noScaling) {
+          titleBarH1 = hitScope.titleBarHeight;
+          sheetTabsH1 = sheetTabsRect.height;
+        } else {
+          titleBarH2 = hitScope.titleBarHeight;
+          sheetTabsH2 = sheetTabsRect.height;
+        }
+      }
+
+      expect(titleBarH1, 48.0);
+      expect(
+        titleBarH2,
+        68.0,
+        reason: 'AetherWindowHitScope.titleBarHeight must scale by +20px at 2.0x',
+      );
+      expect(
+        sheetTabsH2! - sheetTabsH1!,
+        closeTo(20.0, 1.0),
+        reason: 'Inner desktop AetherFloatingBar pills must grow by desktopBarScaleDelta at 2.0x',
+      );
+    },
+  );
+
+  testWidgets(
+    'top_center_overlay_slot keeps narrow DrillDownBreadcrumbBar centered on medium viewports and stacks below CanvasFindBar on narrow screens without overlap',
+    (tester) async {
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final ctrl = await _createController();
+      addTearDown(ctrl.dispose);
+
+      // 1. Medium viewport (820px) with only DrillDownBreadcrumbBar + collapsed Todo pill:
+      // Breadcrumb is narrow (~260px), so it must remain horizontally centered instead of shifting right for 640px.
+      await tester.binding.setSurfaceSize(const Size(820, 760));
+      await tester.pumpWidget(
+        _wrapScaled(
+          WorkbenchPage(
+            controller: ctrl,
+            enableAutoOnboarding: false,
+            persistOnboarding: false,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final rootId = ctrl.activeProject!.rootNodeId;
+      final branchId = ctrl.activeProject!.rootNode!.childrenIds.first;
+      ctrl.renameNode(rootId, '主图');
+      ctrl.renameNode(branchId, '分支');
+      ctrl.enterDrillDown(branchId);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      final breadcrumbRect = tester.getRect(
+        find.byKey(const ValueKey('drill_down_banner')),
+      );
+      expect(
+        (breadcrumbRect.center.dx - 410.0).abs(),
+        lessThanOrEqualTo(2.0),
+        reason: 'Narrow DrillDownBreadcrumbBar must stay centered on 820px viewport ($breadcrumbRect)',
+      );
+
+      // 2. Narrow phone viewport (360px) with CanvasFindBar + shared_preview_banner + DrillDownBreadcrumbBar:
+      // top_center_overlay_slot must stack vertically below CanvasFindBar with zero overlap.
+      await tester.binding.setSurfaceSize(const Size(360, 740));
+      final shared = MindMapProject.createStarter().copyWith(
+        id: 'shared_narrow_stack_test',
+        name: '窄屏防重叠测试',
+      );
+      ctrl.enterSharedPreviewMode(
+        sharedProject: shared,
+        shareId: 'share_narrow_test',
+        expiresAt: DateTime.now().toUtc().add(const Duration(hours: 24)),
+      );
+      ctrl.enterDrillDown(ctrl.activeProject!.rootNode!.childrenIds.first);
+      await tester.pumpAndSettle();
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      final findBarRect = tester.getRect(find.byType(CanvasFindBar));
+      final slotRect = tester.getRect(
+        find.byKey(const ValueKey('top_center_overlay_slot')),
+      );
+      expect(
+        findBarRect.overlaps(slotRect),
+        isFalse,
+        reason: 'CanvasFindBar ($findBarRect) must not overlap top_center_overlay_slot ($slotRect) at 360px',
+      );
+      expect(
+        findBarRect.bottom,
+        lessThanOrEqualTo(slotRect.top + 0.5),
+        reason: 'top_center_overlay_slot must stack below CanvasFindBar on narrow screens',
+      );
+
+      ctrl.exitDrillDown();
+      ctrl.exitSharedPreviewMode();
+      await tester.pumpAndSettle();
     },
   );
 }

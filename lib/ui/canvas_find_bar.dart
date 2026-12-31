@@ -387,7 +387,14 @@ class DrillDownBreadcrumbBar extends StatelessWidget {
   final ValueChanged<String> onSelectAncestor;
   final VoidCallback onExit;
 
-  double _measureBreadcrumbsWidth(
+  static List<String> _labelsFor(List<MindNode> breadcrumb) => [
+    for (final node in breadcrumb)
+      node.title.replaceAll('\n', ' ').trim().isEmpty
+          ? '未命名'
+          : node.title.replaceAll('\n', ' ').trim(),
+  ];
+
+  static double _measureBreadcrumbsWidth(
     BuildContext context,
     List<String> labels,
   ) {
@@ -409,16 +416,41 @@ class DrillDownBreadcrumbBar extends StatelessWidget {
     return total.ceilToDouble();
   }
 
+  /// Estimates the horizontal width of [DrillDownBreadcrumbBar] so the
+  /// workbench top-center overlay slot only applies side clearance insets when
+  /// the breadcrumb bar would actually collide with side overlays.
+  static double estimateWidth(
+    BuildContext context,
+    List<MindNode> breadcrumb,
+    double availW,
+  ) {
+    final labels = _labelsFor(breadcrumb);
+    final compact = availW < 480.0;
+    final maxAllowed =
+        (availW * (compact ? 0.44 : 0.45)).clamp(110.0, 480.0);
+    final breadcrumbWidth =
+        _measureBreadcrumbsWidth(context, labels).clamp(64.0, maxAllowed);
+    final exitLabel = compact ? '返回全图' : '返回全图 (Esc)';
+    final exitStyle = Theme.of(context).textTheme.labelMedium ??
+        Theme.of(context).textTheme.labelLarge!;
+    final exitPainter = TextPainter(
+      text: TextSpan(text: exitLabel, style: exitStyle),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout();
+    final exitButtonW = exitPainter.width + 24.0;
+    exitPainter.dispose();
+    // 水平内边距 (10*2) + 图标 (14) + 间距 (6*2) + 面包屑 + 返回按钮 + 边框余量 (4)
+    final total = 50.0 + breadcrumbWidth + exitButtonW;
+    return total.clamp(120.0, availW > 120.0 ? availW : 120.0).ceilToDouble();
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = AetherTheme.colorsOf(context);
     final metrics = AetherTheme.metricsOf(context);
-    final labels = [
-      for (final node in breadcrumb)
-        node.title.replaceAll('\n', ' ').trim().isEmpty
-            ? '未命名'
-            : node.title.replaceAll('\n', ' ').trim(),
-    ];
+    final labels = _labelsFor(breadcrumb);
     final screenW = MediaQuery.sizeOf(context).width;
     final baseBarHeight = metrics.controlHeight + 6;
     final labelStyle = Theme.of(context).textTheme.labelLarge;

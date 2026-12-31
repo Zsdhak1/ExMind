@@ -1145,7 +1145,7 @@ class _SettingsPageState extends State<SettingsPage> {
   }) {
     return Container(
       key: const ValueKey('settings_mobile_category_bar'),
-      height: isTouch ? 54 : 48,
+      constraints: BoxConstraints(minHeight: isTouch ? 54 : 48),
       decoration: BoxDecoration(
         color: _chromeBg(colors, isDark),
         border: Border(bottom: BorderSide(color: hairline)),
@@ -1190,6 +1190,8 @@ class _SettingsPageState extends State<SettingsPage> {
         : scheme.onSurface.withValues(alpha: isDark ? 0.10 : 0.08);
     final fg = selected ? colors.onPrimaryContainer : colors.onSurfaceVariant;
     final pillHeight = isTouch ? 38.0 : 32.0;
+    final maxPillWidth =
+        (MediaQuery.sizeOf(context).width - 48.0).clamp(120.0, 240.0).toDouble();
 
     return Semantics(
       button: true,
@@ -1199,11 +1201,14 @@ class _SettingsPageState extends State<SettingsPage> {
         key: ValueKey(item.keyName),
         color: Colors.transparent,
         child: InkWell(
-          borderRadius: BorderRadius.circular(pillHeight / 2),
+          borderRadius: BorderRadius.circular(999),
           onTap: () => _selectCategory(item.category),
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 140),
-            constraints: BoxConstraints(minHeight: pillHeight),
+            constraints: BoxConstraints(
+              minHeight: pillHeight,
+              maxWidth: maxPillWidth,
+            ),
             padding: EdgeInsets.symmetric(
               horizontal: isTouch ? 13 : 11,
               vertical: 4,

@@ -123,6 +123,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
   final GlobalKey _anchorTopRightDeliverablesKey = GlobalKey();
   final GlobalKey _anchorTopRightThemeKey = GlobalKey();
   final GlobalKey _anchorTodoPillKey = GlobalKey();
+  final GlobalKey _findBarKey = GlobalKey();
   late final StylusController _stylusController = StylusController(
     persistPreferences: widget.controller.persistAppearance,
   );
@@ -2293,6 +2294,7 @@ class _WorkbenchPageState extends State<WorkbenchPage>
           child: RepaintBoundary(
             child: AetherFloatingBar(
               pill: false,
+              height: desktopFloatingBarHeight(context),
               elevation: 1,
               spacing: 2,
               padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -2557,8 +2559,14 @@ class _WorkbenchPageState extends State<WorkbenchPage>
               child: Scaffold(
                 body: AetherWindowHitScope(
                   enabled: window != null && !ctrl.isLoading,
-                  titleBarHeight:
-                      (!rootIsPhone && isTouchDensity) ? 58.0 : 48.0,
+                  titleBarHeight: rootIsPhone
+                      ? 48.0
+                      : ((isTouchDensity ? 58.0 : 48.0) +
+                          (desktopTopBarHeight(
+                                context,
+                                isTouch: isTouchDensity,
+                              ) -
+                              (isTouchDensity ? 52.0 : 44.0))),
                   repaints: _hitRegionNotifier,
                   onHitRegionsChanged: (titleBarHeight, maxRect, rects, dpr) {
                     if (window == null) return;
@@ -2853,25 +2861,239 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                         ? (floatingOverlayMaxW + 12.0)
                                         : 0.0;
                                     const sharedBannerMaxW = 640.0;
+                                    final topCenterExpectedW =
+                                        showSharedPreviewBanner
+                                            ? sharedBannerMaxW
+                                            : (showDrillDownBar
+                                                ? DrillDownBreadcrumbBar
+                                                    .estimateWidth(
+                                                    context,
+                                                    ctrl.drillDownBreadcrumb(),
+                                                    availBottomW,
+                                                  )
+                                                : 0.0);
                                     final topCenterCenteredMargin =
-                                        (availBottomW - sharedBannerMaxW) * 0.5;
-                                    final canReserveTopCenterBoth =
-                                        availBottomW -
-                                            topCenterLeftReserve -
-                                            topCenterRightReserve >=
-                                        240.0;
-                                    final topCenterLeftInset =
-                                        (canReserveTopCenterBoth &&
-                                                topCenterCenteredMargin <
-                                                    topCenterLeftReserve)
+                                        (availBottomW - topCenterExpectedW) *
+                                            0.5;
+                                    final needsTopCenterLeftInset =
+                                        topCenterLeftReserve > 0 &&
+                                            topCenterCenteredMargin <
+                                                topCenterLeftReserve;
+                                    final needsTopCenterRightInset =
+                                        topCenterRightReserve > 0 &&
+                                            topCenterCenteredMargin <
+                                                topCenterRightReserve;
+                                    final desiredTopCenterLeftInset =
+                                        needsTopCenterLeftInset
                                             ? topCenterLeftReserve
                                             : 0.0;
-                                    final topCenterRightInset =
-                                        (canReserveTopCenterBoth &&
-                                                topCenterCenteredMargin <
-                                                    topCenterRightReserve)
+                                    final desiredTopCenterRightInset =
+                                        needsTopCenterRightInset
                                             ? topCenterRightReserve
                                             : 0.0;
+                                    final canFitTopCenterHorizontally =
+                                        availBottomW -
+                                                desiredTopCenterLeftInset -
+                                                desiredTopCenterRightInset >=
+                                            240.0;
+                                    final hasTopCenterSlot =
+                                        showSharedPreviewBanner ||
+                                            showDrillDownBar;
+                                    final stackTopCenterBelowFindBar =
+                                        hasTopCenterSlot &&
+                                            _showFindBar &&
+                                            !canFitTopCenterHorizontally;
+                                    final stackTopCenterBelowCollapsedTodo =
+                                        hasTopCenterSlot &&
+                                            !_showFindBar &&
+                                            !canFitTopCenterHorizontally &&
+                                            showTodoOnLeft &&
+                                            !_showFloatingTodoSidebar;
+                                    final topCenterExtraTopOffset =
+                                        stackTopCenterBelowCollapsedTodo
+                                            ? (scaledChromeBarHeight(
+                                                  context,
+                                                  baseHeight: 36.0,
+                                                  textLineBase: 16.0,
+                                                ) +
+                                                8.0)
+                                            : 0.0;
+                                    final topCenterLeftInset =
+                                        canFitTopCenterHorizontally
+                                            ? desiredTopCenterLeftInset
+                                            : ((stackTopCenterBelowFindBar ||
+                                                    stackTopCenterBelowCollapsedTodo)
+                                                ? 0.0
+                                                : math.min(
+                                                    desiredTopCenterLeftInset,
+                                                    math.max(
+                                                      0.0,
+                                                      availBottomW - 120.0,
+                                                    ),
+                                                  ));
+                                    final topCenterRightInset =
+                                        canFitTopCenterHorizontally
+                                            ? desiredTopCenterRightInset
+                                            : 0.0;
+                                    final Widget? topCenterSlotWidget =
+                                        hasTopCenterSlot
+                                            ? Column(
+                                                key: const ValueKey(
+                                                  'top_center_overlay_slot',
+                                                ),
+                                                mainAxisSize: MainAxisSize.min,
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.center,
+                                                spacing: 8,
+                                                children: [
+                                                  if (showSharedPreviewBanner)
+                                                    ConstrainedBox(
+                                                      constraints:
+                                                          const BoxConstraints(
+                                                        maxWidth:
+                                                            sharedBannerMaxW,
+                                                      ),
+                                                      child: AetherCard(
+                                                        key: const ValueKey(
+                                                          'shared_preview_banner',
+                                                        ),
+                                                        variant:
+                                                            AetherCardVariant
+                                                                .elevated,
+                                                        compact: true,
+                                                        magneticHover: false,
+                                                        elevateOnHover: false,
+                                                        padding:
+                                                            const EdgeInsets
+                                                                .symmetric(
+                                                          horizontal: 14,
+                                                          vertical: 8,
+                                                        ),
+                                                        child: Wrap(
+                                                          spacing: 10,
+                                                          runSpacing: 6,
+                                                          alignment:
+                                                              WrapAlignment
+                                                                  .spaceBetween,
+                                                          crossAxisAlignment:
+                                                              WrapCrossAlignment
+                                                                  .center,
+                                                          children: [
+                                                            Row(
+                                                              mainAxisSize:
+                                                                  MainAxisSize
+                                                                      .min,
+                                                              spacing: 8,
+                                                              children: [
+                                                                AetherIcon(
+                                                                  AetherIcons
+                                                                      .link,
+                                                                  size: 15,
+                                                                  color: colors
+                                                                      .primary,
+                                                                ),
+                                                                Flexible(
+                                                                  child: Text(
+                                                                    '正在预览分享导图「${project?.name ?? ''}」（临时中转 · 未保存到本地）',
+                                                                    maxLines: 2,
+                                                                    overflow:
+                                                                        TextOverflow
+                                                                            .ellipsis,
+                                                                    style:
+                                                                        TextStyle(
+                                                                      fontSize:
+                                                                          12.5,
+                                                                      fontWeight:
+                                                                          FontWeight
+                                                                              .w600,
+                                                                      color: colors
+                                                                          .onSurface,
+                                                                    ),
+                                                                  ),
+                                                                ),
+                                                              ],
+                                                            ),
+                                                            Wrap(
+                                                              spacing: 6,
+                                                              runSpacing: 6,
+                                                              crossAxisAlignment:
+                                                                  WrapCrossAlignment
+                                                                      .center,
+                                                              children: [
+                                                                AetherButton(
+                                                                  key: const ValueKey(
+                                                                    'save_shared_to_exmind_btn',
+                                                                  ),
+                                                                  label: _savingSharedPreview
+                                                                      ? '保存中...'
+                                                                      : '保存到我的 ExMind',
+                                                                  leadingIcon:
+                                                                      AetherIcons
+                                                                          .download,
+                                                                  variant:
+                                                                      AetherButtonVariant
+                                                                          .filled,
+                                                                  size:
+                                                                      AetherControlSize
+                                                                          .small,
+                                                                  onPressed: _savingSharedPreview
+                                                                      ? null
+                                                                      : () => unawaited(
+                                                                          _handleSaveSharedPreview(),
+                                                                        ),
+                                                                ),
+                                                                AetherButton(
+                                                                  key: const ValueKey(
+                                                                    'exit_shared_preview_btn',
+                                                                  ),
+                                                                  label: '退出预览',
+                                                                  variant:
+                                                                      AetherButtonVariant
+                                                                          .text,
+                                                                  tone: AetherTone
+                                                                      .neutral,
+                                                                  size:
+                                                                      AetherControlSize
+                                                                          .small,
+                                                                  onPressed:
+                                                                      _handleExitSharedPreview,
+                                                                ),
+                                                              ],
+                                                            ),
+                                                          ],
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  if (showDrillDownBar)
+                                                    DrillDownBreadcrumbBar(
+                                                      breadcrumb: ctrl
+                                                          .drillDownBreadcrumb(),
+                                                      onSelectAncestor: (id) =>
+                                                          ctrl.exitDrillDown(
+                                                        toAncestorId: id,
+                                                      ),
+                                                      onExit:
+                                                          ctrl.exitDrillDown,
+                                                    ),
+                                                ],
+                                              )
+                                            : null;
+                                    final Widget? findBarWidget = _showFindBar
+                                        ? CanvasFindBar(
+                                            key: _findBarKey,
+                                            controller: ctrl,
+                                            maxWidth: floatingOverlayMaxW,
+                                            onJumpToNode: _focusAndRevealNode,
+                                            onClose: () =>
+                                                _setFindBarVisible(false),
+                                            onReplacedToast: (msg) =>
+                                                AetherToastManager.of(context)
+                                                    .show(
+                                              msg,
+                                              tone: AetherFeedbackTone.success,
+                                            ),
+                                          )
+                                        : null;
 
                                   return Stack(
                                   children: [
@@ -3448,170 +3670,48 @@ class _WorkbenchPageState extends State<WorkbenchPage>
                                           ),
                                         ),
                                       ),
-                                    // 4.55–4.6 顶部居中叠加槽：统一承接在线分享临时预览横幅与专注当前分支面包屑条，纵向排布避免多行折行碰撞
-                                    if (showSharedPreviewBanner ||
-                                        showDrillDownBar)
+                                    // 4.55–4.7 顶部居中叠加槽与查找条：宽屏时独立排布，极窄屏无法水平避让时纵向堆叠在查找条下方避免重叠
+                                    if (stackTopCenterBelowFindBar)
                                       Positioned(
                                         top: topOverlaysY,
-                                        left: leftOffset +
-                                            leftSafe +
-                                            16 +
-                                            topCenterLeftInset,
-                                        right: rightOffset +
-                                            rightSafe +
-                                            16 +
-                                            topCenterRightInset,
+                                        left: leftOffset + leftSafe + 16,
+                                        right: rightOffset + rightSafe + 16,
                                         child: Column(
-                                          key: const ValueKey(
-                                            'top_center_overlay_slot',
-                                          ),
                                           mainAxisSize: MainAxisSize.min,
                                           crossAxisAlignment:
-                                              CrossAxisAlignment.center,
+                                              CrossAxisAlignment.stretch,
                                           spacing: 8,
                                           children: [
-                                            if (showSharedPreviewBanner)
-                                              ConstrainedBox(
-                                                constraints:
-                                                    const BoxConstraints(
-                                                  maxWidth: sharedBannerMaxW,
-                                                ),
-                                                child: AetherCard(
-                                                  key: const ValueKey(
-                                                    'shared_preview_banner',
-                                                  ),
-                                                  variant: AetherCardVariant
-                                                      .elevated,
-                                                  compact: true,
-                                                  magneticHover: false,
-                                                  elevateOnHover: false,
-                                                  padding: const EdgeInsets
-                                                      .symmetric(
-                                                    horizontal: 14,
-                                                    vertical: 8,
-                                                  ),
-                                                  child: Wrap(
-                                                    spacing: 10,
-                                                    runSpacing: 6,
-                                                    alignment: WrapAlignment
-                                                        .spaceBetween,
-                                                    crossAxisAlignment:
-                                                        WrapCrossAlignment
-                                                            .center,
-                                                    children: [
-                                                      Row(
-                                                        mainAxisSize:
-                                                            MainAxisSize.min,
-                                                        spacing: 8,
-                                                        children: [
-                                                          AetherIcon(
-                                                            AetherIcons.link,
-                                                            size: 15,
-                                                            color:
-                                                                colors.primary,
-                                                          ),
-                                                          Flexible(
-                                                            child: Text(
-                                                              '正在预览分享导图「${project?.name ?? ''}」（临时中转 · 未保存到本地）',
-                                                              maxLines: 2,
-                                                              overflow:
-                                                                  TextOverflow
-                                                                      .ellipsis,
-                                                              style: TextStyle(
-                                                                fontSize: 12.5,
-                                                                fontWeight:
-                                                                    FontWeight
-                                                                        .w600,
-                                                                color: colors
-                                                                    .onSurface,
-                                                              ),
-                                                            ),
-                                                          ),
-                                                        ],
-                                                      ),
-                                                      Wrap(
-                                                        spacing: 6,
-                                                        runSpacing: 6,
-                                                        crossAxisAlignment:
-                                                            WrapCrossAlignment
-                                                                .center,
-                                                        children: [
-                                                          AetherButton(
-                                                            key: const ValueKey(
-                                                              'save_shared_to_exmind_btn',
-                                                            ),
-                                                            label: _savingSharedPreview
-                                                                ? '保存中...'
-                                                                : '保存到我的 ExMind',
-                                                            leadingIcon:
-                                                                AetherIcons
-                                                                    .download,
-                                                            variant:
-                                                                AetherButtonVariant
-                                                                    .filled,
-                                                            size:
-                                                                AetherControlSize
-                                                                    .small,
-                                                            onPressed: _savingSharedPreview
-                                                                ? null
-                                                                : () => unawaited(
-                                                                    _handleSaveSharedPreview(),
-                                                                  ),
-                                                          ),
-                                                          AetherButton(
-                                                            key: const ValueKey(
-                                                              'exit_shared_preview_btn',
-                                                            ),
-                                                            label: '退出预览',
-                                                            variant:
-                                                                AetherButtonVariant
-                                                                    .text,
-                                                            tone: AetherTone
-                                                                .neutral,
-                                                            size:
-                                                                AetherControlSize
-                                                                    .small,
-                                                            onPressed:
-                                                                _handleExitSharedPreview,
-                                                          ),
-                                                        ],
-                                                      ),
-                                                    ],
-                                                  ),
-                                                ),
-                                              ),
-                                            if (showDrillDownBar)
-                                              DrillDownBreadcrumbBar(
-                                                breadcrumb:
-                                                    ctrl.drillDownBreadcrumb(),
-                                                onSelectAncestor: (id) =>
-                                                    ctrl.exitDrillDown(
-                                                  toAncestorId: id,
-                                                ),
-                                                onExit: ctrl.exitDrillDown,
-                                              ),
+                                            Align(
+                                              alignment: Alignment.topRight,
+                                              child: findBarWidget!,
+                                            ),
+                                            topCenterSlotWidget!,
                                           ],
                                         ),
-                                      ),
-                                    // 4.7 画布右上角轻量查找、筛选与批量替换条（Ctrl+F）
-                                    if (_showFindBar)
-                                      Positioned(
-                                        top: topOverlaysY,
-                                        right: rightOffset + rightSafe + 16,
-                                        child: CanvasFindBar(
-                                          controller: ctrl,
-                                          maxWidth: floatingOverlayMaxW,
-                                          onJumpToNode: _focusAndRevealNode,
-                                          onClose: () =>
-                                              _setFindBarVisible(false),
-                                          onReplacedToast: (msg) =>
-                                              AetherToastManager.of(context)
-                                                  .show(
-                                            msg,
-                                            tone: AetherFeedbackTone.success,
-                                          ),
+                                      )
+                                    else ...[
+                                      if (topCenterSlotWidget != null)
+                                        Positioned(
+                                          top: topOverlaysY +
+                                              topCenterExtraTopOffset,
+                                          left: leftOffset +
+                                              leftSafe +
+                                              16 +
+                                              topCenterLeftInset,
+                                          right: rightOffset +
+                                              rightSafe +
+                                              16 +
+                                              topCenterRightInset,
+                                          child: topCenterSlotWidget,
                                         ),
-                                      ),
+                                      if (findBarWidget != null)
+                                        Positioned(
+                                          top: topOverlaysY,
+                                          right: rightOffset + rightSafe + 16,
+                                          child: findBarWidget,
+                                        ),
+                                    ],
                                   ],
                                 );
                                 },

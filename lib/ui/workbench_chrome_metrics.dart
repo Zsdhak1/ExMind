@@ -1,3 +1,4 @@
+import 'package:aether_ui/aether_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Computes a text-scale-aware height for floating chrome bars.
@@ -25,6 +26,20 @@ double desktopTopBarHeight(BuildContext context, {required bool isTouch}) =>
       baseHeight: isTouch ? 52.0 : 44.0,
       textLineBase: 20.0,
     );
+
+/// Scaled height for inner desktop floating toolbar pills ([AetherFloatingBar]).
+///
+/// At 1.0x text scale this returns [AetherFloatingBar.defaultHeight] for the
+/// active [AetherDensity] (`34.0` compact / `38.0` standard / `48.0` touch),
+/// growing in lockstep with [desktopTopBarHeight] up to 2.0x text scale.
+double desktopFloatingBarHeight(BuildContext context) {
+  final density = AetherTheme.metricsOf(context).density;
+  return scaledChromeBarHeight(
+    context,
+    baseHeight: AetherFloatingBar.defaultHeight(density),
+    textLineBase: 20.0,
+  );
+}
 
 /// Scaled height for the immersive-mode exit pill.
 double immersiveExitPillHeight(BuildContext context, {required bool isTouch}) =>
