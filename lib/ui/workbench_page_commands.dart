@@ -952,7 +952,7 @@ extension _WorkbenchCommandsExt on _WorkbenchPageState {
         _cmdCacheSelectedId == ctrl.selectedNodeId &&
         _cmdCacheIsDark == isDark &&
         _cmdCacheFocusMode == ctrl.isFocusBranchMode &&
-        _cmdCacheLighting == ctrl.surfaceLightingEnabled &&
+        _cmdCacheSurfaceStyle == ctrl.surfaceStyle &&
         _cmdCacheUiScale == ctrl.uiScale &&
         _cmdCacheDensity == ctrl.density &&
         _cmdCacheLeftSidebar == _showLeftSidebar &&
@@ -965,7 +965,7 @@ extension _WorkbenchCommandsExt on _WorkbenchPageState {
     _cmdCacheSelectedId = ctrl.selectedNodeId;
     _cmdCacheIsDark = isDark;
     _cmdCacheFocusMode = ctrl.isFocusBranchMode;
-    _cmdCacheLighting = ctrl.surfaceLightingEnabled;
+    _cmdCacheSurfaceStyle = ctrl.surfaceStyle;
     _cmdCacheUiScale = ctrl.uiScale;
     _cmdCacheDensity = ctrl.density;
     _cmdCacheLeftSidebar = _showLeftSidebar;
@@ -1071,7 +1071,7 @@ extension _WorkbenchCommandsExt on _WorkbenchPageState {
       AetherCommandItem(
         '外观与光影设置',
         group: '快捷操作',
-        subtitle: '开关立体光影、材质模式、阻尼手感、界面缩放与强调色',
+        subtitle: '切换光影风格、阻尼手感、界面缩放与强调色',
         keywords: 'settings appearance lighting scale zoom 主题 光影 设置 缩放',
         icon: AetherIcons.settings,
         onPressed: _openSettings,
