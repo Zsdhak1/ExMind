@@ -312,7 +312,6 @@ extension MindMapControllerGitHubSync on MindMapController {
     final projectId = initial.id;
     final knownSha = _githubSyncConfig.remoteShas[projectId];
     final knownHash = _githubSyncConfig.syncedContentHashes[projectId];
-    final initialLocalHash = computeProjectSemanticHash(initial);
     final wasDirtyAtStart = _hasDirtyChanges;
 
     _setSyncingGitHub(true);
@@ -320,8 +319,21 @@ extension MindMapControllerGitHubSync on MindMapController {
       final remote = await _githubSyncService.fetchRemoteProjectSnapshot(
         _githubSyncConfig,
         projectId,
+        knownRemoteSha: knownSha,
       );
       if (_disposed || _activeProject?.id != projectId) return false;
+      if (remote.notModified) {
+        if (knownHash == null || knownHash.isEmpty) {
+          final nextHashes =
+              Map<String, String>.from(_githubSyncConfig.syncedContentHashes)
+                ..[projectId] = computeProjectSemanticHash(initial);
+          _githubSyncConfig = _githubSyncConfig.copyWith(
+            syncedContentHashes: Map<String, String>.unmodifiable(nextHashes),
+          );
+          await _persistSyncStateImmediately();
+        }
+        return false;
+      }
       if (remote.statusCode != 200 ||
           remote.sha == null ||
           remote.sha!.isEmpty ||
@@ -330,15 +342,12 @@ extension MindMapControllerGitHubSync on MindMapController {
       }
       final remoteSha = remote.sha!;
       final remoteProject = remote.project!;
-      final remoteHash = computeProjectSemanticHash(remoteProject);
 
       if (remoteSha == knownSha) {
         if (knownHash == null || knownHash.isEmpty) {
           final nextHashes =
               Map<String, String>.from(_githubSyncConfig.syncedContentHashes)
-                ..[projectId] = initialLocalHash == remoteHash
-                    ? remoteHash
-                    : initialLocalHash;
+                ..[projectId] = computeProjectSemanticHash(initial);
           _githubSyncConfig = _githubSyncConfig.copyWith(
             syncedContentHashes: Map<String, String>.unmodifiable(nextHashes),
           );
@@ -350,6 +359,7 @@ extension MindMapControllerGitHubSync on MindMapController {
       // 请求期间若用户继续编辑了本地内容，则绝不覆盖本地，改按冲突处理
       final current = _activeProject;
       if (current == null || current.id != projectId) return false;
+      final remoteHash = computeProjectSemanticHash(remoteProject);
       final currentLocalHash = computeProjectSemanticHash(current);
 
       if (currentLocalHash == remoteHash) {
@@ -381,7 +391,8 @@ extension MindMapControllerGitHubSync on MindMapController {
         return false;
       }
 
-      final editedDuringFetch = currentLocalHash != initialLocalHash;
+      final editedDuringFetch = !identical(current, initial) &&
+          currentLocalHash != computeProjectSemanticHash(initial);
       final localIsClean = !wasDirtyAtStart &&
           !_hasDirtyChanges &&
           !editedDuringFetch &&
