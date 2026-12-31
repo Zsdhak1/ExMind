@@ -492,7 +492,7 @@ class OAuthConfig:
         share_rate_limit_per_min: int = 20,
         native_start_rate_limit_per_min: int = 30,
         native_verify_rate_limit_per_min: int = 15,
-        allow_legacy_native_oauth: bool = True,
+        allow_legacy_native_oauth: bool = False,
         share_default_ttl_hours: int = 72,
         share_max_ttl_hours: int = 168,
         share_file_store_dir: str | None = None,
@@ -735,9 +735,9 @@ class OAuthConfig:
             else public_base.startswith("https://")
         )
         legacy_native_flag = (
-            os.environ.get("ALLOW_LEGACY_NATIVE_OAUTH", "true").strip().lower()
+            os.environ.get("ALLOW_LEGACY_NATIVE_OAUTH", "false").strip().lower()
         )
-        allow_legacy_native_oauth = legacy_native_flag not in ("0", "false", "no")
+        allow_legacy_native_oauth = legacy_native_flag in ("1", "true", "yes")
         return cls(
             client_id=os.environ.get("GITHUB_CLIENT_ID", ""),
             client_secret=os.environ.get("GITHUB_CLIENT_SECRET", ""),
@@ -1882,14 +1882,14 @@ class ShareFileStore:
         target_dir = self._ensure_dir()
         self._ensure_index(target_dir)
 
-        evict_ids: list[str] = []
+        expired_ids: list[str] = []
         quota_exceeded = False
         file_id = ""
         meta_path = ""
         bin_path = ""
 
         with self._lock:
-            evict_ids.extend(self._collect_expired_locked(now))
+            expired_ids.extend(self._collect_expired_locked(now))
             if size_bytes > self._max_total_bytes:
                 quota_exceeded = True
             else:
@@ -1897,23 +1897,13 @@ class ShareFileStore:
                     len(self._index) >= self._max_count
                     or self._total_bytes + size_bytes > self._max_total_bytes
                 ):
-                    evict_ids.extend(self._collect_expired_locked(now, force=True))
+                    expired_ids.extend(self._collect_expired_locked(now, force=True))
 
-                while (
+                if (
                     len(self._index) >= self._max_count
                     or self._total_bytes + size_bytes > self._max_total_bytes
                 ):
-                    evictable = [
-                        item
-                        for item in self._index.items()
-                        if item[0] not in self._inflight
-                    ]
-                    if not evictable:
-                        quota_exceeded = True
-                        break
-                    oldest_id = min(evictable, key=lambda item: item[1][0])[0]
-                    self._remove_index_locked(oldest_id)
-                    evict_ids.append(oldest_id)
+                    quota_exceeded = True
 
             if not quota_exceeded:
                 for _ in range(12):
@@ -1929,7 +1919,7 @@ class ShareFileStore:
                 self._set_index_locked(file_id, expires_epoch, size_bytes)
                 self._inflight.add(file_id)
 
-        for fid in evict_ids:
+        for fid in expired_ids:
             self._unlink_pair(target_dir, fid)
 
         if quota_exceeded:

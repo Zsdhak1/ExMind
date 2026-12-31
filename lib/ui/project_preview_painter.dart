@@ -282,7 +282,8 @@ class _ProjectThumbnailPainter extends CustomPainter {
       final shape = node.style.shape ??
           (isRoot ? NodeShape.capsule : NodeShape.roundedRect);
       final double radius = switch (shape) {
-        NodeShape.capsule || NodeShape.ellipse => rect.height * 0.5,
+        NodeShape.capsule => math.min(rect.height * 0.5, 24.0),
+        NodeShape.ellipse => rect.height * 0.5,
         NodeShape.rect => 3.0,
         _ => 10.0,
       };

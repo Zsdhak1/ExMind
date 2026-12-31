@@ -8,6 +8,7 @@ import '../canvas/markdown_node_content.dart';
 import '../models/mind_node.dart';
 import '../services/harness_bridge_service.dart';
 import '../state/mind_map_controller.dart';
+import '../theme/contrast_colors.dart';
 import 'exmind_tooltip.dart';
 import 'harness_widgets.dart';
 
@@ -175,40 +176,24 @@ class _AgentMissionControlPanelState extends State<AgentMissionControlPanel> {
       };
 
   ({Color fg, Color bg, String label}) _statusMeta(
+    BuildContext context,
     String status,
-    ColorScheme scheme,
-    bool isDark,
   ) {
-    return switch (status) {
-      'running' => (
-          fg: isDark ? const Color(0xFF34D399) : const Color(0xFF047857),
-          bg: (isDark ? const Color(0xFF10B981) : const Color(0xFF059669))
-              .withValues(alpha: isDark ? 0.14 : 0.10),
-          label: '运行中',
-        ),
-      'waiting' => (
-          fg: isDark ? const Color(0xFFFBBF24) : const Color(0xFFB45309),
-          bg: (isDark ? const Color(0xFFF59E0B) : const Color(0xFFD97706))
-              .withValues(alpha: isDark ? 0.14 : 0.10),
-          label: '待确认',
-        ),
-      'done' => (
-          fg: isDark ? const Color(0xFF34D399) : const Color(0xFF047857),
-          bg: (isDark ? const Color(0xFF10B981) : const Color(0xFF059669))
-              .withValues(alpha: isDark ? 0.12 : 0.08),
-          label: '已完成',
-        ),
-      'error' => (
-          fg: scheme.error,
-          bg: scheme.error.withValues(alpha: isDark ? 0.16 : 0.10),
-          label: '异常',
-        ),
-      _ => (
-          fg: scheme.onSurfaceVariant,
-          bg: scheme.surfaceContainerHighest.withValues(alpha: 0.6),
-          label: '空闲',
-        ),
+    final colors = AetherTheme.colorsOf(context);
+    final badge = ExMindContrast.harnessStatusBadge(
+      status,
+      colors: colors,
+      brightness: Theme.of(context).brightness,
+      surface: colors.surface,
+    );
+    final label = switch (status.toLowerCase()) {
+      'running' => '运行中',
+      'waiting' => '待确认',
+      'done' => '已完成',
+      'error' => '异常',
+      _ => '空闲',
     };
+    return (fg: badge.fg, bg: badge.bg, label: label);
   }
 
   Future<void> _resumeBinding(
@@ -394,7 +379,6 @@ class _AgentMissionControlPanelState extends State<AgentMissionControlPanel> {
     final ctrl = widget.controller;
     final colors = AetherTheme.colorsOf(context);
     final scheme = colors.scheme;
-    final isDark = scheme.brightness == Brightness.dark;
     final activeProjectId = ctrl.activeProject?.id;
     final mcpRunning = ctrl.mcpServerState == HarnessServerState.running;
 
@@ -792,11 +776,8 @@ class _AgentMissionControlPanelState extends State<AgentMissionControlPanel> {
                       itemBuilder: (context, index) {
                         final entry = filtered[index];
                         final binding = entry.binding;
-                        final statusMeta = _statusMeta(
-                          binding.status,
-                          scheme,
-                          isDark,
-                        );
+                        final statusMeta = _statusMeta(context, binding.status);
+                        final doneTone = _statusMeta(context, 'done');
                         final title = extractPlainFirstLine(entry.nodeTitle);
                         final hasBadge = ctrl.pendingMcpReviewBadges.any(
                           (b) =>
@@ -949,7 +930,7 @@ class _AgentMissionControlPanelState extends State<AgentMissionControlPanel> {
                                             : AetherIcons.radioButtonUnchecked,
                                         size: 12,
                                         color: todo.isDone
-                                            ? const Color(0xFF10B981)
+                                            ? doneTone.fg
                                             : scheme.onSurfaceVariant,
                                       ),
                                       Expanded(

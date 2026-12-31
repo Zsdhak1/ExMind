@@ -8,6 +8,7 @@ import '../models/mind_map_project.dart';
 import '../models/mind_node.dart';
 import '../services/attachment_service.dart';
 import '../state/mind_map_controller.dart';
+import '../theme/contrast_colors.dart';
 import '../theme/node_palette.dart';
 import 'agent_mission_control_panel.dart';
 import 'exmind_tooltip.dart';
@@ -824,7 +825,7 @@ class _OutlineNodeTileState extends State<_OutlineNodeTile> {
                       margin: const EdgeInsets.only(left: 5),
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        color: _harnessStatusColor(harness.status),
+                        color: _harnessStatusBadge(context, harness.status).fg,
                       ),
                     ),
                   if (node.attachments.isNotEmpty) ...[
@@ -1204,11 +1205,16 @@ class _StateLayerLinkState extends State<_StateLayerLink> {
   }
 }
 
-Color _harnessStatusColor(String status) => switch (status.toLowerCase()) {
-      'running' => const Color(0xFF10B981),
-      'waiting' => const Color(0xFFD97706),
-      'error' => const Color(0xFFDC2626),
-      'done' => const Color(0xFF2563EB),
-      _ => const Color(0xFF64748B),
-    };
+({Color fg, Color bg, Color effectiveBg}) _harnessStatusBadge(
+  BuildContext context,
+  String status,
+) {
+  final colors = AetherTheme.colorsOf(context);
+  return ExMindContrast.harnessStatusBadge(
+    status,
+    colors: colors,
+    brightness: Theme.of(context).brightness,
+    surface: colors.surface,
+  );
+}
 
