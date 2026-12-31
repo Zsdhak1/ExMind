@@ -294,4 +294,46 @@ void main() {
       expect(ctrl.activeProject!.nodes[childId]!.isDone, isTrue);
     },
   );
+
+  testWidgets(
+    '根节点与自由节点在思维导图及组织结构图下按方向键导航不抛出不可变列表异常',
+    (WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final ctrl = await _pumpWorkbench(tester);
+      final rootId = ctrl.activeProject!.rootNodeId;
+      final floatingId = ctrl.addFloatingNodeAt(const Offset(0, -180))!;
+      await tester.pumpAndSettle();
+
+      // 1) 思维导图模式：根节点与自由节点按 ↑ / ↓
+      ctrl.selectNode(rootId);
+      await tester.pumpAndSettle();
+      await _sendCombo(tester, LogicalKeyboardKey.arrowUp);
+      await _sendCombo(tester, LogicalKeyboardKey.arrowDown);
+      expect(tester.takeException(), isNull);
+
+      ctrl.selectNode(floatingId);
+      await tester.pumpAndSettle();
+      await _sendCombo(tester, LogicalKeyboardKey.arrowUp);
+      await _sendCombo(tester, LogicalKeyboardKey.arrowDown);
+      expect(tester.takeException(), isNull);
+
+      // 2) 组织结构图模式：根节点与自由节点按 ← / →
+      ctrl.updateCanvasStyle(
+        (s) => s.copyWith(structure: MapStructure.orgChart),
+      );
+      await tester.pumpAndSettle();
+
+      ctrl.selectNode(rootId);
+      await tester.pumpAndSettle();
+      await _sendCombo(tester, LogicalKeyboardKey.arrowLeft);
+      await _sendCombo(tester, LogicalKeyboardKey.arrowRight);
+      expect(tester.takeException(), isNull);
+
+      ctrl.selectNode(floatingId);
+      await tester.pumpAndSettle();
+      await _sendCombo(tester, LogicalKeyboardKey.arrowLeft);
+      await _sendCombo(tester, LogicalKeyboardKey.arrowRight);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
