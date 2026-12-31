@@ -492,7 +492,7 @@ class OAuthConfig:
         share_rate_limit_per_min: int = 20,
         native_start_rate_limit_per_min: int = 30,
         native_verify_rate_limit_per_min: int = 15,
-        allow_legacy_native_oauth: bool = True,
+        allow_legacy_native_oauth: bool = False,
         share_default_ttl_hours: int = 72,
         share_max_ttl_hours: int = 168,
         share_file_store_dir: str | None = None,
@@ -735,9 +735,9 @@ class OAuthConfig:
             else public_base.startswith("https://")
         )
         legacy_native_flag = (
-            os.environ.get("ALLOW_LEGACY_NATIVE_OAUTH", "true").strip().lower()
+            os.environ.get("ALLOW_LEGACY_NATIVE_OAUTH", "false").strip().lower()
         )
-        allow_legacy_native_oauth = legacy_native_flag not in ("0", "false", "no")
+        allow_legacy_native_oauth = legacy_native_flag in ("1", "true", "yes")
         return cls(
             client_id=os.environ.get("GITHUB_CLIENT_ID", ""),
             client_secret=os.environ.get("GITHUB_CLIENT_SECRET", ""),

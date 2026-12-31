@@ -44,7 +44,7 @@ class OAuthServerTest(unittest.TestCase):
         share_rate_limit_per_min=20,
         native_start_rate_limit_per_min=30,
         native_verify_rate_limit_per_min=30,
-        allow_legacy_native_oauth=True,
+        allow_legacy_native_oauth=False,
         share_file_max_bytes=15 * 1024 * 1024,
         release_fetcher=None,
         release_cache=None,
@@ -487,7 +487,7 @@ class OAuthServerTest(unittest.TestCase):
                 health = json.loads(resp.read().decode("utf-8"))
             self.assertTrue(health["nativeSupported"])
             self.assertTrue(health["nativeV2Supported"])
-            self.assertTrue(health["legacyNativeSupported"])
+            self.assertFalse(health["legacyNativeSupported"])
 
             # 2. Start native v2 session
             start_req = Request(
@@ -796,6 +796,92 @@ class OAuthServerTest(unittest.TestCase):
         finally:
             server_off.shutdown()
             server_off.server_close()
+
+    def test_legacy_native_oauth_disabled_by_default_and_from_env_fails_closed(self):
+        cfg_direct = OAuthConfig(
+            client_id="cid_test",
+            client_secret="csec_test",
+            public_base_url="https://exmind.hljup.cn",
+            allowed_origins=["https://exmind.hljup.cn"],
+            cookie_secret=b"test-cookie-secret-1234567890",
+        )
+        self.assertFalse(cfg_direct.allow_legacy_native_oauth)
+
+        base_env = {
+            "GITHUB_CLIENT_ID": "cid_env",
+            "GITHUB_CLIENT_SECRET": "csec_env",
+            "PUBLIC_BASE_URL": "https://exmind.hljup.cn",
+            "ALLOWED_ORIGINS": "https://exmind.hljup.cn",
+            "COOKIE_SECRET": "env-cookie-secret-1234567890",
+            "SECURE_COOKIE": "false",
+            "PORT": "0",
+        }
+
+        with mock.patch.dict(os.environ, base_env, clear=True):
+            cfg_default = OAuthConfig.from_env()
+        self.assertFalse(cfg_default.allow_legacy_native_oauth)
+
+        for disabled_val in ("", "   ", "0", "false", "FALSE", "no", "maybe", "on", "2"):
+            with mock.patch.dict(
+                os.environ,
+                {**base_env, "ALLOW_LEGACY_NATIVE_OAUTH": disabled_val},
+                clear=True,
+            ):
+                self.assertFalse(
+                    OAuthConfig.from_env().allow_legacy_native_oauth,
+                    f"Expected fail-closed False for ALLOW_LEGACY_NATIVE_OAUTH={disabled_val!r}",
+                )
+
+        for enabled_val in ("1", "true", "TRUE", "yes", " Yes "):
+            with mock.patch.dict(
+                os.environ,
+                {**base_env, "ALLOW_LEGACY_NATIVE_OAUTH": enabled_val},
+                clear=True,
+            ):
+                self.assertTrue(
+                    OAuthConfig.from_env().allow_legacy_native_oauth,
+                    f"Expected True for ALLOW_LEGACY_NATIVE_OAUTH={enabled_val!r}",
+                )
+
+        # Verify HTTP behavior when started from OAuthConfig.from_env() with ALLOW_LEGACY_NATIVE_OAUTH unset
+        server = ThreadingHTTPServer(
+            ("127.0.0.1", 0),
+            build_handler_class(cfg_default, telemetry_store=TelemetryStore(":memory:")),
+        )
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        base = f"http://127.0.0.1:{server.server_port}"
+        opener = build_opener(_NoRedirect)
+        try:
+            with urlopen(f"{base}/auth/github/health") as resp:
+                health = json.loads(resp.read().decode("utf-8"))
+            self.assertFalse(health["legacyNativeSupported"])
+            self.assertTrue(health["nativeV2Supported"])
+
+            with self.assertRaises(HTTPError) as start_ctx:
+                urlopen(
+                    Request(
+                        f"{base}/auth/github/native/start",
+                        data=json.dumps({"platform": "android"}).encode("utf-8"),
+                        method="POST",
+                        headers={"Content-Type": "application/json"},
+                    )
+                )
+            self.assertEqual(start_ctx.exception.code, 410)
+            start_body = json.loads(start_ctx.exception.read().decode("utf-8"))
+            self.assertFalse(start_body["ok"])
+            self.assertEqual(start_body["error"], "legacy_native_disabled")
+
+            with self.assertRaises(HTTPError) as login_ctx:
+                opener.open(
+                    f"{base}/auth/github/login?mode=native&session=sess_default_disabled_1234"
+                )
+            self.assertEqual(login_ctx.exception.code, 400)
+            self.assertIsNone(login_ctx.exception.headers.get("Location"))
+            self.assertIsNone(login_ctx.exception.headers.get("Set-Cookie"))
+        finally:
+            server.shutdown()
+            server.server_close()
 
     def test_native_verify_csrf_per_ip_backoff_per_csrf_lockout_without_global_dos(self):
         fake_now = [1000.0]
@@ -1138,6 +1224,7 @@ class OAuthServerTest(unittest.TestCase):
                 share_store_dir=tmpdir,
                 share_rate_limit_per_min=2,
                 native_start_rate_limit_per_min=2,
+                allow_legacy_native_oauth=True,
             )
             try:
                 share_body = json.dumps(
