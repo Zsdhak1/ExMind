@@ -110,6 +110,47 @@ class SyncNodeDiffItem {
       };
 }
 
+/// 单张画布的非节点级语义差异（画布标题、排版模式、画布样式、标注与墨迹）。
+class SyncSheetMetaDiff {
+  const SyncSheetMetaDiff({
+    required this.sheetId,
+    required this.localTitle,
+    required this.remoteTitle,
+    this.titleChanged = false,
+    this.layoutModeChanged = false,
+    this.canvasStyleChanged = false,
+    this.annotationsChanged = false,
+    this.inkStrokesChanged = false,
+  });
+
+  final String sheetId;
+  final String localTitle;
+  final String remoteTitle;
+  final bool titleChanged;
+  final bool layoutModeChanged;
+  final bool canvasStyleChanged;
+  final bool annotationsChanged;
+  final bool inkStrokesChanged;
+
+  bool get hasAnyChange =>
+      titleChanged ||
+      layoutModeChanged ||
+      canvasStyleChanged ||
+      annotationsChanged ||
+      inkStrokesChanged;
+
+  String get displayTitle =>
+      localTitle == remoteTitle ? localTitle : '$localTitle / $remoteTitle';
+
+  List<String> get changedLabels => <String>[
+        if (titleChanged) '画布标题',
+        if (layoutModeChanged) '排版模式',
+        if (canvasStyleChanged) '画布样式',
+        if (annotationsChanged) '关系/外框/概要标注',
+        if (inkStrokesChanged) '画布墨迹',
+      ];
+}
+
 /// 本地与云端两份导图快照之间的完整结构化差异摘要。
 class SyncProjectDiff {
   const SyncProjectDiff({
@@ -126,6 +167,7 @@ class SyncProjectDiff {
     this.addedSheetsLocal = const <String>[],
     this.addedSheetsRemote = const <String>[],
     this.nodeChanges = const <SyncNodeDiffItem>[],
+    this.sheetMetaChanges = const <SyncSheetMetaDiff>[],
   });
 
   final String localName;
@@ -141,6 +183,7 @@ class SyncProjectDiff {
   final List<String> addedSheetsLocal;
   final List<String> addedSheetsRemote;
   final List<SyncNodeDiffItem> nodeChanges;
+  final List<SyncSheetMetaDiff> sheetMetaChanges;
 
   int get localOnlyCount => nodeChanges
       .where((e) => e.kind == SyncNodeChangeKind.addedLocal)
@@ -158,15 +201,24 @@ class SyncProjectDiff {
       layoutModeChanged ||
       addedSheetsLocal.isNotEmpty ||
       addedSheetsRemote.isNotEmpty ||
-      nodeChanges.isNotEmpty;
+      nodeChanges.isNotEmpty ||
+      sheetMetaChanges.isNotEmpty;
 
   String get humanSummary {
     if (!hasSemanticChanges) {
       return '本地与云端内容实质一致（仅元数据或同步版本号不同）';
     }
+    final hasSheetTitleDiff = sheetMetaChanges.any((e) => e.titleChanged);
+    final hasSheetStyleDiff = sheetMetaChanges.any((e) => e.canvasStyleChanged);
+    final hasAnnotationOrInkDiff = sheetMetaChanges.any(
+      (e) => e.annotationsChanged || e.inkStrokesChanged,
+    );
     final parts = <String>[
       if (nameChanged) '项目名已变更',
       if (layoutModeChanged) '排版模式已变更',
+      if (hasSheetTitleDiff) '画布标题已变更',
+      if (hasSheetStyleDiff) '画布样式已变更',
+      if (hasAnnotationOrInkDiff) '标注/墨迹已变更',
       if (addedSheetsLocal.isNotEmpty) '本地新增 ${addedSheetsLocal.length} 个画布',
       if (addedSheetsRemote.isNotEmpty) '云端新增 ${addedSheetsRemote.length} 个画布',
       if (modifiedCount > 0) '$modifiedCount 个节点被修改',
@@ -377,6 +429,7 @@ SyncProjectDiff computeSyncProjectDiff(
   final addedSheetsLocal = <String>[];
   final addedSheetsRemote = <String>[];
   final nodeChanges = <SyncNodeDiffItem>[];
+  final sheetMetaChanges = <SyncSheetMetaDiff>[];
 
   final seenSheetIds = <String>{
     ...localSheetMap.keys,
@@ -419,6 +472,36 @@ SyncProjectDiff computeSyncProjectDiff(
       continue;
     }
     if (lSheet == null || rSheet == null) continue;
+
+    final titleChanged = lSheet.title != rSheet.title;
+    final sheetLayoutChanged = lSheet.layoutMode != rSheet.layoutMode;
+    final canvasStyleChanged = lSheet.canvasStyle != rSheet.canvasStyle;
+    final annotationsChanged =
+        _canonicalJson(lSheet.relationships.map((e) => e.toJson()).toList()) !=
+                _canonicalJson(
+                    rSheet.relationships.map((e) => e.toJson()).toList()) ||
+            _canonicalJson(lSheet.boundaries.map((e) => e.toJson()).toList()) !=
+                _canonicalJson(
+                    rSheet.boundaries.map((e) => e.toJson()).toList()) ||
+            _canonicalJson(lSheet.summaries.map((e) => e.toJson()).toList()) !=
+                _canonicalJson(
+                    rSheet.summaries.map((e) => e.toJson()).toList());
+    final inkStrokesChanged =
+        _canonicalJson(lSheet.inkStrokes.map((e) => e.toJson()).toList()) !=
+            _canonicalJson(rSheet.inkStrokes.map((e) => e.toJson()).toList());
+    final metaDiff = SyncSheetMetaDiff(
+      sheetId: sheetId,
+      localTitle: lSheet.title,
+      remoteTitle: rSheet.title,
+      titleChanged: titleChanged,
+      layoutModeChanged: sheetLayoutChanged,
+      canvasStyleChanged: canvasStyleChanged,
+      annotationsChanged: annotationsChanged,
+      inkStrokesChanged: inkStrokesChanged,
+    );
+    if (metaDiff.hasAnyChange) {
+      sheetMetaChanges.add(metaDiff);
+    }
 
     final sheetTitle = lSheet.title == rSheet.title
         ? lSheet.title
@@ -532,5 +615,6 @@ SyncProjectDiff computeSyncProjectDiff(
     addedSheetsLocal: List<String>.unmodifiable(addedSheetsLocal),
     addedSheetsRemote: List<String>.unmodifiable(addedSheetsRemote),
     nodeChanges: List<SyncNodeDiffItem>.unmodifiable(nodeChanges),
+    sheetMetaChanges: List<SyncSheetMetaDiff>.unmodifiable(sheetMetaChanges),
   );
 }
