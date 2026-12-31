@@ -124,7 +124,7 @@ extension MindMapControllerInbox on MindMapController {
     _safeNotify();
     if (_githubSyncConfig.enabled &&
         _githubSyncConfig.isConfigured &&
-        _githubSyncConfig.autoSyncOnSave) {
+        _githubSyncConfig.autoPushOnSave) {
       unawaited(syncInboxProjectWithGitHub(silent: true));
     }
   }

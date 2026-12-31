@@ -570,16 +570,34 @@ class GitHubSyncService {
         String? contentBase64,
         MindMapProject? project,
         String? decodeError,
+        bool notModified,
       })> _fetchRemoteProjectFile(
     GitHubSyncConfig config,
-    String remotePath,
-  ) async {
+    String remotePath, {
+    String? knownRemoteSha,
+  }) async {
+    final trimmedKnownSha = knownRemoteSha?.trim();
+    final hasKnownSha = trimmedKnownSha != null && trimmedKnownSha.isNotEmpty;
+    final headers = _headers(config);
+    if (hasKnownSha) {
+      headers['If-None-Match'] = '"$trimmedKnownSha"';
+    }
     final resp = await _client
         .get(
           _contentsUri(config, remotePath, withRef: true),
-          headers: _headers(config),
+          headers: headers,
         )
         .timeout(_httpTimeout);
+    if (resp.statusCode == 304) {
+      return (
+        statusCode: 304,
+        sha: trimmedKnownSha,
+        contentBase64: null,
+        project: null,
+        decodeError: null,
+        notModified: true,
+      );
+    }
     if (resp.statusCode != 200) {
       return (
         statusCode: resp.statusCode,
@@ -587,10 +605,21 @@ class GitHubSyncService {
         contentBase64: null,
         project: null,
         decodeError: null,
+        notModified: false,
       );
     }
     final meta = jsonDecode(resp.body) as Map<String, dynamic>;
     final sha = meta['sha']?.toString();
+    if (hasKnownSha && sha != null && sha.trim() == trimmedKnownSha) {
+      return (
+        statusCode: 200,
+        sha: sha,
+        contentBase64: null,
+        project: null,
+        decodeError: null,
+        notModified: true,
+      );
+    }
     var rawB64 = (meta['content'] as String?)?.replaceAll(RegExp(r'\s+'), '');
     if ((rawB64 == null || rawB64.isEmpty) && sha != null && sha.isNotEmpty) {
       rawB64 = await _fetchBlobContentBase64(config, sha);
@@ -618,6 +647,7 @@ class GitHubSyncService {
       contentBase64: rawB64,
       project: parsedProject,
       decodeError: decodeError,
+      notModified: false,
     );
   }
 
@@ -628,19 +658,23 @@ class GitHubSyncService {
         String? sha,
         MindMapProject? project,
         String? decodeError,
+        bool notModified,
       })> fetchRemoteProjectSnapshot(
     GitHubSyncConfig config,
-    String projectId,
-  ) async {
+    String projectId, {
+    String? knownRemoteSha,
+  }) async {
     final res = await _fetchRemoteProjectFile(
       config,
       _projectRemotePath(config, projectId),
+      knownRemoteSha: knownRemoteSha,
     );
     return (
       statusCode: res.statusCode,
       sha: res.sha,
       project: res.project,
       decodeError: res.decodeError,
+      notModified: res.notModified,
     );
   }
 
@@ -660,50 +694,53 @@ class GitHubSyncService {
     }
 
     final remotePath = _projectRemotePath(config, project.id);
+    final trimmedKnownSha = knownRemoteSha?.trim();
+    final hasKnownRemoteSha =
+        trimmedKnownSha != null && trimmedKnownSha.isNotEmpty;
     String? existingRemoteSha;
     MindMapProject? existingRemoteProject;
 
-    // 1. 先检查远端当前 SHA（超过 1 MB 自动回退 Git Blob API 读取）
-    final remoteState = await _fetchRemoteProjectFile(config, remotePath);
-    if (remoteState.statusCode == 200) {
-      existingRemoteSha = remoteState.sha;
-      existingRemoteProject = remoteState.project;
+    if (hasKnownRemoteSha) {
+      // 1. 已有基准 SHA 时跳过预检 GET，直接携带 sha 乐观 PUT；若远端已变更由 HTTP 409 触发单次回拉
+      existingRemoteSha = trimmedKnownSha;
+    } else {
+      // 1. 无基准 SHA 时先检查远端当前 SHA（超过 1 MB 自动回退 Git Blob API 读取）
+      final remoteState = await _fetchRemoteProjectFile(config, remotePath);
+      if (remoteState.statusCode == 200) {
+        existingRemoteSha = remoteState.sha;
+        existingRemoteProject = remoteState.project;
 
-      // SHA 冲突检测：若远端已存在文件且本地记录的基准 SHA 与远端不一致（或本地无基准但远端已有内容）
-      final shaDiverged = existingRemoteSha != null &&
-          (knownRemoteSha == null || knownRemoteSha != existingRemoteSha);
-      if (shaDiverged && !forceOverwrite) {
-        if (existingRemoteProject != null &&
-            computeProjectSemanticHash(project) ==
-                computeProjectSemanticHash(existingRemoteProject)) {
+        // SHA 冲突检测：本地无基准但远端已有内容
+        if (existingRemoteSha != null && !forceOverwrite) {
+          if (existingRemoteProject != null &&
+              computeProjectSemanticHash(project) ==
+                  computeProjectSemanticHash(existingRemoteProject)) {
+            return GitHubPushResult(
+              outcome: GitHubPushOutcome.synced,
+              projectId: project.id,
+              message: '云端与本地内容一致，已校准同步版本号',
+              remoteSha: existingRemoteSha,
+              knownRemoteSha: knownRemoteSha,
+              shaReconciled: true,
+            );
+          }
           return GitHubPushResult(
-            outcome: GitHubPushOutcome.synced,
+            outcome: GitHubPushOutcome.conflict,
             projectId: project.id,
-            message: '云端与本地内容一致，已校准同步版本号',
+            message: '检测到远端文件已被其他设备更新（SHA 不一致），请查看冲突差异后选择处理方式',
             remoteSha: existingRemoteSha,
             knownRemoteSha: knownRemoteSha,
-            shaReconciled: true,
+            remoteProject: existingRemoteProject,
+            conflictCause: '本地缺少上次同步基准，远端已存在同名项目',
           );
         }
-        final cause = knownRemoteSha == null
-            ? '本地缺少上次同步基准，远端已存在同名项目'
-            : '远端已被其他设备更新（SHA 已变化）';
+      } else if (remoteState.statusCode != 404) {
         return GitHubPushResult(
-          outcome: GitHubPushOutcome.conflict,
+          outcome: GitHubPushOutcome.failed,
           projectId: project.id,
-          message: '检测到远端文件已被其他设备更新（SHA 不一致），请查看冲突差异后选择处理方式',
-          remoteSha: existingRemoteSha,
-          knownRemoteSha: knownRemoteSha,
-          remoteProject: existingRemoteProject,
-          conflictCause: cause,
+          message: '查询远端状态失败 (${remoteState.statusCode})',
         );
       }
-    } else if (remoteState.statusCode != 404) {
-      return GitHubPushResult(
-        outcome: GitHubPushOutcome.failed,
-        projectId: project.id,
-        message: '查询远端状态失败 (${remoteState.statusCode})',
-      );
     }
 
     // 2. PUT 提交最新项目 JSON
@@ -727,15 +764,82 @@ class GitHubSyncService {
     if (putResp.statusCode == 409) {
       String? freshSha = existingRemoteSha;
       MindMapProject? freshProject = existingRemoteProject;
+      int? refetchStatus;
       try {
         final refetched = await _fetchRemoteProjectFile(config, remotePath);
+        refetchStatus = refetched.statusCode;
         if (refetched.statusCode == 200 &&
             refetched.sha != null &&
             refetched.sha!.isNotEmpty) {
           freshSha = refetched.sha;
           freshProject = refetched.project ?? freshProject;
+        } else if (refetched.statusCode == 404) {
+          freshSha = null;
+          freshProject = null;
         }
       } catch (_) {}
+
+      if (forceOverwrite &&
+          ((refetchStatus == 200 && freshSha != null && freshSha.isNotEmpty) ||
+              refetchStatus == 404)) {
+        final retryBody = <String, dynamic>{
+          'message': 'sync(exmind): update ${project.name} (${project.id})',
+          'content': encodedContent,
+          'branch': config.branch.trim(),
+          'sha': ?freshSha,
+        };
+        final retryResp = await _client
+            .put(
+              _contentsUri(config, remotePath, withRef: false),
+              headers: _headers(config),
+              body: jsonEncode(retryBody),
+            )
+            .timeout(_httpTimeout);
+        if (retryResp.statusCode >= 200 && retryResp.statusCode < 300) {
+          final putData = jsonDecode(retryResp.body) as Map<String, dynamic>;
+          final newSha = (putData['content'] as Map?)?['sha']?.toString();
+          return GitHubPushResult(
+            outcome: GitHubPushOutcome.synced,
+            projectId: project.id,
+            message: '已同步「${project.name}」到 ${config.repoFullName}',
+            remoteSha: newSha,
+            knownRemoteSha: knownRemoteSha,
+          );
+        }
+        if (retryResp.statusCode == 409) {
+          return GitHubPushResult(
+            outcome: GitHubPushOutcome.conflict,
+            projectId: project.id,
+            message: '提交时发生远端并发冲突 (409)，请查看冲突差异后重试或拉取最新版本',
+            remoteSha: freshSha,
+            knownRemoteSha: knownRemoteSha,
+            remoteProject: freshProject,
+            conflictCause: '推送提交期间远端发生并发更新 (HTTP 409)',
+          );
+        }
+        return GitHubPushResult(
+          outcome: GitHubPushOutcome.failed,
+          projectId: project.id,
+          message: '推送失败 (${retryResp.statusCode})：${retryResp.body}',
+        );
+      }
+
+      if (!forceOverwrite &&
+          freshProject != null &&
+          freshSha != null &&
+          freshSha.isNotEmpty &&
+          computeProjectSemanticHash(project) ==
+              computeProjectSemanticHash(freshProject)) {
+        return GitHubPushResult(
+          outcome: GitHubPushOutcome.synced,
+          projectId: project.id,
+          message: '云端与本地内容一致，已校准同步版本号',
+          remoteSha: freshSha,
+          knownRemoteSha: knownRemoteSha,
+          shaReconciled: true,
+        );
+      }
+
       return GitHubPushResult(
         outcome: GitHubPushOutcome.conflict,
         projectId: project.id,

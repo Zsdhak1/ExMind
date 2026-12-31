@@ -286,6 +286,27 @@ class AndroidPlatformBridge {
     }
   }
 
+  /// 读取系统剪贴板中的纯文本与 HTML（供 Word/网页富文本粘贴转换 Markdown 使用）。
+  static Future<Map<String, String?>> readRichClipboard() async {
+    if (!isAndroid) return const <String, String?>{};
+    try {
+      final raw = await _channel.invokeMethod<Map<Object?, Object?>>(
+        'readRichClipboard',
+      );
+      if (raw == null || raw.isEmpty) {
+        return const <String, String?>{};
+      }
+      return <String, String?>{
+        if (raw['plainText'] is String) 'plainText': raw['plainText'] as String,
+        if (raw['html'] is String) 'html': raw['html'] as String,
+      };
+    } on MissingPluginException {
+      return const <String, String?>{};
+    } on PlatformException {
+      return const <String, String?>{};
+    }
+  }
+
   /// 通过 FileProvider 调起系统默认程序打开本地附件。
   static Future<bool> openLocalFile({
     required String path,

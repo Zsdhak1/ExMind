@@ -1,6 +1,8 @@
 package cn.hljup.exmind
 
 import android.app.Activity
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -297,6 +299,26 @@ class MainActivity : FlutterActivity() {
 
                     "getSupportedAbis" -> {
                         result.success(Build.SUPPORTED_ABIS.toList())
+                    }
+
+                    "readRichClipboard" -> {
+                        try {
+                            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            val clip = cm?.primaryClip
+                            if (clip == null || clip.itemCount == 0) {
+                                result.success(emptyMap<String, String?>())
+                                return@setMethodCallHandler
+                            }
+                            val item = clip.getItemAt(0)
+                            val plain = item?.coerceToText(this)?.toString()
+                            val html = item?.htmlText
+                            val map = mutableMapOf<String, String?>()
+                            if (!plain.isNullOrEmpty()) map["plainText"] = plain
+                            if (!html.isNullOrEmpty()) map["html"] = html
+                            result.success(map)
+                        } catch (_: Exception) {
+                            result.success(emptyMap<String, String?>())
+                        }
                     }
 
                     "installApk" -> {
