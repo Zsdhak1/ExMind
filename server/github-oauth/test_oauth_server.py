@@ -44,8 +44,10 @@ class OAuthServerTest(unittest.TestCase):
         share_rate_limit_per_min=20,
         native_start_rate_limit_per_min=30,
         native_verify_rate_limit_per_min=30,
-        allow_legacy_native_oauth=True,
+        allow_legacy_native_oauth=False,
         share_file_max_bytes=15 * 1024 * 1024,
+        share_file_max_count=300,
+        share_file_max_total_bytes=512 * 1024 * 1024,
         release_fetcher=None,
         release_cache=None,
         verify_failure_tracker=None,
@@ -68,6 +70,8 @@ class OAuthServerTest(unittest.TestCase):
             native_verify_rate_limit_per_min=native_verify_rate_limit_per_min,
             allow_legacy_native_oauth=allow_legacy_native_oauth,
             share_file_max_bytes=share_file_max_bytes,
+            share_file_max_count=share_file_max_count,
+            share_file_max_total_bytes=share_file_max_total_bytes,
         )
         kw = {}
         if exchanger is not None:
@@ -487,7 +491,7 @@ class OAuthServerTest(unittest.TestCase):
                 health = json.loads(resp.read().decode("utf-8"))
             self.assertTrue(health["nativeSupported"])
             self.assertTrue(health["nativeV2Supported"])
-            self.assertTrue(health["legacyNativeSupported"])
+            self.assertFalse(health["legacyNativeSupported"])
 
             # 2. Start native v2 session
             start_req = Request(
@@ -796,6 +800,92 @@ class OAuthServerTest(unittest.TestCase):
         finally:
             server_off.shutdown()
             server_off.server_close()
+
+    def test_legacy_native_oauth_disabled_by_default_and_from_env_fails_closed(self):
+        cfg_direct = OAuthConfig(
+            client_id="cid_test",
+            client_secret="csec_test",
+            public_base_url="https://exmind.hljup.cn",
+            allowed_origins=["https://exmind.hljup.cn"],
+            cookie_secret=b"test-cookie-secret-1234567890",
+        )
+        self.assertFalse(cfg_direct.allow_legacy_native_oauth)
+
+        base_env = {
+            "GITHUB_CLIENT_ID": "cid_env",
+            "GITHUB_CLIENT_SECRET": "csec_env",
+            "PUBLIC_BASE_URL": "https://exmind.hljup.cn",
+            "ALLOWED_ORIGINS": "https://exmind.hljup.cn",
+            "COOKIE_SECRET": "env-cookie-secret-1234567890",
+            "SECURE_COOKIE": "false",
+            "PORT": "0",
+        }
+
+        with mock.patch.dict(os.environ, base_env, clear=True):
+            cfg_default = OAuthConfig.from_env()
+        self.assertFalse(cfg_default.allow_legacy_native_oauth)
+
+        for disabled_val in ("", "   ", "0", "false", "FALSE", "no", "maybe", "on", "2"):
+            with mock.patch.dict(
+                os.environ,
+                {**base_env, "ALLOW_LEGACY_NATIVE_OAUTH": disabled_val},
+                clear=True,
+            ):
+                self.assertFalse(
+                    OAuthConfig.from_env().allow_legacy_native_oauth,
+                    f"Expected fail-closed False for ALLOW_LEGACY_NATIVE_OAUTH={disabled_val!r}",
+                )
+
+        for enabled_val in ("1", "true", "TRUE", "yes", " Yes "):
+            with mock.patch.dict(
+                os.environ,
+                {**base_env, "ALLOW_LEGACY_NATIVE_OAUTH": enabled_val},
+                clear=True,
+            ):
+                self.assertTrue(
+                    OAuthConfig.from_env().allow_legacy_native_oauth,
+                    f"Expected True for ALLOW_LEGACY_NATIVE_OAUTH={enabled_val!r}",
+                )
+
+        # Verify HTTP behavior when started from OAuthConfig.from_env() with ALLOW_LEGACY_NATIVE_OAUTH unset
+        server = ThreadingHTTPServer(
+            ("127.0.0.1", 0),
+            build_handler_class(cfg_default, telemetry_store=TelemetryStore(":memory:")),
+        )
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        base = f"http://127.0.0.1:{server.server_port}"
+        opener = build_opener(_NoRedirect)
+        try:
+            with urlopen(f"{base}/auth/github/health") as resp:
+                health = json.loads(resp.read().decode("utf-8"))
+            self.assertFalse(health["legacyNativeSupported"])
+            self.assertTrue(health["nativeV2Supported"])
+
+            with self.assertRaises(HTTPError) as start_ctx:
+                urlopen(
+                    Request(
+                        f"{base}/auth/github/native/start",
+                        data=json.dumps({"platform": "android"}).encode("utf-8"),
+                        method="POST",
+                        headers={"Content-Type": "application/json"},
+                    )
+                )
+            self.assertEqual(start_ctx.exception.code, 410)
+            start_body = json.loads(start_ctx.exception.read().decode("utf-8"))
+            self.assertFalse(start_body["ok"])
+            self.assertEqual(start_body["error"], "legacy_native_disabled")
+
+            with self.assertRaises(HTTPError) as login_ctx:
+                opener.open(
+                    f"{base}/auth/github/login?mode=native&session=sess_default_disabled_1234"
+                )
+            self.assertEqual(login_ctx.exception.code, 400)
+            self.assertIsNone(login_ctx.exception.headers.get("Location"))
+            self.assertIsNone(login_ctx.exception.headers.get("Set-Cookie"))
+        finally:
+            server.shutdown()
+            server.server_close()
 
     def test_native_verify_csrf_per_ip_backoff_per_csrf_lockout_without_global_dos(self):
         fake_now = [1000.0]
@@ -1138,6 +1228,7 @@ class OAuthServerTest(unittest.TestCase):
                 share_store_dir=tmpdir,
                 share_rate_limit_per_min=2,
                 native_start_rate_limit_per_min=2,
+                allow_legacy_native_oauth=True,
             )
             try:
                 share_body = json.dumps(
@@ -2084,15 +2175,153 @@ class OAuthServerTest(unittest.TestCase):
             self.assertEqual(status_after, 200)
             self.assertEqual(body_after, b"first-inflight-payload")
 
-            # Once first write completes, normal eviction succeeds
+            # Once first write completes, unexpired files are not evicted and overflow raises 507 error
+            with self.assertRaises(ShareStorageFullError):
+                store.create_file(
+                    raw_bytes=b"replacement-payload",
+                    file_name="replacement.txt",
+                    mime_type="text/plain",
+                    ttl_hours=24,
+                )
+            status_final, _meta_final, body_final = store.get_file(first_id)
+            self.assertEqual(status_final, 200)
+            self.assertEqual(body_final, b"first-inflight-payload")
+
+            # Expired files are still pruned with force=True so stale entries do not block new uploads
+            with store._lock:
+                _, first_size = store._index[first_id]
+                store._index[first_id] = (time.time() - 10, first_size)
+                store._last_prune_at = time.time()
             second = store.create_file(
-                raw_bytes=b"replacement-payload",
-                file_name="replacement.txt",
+                raw_bytes=b"after-expiry-payload",
+                file_name="after_expiry.txt",
                 mime_type="text/plain",
                 ttl_hours=24,
             )
             self.assertEqual(store.get_file(first_id)[0], 404)
             self.assertEqual(store.get_file(second["fileId"])[0], 200)
+
+    def test_share_file_quota_cap_returns_507(self):
+        # Count quota cap (SHARE_FILE_MAX_COUNT)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            server, base = self._start_server(
+                share_store_dir=tmpdir,
+                share_file_max_bytes=2048,
+                share_file_max_count=2,
+            )
+            try:
+                def upload_file(data: bytes, name: str):
+                    return urlopen(
+                        Request(
+                            f"{base}/api/share/files",
+                            data=data,
+                            method="POST",
+                            headers={
+                                "Content-Type": "application/octet-stream",
+                                "X-File-Name": name,
+                                "X-Share-Ttl-Hours": "24",
+                                "Origin": "https://exmind.hljup.cn",
+                            },
+                        )
+                    )
+
+                with upload_file(b"victim-attachment-data", "victim.txt") as resp:
+                    self.assertEqual(resp.status, 201)
+                    victim = json.loads(resp.read().decode("utf-8"))
+
+                with upload_file(b"fill-1", "fill1.txt") as resp:
+                    self.assertEqual(resp.status, 201)
+                    second = json.loads(resp.read().decode("utf-8"))
+
+                with self.assertRaises(HTTPError) as full_ctx:
+                    upload_file(b"fill-2", "fill2.txt")
+                self.assertEqual(full_ctx.exception.code, 507)
+                err_payload = json.loads(full_ctx.exception.read().decode("utf-8"))
+                self.assertEqual(err_payload["error"], "storage_full")
+                self.assertEqual(
+                    full_ctx.exception.headers["Access-Control-Allow-Origin"],
+                    "https://exmind.hljup.cn",
+                )
+
+                # Unexpired victim file must remain intact and readable
+                with urlopen(f"{base}/api/share/files/{victim['fileId']}") as resp:
+                    self.assertEqual(resp.status, 200)
+                    self.assertEqual(resp.read(), b"victim-attachment-data")
+
+                # Deleting via deleteToken frees count quota immediately
+                with urlopen(
+                    Request(
+                        f"{base}/api/share/files/{second['fileId']}",
+                        method="DELETE",
+                        headers={"X-Share-Delete-Token": second["deleteToken"]},
+                    )
+                ) as resp:
+                    self.assertEqual(resp.status, 200)
+
+                with upload_file(b"fill-2", "fill2.txt") as resp:
+                    self.assertEqual(resp.status, 201)
+            finally:
+                server.shutdown()
+                server.server_close()
+
+        # Total-bytes quota cap (SHARE_FILE_MAX_TOTAL_BYTES)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            server, base = self._start_server(
+                share_store_dir=tmpdir,
+                share_file_max_bytes=2048,
+                share_file_max_count=10,
+                share_file_max_total_bytes=32,
+            )
+            try:
+                def upload_bytes(data: bytes, name: str):
+                    return urlopen(
+                        Request(
+                            f"{base}/api/share/files",
+                            data=data,
+                            method="POST",
+                            headers={
+                                "Content-Type": "application/octet-stream",
+                                "X-File-Name": name,
+                                "X-Share-Ttl-Hours": "24",
+                                "Origin": "https://exmind.hljup.cn",
+                            },
+                        )
+                    )
+
+                with upload_bytes(b"a" * 20, "first.bin") as resp:
+                    self.assertEqual(resp.status, 201)
+                    first = json.loads(resp.read().decode("utf-8"))
+
+                # Exceeding remaining byte quota returns 507 without evicting first file
+                with self.assertRaises(HTTPError) as full_ctx:
+                    upload_bytes(b"b" * 20, "second.bin")
+                self.assertEqual(full_ctx.exception.code, 507)
+                err_payload = json.loads(full_ctx.exception.read().decode("utf-8"))
+                self.assertEqual(err_payload["error"], "storage_full")
+                self.assertEqual(
+                    full_ctx.exception.headers["Access-Control-Allow-Origin"],
+                    "https://exmind.hljup.cn",
+                )
+
+                with urlopen(f"{base}/api/share/files/{first['fileId']}") as resp:
+                    self.assertEqual(resp.status, 200)
+                    self.assertEqual(resp.read(), b"a" * 20)
+
+                # Deleting via deleteToken frees byte quota immediately
+                with urlopen(
+                    Request(
+                        f"{base}/api/share/files/{first['fileId']}",
+                        method="DELETE",
+                        headers={"X-Share-Delete-Token": first["deleteToken"]},
+                    )
+                ) as resp:
+                    self.assertEqual(resp.status, 200)
+
+                with upload_bytes(b"b" * 20, "second.bin") as resp:
+                    self.assertEqual(resp.status, 201)
+            finally:
+                server.shutdown()
+                server.server_close()
 
     def test_share_file_upload_inflight_quota_returns_507(self):
         with tempfile.TemporaryDirectory() as tmpdir:

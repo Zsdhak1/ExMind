@@ -10,6 +10,7 @@ import 'package:flutter/services.dart'
     show BrowserContextMenu, SystemChrome, SystemUiMode, SystemUiOverlayStyle;
 import 'package:material_ui/material_ui.dart';
 
+import 'canvas/local_image_provider.dart';
 import 'models/ai_config.dart';
 import 'services/ai_service.dart';
 import 'services/app_release_update_service.dart';
@@ -139,7 +140,10 @@ class _ExMindAppState extends State<ExMindApp> {
             : DesktopTrayService.instance.headlessModeListenable);
 
     _lifecycleListener = AppLifecycleListener(
-      onResume: () => unawaited(_controller.handleAppResumedForSync()),
+      onResume: () {
+        invalidateAllLocalFileExists();
+        unawaited(_controller.handleAppResumedForSync());
+      },
       onInactive: () => unawaited(_controller.flushSave()),
       onHide: () {
         unawaited(_controller.flushSave());

@@ -134,6 +134,7 @@ extension _WorkbenchMediaIoExt on _WorkbenchPageState {
             );
           }
           await ctrl.importProject(imported);
+          invalidateAllLocalFileExists();
           if (!mounted) return;
           AetherToastManager.of(context).show(
             '已导入导图「${imported.name}」（共 ${imported.nodes.length} 个主题）',
@@ -225,6 +226,7 @@ extension _WorkbenchMediaIoExt on _WorkbenchPageState {
         bytes: picked.bytes,
         mode: mode,
       );
+      invalidateAllLocalFileExists();
       if (!mounted) return;
       AetherToastManager.of(context).show(
         '新增 ${result.importedProjects} 个项目，覆盖 ${result.overwrittenProjects} 个，'
@@ -302,6 +304,8 @@ extension _WorkbenchMediaIoExt on _WorkbenchPageState {
 
     for (var i = 0; i < picked.length; i++) {
       final item = picked[i];
+      invalidateLocalFileExists(item.localPath);
+      invalidateLocalFileExists(item.managedPath);
       final pos = floatingRelativeToRoot == null
           ? null
           : floatingRelativeToRoot + Offset(0, i * 180.0);
@@ -410,6 +414,7 @@ extension _WorkbenchMediaIoExt on _WorkbenchPageState {
 
     for (var i = 0; i < picked.length; i++) {
       final item = picked[i];
+      invalidateLocalFileExists(item.path);
       final stat = item.path.trim().isNotEmpty
           ? await MediaPreviewService.instance.statLocalFile(item.path)
           : const LocalFileStatInfo(exists: false);
@@ -497,6 +502,7 @@ extension _WorkbenchMediaIoExt on _WorkbenchPageState {
     for (var i = 0; i < filePaths.length; i++) {
       final path = filePaths[i].trim();
       if (path.isEmpty) continue;
+      invalidateLocalFileExists(path);
       final normalized = path.replaceAll('\\', '/');
       final name = normalized.contains('/')
           ? normalized.substring(normalized.lastIndexOf('/') + 1)
@@ -593,7 +599,8 @@ extension _WorkbenchMediaIoExt on _WorkbenchPageState {
           localPath != null &&
           localPath.isNotEmpty &&
           MediaPreviewService.instance.supportsLocalMedia &&
-          localFileExistsSync(localPath);
+          await localFileExistsAsync(localPath);
+      if (!mounted) return;
       if (!hasLocal && payload.onlineViewable && payload.hasOnlineSource) {
         final directUrl = payload.effectiveOnlineViewUrl;
         final isRelayDirect =
@@ -642,6 +649,10 @@ extension _WorkbenchMediaIoExt on _WorkbenchPageState {
       if (!mounted || picked.isEmpty) return;
       final item = picked.first;
       final p = node.payload ?? NodePayload();
+      invalidateLocalFileExists(p.imageLocalPath);
+      invalidateLocalFileExists(p.imageManagedPath);
+      invalidateLocalFileExists(item.localPath);
+      invalidateLocalFileExists(item.managedPath);
       widget.controller.updateNodePayload(
         nodeId,
         p.copyWith(
@@ -688,6 +699,8 @@ extension _WorkbenchMediaIoExt on _WorkbenchPageState {
       final badge = describeFileType(item.name, item.mimeType);
       final p = node.payload ?? NodePayload();
       final oldRef = p.fileRef;
+      invalidateLocalFileExists(oldRef?.localPath);
+      invalidateLocalFileExists(item.path);
       final resolvedRef =
           (oldRef ?? AttachmentRef(id: node.id, name: item.name)).copyWith(
             name: item.name,

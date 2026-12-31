@@ -197,6 +197,16 @@ void main() {
           }
           if (request.method == 'PUT') {
             final body = jsonDecode(request.body) as Map<String, dynamic>;
+            final existing = remoteFiles[relPath];
+            final providedSha = body['sha']?.toString();
+            if (existing != null && providedSha != existing.sha) {
+              return http.Response('{"message":"Conflict"}', 409);
+            }
+            if (existing == null &&
+                providedSha != null &&
+                providedSha.isNotEmpty) {
+              return http.Response('{"message":"Conflict"}', 409);
+            }
             final decodedContent =
                 utf8.decode(base64Decode(body['content'] as String));
             final newSha = 'sha_${shaCounter++}';
@@ -796,6 +806,20 @@ void main() {
             200,
           );
         }
+        if (req.method == 'PUT' &&
+            path ==
+                '/repos/alice/exmind-vault/contents/exmind-data/projects/proj_big.json') {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          if (body['sha'] != 'sha_big_1') {
+            return http.Response('{"message":"Conflict"}', 409);
+          }
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'content': <String, dynamic>{'sha': 'sha_big_2'},
+            }),
+            200,
+          );
+        }
         return http.Response('Not Found', 404);
       });
 
@@ -836,12 +860,11 @@ void main() {
             req.url.path ==
                 '/repos/alice/exmind-vault/contents/exmind-data/projects/proj_c.json') {
           getCount++;
-          final isRefetch = getCount >= 2;
-          final proj = isRefetch ? freshProject : staleProject;
           return http.Response(
             jsonEncode(<String, dynamic>{
-              'sha': isRefetch ? 'sha_fresh_409' : 'sha_stale_1',
-              'content': base64Encode(utf8.encode(jsonEncode(proj.toJson()))),
+              'sha': 'sha_fresh_409',
+              'content':
+                  base64Encode(utf8.encode(jsonEncode(freshProject.toJson()))),
             }),
             200,
           );
@@ -867,7 +890,7 @@ void main() {
       expect(res.projectId, 'proj_c');
       expect(res.remoteSha, 'sha_fresh_409');
       expect(res.remoteProject?.name, '最新远端');
-      expect(getCount, 2);
+      expect(getCount, 1);
     });
 
     test('pullProjectsFromGitHub 为未同步的本地冲突项目创建备份副本', () async {
@@ -1849,6 +1872,327 @@ void main() {
       expect(root.attachments.last.localPath, r'C:\Docs\notes.md');
       expect(root.harness?.resumeCommand, isNull);
       expect(root.harness?.workspacePath, r'C:\Projects\Demo');
+    });
+  });
+
+  group('乐观 SHA 推送与条件 ETag 轻量检查回归测试', () {
+    test('pushProject 携带已知 SHA 时发 0 次 GET、1 次 PUT、0 下载字节', () async {
+      final project = MindMapProject.createEmpty(
+        id: 'proj_opt_ok',
+        name: '乐观推送测试',
+      );
+      var getCount = 0;
+      var putCount = 0;
+      var downloadedBytes = 0;
+      String? sentSha;
+
+      final mockClient = MockClient((req) async {
+        if (req.method == 'GET') {
+          getCount++;
+          const body = '{"message":"unexpected GET"}';
+          downloadedBytes += utf8.encode(body).length;
+          return http.Response(body, 500);
+        }
+        if (req.method == 'PUT' &&
+            req.url.path ==
+                '/repos/alice/exmind-vault/contents/exmind-data/projects/proj_opt_ok.json') {
+          putCount++;
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          sentSha = body['sha']?.toString();
+          expect(sentSha, 'sha_known_1');
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'content': <String, dynamic>{'sha': 'sha_known_2'},
+            }),
+            200,
+          );
+        }
+        return http.Response('Not Found', 404);
+      });
+
+      final service = GitHubSyncService(client: mockClient);
+      const cfg = GitHubSyncConfig(
+        enabled: true,
+        owner: 'alice',
+        repo: 'exmind-vault',
+        token: 'ghp_tok',
+      );
+
+      final res = await service.pushProject(
+        cfg,
+        project,
+        knownRemoteSha: 'sha_known_1',
+      );
+
+      expect(res.outcome, GitHubPushOutcome.synced);
+      expect(res.remoteSha, 'sha_known_2');
+      expect(res.shaReconciled, isFalse);
+      expect(getCount, 0);
+      expect(putCount, 1);
+      expect(downloadedBytes, 0);
+      expect(sentSha, 'sha_known_1');
+    });
+
+    test('pushProject 未提供 knownRemoteSha 时保留预检 GET 以拦截冲突或自动校准', () async {
+      final local = MindMapProject.createEmpty(
+        id: 'proj_no_sha_push',
+        name: '本地项目',
+      );
+      final remoteDiff = local.copyWith(name: '远端已有项目');
+      var getCount = 0;
+      var putCount = 0;
+
+      final mockClient = MockClient((req) async {
+        if (req.method == 'GET') {
+          getCount++;
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'sha': 'sha_remote_existing',
+              'content':
+                  base64Encode(utf8.encode(jsonEncode(remoteDiff.toJson()))),
+            }),
+            200,
+          );
+        }
+        if (req.method == 'PUT') {
+          putCount++;
+          return http.Response('{"message":"should not PUT"}', 500);
+        }
+        return http.Response('Not Found', 404);
+      });
+
+      final service = GitHubSyncService(client: mockClient);
+      const cfg = GitHubSyncConfig(
+        enabled: true,
+        owner: 'alice',
+        repo: 'exmind-vault',
+        token: 'ghp_tok',
+      );
+
+      final conflict = await service.pushProject(cfg, local);
+      expect(conflict.outcome, GitHubPushOutcome.conflict);
+      expect(conflict.remoteSha, 'sha_remote_existing');
+      expect(conflict.remoteProject?.name, '远端已有项目');
+      expect(getCount, 1);
+      expect(putCount, 0);
+
+      // 空字符串 knownRemoteSha 同样走预检，语义一致时自动校准
+      final sameRemoteClient = MockClient((req) async {
+        if (req.method == 'GET') {
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'sha': 'sha_remote_same',
+              'content': base64Encode(utf8.encode(jsonEncode(local.toJson()))),
+            }),
+            200,
+          );
+        }
+        return http.Response('{"message":"should not PUT"}', 500);
+      });
+      final reconciled = await GitHubSyncService(client: sameRemoteClient)
+          .pushProject(cfg, local, knownRemoteSha: '   ');
+      expect(reconciled.outcome, GitHubPushOutcome.synced);
+      expect(reconciled.shaReconciled, isTrue);
+      expect(reconciled.remoteSha, 'sha_remote_same');
+    });
+
+    test('乐观 PUT 遇到 HTTP 409：语义一致时单次回拉校准，内容分歧时返回冲突，forceOverwrite 单次重试成功',
+        () async {
+      final base = MindMapProject.createEmpty(
+        id: 'proj_409_flow',
+        name: '并发冲突测试',
+      );
+      final remoteSameSemantic = base.copyWith(
+        updatedAt: DateTime.utc(2026, 12, 30, 20, 0),
+      );
+      final remoteDiverged = base.copyWith(name: '远端并发修改版');
+
+      // 1) 409 + 语义一致 -> 单次 GET 回拉 + shaReconciled: true
+      var getCount = 0;
+      var putCount = 0;
+      final reconcileClient = MockClient((req) async {
+        if (req.method == 'PUT') {
+          putCount++;
+          return http.Response('{"message":"Conflict"}', 409);
+        }
+        if (req.method == 'GET') {
+          getCount++;
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'sha': 'sha_fresh_same',
+              'content': base64Encode(
+                utf8.encode(jsonEncode(remoteSameSemantic.toJson())),
+              ),
+            }),
+            200,
+          );
+        }
+        return http.Response('Not Found', 404);
+      });
+
+      const cfg = GitHubSyncConfig(
+        enabled: true,
+        owner: 'alice',
+        repo: 'exmind-vault',
+        token: 'ghp_tok',
+      );
+      final reconcileRes = await GitHubSyncService(client: reconcileClient)
+          .pushProject(cfg, base, knownRemoteSha: 'sha_stale');
+      expect(reconcileRes.outcome, GitHubPushOutcome.synced);
+      expect(reconcileRes.shaReconciled, isTrue);
+      expect(reconcileRes.remoteSha, 'sha_fresh_same');
+      expect(putCount, 1);
+      expect(getCount, 1);
+
+      // 2) 409 + forceOverwrite: true -> 单次 GET 获取最新 SHA + 单次重试 PUT 成功
+      getCount = 0;
+      putCount = 0;
+      final putShas = <String?>[];
+      final forceClient = MockClient((req) async {
+        if (req.method == 'PUT') {
+          putCount++;
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          final sha = body['sha']?.toString();
+          putShas.add(sha);
+          if (sha != 'sha_latest_remote') {
+            return http.Response('{"message":"Conflict"}', 409);
+          }
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'content': <String, dynamic>{'sha': 'sha_forced_new'},
+            }),
+            200,
+          );
+        }
+        if (req.method == 'GET') {
+          getCount++;
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'sha': 'sha_latest_remote',
+              'content': base64Encode(
+                utf8.encode(jsonEncode(remoteDiverged.toJson())),
+              ),
+            }),
+            200,
+          );
+        }
+        return http.Response('Not Found', 404);
+      });
+
+      final forceRes = await GitHubSyncService(client: forceClient).pushProject(
+        cfg,
+        base,
+        knownRemoteSha: 'sha_stale',
+        forceOverwrite: true,
+      );
+      expect(forceRes.outcome, GitHubPushOutcome.synced);
+      expect(forceRes.shaReconciled, isFalse);
+      expect(forceRes.remoteSha, 'sha_forced_new');
+      expect(getCount, 1);
+      expect(putCount, 2);
+      expect(putShas, <String?>['sha_stale', 'sha_latest_remote']);
+    });
+
+    test(
+        'syncActiveProjectFromGitHubIfClean 发送 If-None-Match 并在 HTTP 304 与 HTTP 200 同 SHA 时零解码零 Blob 回退',
+        () async {
+      final project = MindMapProject.createEmpty(
+        id: 'proj_etag_clean',
+        name: 'ETag 轻量检查项目',
+      );
+      final storage = _MemStorage()..projects[project.id] = project;
+      await storage.saveIndex(
+        ProjectIndex(
+          lastActiveProjectId: project.id,
+          projects: <ProjectSummary>[
+            ProjectSummary(
+              id: project.id,
+              name: project.name,
+              updatedAt: project.updatedAt,
+              nodeCount: project.nodes.length,
+            ),
+          ],
+        ),
+      );
+
+      var mode = '304';
+      var getCount = 0;
+      var blobFetchCount = 0;
+      final receivedIfNoneMatch = <String?>[];
+
+      final mockClient = MockClient((req) async {
+        if (req.method == 'GET' && req.url.path.contains('/git/blobs/')) {
+          blobFetchCount++;
+          return http.Response('{"message":"should not fetch blob"}', 500);
+        }
+        if (req.method == 'GET' &&
+            req.url.path ==
+                '/repos/alice/exmind-vault/contents/exmind-data/projects/proj_etag_clean.json') {
+          getCount++;
+          receivedIfNoneMatch.add(req.headers['If-None-Match']);
+          if (mode == '304') {
+            return http.Response('', 304);
+          }
+          // HTTP 200 且 sha 匹配，但故意提供空 content（>1MB 场景）以验证不会触发 /git/blobs 或解码
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'sha': 'sha_etag_1',
+              'content': mode == '200_empty' ? '' : '!!!not_valid_base64!!!',
+            }),
+            200,
+          );
+        }
+        return http.Response('Not Found', 404);
+      });
+
+      final ctrl = MindMapController(
+        storage: storage,
+        githubSyncService: GitHubSyncService(client: mockClient),
+        persistAppearance: false,
+        enableLocalBridge: false,
+      );
+      await ctrl.initialize();
+      addTearDown(ctrl.dispose);
+
+      final initialHash = computeProjectSemanticHash(project);
+      ctrl.updateGitHubSyncConfig(
+        GitHubSyncConfig(
+          enabled: true,
+          owner: 'alice',
+          repo: 'exmind-vault',
+          token: 'ghp_tok',
+          remoteShas: <String, String>{project.id: 'sha_etag_1'},
+          syncedContentHashes: <String, String>{project.id: initialHash},
+        ),
+      );
+
+      // 1) HTTP 304 Not Modified
+      mode = '304';
+      expect(await ctrl.syncActiveProjectFromGitHubIfClean(), isFalse);
+      expect(receivedIfNoneMatch.last, '"sha_etag_1"');
+      expect(blobFetchCount, 0);
+
+      // 2) HTTP 200 同 SHA + 空 content（>1 MB 场景）：不回退 /git/blobs
+      mode = '200_empty';
+      expect(await ctrl.syncActiveProjectFromGitHubIfClean(), isFalse);
+      expect(receivedIfNoneMatch.last, '"sha_etag_1"');
+      expect(blobFetchCount, 0);
+
+      // 3) HTTP 200 同 SHA + 非法 base64：不触发 base64Decode / jsonDecode
+      mode = '200_bad_b64';
+      expect(await ctrl.syncActiveProjectFromGitHubIfClean(), isFalse);
+      expect(blobFetchCount, 0);
+      expect(getCount, 3);
+
+      // 4) 缺失 syncedContentHashes 时在 HTTP 304 上完成一次性回填
+      ctrl.updateGitHubSyncConfig(
+        ctrl.githubSyncConfig.copyWith(
+          syncedContentHashes: const <String, String>{},
+        ),
+      );
+      mode = '304';
+      expect(await ctrl.syncActiveProjectFromGitHubIfClean(), isFalse);
+      expect(ctrl.githubSyncConfig.syncedContentHashes[project.id], initialHash);
     });
   });
 
