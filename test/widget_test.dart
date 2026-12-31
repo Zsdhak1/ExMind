@@ -446,10 +446,12 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
 
-    // 打开设置页并切换到“光影与手感”分类测试统一光影风格选择器
+    // 打开设置页并切换到“外观与光影”分类测试统一光影风格选择器
     await tester.tap(findExMindTooltip('外观与光影设置'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('settings_nav_surface')));
+    await tester.tap(find.byKey(const ValueKey('settings_nav_appearance')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('表面光影风格'));
     await tester.pumpAndSettle();
     expect(find.text('表面光影风格'), findsOneWidget);
 
@@ -635,8 +637,10 @@ void main() {
     );
     expect(scaledMedia.size.width, closeTo(1440 / 1.1, 1.0));
 
-    // 打开设置页确认显示“界面整体缩放”与当前百分比 110%，点击 110% 恢复 100%
+    // 打开设置页切换到「外观与光影」确认显示“界面整体缩放”与当前百分比 110%，点击 110% 恢复 100%
     await tester.tap(findExMindTooltip('外观与光影设置'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('settings_nav_appearance')));
     await tester.pumpAndSettle();
     expect(find.text('界面整体缩放'), findsOneWidget);
     expect(find.text('110%'), findsOneWidget);
@@ -1696,39 +1700,43 @@ void main() {
     final contentRect = tester.getRect(contentScroll);
     expect(navRect.right, lessThanOrEqualTo(contentRect.left + 0.5));
 
-    // 默认选中“外观与布局”，显示对应真实设置项及顶部面包屑而不混入其他分类项
+    // 默认选中“通用与编辑”，显示对应真实设置项及顶部面包屑而不混入其他分类项
     final breadcrumb =
         find.byKey(const ValueKey('settings_category_breadcrumb'));
     expect(breadcrumb, findsOneWidget);
     expect(
-      find.descendant(of: breadcrumb, matching: find.text('外观与布局')),
+      find.descendant(of: breadcrumb, matching: find.text('通用与编辑')),
+      findsOneWidget,
+    );
+    expect(find.text('选中节点直接打字编辑'), findsOneWidget);
+    expect(find.text('明暗主题'), findsNothing);
+    expect(find.text('测试连接'), findsNothing);
+
+    // 切换到“外观与光影”，确认合并后的主题、缩放、强调色与光影手感都在同一分区
+    await tester.tap(find.byKey(const ValueKey('settings_nav_appearance')));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: breadcrumb, matching: find.text('外观与光影')),
       findsOneWidget,
     );
     expect(find.text('明暗主题'), findsOneWidget);
     expect(find.text('界面整体缩放'), findsOneWidget);
     expect(find.text('强调色'), findsOneWidget);
-    expect(find.text('测试连接'), findsNothing);
-
-    // 切换到“光影与手感”，先滚动一段再切换分类确认滚动归零、不残留旧内容
-    await tester.tap(find.byKey(const ValueKey('settings_nav_surface')));
-    await tester.pumpAndSettle();
-    expect(
-      find.descendant(of: breadcrumb, matching: find.text('光影与手感')),
-      findsOneWidget,
-    );
     expect(find.text('表面光影风格'), findsOneWidget);
     expect(find.text('实时手感试玩区'), findsNothing);
     expect(find.text('高级手感与光影'), findsNothing);
-    expect(find.text('明暗主题'), findsNothing);
+    expect(find.text('选中节点直接打字编辑'), findsNothing);
+    expect(find.text('AI 画布协作动效'), findsNothing);
+    expect(find.text('测试连接'), findsNothing);
 
     await tester.drag(contentScroll, const Offset(0, -180));
     await tester.pumpAndSettle();
 
-    // 切换到“AI 模型”
+    // 切换到“AI 助手”，确认滚动归零并包含 AI 画布协作动效
     await tester.tap(find.byKey(const ValueKey('settings_nav_ai')));
     await tester.pumpAndSettle();
     expect(
-      find.descendant(of: breadcrumb, matching: find.text('AI 模型')),
+      find.descendant(of: breadcrumb, matching: find.text('AI 助手')),
       findsOneWidget,
     );
     expect(find.text('接口地址 (Base URL)'), findsOneWidget);
@@ -1750,16 +1758,20 @@ void main() {
     expect(find.text('模拟上报到当前节点'), findsNothing);
     expect(find.text('接口地址 (Base URL)'), findsNothing);
 
-    // 窄窗口适配验证（700x560）：两栏布局仍成立，切换全部 4 类均零溢出异常
+    // 窄窗口适配验证（700x560）：两栏布局仍成立，切换全部 6 类均零溢出异常
     await tester.binding.setSurfaceSize(const Size(700, 560));
     await tester.pumpAndSettle();
     for (final navKey in const <String>[
+      'settings_nav_general',
       'settings_nav_appearance',
-      'settings_nav_surface',
       'settings_nav_ai',
       'settings_nav_mcp',
+      'settings_nav_cloud_sync',
+      'settings_nav_privacy_about',
     ]) {
-      await tester.tap(find.byKey(ValueKey(navKey)));
+      final navFinder = find.byKey(ValueKey(navKey));
+      await tester.ensureVisible(navFinder);
+      await tester.tap(navFinder);
       await tester.pumpAndSettle();
       final narrowNav = tester.getRect(navSidebar);
       final narrowContent = tester.getRect(contentScroll);
@@ -1898,8 +1910,10 @@ void main() {
     await tester.pumpWidget(ExMindApp(storage: _FakeStorage()));
     await tester.pumpAndSettle();
 
-    // 先在设置中切换为「跟随系统」（默认是浅色模式）
+    // 先在设置中切换到「外观与光影」再切换为「跟随系统」（默认是浅色模式）
     await tester.tap(findExMindTooltip('外观与光影设置'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('settings_nav_appearance')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('跟随系统'));
     await tester.pumpAndSettle();

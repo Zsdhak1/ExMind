@@ -636,6 +636,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    // 切换至隐私与关于页验证安全存储受限警告与临时凭证开关渲染
+    await tester.tap(find.byKey(const ValueKey('settings_nav_privacy_about')));
+    await tester.pumpAndSettle();
+
     expect(
       find.byKey(const ValueKey('settings_credential_warning_alert')),
       findsOneWidget,

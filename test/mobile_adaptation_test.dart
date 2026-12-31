@@ -336,11 +336,12 @@ void main() {
     expect(find.byKey(const ValueKey('settings_category_sidebar')), findsNothing);
 
     for (final navKey in const <String>[
+      'settings_nav_general',
       'settings_nav_appearance',
-      'settings_nav_surface',
       'settings_nav_ai',
       'settings_nav_mcp',
       'settings_nav_cloud_sync',
+      'settings_nav_privacy_about',
     ]) {
       final tab = find.byKey(ValueKey(navKey));
       await tester.ensureVisible(tab);
@@ -1189,10 +1190,12 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 通过手机顶栏「更多」打开偏好设置（默认位于外观与布局）
+    // 通过手机顶栏「更多」打开偏好设置，并切换至「外观与光影」分区
     await tester.tap(find.byKey(const ValueKey('mobile_more_menu_btn')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('偏好设置'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('settings_nav_appearance')));
     await tester.pumpAndSettle();
 
     final densityFinder = find.byKey(

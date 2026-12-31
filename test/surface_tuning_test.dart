@@ -134,22 +134,18 @@ void main() {
     }
 
     await tap(findExMindTooltip('外观与光影设置'));
-    await tap(find.byKey(const ValueKey('settings_nav_surface')));
+    await tap(find.byKey(const ValueKey('settings_nav_appearance')));
 
     final selector = find.byKey(const ValueKey('surface_style_selector'));
     expect(selector, findsOneWidget);
     expect(find.byKey(const ValueKey('tactile_motion_switch')), findsOneWidget);
-    expect(
-      find.byKey(const ValueKey('ai_canvas_effects_switch')),
-      findsOneWidget,
-    );
 
-    // 确认不再渲染高级滑块面板、试玩区和 shadowOnly
+    // 确认不再渲染高级滑块面板、试玩区和 shadowOnly（仅保留界面整体缩放 1 个滑块）
     expect(find.text('高级手感与光影'), findsNothing);
     expect(find.text('实时手感试玩区'), findsNothing);
     expect(find.text('仅使用动态投影'), findsNothing);
     expect(find.text('随动幅度'), findsNothing);
-    expect(find.byType(AetherSlider), findsNothing);
+    expect(find.byType(AetherSlider), findsOneWidget);
 
     AetherSurfaceLab? lab() =>
         AetherSurfaceLab.maybeOf(tester.element(selector));
@@ -186,10 +182,17 @@ void main() {
     await tap(find.descendant(of: selector, matching: find.text('纯平')));
     expect(lab(), isNull);
     expect(find.byKey(const ValueKey('tactile_motion_switch')), findsNothing);
-    expect(
-      find.byKey(const ValueKey('ai_canvas_effects_switch')),
-      findsOneWidget,
+
+    // AI 画布动效开关位于“AI 助手”分区，不受纯平光影影响
+    await tap(find.byKey(const ValueKey('settings_nav_ai')));
+    final aiEffectsSwitch =
+        find.byKey(const ValueKey('ai_canvas_effects_switch'));
+    await tester.scrollUntilVisible(
+      aiEffectsSwitch,
+      240,
+      scrollable: find.byType(Scrollable).last,
     );
+    expect(aiEffectsSwitch, findsOneWidget);
   });
 
   test('resetAppearanceSettings 会重置表面光影风格与阻尼手感为默认值', () {

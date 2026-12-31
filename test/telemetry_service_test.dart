@@ -430,6 +430,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    await tester.tap(find.byKey(const ValueKey('settings_nav_privacy_about')));
+    await tester.pumpAndSettle();
+
     final telemetrySwitchFinder = find.byKey(
       const ValueKey('settings_telemetry_switch'),
     );

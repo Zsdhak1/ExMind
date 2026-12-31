@@ -709,16 +709,19 @@ void main() {
             ),
           );
 
-      // 1) 桌面宽屏以 focusMcpSection: true 打开 -> 隐藏本地 MCP 导航，回退至外观与布局
+      // 1) 桌面宽屏以 focusMcpSection: true 打开 -> 隐藏本地 MCP 导航，回退至通用与编辑
       await tester.pumpWidget(buildHost(focusMcp: true));
       await tester.pumpAndSettle();
 
       expect(find.byKey(const ValueKey('settings_nav_mcp')), findsNothing);
       expect(
-        find.byKey(const ValueKey('settings_nav_appearance')),
+        find.byKey(const ValueKey('settings_nav_general')),
         findsOneWidget,
       );
-      expect(find.text('明暗主题'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('settings_single_char_type_to_edit_row')),
+        findsOneWidget,
+      );
       expect(
         find.byKey(const ValueKey('settings_harness_self_setup_card')),
         findsNothing,
@@ -740,7 +743,7 @@ void main() {
         findsNothing,
       );
 
-      // 3) didUpdateWidget 从 false 切换为 focusMcpSection: true -> 仍安全回退到外观与布局
+      // 3) didUpdateWidget 从 false 切换为 focusMcpSection: true -> 仍安全回退到通用与编辑
       await tester.pumpWidget(buildHost(focusMcp: false));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('settings_nav_ai')));
@@ -748,7 +751,10 @@ void main() {
 
       await tester.pumpWidget(buildHost(focusMcp: true));
       await tester.pumpAndSettle();
-      expect(find.text('明暗主题'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('settings_single_char_type_to_edit_row')),
+        findsOneWidget,
+      );
       expect(
         find.byKey(const ValueKey('settings_harness_self_setup_card')),
         findsNothing,
