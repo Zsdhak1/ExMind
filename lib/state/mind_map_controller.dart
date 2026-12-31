@@ -178,6 +178,19 @@ class AiCanvasEffectEvent {
   final bool isCompletion;
 }
 
+/// AI 结构化变更提案的应用结果（包含成功条数与失败时的可读中止原因）。
+class AiProposalApplyResult {
+  const AiProposalApplyResult({
+    required this.appliedCount,
+    this.failureReason,
+  });
+
+  final int appliedCount;
+  final String? failureReason;
+
+  bool get isSuccess => appliedCount > 0 && failureReason == null;
+}
+
 /// 流式生成中的节点对话草稿快照（展示推理过程与实时正文）。
 class AiStreamingDraft {
   const AiStreamingDraft({
@@ -502,6 +515,7 @@ class MindMapController extends ChangeNotifier {
   bool _aiFetchWebLinks = false;
   final Set<String> _aiExcludedSourceIds = <String>{};
   AiPendingReviewSession? _pendingAiReview;
+  String? _lastAiProposalFailureReason;
   MindMapProject? _sharedPreviewBackupProject;
   String? _sharedPreviewBackupSelectedNodeId;
   String? _sharedPreviewShareId;
@@ -759,6 +773,7 @@ class MindMapController extends ChangeNotifier {
           ? _pendingAiReview
           : null;
   bool get hasPendingAiReview => pendingAiReview != null;
+  String? get lastAiProposalFailureReason => _lastAiProposalFailureReason;
   bool isPendingAiNode(String nodeId) =>
       pendingAiReview?.pendingNodeIds.contains(nodeId) ?? false;
   bool isPendingAiNodeKept(String nodeId) =>

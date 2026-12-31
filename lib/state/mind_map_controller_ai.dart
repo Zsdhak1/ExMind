@@ -1894,22 +1894,44 @@ extension MindMapControllerAi on MindMapController {
 
   /// 将某条 AI 消息附带的结构化导图变更提案原子化应用到当前活动画布。
   /// 支持更新标题/备注/属性、新增子节点、移动已有节点、添加联系线/外框/概要；
-  /// 若任意 `moveNodes` 非法（移动根节点、成环、未知节点或越界索引），整批安全中止且零部分写入；
+  /// 若任意 `moveNodes` 非法（移动根节点、成环、未知节点或越界索引），整批安全中止且零部分写入，
+  /// 并记录可读中止原因（可通过 [applyAiActionProposalWithResult] 或 [lastAiProposalFailureReason] 获取）；
   /// 任何新增子节点或结构/标注变更均自动进入待审阅状态，支持一键恢复 `preSnapshot`。
   int applyAiActionProposal(String nodeId, String messageId) {
+    return applyAiActionProposalWithResult(nodeId, messageId).appliedCount;
+  }
+
+  /// 同 [applyAiActionProposal]，并返回包含成功条数与可读失败原因的 [AiProposalApplyResult]。
+  AiProposalApplyResult applyAiActionProposalWithResult(
+    String nodeId,
+    String messageId,
+  ) {
+    _lastAiProposalFailureReason = null;
+
+    AiProposalApplyResult abort(String reason) {
+      _lastAiProposalFailureReason = reason;
+      return AiProposalApplyResult(appliedCount: 0, failureReason: reason);
+    }
+
     final project = _activeProject;
     final target = project?.nodes[nodeId];
-    if (project == null || target == null) return 0;
+    if (project == null || target == null) {
+      return const AiProposalApplyResult(appliedCount: 0);
+    }
 
     final chatKey = MindMapController.chatStorageKey(project.id, nodeId);
     final messages = _nodeChats[chatKey];
-    if (messages == null || messages.isEmpty) return 0;
+    if (messages == null || messages.isEmpty) {
+      return const AiProposalApplyResult(appliedCount: 0);
+    }
 
     final msgIdx = messages.indexWhere((m) => m.id == messageId);
-    if (msgIdx < 0) return 0;
+    if (msgIdx < 0) return const AiProposalApplyResult(appliedCount: 0);
     final message = messages[msgIdx];
     final proposal = message.actionProposal;
-    if (proposal == null || proposal.applied || !proposal.hasActions) return 0;
+    if (proposal == null || proposal.applied || !proposal.hasActions) {
+      return const AiProposalApplyResult(appliedCount: 0);
+    }
 
     final preSnapshot = project;
     final now = DateTime.now().toUtc();
@@ -1925,23 +1947,35 @@ extension MindMapControllerAi on MindMapController {
     final reparentedNodeIds = <String>{};
     for (final move in proposal.moveNodes) {
       final node = updatedNodes[move.nodeId];
-      if (node == null) return 0;
-      if (node.id == project.rootNodeId || node.parentId == null) return 0;
+      if (node == null) {
+        return abort('提案已中止：待移动节点不存在（${move.nodeId}）');
+      }
+      if (node.id == project.rootNodeId || node.parentId == null) {
+        return abort('提案已中止：根节点不允许被移动（${move.nodeId}）');
+      }
       final oldParent = updatedNodes[node.parentId];
       final newParent = updatedNodes[move.targetParentId];
-      if (newParent == null) return 0;
+      if (newParent == null) {
+        return abort('提案已中止：目标父节点不存在（${move.targetParentId}）');
+      }
       if (oldParent == null || !oldParent.childrenIds.contains(node.id)) {
-        return 0;
+        return abort('提案已中止：待移动节点父子关系异常（${move.nodeId}）');
       }
       final same = oldParent.id == newParent.id;
       if (!same) {
         final visited = <String>{node.id};
         MindNode? cursor = newParent;
         while (cursor != null) {
-          if (!visited.add(cursor.id)) return 0;
+          if (!visited.add(cursor.id)) {
+            return abort(
+              '提案已中止：禁止将节点移动到自身或其子节点下（成环：${move.nodeId} → ${move.targetParentId}）',
+            );
+          }
           cursor = updatedNodes[cursor.parentId];
         }
-        if (newParent.childrenIds.contains(node.id)) return 0;
+        if (newParent.childrenIds.contains(node.id)) {
+          return abort('提案已中止：目标父节点已包含该节点（${move.nodeId}）');
+        }
       }
       final previous = oldParent.childrenIds.indexOf(node.id);
       final siblings = List<String>.of(oldParent.childrenIds)
@@ -1949,7 +1983,11 @@ extension MindMapControllerAi on MindMapController {
       final destination =
           same ? siblings : List<String>.of(newParent.childrenIds);
       final at = move.index ?? (same ? previous : destination.length);
-      if (at < 0 || at > destination.length) return 0;
+      if (at < 0 || at > destination.length) {
+        return abort(
+          '提案已中止：目标插入位置索引越界（index=$at，允许范围 0..${destination.length}）',
+        );
+      }
       if (same && at == previous) continue;
 
       destination.insert(at, node.id);
@@ -2099,19 +2137,26 @@ extension MindMapControllerAi on MindMapController {
 
     final addedSummaryIds = <String>{};
     for (final sum in proposal.addSummary) {
-      final validNodes = sum.nodeIds
-          .map((id) => updatedNodes[id])
-          .whereType<MindNode>()
-          .where((n) => !n.isRoot && n.parentId != null)
-          .toList();
-      if (validNodes.isEmpty) continue;
-      final parentId = validNodes.first.parentId!;
+      final requestedIds = sum.nodeIds.where((id) => id.isNotEmpty).toSet();
+      if (requestedIds.isEmpty) continue;
+      final resolvedNodes = <MindNode>[];
+      var allValid = true;
+      for (final id in requestedIds) {
+        final node = updatedNodes[id];
+        if (node == null || node.isRoot || node.parentId == null) {
+          allValid = false;
+          break;
+        }
+        resolvedNodes.add(node);
+      }
+      if (!allValid || resolvedNodes.isEmpty) continue;
+      final parentId = resolvedNodes.first.parentId!;
+      if (resolvedNodes.any((n) => n.parentId != parentId)) continue;
       final parent = updatedNodes[parentId];
       if (parent == null) continue;
-      final selectedSet = validNodes.map((n) => n.id).toSet();
       final orderedSiblings =
-          parent.childrenIds.where(selectedSet.contains).toList();
-      if (orderedSiblings.isEmpty) continue;
+          parent.childrenIds.where(requestedIds.contains).toList();
+      if (orderedSiblings.length != requestedIds.length) continue;
       final id = 'sum_${MindMapController._uuid.v4().substring(0, 8)}';
       updatedSummaries.add(
         MindSummary(
@@ -2132,7 +2177,9 @@ extension MindMapControllerAi on MindMapController {
     final didMutate = targetContentMutated ||
         allInsertedIds.isNotEmpty ||
         hasStructuralOrAnnotationMutation;
-    if (!didMutate) return 0;
+    if (!didMutate) {
+      return const AiProposalApplyResult(appliedCount: 0);
+    }
 
     // 标记该提案已应用并同步落盘
     final updatedMessages = List<ChatMessage>.from(messages);
@@ -2185,7 +2232,9 @@ extension MindMapControllerAi on MindMapController {
         addedRelationshipIds.length +
         addedBoundaryIds.length +
         addedSummaryIds.length;
-    return appliedCount > 0 ? appliedCount : 1;
+    return AiProposalApplyResult(
+      appliedCount: appliedCount > 0 ? appliedCount : 1,
+    );
   }
 
   /// 清空某个节点的 AI 对话记录并移除存储文件。

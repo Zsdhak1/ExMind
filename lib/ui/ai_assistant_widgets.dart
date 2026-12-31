@@ -372,14 +372,27 @@ class _NodeAiChatTabState extends State<NodeAiChatTab> {
   }
 
   void _handleApplyProposal(String messageId) {
-    final applied = widget.controller.applyAiActionProposal(
+    final result = widget.controller.applyAiActionProposalWithResult(
       widget.node.id,
       messageId,
     );
-    _showToast(
-      applied > 0 ? '已应用提案变更到画布（支持审阅或 Ctrl+Z 撤销）' : '该提案已应用或没有可执行变更',
-      tone: applied > 0 ? AetherFeedbackTone.success : AetherFeedbackTone.info,
-    );
+    if (result.isSuccess) {
+      _showToast(
+        '已应用提案变更到画布（支持审阅或 Ctrl+Z 撤销）',
+        tone: AetherFeedbackTone.success,
+      );
+    } else if (result.failureReason != null &&
+        result.failureReason!.trim().isNotEmpty) {
+      _showToast(
+        result.failureReason!,
+        tone: AetherFeedbackTone.warning,
+      );
+    } else {
+      _showToast(
+        '该提案已应用或没有可执行变更',
+        tone: AetherFeedbackTone.info,
+      );
+    }
   }
 
   void _handleFocusNode(String nodeId) {
@@ -623,6 +636,7 @@ class _NodeAiChatTabState extends State<NodeAiChatTab> {
                   key: const ValueKey('ai_panel_context_scope'),
                   size: AetherControlSize.small,
                   dynamicLift: true,
+                  expand: false,
                   value: ctrl.aiContextScope,
                   onChanged: ctrl.setAiContextScope,
                   segments: const [

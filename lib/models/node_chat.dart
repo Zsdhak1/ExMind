@@ -1,5 +1,18 @@
 import 'ai_config.dart';
 
+final RegExp _aiColorHexPattern = RegExp(
+  r'^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$',
+);
+
+/// 校验 AI 提案中的十六进制颜色字符串（仅允许 `#RRGGBB` 或 `#AARRGGBB`）。
+/// 非法格式或非字符串返回 `null`，交由渲染层回退默认主题色。
+String? sanitizeAiColorHex(Object? raw) {
+  if (raw is! String) return null;
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return null;
+  return _aiColorHexPattern.hasMatch(trimmed) ? trimmed : null;
+}
+
 /// AI 提案中的单条节点移动/重挂操作（仅作用于当前活动画布）。
 class AiMoveNodeAction {
   const AiMoveNodeAction({
@@ -63,12 +76,11 @@ class AiRelationshipAction {
   }
 
   factory AiRelationshipAction.fromJson(Map<String, dynamic> json) {
-    final rawColor = (json['colorHex'] as String?)?.trim();
     return AiRelationshipAction(
       sourceNodeId: (json['sourceNodeId'] as String?)?.trim() ?? '',
       targetNodeId: (json['targetNodeId'] as String?)?.trim() ?? '',
       label: (json['label'] as String?)?.trim() ?? '',
-      colorHex: (rawColor != null && rawColor.isNotEmpty) ? rawColor : null,
+      colorHex: sanitizeAiColorHex(json['colorHex']),
       dashed: json['dashed'] is bool ? json['dashed'] as bool : true,
     );
   }
@@ -105,11 +117,10 @@ class AiBoundaryAction {
             .toList()
         : const <String>[];
     final rawTitle = (json['title'] as String?)?.trim() ?? '';
-    final rawColor = (json['colorHex'] as String?)?.trim();
     return AiBoundaryAction(
       nodeIds: ids,
       title: rawTitle.isEmpty ? '外框分组' : rawTitle,
-      colorHex: (rawColor != null && rawColor.isNotEmpty) ? rawColor : null,
+      colorHex: sanitizeAiColorHex(json['colorHex']),
     );
   }
 }
@@ -145,11 +156,10 @@ class AiSummaryAction {
             .toList()
         : const <String>[];
     final rawTitle = (json['title'] as String?)?.trim() ?? '';
-    final rawColor = (json['colorHex'] as String?)?.trim();
     return AiSummaryAction(
       nodeIds: ids,
       title: rawTitle.isEmpty ? '概要' : rawTitle,
-      colorHex: (rawColor != null && rawColor.isNotEmpty) ? rawColor : null,
+      colorHex: sanitizeAiColorHex(json['colorHex']),
     );
   }
 }
@@ -169,6 +179,14 @@ class AiActionProposal {
     this.addSummary = const <AiSummaryAction>[],
     this.applied = false,
   });
+
+  /// 单次 AI 提案各类操作的条数安全上限，防止异常超长 JSON 造成批量图污染或卡顿。
+  static const int maxChildrenPerProposal = 40;
+  static const int maxPropsPerProposal = 20;
+  static const int maxMovesPerProposal = 30;
+  static const int maxRelationshipsPerProposal = 20;
+  static const int maxBoundariesPerProposal = 10;
+  static const int maxSummariesPerProposal = 10;
 
   final String id;
   final String summary;
@@ -251,6 +269,7 @@ class AiActionProposal {
     final children = <AiDraftNode>[];
     if (rawChildren is List) {
       for (final item in rawChildren) {
+        if (children.length >= maxChildrenPerProposal) break;
         if (item is Map<String, dynamic>) {
           final draft = AiDraftNode.fromJson(item);
           if (draft.title.isNotEmpty) children.add(draft);
@@ -264,6 +283,7 @@ class AiActionProposal {
     final props = <String, String>{};
     if (rawProps is Map) {
       for (final entry in rawProps.entries) {
+        if (props.length >= maxPropsPerProposal) break;
         final key = entry.key.toString().trim();
         final value = entry.value?.toString().trim() ?? '';
         if (key.isNotEmpty && value.isNotEmpty) {
@@ -276,6 +296,7 @@ class AiActionProposal {
     final moves = <AiMoveNodeAction>[];
     if (rawMoves is List) {
       for (final item in rawMoves) {
+        if (moves.length >= maxMovesPerProposal) break;
         if (item is Map<String, dynamic>) {
           final action = AiMoveNodeAction.fromJson(item);
           if (action.nodeId.isNotEmpty && action.targetParentId.isNotEmpty) {
@@ -289,6 +310,7 @@ class AiActionProposal {
     final rels = <AiRelationshipAction>[];
     if (rawRels is List) {
       for (final item in rawRels) {
+        if (rels.length >= maxRelationshipsPerProposal) break;
         if (item is Map<String, dynamic>) {
           final action = AiRelationshipAction.fromJson(item);
           if (action.sourceNodeId.isNotEmpty &&
@@ -306,6 +328,7 @@ class AiActionProposal {
       if (action.nodeIds.isNotEmpty) boundaries.add(action);
     } else if (rawBoundaries is List) {
       for (final item in rawBoundaries) {
+        if (boundaries.length >= maxBoundariesPerProposal) break;
         if (item is Map<String, dynamic>) {
           final action = AiBoundaryAction.fromJson(item);
           if (action.nodeIds.isNotEmpty) boundaries.add(action);
@@ -320,6 +343,7 @@ class AiActionProposal {
       if (action.nodeIds.isNotEmpty) summaries.add(action);
     } else if (rawSummaries is List) {
       for (final item in rawSummaries) {
+        if (summaries.length >= maxSummariesPerProposal) break;
         if (item is Map<String, dynamic>) {
           final action = AiSummaryAction.fromJson(item);
           if (action.nodeIds.isNotEmpty) summaries.add(action);
