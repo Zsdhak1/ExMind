@@ -533,4 +533,286 @@ void main() {
       expect(tester.getTopLeft(pip), const Offset(16, 64));
     },
   );
+
+  testWidgets(
+    'Pick modes are mutually exclusive and stale relationship/move IDs clear without trapping node taps',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1440, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(ExMindApp(storage: _MemStorage()));
+      await tester.pumpAndSettle();
+
+      final ctrl = tester
+          .widget<MindMapCanvas>(find.byType(MindMapCanvas))
+          .controller;
+      final rootId = ctrl.activeProject!.rootNodeId;
+      final branchA = ctrl.addChildNode(rootId, startEdit: false)!;
+      ctrl.renameNode(branchA, '移动源A');
+      final branchB = ctrl.addChildNode(rootId, startEdit: false)!;
+      ctrl.renameNode(branchB, '普通目标B');
+      final branchC = ctrl.addRichNode(
+        floatingRelativeToRoot: const Offset(280, -160),
+        kind: NodeKind.topic,
+        title: '联系节点C',
+        payload: NodePayload(),
+      )!;
+      ctrl.stopEditing();
+      final relId = ctrl.addRelationship(branchA, branchC, label: '关联')!;
+      await tester.pumpAndSettle();
+      final viewportCtrl = tester
+          .widget<MindMapCanvas>(find.byType(MindMapCanvas))
+          .viewportController;
+      viewportCtrl.centerOnNode(branchA);
+      await tester.pumpAndSettle();
+
+      Finder cardOf(String text) => find
+          .ancestor(
+            of: find.descendant(
+              of: find.byType(MindMapCanvas),
+              matching: find.text(text),
+            ),
+            matching: find.byType(NodeCard),
+          )
+          .first;
+
+      // (a) Enter move-node mode, then trigger add-relationship via Ctrl+Shift+R:
+      // move mode clears and only the relationship banner is rendered.
+      ctrl.clearSelection();
+      await tester.pumpAndSettle();
+      await tester.tap(cardOf('移动源A'), buttons: kSecondaryMouseButton);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('移动到...'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('move_node_banner')), findsOneWidget);
+
+      ctrl.selectNode(branchA);
+      await tester.pumpAndSettle();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyR);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('move_node_banner')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('relationship_pick_banner')),
+        findsOneWidget,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+
+      // (b1) Delete reconnecting relationship while reconnect mode is active:
+      // banner clears and tapping another node restores normal selection.
+      viewportCtrl.centerOnNode(branchC);
+      await tester.pumpAndSettle();
+      final endHandle = find.byKey(ValueKey('rel_end_handle_$relId'));
+      await tester.tap(endHandle);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('选择目标节点...'));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('reconnect_relationship_banner')),
+        findsOneWidget,
+      );
+      ctrl.deleteRelationship(relId);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('reconnect_relationship_banner')),
+        findsNothing,
+      );
+      ctrl.clearSelection();
+      viewportCtrl.centerOnNode(branchB);
+      await tester.pumpAndSettle();
+      await tester.tap(cardOf('普通目标B'));
+      await tester.pumpAndSettle();
+      expect(ctrl.selectedNodeId, branchB);
+
+      // (b2) Delete moving node while move mode is active:
+      // banner clears and tapping another node restores normal selection.
+      viewportCtrl.centerOnNode(branchA);
+      await tester.pumpAndSettle();
+      await tester.tap(cardOf('移动源A'), buttons: kSecondaryMouseButton);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('移动到...'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('move_node_banner')), findsOneWidget);
+      ctrl.deleteNode(branchA);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('move_node_banner')), findsNothing);
+      ctrl.clearSelection();
+      viewportCtrl.centerOnNode(branchB);
+      await tester.pumpAndSettle();
+      await tester.tap(cardOf('普通目标B'));
+      await tester.pumpAndSettle();
+      expect(ctrl.selectedNodeId, branchB);
+    },
+  );
+
+  testWidgets(
+    'Escape closes Find Bar before cancelling underlying move or reconnect pick mode in WorkbenchPage',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1440, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(ExMindApp(storage: _MemStorage()));
+      await tester.pumpAndSettle();
+
+      final ctrl = tester
+          .widget<MindMapCanvas>(find.byType(MindMapCanvas))
+          .controller;
+      final rootId = ctrl.activeProject!.rootNodeId;
+      final branchA = ctrl.addChildNode(rootId, startEdit: false)!;
+      ctrl.renameNode(branchA, '顶层节点A');
+      final branchB = ctrl.addRichNode(
+        floatingRelativeToRoot: const Offset(280, -140),
+        kind: NodeKind.topic,
+        title: '顶层节点B',
+        payload: NodePayload(),
+      )!;
+      ctrl.stopEditing();
+      final relId = ctrl.addRelationship(branchA, branchB, label: '连接')!;
+      await tester.pumpAndSettle();
+
+      Finder cardOf(String text) => find
+          .ancestor(
+            of: find.descendant(
+              of: find.byType(MindMapCanvas),
+              matching: find.text(text),
+            ),
+            matching: find.byType(NodeCard),
+          )
+          .first;
+
+      Future<void> openFindBar() async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+      }
+
+      // Move mode + Find Bar
+      await tester.tap(cardOf('顶层节点A'), buttons: kSecondaryMouseButton);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('移动到...'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('move_node_banner')), findsOneWidget);
+
+      await openFindBar();
+      expect(find.byKey(const ValueKey('canvas_find_bar')), findsOneWidget);
+      expect(find.byKey(const ValueKey('move_node_banner')), findsOneWidget);
+
+      // First Escape closes only the Find Bar.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('canvas_find_bar')), findsNothing);
+      expect(find.byKey(const ValueKey('move_node_banner')), findsOneWidget);
+
+      // Second Escape cancels move mode.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('move_node_banner')), findsNothing);
+
+      // Reconnect mode + Find Bar
+      await tester.tap(find.byKey(ValueKey('rel_end_handle_$relId')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('选择目标节点...'));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('reconnect_relationship_banner')),
+        findsOneWidget,
+      );
+
+      await openFindBar();
+      expect(find.byKey(const ValueKey('canvas_find_bar')), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('canvas_find_bar')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('reconnect_relationship_banner')),
+        findsOneWidget,
+      );
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('reconnect_relationship_banner')),
+        findsNothing,
+      );
+    },
+  );
+
+  testWidgets(
+    'Pick-mode banners render with zero overflow at 360dp width and 2.0x text scale',
+    (tester) async {
+      const viewport = Size(360, 740);
+      await tester.binding.setSurfaceSize(viewport);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final ctrl = MindMapController(
+        storage: _MemStorage(),
+        persistAppearance: false,
+        enableLocalBridge: false,
+      );
+      addTearDown(ctrl.dispose);
+      await ctrl.initialize();
+      final rootId = ctrl.activeProject!.rootNodeId;
+      final branchA = ctrl.addChildNode(rootId, startEdit: false)!;
+      final floating = ctrl.addRichNode(
+        floatingRelativeToRoot: const Offset(200, -100),
+        kind: NodeKind.topic,
+        title: '自由节点',
+        payload: NodePayload(),
+      )!;
+      ctrl.stopEditing();
+
+      final viewportCtrl = CanvasViewportController();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: const MediaQueryData(
+              size: viewport,
+              textScaler: TextScaler.linear(2.0),
+            ),
+            child: AetherTheme(
+              data: AetherThemeData(reduceMotion: true),
+              child: AetherOverlayHost(
+                child: Scaffold(
+                  body: MindMapCanvas(
+                    controller: ctrl,
+                    viewportController: viewportCtrl,
+                    hideFloatingQuickBars: true,
+                    onEditNote: (_) {},
+                    onEditStyle: (_) {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Longest banner: relationship pick mode
+      expect(viewportCtrl.startAddRelationship(branchA), isTrue);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('relationship_pick_banner')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      expect(viewportCtrl.cancelAddRelationship(), isTrue);
+      await tester.pumpAndSettle();
+
+      // Connect-to-parent banner
+      expect(viewportCtrl.startConnectToParent(floating), isTrue);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('connect_parent_banner')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

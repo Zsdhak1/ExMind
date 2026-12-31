@@ -5,25 +5,28 @@ import 'package:aether_ui/aether_ui.dart';
 import 'package:aether_ui/surface_lab.dart';
 import 'package:aether_window/aether_window.dart';
 import 'package:flutter/foundation.dart'
-    show TargetPlatform, defaultTargetPlatform, kIsWeb;
+    show TargetPlatform, ValueListenable, defaultTargetPlatform, kIsWeb;
 import 'package:flutter/services.dart'
     show BrowserContextMenu, SystemChrome, SystemUiMode, SystemUiOverlayStyle;
 import 'package:material_ui/material_ui.dart';
 
+import 'canvas/local_image_provider.dart';
 import 'models/ai_config.dart';
 import 'services/ai_service.dart';
 import 'services/app_release_update_service.dart';
+import 'services/desktop_tray_service.dart';
+import 'services/telemetry_service.dart';
 import 'services/web_update_service.dart';
 import 'state/mind_map_controller.dart';
 import 'storage/local_storage_factory.dart';
 import 'storage/storage_repository.dart';
 import 'theme/app_theme.dart';
-import 'theme/surface_tuning.dart';
 import 'ui/theme_transition_shell.dart';
 import 'ui/workbench_page.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  final startInBackground = args.contains('--background');
   if (kIsWeb) {
     unawaited(BrowserContextMenu.disableContextMenu());
   } else if (defaultTargetPlatform == TargetPlatform.android) {
@@ -31,10 +34,15 @@ Future<void> main() async {
   }
   final window = AetherWindowController();
   if (await window.attach()) {
-    runApp(ExMindApp(windowController: window));
+    runApp(
+      ExMindApp(
+        windowController: window,
+        startInBackground: startInBackground,
+      ),
+    );
   } else {
     window.dispose();
-    runApp(const ExMindApp());
+    runApp(ExMindApp(startInBackground: startInBackground));
   }
 }
 
@@ -47,6 +55,8 @@ class ExMindApp extends StatefulWidget {
     this.windowController,
     this.enableAutoOnboarding,
     this.persistOnboarding,
+    this.startInBackground = false,
+    this.headlessModeListenable,
   });
 
   /// 允许测试时注入内存存档，避免读写本机真实目录。
@@ -67,6 +77,12 @@ class ExMindApp extends StatefulWidget {
   /// 是否持久化新版 5 模式引导状态到 SharedPreferences（默认跟随 storage == null）。
   final bool? persistOnboarding;
 
+  /// 是否以 `--background` 参数静默启动到系统托盘（不挂载画布 UI，仅保活本地 MCP）。
+  final bool startInBackground;
+
+  /// 可选注入的后台无头状态监听器（测试使用；正式环境复用 `DesktopTrayService.instance`）。
+  final ValueListenable<bool>? headlessModeListenable;
+
   @override
   State<ExMindApp> createState() => _ExMindAppState();
 }
@@ -74,7 +90,8 @@ class ExMindApp extends StatefulWidget {
 class _ExMindAppState extends State<ExMindApp> {
   late final MindMapController _controller;
   late final AppLifecycleListener _lifecycleListener;
-  late final Widget _homeWidget;
+  late final ValueListenable<bool> _headlessListenable;
+  Widget? _cachedHomeWidget;
 
   // 缓存计算开销大的色板与 ThemeData，避免窗口拖动调尺寸时每帧重建全应用主题
   Brightness? _cachedBrightness;
@@ -104,22 +121,28 @@ class _ExMindAppState extends State<ExMindApp> {
           () => _controller.githubSyncConfig.token,
         );
         AppReleaseUpdateService.instance.start();
+        DesktopTrayService.instance.attach(
+          controller: _controller,
+          startInBackground: widget.startInBackground,
+        );
       }
+      unawaited(
+        TelemetryService.instance.start(
+          channelProvider: () => AppReleaseUpdateService.instance.updateChannel,
+        ),
+      );
     }
 
-    _homeWidget = AetherOverlayHost(
-      toastAdaptToMobile: true,
-      child: WorkbenchPage(
-        controller: _controller,
-        windowController: widget.windowController,
-        enableAutoOnboarding:
-            widget.enableAutoOnboarding ?? (widget.storage == null),
-        persistOnboarding: widget.persistOnboarding ?? (widget.storage == null),
-      ),
-    );
+    _headlessListenable = widget.headlessModeListenable ??
+        (widget.startInBackground && widget.storage != null
+            ? ValueNotifier<bool>(true)
+            : DesktopTrayService.instance.headlessModeListenable);
 
     _lifecycleListener = AppLifecycleListener(
-      onResume: () => unawaited(_controller.handleAppResumedForSync()),
+      onResume: () {
+        invalidateAllLocalFileExists();
+        unawaited(_controller.handleAppResumedForSync());
+      },
       onInactive: () => unawaited(_controller.flushSave()),
       onHide: () {
         unawaited(_controller.flushSave());
@@ -142,7 +165,13 @@ class _ExMindAppState extends State<ExMindApp> {
         WebUpdateService.instance.stop();
       } else {
         AppReleaseUpdateService.instance.stop();
+        DesktopTrayService.instance.detach();
       }
+    }
+    if (widget.headlessModeListenable == null &&
+        widget.startInBackground &&
+        widget.storage != null) {
+      (_headlessListenable as ValueNotifier<bool>).dispose();
     }
     _lifecycleListener.dispose();
     widget.windowController?.dispose();
@@ -224,13 +253,11 @@ class _ExMindAppState extends State<ExMindApp> {
               };
               _syncWindowDarkMode(brightness == Brightness.dark);
 
-              final isCompactPhoneViewport =
-                  MediaQuery.sizeOf(context).width < 600.0;
               // 手机窄屏在默认标准密度下自动提升为触控密度（44dp 舒适热区），用户显式选择紧凑密度时尊重偏好
-              final effectiveDensity = (isCompactPhoneViewport &&
-                      _controller.density == AetherDensity.standard)
-                  ? AetherDensity.touch
-                  : _controller.density;
+              final effectiveDensity = AppTheme.resolveEffectiveDensity(
+                _controller.density,
+                viewportWidth: MediaQuery.sizeOf(context).width,
+              );
 
               final resolved = _resolveCachedTheme(
                 brightness: brightness,
@@ -238,20 +265,13 @@ class _ExMindAppState extends State<ExMindApp> {
                 density: effectiveDensity,
               );
 
+              final style = _controller.surfaceStyle;
+              final preset = style.preset;
               final tactile = _controller.tactileMotionEnabled;
-              final finish = _controller.surfaceFinish;
-              return ValueListenableBuilder<SurfaceTuning>(
-                valueListenable: _controller.surfaceTuning,
-                builder: (_, tuning, themedChild) => AetherSurfaceLab(
-                  enabled: _controller.surfaceLightingEnabled,
-                  finish: finish,
-                  lighting: tuning.lighting,
-                  depth: finish == AetherFinish.dynamic && tuning.usesDepth(tactile)
-                      ? tuning.depth
-                      : null,
-                  tactile: tactile,
-                  child: themedChild!,
-                ),
+              return AetherSurfaceLab.preset(
+                preset ?? AetherSurfacePreset.subtle,
+                enabled: preset != null,
+                tactile: preset != null && tactile,
                 child: ThemeTransitionShell(
                   aetherData: resolved.aether,
                   materialTheme: resolved.material,
@@ -262,7 +282,29 @@ class _ExMindAppState extends State<ExMindApp> {
           ),
         );
       },
-      home: _homeWidget,
+      home: ValueListenableBuilder<bool>(
+        valueListenable: _headlessListenable,
+        builder: (context, isHeadless, _) {
+          if (isHeadless) {
+            _cachedHomeWidget = null;
+            return const ColoredBox(
+              key: ValueKey('tray_headless_placeholder'),
+              color: Colors.transparent,
+            );
+          }
+          return _cachedHomeWidget ??= AetherOverlayHost(
+            toastAdaptToMobile: true,
+            child: WorkbenchPage(
+              controller: _controller,
+              windowController: widget.windowController,
+              enableAutoOnboarding:
+                  widget.enableAutoOnboarding ?? (widget.storage == null),
+              persistOnboarding:
+                  widget.persistOnboarding ?? (widget.storage == null),
+            ),
+          );
+        },
+      ),
     );
   }
 }

@@ -20,7 +20,6 @@ class NativeBrowserOAuthSession {
   final String sessionId;
   final String userCode;
   final Uri verificationUri;
-  Uri get loginUri => verificationUri;
   final Future<String?> tokenFuture;
   final void Function() triggerImmediatePoll;
   final void Function() cancel;
@@ -157,7 +156,6 @@ abstract class GitHubOAuthHelper {
     http.Client? client,
     Duration timeout = const Duration(minutes: 5),
     Duration? pollIntervalOverride,
-    bool autoOpenBrowser = false,
   }) async {
     final ownsClient = client == null;
     final httpClient = client ?? http.Client();
@@ -216,13 +214,6 @@ abstract class GitHubOAuthHelper {
 
       // 清空历史残留回调，避免误触发
       await consumePendingNativeOAuthCallbackUri();
-
-      if (autoOpenBrowser) {
-        final opened = await openUrlInBrowser(verificationUri);
-        if (!opened) {
-          throw Exception('无法打开系统浏览器，请确认设备已安装可用浏览器或改用 Token 登录');
-        }
-      }
 
       final completer = Completer<String?>();
       final pollUri = baseUri.resolve('/auth/github/native/poll');

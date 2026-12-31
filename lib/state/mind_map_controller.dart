@@ -4,7 +4,6 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:aether_ui/aether_ui.dart';
-import 'package:aether_ui/surface_lab.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -58,6 +57,19 @@ enum ProjectSortOrder {
   updatedDesc,
   nameAsc,
   nodeCountDesc,
+}
+
+/// 画布鼠标滚轮的默认交互模式。
+enum CanvasWheelMode {
+  zoom,
+  pan,
+}
+
+/// 双击空白画布时的默认动作。
+enum CanvasBlankDoubleClickAction {
+  createFloatingNode,
+  fitToScreen,
+  none,
 }
 
 /// 自动排版模式下，拖放目标卡片的落点区域。
@@ -228,6 +240,9 @@ class MindMapController extends ChangeNotifier {
   static const String _prefAiCanvasEffects = 'exmind.appearance.aiCanvasEffects';
   static const String _prefSingleCharTypeToEdit =
       'exmind.appearance.singleCharTypeToEdit';
+  static const String _prefCanvasWheelMode = 'exmind.appearance.canvasWheelMode';
+  static const String _prefCanvasBlankDoubleClickAction =
+      'exmind.appearance.canvasBlankDoubleClickAction';
   static const String _prefDensity = 'exmind.appearance.density';
   static const String _prefAccentSeed = 'exmind.appearance.accentSeed';
   static const String _prefUiScale = 'exmind.appearance.uiScale';
@@ -236,8 +251,11 @@ class MindMapController extends ChangeNotifier {
   static const String _prefAiModel = 'exmind.ai.model';
   static const String _prefAiTemperature = 'exmind.ai.temperature';
   static const String _prefAiConfigV2 = 'exmind.ai.config_v2';
+  static const String _prefAiContextScope = 'exmind.ai.contextScope';
+  static const String _prefAiFetchWebLinks = 'exmind.ai.fetchWebLinks';
   static const String _prefMcpEnabled = 'exmind.mcp.enabled';
   static const String _prefMcpPort = 'exmind.mcp.port';
+  static const String _prefTrayKeepAlive = 'exmind.tray.keepAlive';
   static const String _prefCustomTemplates = 'exmind.templates.custom';
   static const String _prefGitHubSyncConfig = 'exmind.github.syncConfig';
   static const String _prefOnboardingCompleted = 'exmind.onboarding.completed';
@@ -469,11 +487,14 @@ class MindMapController extends ChangeNotifier {
   Set<String> get searchHighlightedNodeIds => _searchHighlightedNodeIds;
   String? get searchActiveMatchId => _searchActiveMatchId;
   ThemeMode themeMode = ThemeMode.light;
-  bool _surfaceLightingEnabled = true;
-  AetherFinish _surfaceFinish = AetherFinish.dynamic;
+  SurfaceStyle _surfaceStyle = SurfaceStyle.subtle;
   bool _tactileMotionEnabled = true;
   bool _aiCanvasEffectsEnabled = true;
   bool _singleCharTypeToEditEnabled = true;
+  CanvasWheelMode _canvasWheelMode = CanvasWheelMode.zoom;
+  CanvasBlankDoubleClickAction _canvasBlankDoubleClickAction =
+      CanvasBlankDoubleClickAction.createFloatingNode;
+  bool _trayKeepAliveEnabled = true;
   int _aiCanvasEffectSeq = 0;
   final ValueNotifier<AiCanvasEffectEvent?> _aiCanvasEffect =
       ValueNotifier<AiCanvasEffectEvent?>(null);
@@ -557,8 +578,24 @@ class MindMapController extends ChangeNotifier {
     }
     if (_hasDirtyChanges || hasPendingAutoSyncPush) return true;
     final baselineHash = _githubSyncConfig.syncedContentHashes[active.id];
-    if (baselineHash == null || baselineHash.isEmpty) return false;
-    return computeProjectSemanticHash(active) != baselineHash;
+    if (baselineHash == null || baselineHash.isEmpty) {
+      return !_githubSyncConfig.remoteShas.containsKey(active.id);
+    }
+    return _semanticHashOf(active) != baselineHash;
+  }
+
+  MindMapProject? _lastHashedProject;
+  String? _lastHashedProjectValue;
+
+  String _semanticHashOf(MindMapProject project) {
+    if (identical(_lastHashedProject, project) &&
+        _lastHashedProjectValue != null) {
+      return _lastHashedProjectValue!;
+    }
+    final hash = computeProjectSemanticHash(project);
+    _lastHashedProject = project;
+    _lastHashedProjectValue = hash;
+    return hash;
   }
 
   List<ShareLinkRecord> get shareLinkRecords =>
@@ -614,8 +651,6 @@ class MindMapController extends ChangeNotifier {
 
   /// 仅供根部主题与光影监听，避免选中节点/拖拽画布时触发 MaterialApp 整棵重建。
   final ValueNotifier<int> appearanceRevision = ValueNotifier<int>(0);
-  final _surfaceTuning = ValueNotifier(SurfaceTuning.defaults);
-  ValueListenable<SurfaceTuning> get surfaceTuning => _surfaceTuning;
 
   /// 仅供整体界面缩放监听，拖动缩放滑块时只做轻量矩阵变换，零主题重建。
   final ValueNotifier<double> uiScaleListenable = ValueNotifier<double>(1.0);
@@ -634,13 +669,20 @@ class MindMapController extends ChangeNotifier {
       _isSyncingGitHubNotifier;
 
   Timer? _appearanceSaveTimer;
-  Timer? _surfaceSaveTimer;
+  Future<void>? _appearanceLoadFuture;
+  Future<void> _appearanceSaveChain = Future<void>.value();
   bool _webEphemeralCredentials = false;
   String? _credentialStorageWarning;
   int _credentialWarningRevision = 0;
   bool _hadStoredAiSecret = false;
   bool _hadStoredGitHubSecret = false;
   bool _hadStoredShareSecret = false;
+  bool _aiSecretReadFailed = false;
+  bool _githubSecretReadFailed = false;
+  bool _shareSecretReadFailed = false;
+  bool _aiSecretDirtyInSession = false;
+  bool _githubSecretDirtyInSession = false;
+  bool _shareSecretDirtyInSession = false;
 
   MindMapProject? _freeDragStartSnapshot;
   String? _freeDragNodeId;
@@ -657,11 +699,28 @@ class MindMapController extends ChangeNotifier {
   bool get webEphemeralCredentials => _webEphemeralCredentials;
   String? get credentialStorageWarning => _credentialStorageWarning;
   int get credentialWarningRevision => _credentialWarningRevision;
-  bool get surfaceLightingEnabled => _surfaceLightingEnabled;
-  AetherFinish get surfaceFinish => _surfaceFinish;
+  SurfaceStyle get surfaceStyle => _surfaceStyle;
   bool get tactileMotionEnabled => _tactileMotionEnabled;
   bool get aiCanvasEffectsEnabled => _aiCanvasEffectsEnabled;
   bool get singleCharTypeToEditEnabled => _singleCharTypeToEditEnabled;
+  CanvasWheelMode get canvasWheelMode => _canvasWheelMode;
+  CanvasBlankDoubleClickAction get canvasBlankDoubleClickAction =>
+      _canvasBlankDoubleClickAction;
+  bool get trayKeepAliveEnabled => _trayKeepAliveEnabled;
+
+  /// 退入系统托盘后台保活前主动释放非必需内存缓存与撤销栈（保留活动项目、索引与本地 MCP 服务）。
+  Future<void> releaseMemoryForBackgroundTray() async {
+    if (_disposed) return;
+    await flushSave(scheduleAutoSync: false);
+    _projectPreviewCache.clear();
+    _nonActiveDeliverablesCache.clear();
+    GlobalSearchService.clearCache(this);
+    _clearUndoAndSheetStacks();
+    _copiedSubtrees = const <_CopiedNodeTree>[];
+    _lastCopiedPlainText = null;
+    _lastHashedProject = null;
+    _lastHashedProjectValue = null;
+  }
   ValueListenable<AiCanvasEffectEvent?> get aiCanvasEffectListenable =>
       _aiCanvasEffect;
   ValueListenable<Set<String>> get aiThinkingNodeIdsListenable =>
@@ -769,6 +828,13 @@ class MindMapController extends ChangeNotifier {
   String? get lastCopiedPlainText => _lastCopiedPlainText;
 
   ProjectIndex get index => _index;
+  ProjectSummary? findProjectSummary(String projectId) {
+    for (final p in _index.projects) {
+      if (p.id == projectId) return p;
+    }
+    return null;
+  }
+
   List<ProjectSummary> get allProjects => _index.projects;
   List<ProjectSummary> get projects =>
       _index.projects.where((p) => p.isActive).toList(growable: false);
@@ -1022,7 +1088,8 @@ class MindMapController extends ChangeNotifier {
     notifyListeners();
 
     try {
-      await _loadAppearancePrefs();
+      _appearanceLoadFuture = _loadAppearancePrefs();
+      await _appearanceLoadFuture;
       storageDescription = await _storage.getStorageDescription();
       final loadedIndex = await _storage.loadIndex();
       _index = loadedIndex;
@@ -1357,6 +1424,9 @@ class MindMapController extends ChangeNotifier {
       );
       await _storage.saveProject(renamed);
       _projectPreviewCache.put(projectId, (updatedAt: now, project: renamed));
+      _nonActiveDeliverablesCache.remove(projectId);
+      GlobalSearchService.invalidateProjectCache(this, projectId);
+      _bumpProjectRevision(projectId);
       final updatedList = _index.projects.map((p) {
         if (p.id != projectId) return p;
         return p.copyWith(
@@ -1971,6 +2041,12 @@ class MindMapController extends ChangeNotifier {
     }
   }
 
+  int _bumpProjectRevision(String projectId) {
+    final next = (_projectRevisions[projectId] ?? 1) + 1;
+    _projectRevisions[projectId] = next;
+    return next;
+  }
+
   void _bumpRevisionAndPublish(
     String eventType, {
     String? projectId,
@@ -1981,8 +2057,7 @@ class MindMapController extends ChangeNotifier {
     final effectiveProjectId = projectId ?? _activeProject?.id;
     int? projectRev;
     if (effectiveProjectId != null && effectiveProjectId.isNotEmpty) {
-      projectRev = (_projectRevisions[effectiveProjectId] ?? 1) + 1;
-      _projectRevisions[effectiveProjectId] = projectRev;
+      projectRev = _bumpProjectRevision(effectiveProjectId);
     }
     try {
       _harnessBridge.publishEvent(<String, dynamic>{
@@ -2099,11 +2174,6 @@ class MindMapController extends ChangeNotifier {
       _appearanceSaveTimer = null;
       await _saveAppearancePrefs();
     }
-    if (_surfaceSaveTimer?.isActive ?? false) {
-      _surfaceSaveTimer!.cancel();
-      _surfaceSaveTimer = null;
-      await _saveSurfaceTuning();
-    }
     if (isViewingSharedProject) return;
 
     while (_inFlightSave != null) {
@@ -2198,14 +2268,6 @@ class MindMapController extends ChangeNotifier {
       _appearanceSaveTimer?.cancel();
       _appearanceSaveTimer = null;
     }
-    if (_surfaceSaveTimer?.isActive ?? false) {
-      _surfaceSaveTimer!.cancel();
-      _surfaceSaveTimer = null;
-      unawaited(_saveSurfaceTuning());
-    } else {
-      _surfaceSaveTimer?.cancel();
-      _surfaceSaveTimer = null;
-    }
     _autoSyncTimer?.cancel();
     for (final token in _aiCancelTokens.values) {
       token.cancel();
@@ -2213,12 +2275,13 @@ class MindMapController extends ChangeNotifier {
     _aiCancelTokens.clear();
     _aiStreamingDrafts.clear();
     _aiContextPreviewCache.clear();
+    _lastHashedProject = null;
+    _lastHashedProjectValue = null;
     GlobalSearchService.clearCache(this);
     _aiService.close();
     _githubSyncService.close();
     unawaited(_harnessBridge.stop());
     appearanceRevision.dispose();
-    _surfaceTuning.dispose();
     uiScaleListenable.dispose();
     _aiCanvasEffect.dispose();
     _aiThinkingNodeIds.dispose();

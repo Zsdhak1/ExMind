@@ -4,6 +4,8 @@ import 'package:aether_ui/aether_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'math_formula_widget.dart';
+
 /// 双向联动 Markdown 格式开关（对应右侧面板 `B / I / S / U / Code` 按钮）。
 enum MdInlineFormat {
   bold,
@@ -23,6 +25,7 @@ class MdInlineSegment {
     this.underline = false,
     this.code = false,
     this.highlight = false,
+    this.math = false,
     this.linkUrl,
     this.isImage = false,
   });
@@ -34,6 +37,7 @@ class MdInlineSegment {
   final bool underline;
   final bool code;
   final bool highlight;
+  final bool math;
   final String? linkUrl;
   final bool isImage;
 }
@@ -46,6 +50,7 @@ enum MdBlockType {
   task,
   quote,
   codeBlock,
+  mathBlock,
   divider,
   table,
 }
@@ -141,7 +146,7 @@ final RegExp _kAutoLinkPattern =
     RegExp(r'^<((?:https?://|mailto:)[^<>\s]+)>', caseSensitive: false);
 final RegExp _kBareUrlPattern =
     RegExp(r'^https?://[^\s<>]+', caseSensitive: false);
-const String _kEscapableChars = r'\`*_{}[]()#+-.!~|=<>';
+const String _kEscapableChars = r'\`*_{}[]()#+-.!~|=<>' r'$';
 const String _kTrailingUrlPunct = '.,;:!?\'")）】。，、；：！？';
 
 /// 判断当前节点正文的非空文本行是否已统一应用指定 Markdown 格式（支持任意嵌套顺序）。
@@ -625,6 +630,60 @@ List<MdBlock> _parseNodeMarkdownImpl(String source, {required int quoteDepth}) {
       continue;
     }
 
+    // 块级 LaTeX 数学公式（单行 $$...$$ 或多行 $$\n...\n$$）
+    final trimmedForMath = line.trim();
+    if (trimmedForMath.startsWith(r'$$')) {
+      final afterOpen = trimmedForMath.substring(2);
+      if (afterOpen.endsWith(r'$$') && afterOpen.length > 2) {
+        final expr = afterOpen.substring(0, afterOpen.length - 2).trim();
+        if (expr.isNotEmpty) {
+          blocks.add(
+            MdBlock(
+              type: MdBlockType.mathBlock,
+              segments: <MdInlineSegment>[MdInlineSegment(text: expr, math: true)],
+              hasTopGap: takeTopGap(),
+            ),
+          );
+          i += 1;
+          continue;
+        }
+      } else if (afterOpen.trim().isEmpty) {
+        final mathLines = <String>[];
+        var j = i + 1;
+        var foundClose = false;
+        while (j < lines.length) {
+          final lTrim = lines[j].trim();
+          if (lTrim == r'$$') {
+            foundClose = true;
+            j += 1;
+            break;
+          }
+          if (lTrim.endsWith(r'$$') && lTrim.length > 2) {
+            mathLines.add(lTrim.substring(0, lTrim.length - 2));
+            foundClose = true;
+            j += 1;
+            break;
+          }
+          mathLines.add(lines[j]);
+          j += 1;
+        }
+        if (foundClose) {
+          final expr = mathLines.join('\n').trim();
+          if (expr.isNotEmpty) {
+            blocks.add(
+              MdBlock(
+                type: MdBlockType.mathBlock,
+                segments: <MdInlineSegment>[MdInlineSegment(text: expr, math: true)],
+                hasTopGap: takeTopGap(),
+              ),
+            );
+            i = j;
+            continue;
+          }
+        }
+      }
+    }
+
     if (line.trim().isEmpty) {
       if (blocks.isNotEmpty) hadBlankLine = true;
       i += 1;
@@ -1014,6 +1073,40 @@ List<MdInlineSegment> _parseInlineWithFlags(
       continue;
     }
 
+    // 行内 LaTeX 数学公式 $$...$$ 或 $...$（避开价格如 $50 and $100）
+    if (line[i] == r'$') {
+      final isDouble = i + 1 < line.length && line[i + 1] == r'$';
+      final delimLen = isDouble ? 2 : 1;
+      final contentStart = i + delimLen;
+      if (contentStart < line.length &&
+          (isDouble || !_isInlineMathBlank(line[contentStart]))) {
+        final closeIdx = _findInlineMathClose(line, contentStart, isDouble: isDouble);
+        if (closeIdx > contentStart) {
+          final expr = line.substring(contentStart, closeIdx).trim();
+          if (expr.isNotEmpty) {
+            flushPlain();
+            segments.add(
+              MdInlineSegment(
+                text: expr,
+                bold: bold,
+                italic: italic,
+                strikethrough: strikethrough,
+                underline: underline,
+                highlight: highlight,
+                math: true,
+                linkUrl: linkUrl,
+              ),
+            );
+            i = closeIdx + delimLen;
+            continue;
+          }
+        }
+      }
+      buffer.write(line.substring(i, contentStart));
+      i = contentStart;
+      continue;
+    }
+
     // 多反引号行内代码 `` `code` `` 或 `code`
     if (line[i] == '`') {
       var tickLen = 0;
@@ -1327,6 +1420,9 @@ String stripMarkdownToPlainText(String source) {
     switch (block.type) {
       case MdBlockType.divider:
         return;
+      case MdBlockType.mathBlock:
+        final text = flattenSegments(block.segments);
+        if (text.isNotEmpty) parts.add(text);
       case MdBlockType.codeBlock:
         final joined = block.codeLines
             .join(' ')
@@ -1441,38 +1537,102 @@ TextSpan _buildInlineSpan(
     style: baseStyle,
     children: [
       for (final seg in segments)
-        TextSpan(
-          text: seg.isImage ? '🖼 ${seg.text}' : seg.text,
-          recognizer: (seg.linkUrl != null && linkRecognizerFactory != null)
-              ? linkRecognizerFactory(seg.linkUrl!)
-              : null,
-          mouseCursor: (seg.linkUrl != null && linkRecognizerFactory != null)
-              ? SystemMouseCursors.click
-              : null,
-          style: baseStyle.copyWith(
-            fontWeight: seg.bold ? FontWeight.w700 : baseStyle.fontWeight,
-            fontStyle: seg.italic ? FontStyle.italic : baseStyle.fontStyle,
-            fontFamily: seg.code ? _kMonoFallback.first : baseStyle.fontFamily,
-            fontFamilyFallback:
-                seg.code ? _kMonoFallback : baseStyle.fontFamilyFallback,
-            fontSize: seg.code
-                ? math.max(10.5, baseFontSize - 1.2)
-                : baseStyle.fontSize,
-            color: seg.linkUrl != null
-                ? linkColor
-                : (seg.code ? codeFg : baseStyle.color),
-            backgroundColor:
-                seg.code ? codeBg : (seg.highlight ? highlightBg : null),
-            decoration: _combineDecorations(
-              strikethrough: seg.strikethrough ||
-                  forceStrikethrough ||
-                  baseStyle.decoration == TextDecoration.lineThrough,
-              underline: seg.underline || seg.linkUrl != null,
+        if (seg.math)
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 1.5),
+              child: MathFormulaWidget(
+                source: seg.text,
+                baseStyle: baseStyle.copyWith(
+                  color: seg.linkUrl != null ? linkColor : baseStyle.color,
+                ),
+                displayMode: false,
+              ),
+            ),
+          )
+        else
+          TextSpan(
+            text: seg.isImage ? '🖼 ${seg.text}' : seg.text,
+            recognizer: (seg.linkUrl != null && linkRecognizerFactory != null)
+                ? linkRecognizerFactory(seg.linkUrl!)
+                : null,
+            mouseCursor: (seg.linkUrl != null && linkRecognizerFactory != null)
+                ? SystemMouseCursors.click
+                : null,
+            style: baseStyle.copyWith(
+              fontWeight: seg.bold ? FontWeight.w700 : baseStyle.fontWeight,
+              fontStyle: seg.italic ? FontStyle.italic : baseStyle.fontStyle,
+              fontFamily: seg.code ? _kMonoFallback.first : baseStyle.fontFamily,
+              fontFamilyFallback:
+                  seg.code ? _kMonoFallback : baseStyle.fontFamilyFallback,
+              fontSize: seg.code
+                  ? math.max(10.5, baseFontSize - 1.2)
+                  : baseStyle.fontSize,
+              color: seg.linkUrl != null
+                  ? linkColor
+                  : (seg.code ? codeFg : baseStyle.color),
+              backgroundColor:
+                  seg.code ? codeBg : (seg.highlight ? highlightBg : null),
+              decoration: _combineDecorations(
+                strikethrough: seg.strikethrough ||
+                    forceStrikethrough ||
+                    baseStyle.decoration == TextDecoration.lineThrough,
+                underline: seg.underline || seg.linkUrl != null,
+              ),
             ),
           ),
-        ),
     ],
   );
+}
+
+List<PlaceholderDimensions> _buildPlaceholderDimensions(
+  List<MdInlineSegment> segments,
+  TextStyle baseStyle,
+) {
+  final dims = <PlaceholderDimensions>[];
+  for (final seg in segments) {
+    if (!seg.math) continue;
+    final sz = measureMathFormula(
+      seg.text,
+      baseStyle: baseStyle,
+      displayMode: false,
+    );
+    dims.add(
+      PlaceholderDimensions(
+        size: Size(sz.width + 3.0, sz.height),
+        alignment: PlaceholderAlignment.middle,
+      ),
+    );
+  }
+  return dims;
+}
+
+bool _isInlineMathBlank(String ch) =>
+    ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r';
+
+int _findInlineMathClose(String line, int start, {required bool isDouble}) {
+  var i = start;
+  while (i < line.length) {
+    if (line[i] == r'\' && i + 1 < line.length) {
+      i += 2;
+      continue;
+    }
+    if (isDouble) {
+      if (line[i] == r'$' && i + 1 < line.length && line[i + 1] == r'$') {
+        return i;
+      }
+    } else if (line[i] == r'$') {
+      final prev = line[i - 1];
+      final nextIsDigit =
+          i + 1 < line.length && RegExp(r'[0-9]').hasMatch(line[i + 1]);
+      if (!_isInlineMathBlank(prev) && !nextIsDigit) {
+        return i;
+      }
+    }
+    i += 1;
+  }
+  return -1;
 }
 
 TextDecoration? _combineDecorations({
@@ -1514,6 +1674,18 @@ Size _measureBlocks(
     if (block.type == MdBlockType.divider) {
       maxWidth = math.max(maxWidth, 64.0);
       totalHeight += _kDividerHeight;
+      continue;
+    }
+
+    if (block.type == MdBlockType.mathBlock) {
+      final expr = block.segments.isNotEmpty ? block.segments.first.text : '';
+      final sz = measureMathFormula(
+        expr,
+        baseStyle: baseStyle,
+        displayMode: true,
+      );
+      maxWidth = math.max(maxWidth, math.min(safeMaxW, sz.width + 16.0));
+      totalHeight += sz.height + 14.0;
       continue;
     }
 
@@ -1570,32 +1742,42 @@ Size _measureBlocks(
         double maxCellW,
         bool isHeader,
       ) {
+        final effectiveCellStyle = isHeader
+            ? baseStyle.copyWith(fontWeight: FontWeight.w700)
+            : baseStyle;
         final tp = TextPainter(
           text: _buildInlineSpan(
             segs,
-            baseStyle: isHeader
-                ? baseStyle.copyWith(fontWeight: FontWeight.w700)
-                : baseStyle,
+            baseStyle: effectiveCellStyle,
             accentColor: Colors.blue,
             isInverted: false,
           ),
           textDirection: TextDirection.ltr,
-        )..layout(maxWidth: math.max(20.0, maxCellW));
+        )
+          ..setPlaceholderDimensions(
+            _buildPlaceholderDimensions(segs, effectiveCellStyle),
+          )
+          ..layout(maxWidth: math.max(20.0, maxCellW));
         final h = tp.height;
         tp.dispose();
         return h;
       }
 
       for (var c = 0; c < colCount; c++) {
+        final headerStyle = baseStyle.copyWith(fontWeight: FontWeight.w700);
         final tp = TextPainter(
           text: _buildInlineSpan(
             block.tableHeaders[c],
-            baseStyle: baseStyle.copyWith(fontWeight: FontWeight.w700),
+            baseStyle: headerStyle,
             accentColor: Colors.blue,
             isInverted: false,
           ),
           textDirection: TextDirection.ltr,
-        )..layout(maxWidth: _kTableMaxCellWidth - _kTableCellPadH * 2);
+        )
+          ..setPlaceholderDimensions(
+            _buildPlaceholderDimensions(block.tableHeaders[c], headerStyle),
+          )
+          ..layout(maxWidth: _kTableMaxCellWidth - _kTableCellPadH * 2);
         colWidths[c] = math.max(
           colWidths[c],
           (tp.width + _kTableCellPadH * 2).clamp(
@@ -1605,15 +1787,20 @@ Size _measureBlocks(
         );
         tp.dispose();
         for (final row in block.tableRows) {
+          final cellSegs = c < row.length ? row[c] : const <MdInlineSegment>[];
           final cellTp = TextPainter(
             text: _buildInlineSpan(
-              c < row.length ? row[c] : const <MdInlineSegment>[],
+              cellSegs,
               baseStyle: baseStyle,
               accentColor: Colors.blue,
               isInverted: false,
             ),
             textDirection: TextDirection.ltr,
-          )..layout(maxWidth: _kTableMaxCellWidth - _kTableCellPadH * 2);
+          )
+            ..setPlaceholderDimensions(
+              _buildPlaceholderDimensions(cellSegs, baseStyle),
+            )
+            ..layout(maxWidth: _kTableMaxCellWidth - _kTableCellPadH * 2);
           colWidths[c] = math.max(
             colWidths[c],
             (cellTp.width + _kTableCellPadH * 2).clamp(
@@ -1683,7 +1870,11 @@ Size _measureBlocks(
       text: span,
       textDirection: TextDirection.ltr,
       textAlign: textAlign,
-    )..layout(maxWidth: availW);
+    )
+      ..setPlaceholderDimensions(
+        _buildPlaceholderDimensions(block.segments, style),
+      )
+      ..layout(maxWidth: availW);
 
     maxWidth = math.max(maxWidth, tp.width + indent);
     totalHeight += math.max(
@@ -1839,6 +2030,7 @@ class _MarkdownNodeContentState extends State<MarkdownNodeContent> {
           !seg.underline &&
           !seg.code &&
           !seg.highlight &&
+          !seg.math &&
           !seg.isImage &&
           seg.linkUrl == null) {
         return SizedBox(
@@ -2020,6 +2212,39 @@ class _MarkdownNodeContentState extends State<MarkdownNodeContent> {
             child: Container(
               height: 1,
               color: muted.withValues(alpha: widget.isInverted ? 0.36 : 0.28),
+            ),
+          ),
+        );
+
+      case MdBlockType.mathBlock:
+        final expr = block.segments.isNotEmpty ? block.segments.first.text : '';
+        final boxBg = widget.isInverted
+            ? Colors.black.withValues(alpha: 0.16)
+            : (isDark
+                ? scheme.surfaceContainerHighest.withValues(alpha: 0.45)
+                : scheme.surfaceContainerHighest.withValues(alpha: 0.35));
+        final boxBorder = widget.isInverted
+            ? Colors.white.withValues(alpha: 0.18)
+            : scheme.outlineVariant.withValues(alpha: isDark ? 0.42 : 0.35);
+        return Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          decoration: BoxDecoration(
+            color: boxBg,
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: boxBorder, width: 0.8),
+          ),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 0),
+              child: Center(
+                child: MathFormulaWidget(
+                  source: expr,
+                  baseStyle: effectiveBase,
+                  displayMode: true,
+                ),
+              ),
             ),
           ),
         );

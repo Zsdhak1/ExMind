@@ -46,8 +46,11 @@ class WebProjectStorageRepository
   @override
   Future<bool> projectExists(String projectId) async {
     final prefs = await _prefs();
-    final raw = prefs.getString('$_projectPrefix$projectId');
-    return raw != null && raw.trim().isNotEmpty;
+    final trimmed = prefs.getString('$_projectPrefix$projectId')?.trim();
+    return trimmed != null &&
+        trimmed.length >= 2 &&
+        trimmed.startsWith('{') &&
+        trimmed.endsWith('}');
   }
 
   @override

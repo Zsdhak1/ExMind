@@ -94,6 +94,18 @@ void main() {
     await emptyFile.writeAsString('');
     expect(await repo.projectExists('empty_proj'), isFalse);
 
+    final brokenFile = File(
+      '${tempDir.path}${Platform.pathSeparator}projects${Platform.pathSeparator}broken_proj.json',
+    );
+    await brokenFile.writeAsString('{broken');
+    expect(await repo.projectExists('broken_proj'), isFalse);
+
+    await brokenFile.writeAsString('  not-json}  ');
+    expect(await repo.projectExists('broken_proj'), isFalse);
+
+    await brokenFile.writeAsString('   \n\t  ');
+    expect(await repo.projectExists('broken_proj'), isFalse);
+
     await repo.deleteProject('proj_exists');
     expect(await repo.projectExists('proj_exists'), isFalse);
   });

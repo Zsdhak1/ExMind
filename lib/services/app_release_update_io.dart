@@ -11,6 +11,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'android_platform_bridge.dart';
 import 'app_release_update_service.dart';
+import 'desktop_tray_service.dart';
 
 /// Windows 原生独立更新程序（`exmind_updater.exe`）的路径定位、参数构建与残留清理工具。
 ///
@@ -464,6 +465,7 @@ class _IoAppReleasePlatformDelegate implements AppReleasePlatformDelegate {
         const <String>[],
         mode: ProcessStartMode.detached,
       );
+      unawaited(DesktopTrayService.instance.removeTrayIconForExit());
       Timer(const Duration(milliseconds: 250), () => exit(0));
       return (started: true, message: '已启动安装程序，正在退出旧版本...');
     }
@@ -554,6 +556,7 @@ class _IoAppReleasePlatformDelegate implements AppReleasePlatformDelegate {
       mode: ProcessStartMode.detached,
     );
 
+    unawaited(DesktopTrayService.instance.removeTrayIconForExit());
     Timer(const Duration(milliseconds: 220), () => exit(0));
     return (started: true, message: '独立更新程序已接管，正在自动替换并重启 ExMind...');
   }
