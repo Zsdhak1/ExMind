@@ -32,6 +32,10 @@ bool FlutterWindow::OnCreate() {
   tray_manager_->Attach(GetHandle(), flutter_controller_->engine()->messenger(),
                         start_hidden_);
 
+  clipboard_bridge_ = std::make_unique<ClipboardBridge>();
+  clipboard_bridge_->Attach(GetHandle(),
+                            flutter_controller_->engine()->messenger());
+
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     if (!start_hidden_) {
       this->Show();
@@ -47,6 +51,10 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  if (clipboard_bridge_) {
+    clipboard_bridge_->OnDestroy();
+    clipboard_bridge_.reset();
+  }
   if (tray_manager_) {
     tray_manager_->OnDestroy();
     tray_manager_.reset();

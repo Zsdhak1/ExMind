@@ -14,7 +14,8 @@ class GitHubSyncConfig {
     this.accountName,
     this.accountAvatarUrl,
     this.authMethod = 'none',
-    this.autoSyncOnSave = true,
+    this.autoPushOnSave = true,
+    this.autoPullOnLaunch = true,
     this.lastSyncedAt,
     this.lastSyncMessage,
     this.remoteShas = const <String, String>{},
@@ -41,7 +42,8 @@ class GitHubSyncConfig {
 
   /// 鉴权方式：`'none' | 'oauth' | 'gh_cli' | 'pat'`
   final String authMethod;
-  final bool autoSyncOnSave;
+  final bool autoPushOnSave;
+  final bool autoPullOnLaunch;
   final DateTime? lastSyncedAt;
   final String? lastSyncMessage;
 
@@ -91,7 +93,8 @@ class GitHubSyncConfig {
       accountName: null,
       accountAvatarUrl: null,
       authMethod: 'none',
-      autoSyncOnSave: autoSyncOnSave,
+      autoPushOnSave: autoPushOnSave,
+      autoPullOnLaunch: autoPullOnLaunch,
       lastSyncedAt: null,
       lastSyncMessage: '已退出 GitHub 账号',
       remoteShas: const <String, String>{},
@@ -111,7 +114,8 @@ class GitHubSyncConfig {
     Object? accountName = _unset,
     Object? accountAvatarUrl = _unset,
     String? authMethod,
-    bool? autoSyncOnSave,
+    bool? autoPushOnSave,
+    bool? autoPullOnLaunch,
     Object? lastSyncedAt = _unset,
     Object? lastSyncMessage = _unset,
     Map<String, String>? remoteShas,
@@ -135,7 +139,8 @@ class GitHubSyncConfig {
           ? this.accountAvatarUrl
           : accountAvatarUrl as String?,
       authMethod: authMethod ?? this.authMethod,
-      autoSyncOnSave: autoSyncOnSave ?? this.autoSyncOnSave,
+      autoPushOnSave: autoPushOnSave ?? this.autoPushOnSave,
+      autoPullOnLaunch: autoPullOnLaunch ?? this.autoPullOnLaunch,
       lastSyncedAt: identical(lastSyncedAt, _unset)
           ? this.lastSyncedAt
           : lastSyncedAt as DateTime?,
@@ -160,7 +165,8 @@ class GitHubSyncConfig {
       if (accountName != null) 'accountName': accountName,
       if (accountAvatarUrl != null) 'accountAvatarUrl': accountAvatarUrl,
       'authMethod': authMethod,
-      'autoSyncOnSave': autoSyncOnSave,
+      'autoPushOnSave': autoPushOnSave,
+      'autoPullOnLaunch': autoPullOnLaunch,
       if (lastSyncedAt != null)
         'lastSyncedAt': lastSyncedAt!.toUtc().toIso8601String(),
       if (lastSyncMessage != null) 'lastSyncMessage': lastSyncMessage,
@@ -184,6 +190,7 @@ class GitHubSyncConfig {
           decoded['syncedContentHashes'] as Map<String, dynamic>? ??
               const <String, dynamic>{};
       final storedClientId = (decoded['oauthClientId'] as String?)?.trim() ?? '';
+      final legacyAutoSync = decoded['autoSyncOnSave'] as bool?;
       return GitHubSyncConfig(
         enabled: decoded['enabled'] as bool? ?? false,
         owner: decoded['owner'] as String? ?? '',
@@ -203,7 +210,10 @@ class GitHubSyncConfig {
             ((decoded['token'] as String?)?.trim().isNotEmpty == true
                 ? 'pat'
                 : 'none'),
-        autoSyncOnSave: decoded['autoSyncOnSave'] as bool? ?? true,
+        autoPushOnSave:
+            decoded['autoPushOnSave'] as bool? ?? legacyAutoSync ?? true,
+        autoPullOnLaunch:
+            decoded['autoPullOnLaunch'] as bool? ?? legacyAutoSync ?? true,
         lastSyncedAt:
             DateTime.tryParse(decoded['lastSyncedAt'] as String? ?? '')?.toUtc(),
         lastSyncMessage: decoded['lastSyncMessage'] as String?,

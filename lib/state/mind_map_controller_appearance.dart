@@ -30,23 +30,36 @@ extension MindMapControllerAppearance on MindMapController {
           themeIdx < ThemeMode.values.length) {
         themeMode = ThemeMode.values[themeIdx];
       }
-      _surfaceLightingEnabled =
-          prefs.getBool(MindMapController._prefSurfaceLighting) ?? true;
-      final finishIdx = prefs.getInt(MindMapController._prefSurfaceFinish);
-      if (finishIdx != null &&
-          finishIdx >= 0 &&
-          finishIdx < AetherFinish.values.length) {
-        _surfaceFinish = AetherFinish.values[finishIdx];
-      }
+      _surfaceStyle = SurfaceTuning.migrate(
+        savedStyle: prefs.get(SurfaceTuning.key),
+        legacyLightingEnabled:
+            prefs.getBool(MindMapController._prefSurfaceLighting),
+        legacyFinishIndex: prefs.getInt(MindMapController._prefSurfaceFinish),
+        legacyTuningRaw: prefs.get(SurfaceTuning.legacyKey),
+      ).style;
       _tactileMotionEnabled =
           prefs.getBool(MindMapController._prefTactileMotion) ?? true;
       _aiCanvasEffectsEnabled =
           prefs.getBool(MindMapController._prefAiCanvasEffects) ?? true;
       _singleCharTypeToEditEnabled =
           prefs.getBool(MindMapController._prefSingleCharTypeToEdit) ?? true;
+      final wheelModeIdx = prefs.getInt(MindMapController._prefCanvasWheelMode);
+      if (wheelModeIdx != null &&
+          wheelModeIdx >= 0 &&
+          wheelModeIdx < CanvasWheelMode.values.length) {
+        _canvasWheelMode = CanvasWheelMode.values[wheelModeIdx];
+      }
+      final blankDoubleClickIdx = prefs.getInt(
+        MindMapController._prefCanvasBlankDoubleClickAction,
+      );
+      if (blankDoubleClickIdx != null &&
+          blankDoubleClickIdx >= 0 &&
+          blankDoubleClickIdx < CanvasBlankDoubleClickAction.values.length) {
+        _canvasBlankDoubleClickAction =
+            CanvasBlankDoubleClickAction.values[blankDoubleClickIdx];
+      }
       _trayKeepAliveEnabled =
           prefs.getBool(MindMapController._prefTrayKeepAlive) ?? true;
-      _surfaceTuning.value = SurfaceTuning.decode(prefs.get(SurfaceTuning.key));
       final densityIdx = prefs.getInt(MindMapController._prefDensity);
       if (densityIdx != null &&
           densityIdx >= 0 &&
@@ -89,6 +102,12 @@ extension MindMapControllerAppearance on MindMapController {
       } else {
         _loadLegacyAiConfig(prefs);
       }
+      _aiContextScope = AiContextScopeX.fromRaw(
+        prefs.get(MindMapController._prefAiContextScope),
+      );
+      final savedFetchWebLinks =
+          prefs.get(MindMapController._prefAiFetchWebLinks);
+      _aiFetchWebLinks = savedFetchWebLinks is bool ? savedFetchWebLinks : false;
       final migrationFailures = <String>[];
       final readFailures = <String>[];
       if (useCredentialStore) {
@@ -133,6 +152,43 @@ extension MindMapControllerAppearance on MindMapController {
           prefs.getBool(MindMapController._prefInspectorNotePreview) ?? false;
       final notePreviewChanged = savedNotePreview != _inspectorNotePreview;
       _inspectorNotePreview = savedNotePreview;
+      final savedStartupView = _readEnumPref<StartupViewMode>(
+        prefs,
+        MindMapController._prefStartupView,
+        StartupViewMode.values,
+        StartupViewMode.lastProject,
+      );
+      final savedSortOrder = _readEnumPref<ProjectSortOrder>(
+        prefs,
+        MindMapController._prefProjectHomeSortOrder,
+        ProjectSortOrder.values,
+        ProjectSortOrder.updatedDesc,
+      );
+      final savedMinimapVisible = _readBoolPref(
+        prefs,
+        MindMapController._prefWorkspaceMinimapVisible,
+        false,
+      );
+      final savedLeftSidebarVisible = _readBoolPref(
+        prefs,
+        MindMapController._prefWorkspaceLeftSidebarVisible,
+        false,
+      );
+      final savedInspectorVisible = _readBoolPref(
+        prefs,
+        MindMapController._prefWorkspaceInspectorVisible,
+        false,
+      );
+      final workspacePrefsChanged = savedStartupView != _startupView ||
+          savedSortOrder != _projectHomeSortOrder ||
+          savedMinimapVisible != _workspaceMinimapVisible ||
+          savedLeftSidebarVisible != _workspaceLeftSidebarVisible ||
+          savedInspectorVisible != _workspaceInspectorVisible;
+      _startupView = savedStartupView;
+      _projectHomeSortOrder = savedSortOrder;
+      _workspaceMinimapVisible = savedMinimapVisible;
+      _workspaceLeftSidebarVisible = savedLeftSidebarVisible;
+      _workspaceInspectorVisible = savedInspectorVisible;
       final rawShareHistory =
           prefs.getString(MindMapController._prefShareLinkHistory);
       _shareLinkRecords = ShareLinkRecord.decodeList(rawShareHistory);
@@ -163,10 +219,38 @@ extension MindMapControllerAppearance on MindMapController {
         prefs.getString(MindMapController._prefGitHubSyncAudit),
       );
       _bumpAppearanceRevision();
-      if (notePreviewChanged) _safeNotify();
+      if (notePreviewChanged || workspacePrefsChanged) _safeNotify();
     } catch (_) {
       // 忽略偏好读取异常，回退默认外观设置。
     }
+  }
+
+  T _readEnumPref<T extends Enum>(
+    SharedPreferences prefs,
+    String key,
+    List<T> values,
+    T fallback,
+  ) {
+    final raw = prefs.get(key);
+    if (raw is String) {
+      for (final value in values) {
+        if (value.name == raw) return value;
+      }
+      return fallback;
+    }
+    if (raw is int && raw >= 0 && raw < values.length) {
+      return values[raw];
+    }
+    return fallback;
+  }
+
+  bool _readBoolPref(
+    SharedPreferences prefs,
+    String key,
+    bool fallback,
+  ) {
+    final raw = prefs.get(key);
+    return raw is bool ? raw : fallback;
   }
 
   /// 是否使用 [CredentialStore] 持久化敏感凭证：
@@ -749,13 +833,9 @@ extension MindMapControllerAppearance on MindMapController {
     if (prefs == null) return;
     try {
       await prefs.setInt(MindMapController._prefThemeMode, themeMode.index);
-      await prefs.setBool(
-        MindMapController._prefSurfaceLighting,
-        _surfaceLightingEnabled,
-      );
-      await prefs.setInt(
-        MindMapController._prefSurfaceFinish,
-        _surfaceFinish.index,
+      await prefs.setString(
+        SurfaceTuning.key,
+        SurfaceTuning.ofStyle(_surfaceStyle).encode(),
       );
       await prefs.setBool(
         MindMapController._prefTactileMotion,
@@ -768,6 +848,14 @@ extension MindMapControllerAppearance on MindMapController {
       await prefs.setBool(
         MindMapController._prefSingleCharTypeToEdit,
         _singleCharTypeToEditEnabled,
+      );
+      await prefs.setInt(
+        MindMapController._prefCanvasWheelMode,
+        _canvasWheelMode.index,
+      );
+      await prefs.setInt(
+        MindMapController._prefCanvasBlankDoubleClickAction,
+        _canvasBlankDoubleClickAction.index,
       );
       await prefs.setInt(MindMapController._prefDensity, _density.index);
       await prefs.setInt(
@@ -788,6 +876,14 @@ extension MindMapControllerAppearance on MindMapController {
         MindMapController._prefAiTemperature,
         _aiConfig.temperature,
       );
+      await prefs.setString(
+        MindMapController._prefAiContextScope,
+        _aiContextScope.name,
+      );
+      await prefs.setBool(
+        MindMapController._prefAiFetchWebLinks,
+        _aiFetchWebLinks,
+      );
       await prefs.setBool(MindMapController._prefMcpEnabled, _mcpEnabled);
       await prefs.setInt(MindMapController._prefMcpPort, _mcpPort);
       await prefs.setBool(
@@ -805,6 +901,26 @@ extension MindMapControllerAppearance on MindMapController {
       await prefs.setBool(
         MindMapController._prefInspectorNotePreview,
         _inspectorNotePreview,
+      );
+      await prefs.setString(
+        MindMapController._prefStartupView,
+        _startupView.name,
+      );
+      await prefs.setString(
+        MindMapController._prefProjectHomeSortOrder,
+        _projectHomeSortOrder.name,
+      );
+      await prefs.setBool(
+        MindMapController._prefWorkspaceMinimapVisible,
+        _workspaceMinimapVisible,
+      );
+      await prefs.setBool(
+        MindMapController._prefWorkspaceLeftSidebarVisible,
+        _workspaceLeftSidebarVisible,
+      );
+      await prefs.setBool(
+        MindMapController._prefWorkspaceInspectorVisible,
+        _workspaceInspectorVisible,
       );
       await prefs.setString(
         MindMapController._prefGitHubSyncAudit,
@@ -872,6 +988,38 @@ extension MindMapControllerAppearance on MindMapController {
     _scheduleAppearanceSave();
   }
 
+  void setStartupView(StartupViewMode mode) {
+    if (_startupView == mode) return;
+    _startupView = mode;
+    _safeNotify();
+    _scheduleAppearanceSave();
+  }
+
+  void setProjectHomeSortOrder(ProjectSortOrder order) {
+    if (_projectHomeSortOrder == order) return;
+    _projectHomeSortOrder = order;
+    _safeNotify();
+    _scheduleAppearanceSave();
+  }
+
+  void setWorkspaceMinimapVisible(bool visible) {
+    if (_workspaceMinimapVisible == visible) return;
+    _workspaceMinimapVisible = visible;
+    _scheduleAppearanceSave();
+  }
+
+  void setWorkspaceLeftSidebarVisible(bool visible) {
+    if (_workspaceLeftSidebarVisible == visible) return;
+    _workspaceLeftSidebarVisible = visible;
+    _scheduleAppearanceSave();
+  }
+
+  void setWorkspaceInspectorVisible(bool visible) {
+    if (_workspaceInspectorVisible == visible) return;
+    _workspaceInspectorVisible = visible;
+    _scheduleAppearanceSave();
+  }
+
   void markOnboardingCompleted() {
     if (_onboardingCompleted) return;
     _onboardingCompleted = true;
@@ -901,37 +1049,9 @@ extension MindMapControllerAppearance on MindMapController {
     );
   }
 
-  void setSurfaceTuning(SurfaceTuning value) {
-    _surfaceTuning.value = value;
-    if (!persistAppearance) return;
-    // 连续拖动只合并写入光影配置，不重写其余偏好。
-    _surfaceSaveTimer?.cancel();
-    _surfaceSaveTimer = Timer(const Duration(milliseconds: 260), () {
-      unawaited(_saveSurfaceTuning());
-    });
-  }
-
-  Future<void> _saveSurfaceTuning() async {
-    final snapshot = _surfaceTuning.value.encode();
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(SurfaceTuning.key, snapshot);
-    } catch (_) {
-      // 与其他外观偏好一致，写入失败仍保留本次会话的设置。
-    }
-  }
-
-  void setSurfaceLightingEnabled(bool enabled) {
-    if (_surfaceLightingEnabled == enabled) return;
-    _surfaceLightingEnabled = enabled;
-    _bumpAppearanceRevision();
-    _safeNotify();
-    _scheduleAppearanceSave();
-  }
-
-  void setSurfaceFinish(AetherFinish finish) {
-    if (_surfaceFinish == finish) return;
-    _surfaceFinish = finish;
+  void setSurfaceStyle(SurfaceStyle style) {
+    if (_surfaceStyle == style) return;
+    _surfaceStyle = style;
     _bumpAppearanceRevision();
     _safeNotify();
     _scheduleAppearanceSave();
@@ -960,6 +1080,22 @@ extension MindMapControllerAppearance on MindMapController {
   void setSingleCharTypeToEditEnabled(bool enabled) {
     if (_singleCharTypeToEditEnabled == enabled) return;
     _singleCharTypeToEditEnabled = enabled;
+    _bumpAppearanceRevision();
+    _safeNotify();
+    _scheduleAppearanceSave();
+  }
+
+  void setCanvasWheelMode(CanvasWheelMode mode) {
+    if (_canvasWheelMode == mode) return;
+    _canvasWheelMode = mode;
+    _bumpAppearanceRevision();
+    _safeNotify();
+    _scheduleAppearanceSave();
+  }
+
+  void setCanvasBlankDoubleClickAction(CanvasBlankDoubleClickAction action) {
+    if (_canvasBlankDoubleClickAction == action) return;
+    _canvasBlankDoubleClickAction = action;
     _bumpAppearanceRevision();
     _safeNotify();
     _scheduleAppearanceSave();
@@ -998,16 +1134,18 @@ extension MindMapControllerAppearance on MindMapController {
 
   void resetAppearanceSettings() {
     themeMode = ThemeMode.light;
-    _surfaceLightingEnabled = true;
-    _surfaceFinish = AetherFinish.dynamic;
+    _surfaceStyle = SurfaceStyle.subtle;
     _tactileMotionEnabled = true;
     _aiCanvasEffectsEnabled = true;
     _singleCharTypeToEditEnabled = true;
+    _startupView = StartupViewMode.lastProject;
+    _canvasWheelMode = CanvasWheelMode.zoom;
+    _canvasBlankDoubleClickAction =
+        CanvasBlankDoubleClickAction.createFloatingNode;
     _density = AetherDensity.standard;
     _accentSeed = MindMapController._defaultAccentSeed;
     _uiScale = 1.0;
     uiScaleListenable.value = 1.0;
-    setSurfaceTuning(SurfaceTuning.defaults);
     _bumpAppearanceRevision();
     _safeNotify();
     _scheduleAppearanceSave();

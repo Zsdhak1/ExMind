@@ -9,6 +9,7 @@ import '../canvas/markdown_node_content.dart';
 import '../models/mind_map_project.dart';
 import '../models/mind_node.dart';
 import '../state/mind_map_controller.dart';
+import '../theme/contrast_colors.dart';
 import 'exmind_tooltip.dart';
 
 enum _TodoFilter {
@@ -1044,8 +1045,12 @@ class _TodoItemRowState extends State<_TodoItemRow> {
                             height: 1.32,
                             fontWeight: FontWeight.w500,
                             color: item.isDone
-                                ? scheme.onSurfaceVariant
-                                    .withValues(alpha: 0.65)
+                                ? ExMindContrast.mutedText(
+                                    base: scheme.onSurfaceVariant,
+                                    surface: scheme.brightness == Brightness.dark
+                                        ? colors.surfaceContainerLow
+                                        : colors.surfaceContainerLowest,
+                                  )
                                 : colors.onSurface,
                             decoration: item.isDone
                                 ? TextDecoration.lineThrough

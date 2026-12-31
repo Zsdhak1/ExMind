@@ -16,6 +16,7 @@ import 'ink_layer_painter.dart';
 import 'stylus_state.dart';
 import '../models/mind_node.dart';
 import '../state/mind_map_controller.dart';
+import '../theme/contrast_colors.dart';
 import '../theme/node_palette.dart';
 import '../ui/exmind_glyphs.dart';
 import '../ui/exmind_tooltip.dart';
@@ -2195,9 +2196,13 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         final parent =
             current.parentId == null ? null : project.nodes[current.parentId!];
         final siblings = parent == null
-            ? const <String>[]
-            : parent.childrenIds.where(rects.containsKey).toList()
-          ..sort((a, b) => rects[a]!.center.dx.compareTo(rects[b]!.center.dx));
+            ? <String>[]
+            : parent.childrenIds.where(rects.containsKey).toList();
+        if (siblings.length > 1) {
+          siblings.sort(
+            (a, b) => rects[a]!.center.dx.compareTo(rects[b]!.center.dx),
+          );
+        }
         final idx = siblings.indexOf(currentId);
         if (idx >= 0) {
           final nextIdx =
@@ -2266,7 +2271,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
               ? null
               : project.nodes[current.parentId!];
           var siblings = parent == null
-              ? const <String>[]
+              ? <String>[]
               : parent.childrenIds
                   .where((cid) =>
                       rects.containsKey(cid) &&
@@ -2284,9 +2289,11 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                     (rects[cid]!.center.dx < rootRect.center.dx) == curLeft)
                 .toList();
           }
-          siblings.sort(
-            (a, b) => rects[a]!.center.dy.compareTo(rects[b]!.center.dy),
-          );
+          if (siblings.length > 1) {
+            siblings.sort(
+              (a, b) => rects[a]!.center.dy.compareTo(rects[b]!.center.dy),
+            );
+          }
           final idx = siblings.indexOf(currentId);
           if (idx >= 0) {
             final nextIdx =
@@ -3408,13 +3415,13 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       if (origin == null) continue;
 
       // 导出和复制共用场景边界，细笔画也要留出抗锯齿余量。
-      final radius = math.max(2.0, stroke.strokeWidth);
-      for (final point in stroke.points) {
-        final worldPt = origin + point.toOffset();
-        expandedBounds = expandedBounds.expandToInclude(
-          Rect.fromCircle(center: worldPt, radius: radius),
-        );
-      }
+      if (stroke.points.isEmpty) continue;
+      final localBounds = _localInkBounds(stroke);
+      final extraMargin = math.max(0.0, 2.0 - stroke.strokeWidth);
+      expandedBounds = expandedBounds.expandToInclude(
+        (extraMargin > 0 ? localBounds.inflate(extraMargin) : localBounds)
+            .shift(origin),
+      );
     }
     for (final b in resolvedBoundaries) {
       expandedBounds = expandedBounds.expandToInclude(b.rect);
@@ -4019,10 +4026,10 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                   ),
                   child: Text(
                     b.boundary.title,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w600,
-                      color: Colors.white,
+                      color: ExMindContrast.onSolid(b.color),
                       height: 1.2,
                     ),
                   ),
@@ -4177,34 +4184,43 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                       }
                     },
                     onPanCancel: () => setState(_clearRelDragState),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 7,
-                        vertical: 2.5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: isDark
+                    child: Builder(
+                      builder: (_) {
+                        final pillFill = isDark
                             ? const Color(0xFF1F2430).withValues(alpha: 0.94)
-                            : Colors.white.withValues(alpha: 0.96),
-                        borderRadius: BorderRadius.circular(999),
-                        border: Border.all(
-                          color: r.color.withValues(alpha: 0.72),
-                          width: 1.2,
-                        ),
-                      ),
-                      child: Text(
-                        r.relationship.label.isEmpty
-                            ? '联系'
-                            : r.relationship.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w600,
-                          color: r.color,
-                          height: 1.2,
-                        ),
-                      ),
+                            : Colors.white.withValues(alpha: 0.96);
+                        return Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 2.5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: pillFill,
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: r.color.withValues(alpha: 0.72),
+                              width: 1.2,
+                            ),
+                          ),
+                          child: Text(
+                            r.relationship.label.isEmpty
+                                ? '联系'
+                                : r.relationship.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                              color: ExMindContrast.onBackdrop(
+                                r.color,
+                                canvasBg,
+                                fill: pillFill,
+                              ),
+                              height: 1.2,
+                            ),
+                          ),
+                        );
+                      },
                     ),
                   ),
                 ),
@@ -4231,15 +4247,37 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     final canvasContent = Listener(
       onPointerSignal: (event) {
         if (event is PointerScrollEvent) {
-          if (event.scrollDelta.dy == 0) return;
+          final hw = HardwareKeyboard.instance;
+          final zoomByWheel =
+              widget.controller.canvasWheelMode == CanvasWheelMode.zoom ||
+              hw.isControlPressed ||
+              hw.isMetaPressed;
+          if (zoomByWheel) {
+            if (event.scrollDelta.dy == 0) return;
+          } else {
+            if (event.scrollDelta == Offset.zero) return;
+          }
           GestureBinding.instance.pointerSignalResolver.register(
             event,
             (resolvedEvent) {
               if (!mounted || resolvedEvent is! PointerScrollEvent) return;
-              final dy = resolvedEvent.scrollDelta.dy;
-              if (dy == 0) return;
-              final factor = dy < 0 ? 1.1 : 1 / 1.1;
-              _setScale(_scale * factor, resolvedEvent.localPosition);
+              final hwNow = HardwareKeyboard.instance;
+              final zoomNow =
+                  widget.controller.canvasWheelMode == CanvasWheelMode.zoom ||
+                  hwNow.isControlPressed ||
+                  hwNow.isMetaPressed;
+              if (zoomNow) {
+                final dy = resolvedEvent.scrollDelta.dy;
+                if (dy == 0) return;
+                final factor = dy < 0 ? 1.1 : 1 / 1.1;
+                _setScale(_scale * factor, resolvedEvent.localPosition);
+              } else {
+                final delta = resolvedEvent.scrollDelta;
+                final panDelta = hwNow.isShiftPressed && delta.dx == 0
+                    ? Offset(-delta.dy, 0)
+                    : Offset(-delta.dx, -delta.dy);
+                _camera.panBy(panDelta);
+              }
             },
           );
         } else if (event is PointerScaleEvent) {
@@ -4483,9 +4521,16 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                               doubleTapTolerance) {
                         _lastBlankTapAt = null;
                         _lastBlankTapLocal = null;
-                        widget.controller.addFloatingNodeAt(
-                          _viewportToRelativeToRoot(details.localPosition),
-                        );
+                        switch (widget.controller.canvasBlankDoubleClickAction) {
+                          case CanvasBlankDoubleClickAction.createFloatingNode:
+                            widget.controller.addFloatingNodeAt(
+                              _viewportToRelativeToRoot(details.localPosition),
+                            );
+                          case CanvasBlankDoubleClickAction.fitToScreen:
+                            _fitToScreen();
+                          case CanvasBlankDoubleClickAction.none:
+                            break;
+                        }
                         return;
                       }
                       _lastBlankTapAt = now;

@@ -104,7 +104,7 @@ class _FloatingPdfPipWindowState extends State<FloatingPdfPipWindow> {
     if (service.supportsLocalMedia &&
         path != null &&
         path.isNotEmpty &&
-        localFileExistsSync(path)) {
+        await localFileExistsAsync(path)) {
       return service.loadFilePreview(
         localPath: path,
         fileName: name,

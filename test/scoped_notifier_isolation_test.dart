@@ -313,7 +313,8 @@ void main() {
           owner: 'alice',
           repo: 'exmind-vault',
           token: 'ghp_valid_token',
-          autoSyncOnSave: false,
+          autoPushOnSave: false,
+          autoPullOnLaunch: false,
         ),
       );
 
@@ -505,7 +506,8 @@ void main() {
           owner: 'alice',
           repo: 'exmind-vault',
           token: 'ghp_valid_token',
-          autoSyncOnSave: false,
+          autoPushOnSave: false,
+          autoPullOnLaunch: false,
         ),
       );
 
@@ -619,7 +621,8 @@ void main() {
         owner: 'alice',
         repo: 'exmind-vault',
         token: 'ghp_valid_token',
-        autoSyncOnSave: false,
+        autoPushOnSave: false,
+        autoPullOnLaunch: false,
       ),
     );
 

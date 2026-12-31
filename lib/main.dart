@@ -10,6 +10,7 @@ import 'package:flutter/services.dart'
     show BrowserContextMenu, SystemChrome, SystemUiMode, SystemUiOverlayStyle;
 import 'package:material_ui/material_ui.dart';
 
+import 'canvas/local_image_provider.dart';
 import 'models/ai_config.dart';
 import 'services/ai_service.dart';
 import 'services/app_release_update_service.dart';
@@ -20,7 +21,6 @@ import 'state/mind_map_controller.dart';
 import 'storage/local_storage_factory.dart';
 import 'storage/storage_repository.dart';
 import 'theme/app_theme.dart';
-import 'theme/surface_tuning.dart';
 import 'ui/theme_transition_shell.dart';
 import 'ui/workbench_page.dart';
 
@@ -139,7 +139,10 @@ class _ExMindAppState extends State<ExMindApp> {
             : DesktopTrayService.instance.headlessModeListenable);
 
     _lifecycleListener = AppLifecycleListener(
-      onResume: () => unawaited(_controller.handleAppResumedForSync()),
+      onResume: () {
+        invalidateAllLocalFileExists();
+        unawaited(_controller.handleAppResumedForSync());
+      },
       onInactive: () => unawaited(_controller.flushSave()),
       onHide: () {
         unawaited(_controller.flushSave());
@@ -250,13 +253,11 @@ class _ExMindAppState extends State<ExMindApp> {
               };
               _syncWindowDarkMode(brightness == Brightness.dark);
 
-              final isCompactPhoneViewport =
-                  MediaQuery.sizeOf(context).width < 600.0;
               // 手机窄屏在默认标准密度下自动提升为触控密度（44dp 舒适热区），用户显式选择紧凑密度时尊重偏好
-              final effectiveDensity = (isCompactPhoneViewport &&
-                      _controller.density == AetherDensity.standard)
-                  ? AetherDensity.touch
-                  : _controller.density;
+              final effectiveDensity = AppTheme.resolveEffectiveDensity(
+                _controller.density,
+                viewportWidth: MediaQuery.sizeOf(context).width,
+              );
 
               final resolved = _resolveCachedTheme(
                 brightness: brightness,
@@ -264,20 +265,13 @@ class _ExMindAppState extends State<ExMindApp> {
                 density: effectiveDensity,
               );
 
+              final style = _controller.surfaceStyle;
+              final preset = style.preset;
               final tactile = _controller.tactileMotionEnabled;
-              final finish = _controller.surfaceFinish;
-              return ValueListenableBuilder<SurfaceTuning>(
-                valueListenable: _controller.surfaceTuning,
-                builder: (_, tuning, themedChild) => AetherSurfaceLab(
-                  enabled: _controller.surfaceLightingEnabled,
-                  finish: finish,
-                  lighting: tuning.lighting,
-                  depth: finish == AetherFinish.dynamic && tuning.usesDepth(tactile)
-                      ? tuning.depth
-                      : null,
-                  tactile: tactile,
-                  child: themedChild!,
-                ),
+              return AetherSurfaceLab.preset(
+                preset ?? AetherSurfacePreset.subtle,
+                enabled: preset != null,
+                tactile: preset != null && tactile,
                 child: ThemeTransitionShell(
                   aetherData: resolved.aether,
                   materialTheme: resolved.material,
