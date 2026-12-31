@@ -1173,4 +1173,93 @@ void main() {
     expect(find.text('外观与光影设置'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+      '390x844 窄屏设置页密度选择器与生效密度一致：默认显示两项并选中舒展、可切换紧凑、未修改时扩宽至 640px 恢复标准',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      ExMindApp(
+        storage: _MemStorage(),
+        enableAutoOnboarding: false,
+        persistOnboarding: false,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 通过手机顶栏「更多」打开偏好设置（默认位于外观与布局）
+    await tester.tap(find.byKey(const ValueKey('mobile_more_menu_btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('偏好设置'));
+    await tester.pumpAndSettle();
+
+    final densityFinder = find.byKey(
+      const ValueKey('settings_density_segmented_control'),
+    );
+    expect(densityFinder, findsOneWidget);
+
+    // 1) 390x844 下仅展示「紧凑 / 舒展」两项，默认选中「舒展」并显示窄屏说明文案
+    final narrowControl =
+        tester.widget<AetherSegmentedControl<AetherDensity>>(densityFinder);
+    expect(narrowControl.segments.length, 2);
+    expect(
+      narrowControl.segments.map((s) => s.value).toList(),
+      const <AetherDensity>[AetherDensity.compact, AetherDensity.touch],
+    );
+    expect(narrowControl.value, AetherDensity.touch);
+    expect(
+      find.descendant(of: densityFinder, matching: find.text('标准')),
+      findsNothing,
+    );
+    expect(find.text('窄屏默认采用舒展触控密度，可按需切换为紧凑'), findsOneWidget);
+
+    // 2) 未改动密度时将视口拓宽至 640px -> 自动恢复标准密度并展示全部三项
+    await tester.binding.setSurfaceSize(const Size(640, 844));
+    await tester.pumpAndSettle();
+
+    final wideControl =
+        tester.widget<AetherSegmentedControl<AetherDensity>>(densityFinder);
+    expect(wideControl.segments.length, 3);
+    expect(
+      wideControl.segments.map((s) => s.value).toList(),
+      const <AetherDensity>[
+        AetherDensity.compact,
+        AetherDensity.standard,
+        AetherDensity.touch,
+      ],
+    );
+    expect(wideControl.value, AetherDensity.standard);
+    expect(
+      AetherTheme.of(tester.element(densityFinder)).density,
+      AetherDensity.standard,
+    );
+
+    // 3) 缩回 390x844 并显式点击「紧凑」-> 生效密度立即切换为 AetherDensity.compact
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<AetherSegmentedControl<AetherDensity>>(densityFinder).value,
+      AetherDensity.touch,
+    );
+
+    final compactOption = find.descendant(
+      of: densityFinder,
+      matching: find.text('紧凑'),
+    );
+    await tester.ensureVisible(compactOption);
+    await tester.tap(compactOption);
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.widget<AetherSegmentedControl<AetherDensity>>(densityFinder).value,
+      AetherDensity.compact,
+    );
+    expect(
+      AetherTheme.of(tester.element(densityFinder)).density,
+      AetherDensity.compact,
+    );
+    expect(tester.takeException(), isNull);
+  });
 }

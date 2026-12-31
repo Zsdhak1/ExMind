@@ -47,6 +47,11 @@ ERROR_EVENTS_MAX_AGE_SECONDS = 30 * 86400.0
 ERROR_EVENTS_MAX_ROWS = 10000
 DAILY_ACTIVE_MAX_AGE_DAYS = 90
 SERVER_METRICS_MAX_AGE_DAYS = 180
+DEVICES_MAX_AGE_SECONDS = 180 * 86400.0  # >= DAILY_ACTIVE_MAX_AGE_DAYS (90d)
+DEVICES_MAX_ROWS = 50000
+ERROR_GROUPS_MAX_AGE_SECONDS = 90 * 86400.0
+ERROR_GROUPS_MAX_ROWS = 2000
+ERROR_GROUP_DEVICES_MAX_PER_GROUP = 1000
 PRUNE_INTERVAL_SECONDS = 3600.0
 
 # Defense-in-depth scrubbers (order matters: specific tokens/headers before URLs).
@@ -336,6 +341,12 @@ class TelemetryStore:
             )
             cur.execute(
                 """
+                CREATE INDEX IF NOT EXISTS idx_devices_last_seen
+                ON devices(last_seen_at DESC)
+                """
+            )
+            cur.execute(
+                """
                 CREATE TABLE IF NOT EXISTS daily_active (
                     day TEXT,
                     install_id TEXT,
@@ -365,6 +376,18 @@ class TelemetryStore:
                     platforms_json TEXT,
                     status TEXT DEFAULT 'open'
                 )
+                """
+            )
+            cur.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_error_groups_status_last_seen
+                ON error_groups(status, last_seen_at DESC)
+                """
+            )
+            cur.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_error_groups_last_seen
+                ON error_groups(last_seen_at DESC)
                 """
             )
             cur.execute(
@@ -429,35 +452,126 @@ class TelemetryStore:
         error_cutoff = now - ERROR_EVENTS_MAX_AGE_SECONDS
         daily_cutoff = _day_offset(now, -DAILY_ACTIVE_MAX_AGE_DAYS)
         metrics_cutoff = _day_offset(now, -SERVER_METRICS_MAX_AGE_DAYS)
+        devices_cutoff = now - DEVICES_MAX_AGE_SECONDS
+        groups_cutoff = now - ERROR_GROUPS_MAX_AGE_SECONDS
 
-        cur = self._conn.cursor()
-        cur.execute("DELETE FROM error_events WHERE created_at < ?", (error_cutoff,))
-        deleted_old_errors = cur.rowcount if cur.rowcount >= 0 else 0
+        managed_tx = not self._conn.in_transaction
+        if managed_tx:
+            self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            cur = self._conn.cursor()
+            cur.execute("DELETE FROM error_events WHERE created_at < ?", (error_cutoff,))
+            deleted_old_errors = cur.rowcount if cur.rowcount >= 0 else 0
 
-        cur.execute(
-            """
-            DELETE FROM error_events
-            WHERE id NOT IN (
-                SELECT id FROM error_events
-                ORDER BY created_at DESC, id DESC
-                LIMIT ?
+            cur.execute(
+                """
+                DELETE FROM error_events
+                WHERE id NOT IN (
+                    SELECT id FROM error_events
+                    ORDER BY created_at DESC, id DESC
+                    LIMIT ?
+                )
+                """,
+                (ERROR_EVENTS_MAX_ROWS,),
             )
-            """,
-            (ERROR_EVENTS_MAX_ROWS,),
-        )
-        deleted_capped_errors = cur.rowcount if cur.rowcount >= 0 else 0
+            deleted_capped_errors = cur.rowcount if cur.rowcount >= 0 else 0
 
-        cur.execute("DELETE FROM daily_active WHERE day < ?", (daily_cutoff,))
-        deleted_daily = cur.rowcount if cur.rowcount >= 0 else 0
+            cur.execute("DELETE FROM daily_active WHERE day < ?", (daily_cutoff,))
+            deleted_daily = cur.rowcount if cur.rowcount >= 0 else 0
 
-        cur.execute("DELETE FROM server_metrics_daily WHERE day < ?", (metrics_cutoff,))
-        deleted_metrics = cur.rowcount if cur.rowcount >= 0 else 0
+            cur.execute("DELETE FROM server_metrics_daily WHERE day < ?", (metrics_cutoff,))
+            deleted_metrics = cur.rowcount if cur.rowcount >= 0 else 0
+
+            cur.execute("DELETE FROM devices WHERE last_seen_at < ?", (devices_cutoff,))
+            deleted_old_devices = cur.rowcount if cur.rowcount >= 0 else 0
+
+            cur.execute(
+                """
+                DELETE FROM devices
+                WHERE install_id NOT IN (
+                    SELECT install_id FROM devices
+                    ORDER BY last_seen_at DESC, install_id DESC
+                    LIMIT ?
+                )
+                """,
+                (DEVICES_MAX_ROWS,),
+            )
+            deleted_capped_devices = cur.rowcount if cur.rowcount >= 0 else 0
+
+            cur.execute("DELETE FROM error_groups WHERE last_seen_at < ?", (groups_cutoff,))
+            deleted_old_error_groups = cur.rowcount if cur.rowcount >= 0 else 0
+
+            cur.execute(
+                """
+                DELETE FROM error_groups
+                WHERE fingerprint NOT IN (
+                    SELECT fingerprint FROM error_groups
+                    ORDER BY CASE WHEN status = 'open' THEN 0 ELSE 1 END ASC,
+                             last_seen_at DESC,
+                             fingerprint DESC
+                    LIMIT ?
+                )
+                """,
+                (ERROR_GROUPS_MAX_ROWS,),
+            )
+            deleted_capped_error_groups = cur.rowcount if cur.rowcount >= 0 else 0
+
+            cur.execute(
+                """
+                DELETE FROM error_group_devices
+                WHERE fingerprint NOT IN (
+                    SELECT fingerprint FROM error_groups
+                )
+                """
+            )
+            deleted_orphaned_group_devices = cur.rowcount if cur.rowcount >= 0 else 0
+
+            deleted_capped_group_devices = 0
+            overflow_fps = cur.execute(
+                """
+                SELECT fingerprint
+                FROM error_group_devices
+                GROUP BY fingerprint
+                HAVING COUNT(*) > ?
+                """,
+                (ERROR_GROUP_DEVICES_MAX_PER_GROUP,),
+            ).fetchall()
+            for row in overflow_fps:
+                fp = row[0]
+                cur.execute(
+                    """
+                    DELETE FROM error_group_devices
+                    WHERE fingerprint = ?
+                      AND rowid NOT IN (
+                          SELECT rowid FROM error_group_devices
+                          WHERE fingerprint = ?
+                          ORDER BY rowid DESC
+                          LIMIT ?
+                      )
+                    """,
+                    (fp, fp, ERROR_GROUP_DEVICES_MAX_PER_GROUP),
+                )
+                if cur.rowcount >= 0:
+                    deleted_capped_group_devices += cur.rowcount
+
+            if managed_tx:
+                self._conn.execute("COMMIT")
+        except Exception:
+            if managed_tx:
+                self._conn.execute("ROLLBACK")
+            raise
 
         return {
             "deletedOldErrors": deleted_old_errors,
             "deletedCappedErrors": deleted_capped_errors,
             "deletedDailyActive": deleted_daily,
             "deletedServerMetrics": deleted_metrics,
+            "deletedOldDevices": deleted_old_devices,
+            "deletedCappedDevices": deleted_capped_devices,
+            "deletedOldErrorGroups": deleted_old_error_groups,
+            "deletedCappedErrorGroups": deleted_capped_error_groups,
+            "deletedOrphanedErrorGroupDevices": deleted_orphaned_group_devices,
+            "deletedCappedErrorGroupDevices": deleted_capped_group_devices,
         }
 
     def prune(self, *, now: float | None = None) -> dict[str, int]:
@@ -719,128 +833,24 @@ class TelemetryStore:
         safe_days = 0 if days == 0 else max(1, min(365, int(days)))
         range_cutoff = _day_offset(ts, -(safe_days - 1)) if safe_days > 0 else ""
 
-        with self._lock:
-            dau = int(
-                self._conn.execute(
-                    "SELECT COUNT(DISTINCT install_id) FROM daily_active WHERE day = ?",
-                    (today,),
-                ).fetchone()[0]
-            )
-            wau = int(
-                self._conn.execute(
-                    "SELECT COUNT(DISTINCT install_id) FROM daily_active WHERE day >= ? AND day <= ?",
-                    (day_7_cutoff, today),
-                ).fetchone()[0]
-            )
-            mau = int(
-                self._conn.execute(
-                    "SELECT COUNT(DISTINCT install_id) FROM daily_active WHERE day >= ? AND day <= ?",
-                    (day_30_cutoff, today),
-                ).fetchone()[0]
-            )
-            total_devices = int(
-                self._conn.execute("SELECT COUNT(*) FROM devices").fetchone()[0]
-            )
-
-            if safe_days == 0:
-                active_in_range = total_devices
-                vp_rows = self._conn.execute(
-                    """
-                    SELECT version, platform, COUNT(*) AS cnt
-                    FROM devices
-                    GROUP BY version, platform
-                    ORDER BY cnt DESC, version DESC, platform ASC
-                    """
-                ).fetchall()
-                plat_rows = self._conn.execute(
-                    """
-                    SELECT platform, COUNT(*) AS cnt
-                    FROM devices
-                    GROUP BY platform
-                    ORDER BY cnt DESC, platform ASC
-                    """
-                ).fetchall()
-                chan_rows = self._conn.execute(
-                    """
-                    SELECT channel, COUNT(*) AS cnt
-                    FROM devices
-                    GROUP BY channel
-                    ORDER BY cnt DESC, channel ASC
-                    """
-                ).fetchall()
-            else:
-                latest_cte = """
-                    SELECT da.version, da.platform, da.channel
-                    FROM daily_active da
-                    INNER JOIN (
-                        SELECT install_id, MAX(day) AS max_day
-                        FROM daily_active
-                        WHERE day >= ? AND day <= ?
-                        GROUP BY install_id
-                    ) latest
-                    ON da.install_id = latest.install_id AND da.day = latest.max_day
-                """
-                vp_rows = self._conn.execute(
-                    f"""
-                    SELECT version, platform, COUNT(*) AS cnt
-                    FROM ({latest_cte})
-                    GROUP BY version, platform
-                    ORDER BY cnt DESC, version DESC, platform ASC
-                    """,
-                    (range_cutoff, today),
-                ).fetchall()
-                plat_rows = self._conn.execute(
-                    f"""
-                    SELECT platform, COUNT(*) AS cnt
-                    FROM ({latest_cte})
-                    GROUP BY platform
-                    ORDER BY cnt DESC, platform ASC
-                    """,
-                    (range_cutoff, today),
-                ).fetchall()
-                chan_rows = self._conn.execute(
-                    f"""
-                    SELECT channel, COUNT(*) AS cnt
-                    FROM ({latest_cte})
-                    GROUP BY channel
-                    ORDER BY cnt DESC, channel ASC
-                    """,
-                    (range_cutoff, today),
-                ).fetchall()
-                active_in_range = sum(int(r["cnt"]) for r in vp_rows)
-
-            today_err_row = self._conn.execute(
-                """
-                SELECT COUNT(*) AS cnt, COUNT(DISTINCT install_id) AS devs
-                FROM error_events
-                WHERE created_at >= ?
-                """,
-                (today_start,),
-            ).fetchone()
-            today_errors = int(today_err_row["cnt"]) if today_err_row else 0
-            today_error_devices = int(today_err_row["devs"]) if today_err_row else 0
-
-            open_error_groups = int(
-                self._conn.execute(
-                    "SELECT COUNT(*) FROM error_groups WHERE status = 'open'"
-                ).fetchone()[0]
-            )
-
-            # 14-day trend oldest -> newest
-            trend_days = [_day_offset(ts, offset) for offset in range(-13, 1)]
-            trend_map: dict[str, dict[str, Any]] = {
-                d: {
-                    "day": d,
-                    "activeDevices": 0,
-                    "errors": 0,
-                    "oauthV1": 0,
-                    "oauthV2": 0,
-                }
-                for d in trend_days
+        # 14-day trend oldest -> newest
+        trend_days = [_day_offset(ts, offset) for offset in range(-13, 1)]
+        trend_map: dict[str, dict[str, Any]] = {
+            d: {
+                "day": d,
+                "activeDevices": 0,
+                "errors": 0,
+                "oauthV1": 0,
+                "oauthV2": 0,
             }
+            for d in trend_days
+        }
+        trend_start_epoch = _utc_day_start(ts - 13 * 86400.0)
+
+        with self._lock:
             for row in self._conn.execute(
                 """
-                SELECT day, COUNT(DISTINCT install_id) AS cnt
+                SELECT day, COUNT(*) AS cnt
                 FROM daily_active
                 WHERE day >= ? AND day <= ?
                 GROUP BY day
@@ -849,79 +859,237 @@ class TelemetryStore:
             ).fetchall():
                 if row["day"] in trend_map:
                     trend_map[row["day"]]["activeDevices"] = int(row["cnt"])
+            dau = int(trend_map[today]["activeDevices"])
 
-            trend_start_epoch = _utc_day_start(ts - 13 * 86400.0)
+            if safe_days == 0:
+                wm_row = self._conn.execute(
+                    """
+                    SELECT
+                        COUNT(DISTINCT CASE WHEN day >= ? THEN install_id END) AS wau,
+                        COUNT(DISTINCT install_id) AS mau
+                    FROM daily_active
+                    WHERE day >= ? AND day <= ?
+                    """,
+                    (day_7_cutoff, day_30_cutoff, today),
+                ).fetchone()
+                wau = int(wm_row["wau"]) if wm_row else 0
+                mau = int(wm_row["mau"]) if wm_row else 0
+
+                breakdown_rows = self._conn.execute(
+                    """
+                    SELECT version, platform, channel, COUNT(*) AS cnt
+                    FROM devices
+                    GROUP BY version, platform, channel
+                    """
+                ).fetchall()
+                total_devices = sum(int(r["cnt"]) for r in breakdown_rows)
+                active_in_range = total_devices
+            elif safe_days == 30:
+                total_devices = int(
+                    self._conn.execute("SELECT COUNT(*) FROM devices").fetchone()[0]
+                )
+                breakdown_rows = self._conn.execute(
+                    """
+                    SELECT
+                        da.version,
+                        da.platform,
+                        da.channel,
+                        CASE WHEN latest.max_day >= ? THEN 1 ELSE 0 END AS in_7d,
+                        COUNT(*) AS cnt
+                    FROM daily_active da
+                    INNER JOIN (
+                        SELECT install_id, MAX(day) AS max_day
+                        FROM daily_active
+                        WHERE day >= ? AND day <= ?
+                        GROUP BY install_id
+                    ) latest
+                    ON da.install_id = latest.install_id AND da.day = latest.max_day
+                    GROUP BY da.version, da.platform, da.channel, in_7d
+                    """,
+                    (day_7_cutoff, day_30_cutoff, today),
+                ).fetchall()
+                active_in_range = sum(int(r["cnt"]) for r in breakdown_rows)
+                mau = active_in_range
+                wau = sum(int(r["cnt"]) for r in breakdown_rows if r["in_7d"])
+            elif safe_days == 7:
+                total_devices = int(
+                    self._conn.execute("SELECT COUNT(*) FROM devices").fetchone()[0]
+                )
+                mau = int(
+                    self._conn.execute(
+                        "SELECT COUNT(DISTINCT install_id) FROM daily_active WHERE day >= ? AND day <= ?",
+                        (day_30_cutoff, today),
+                    ).fetchone()[0]
+                )
+                breakdown_rows = self._conn.execute(
+                    """
+                    SELECT da.version, da.platform, da.channel, COUNT(*) AS cnt
+                    FROM daily_active da
+                    INNER JOIN (
+                        SELECT install_id, MAX(day) AS max_day
+                        FROM daily_active
+                        WHERE day >= ? AND day <= ?
+                        GROUP BY install_id
+                    ) latest
+                    ON da.install_id = latest.install_id AND da.day = latest.max_day
+                    GROUP BY da.version, da.platform, da.channel
+                    """,
+                    (day_7_cutoff, today),
+                ).fetchall()
+                active_in_range = sum(int(r["cnt"]) for r in breakdown_rows)
+                wau = active_in_range
+            else:
+                total_devices = int(
+                    self._conn.execute("SELECT COUNT(*) FROM devices").fetchone()[0]
+                )
+                wm_row = self._conn.execute(
+                    """
+                    SELECT
+                        COUNT(DISTINCT CASE WHEN day >= ? THEN install_id END) AS wau,
+                        COUNT(DISTINCT install_id) AS mau
+                    FROM daily_active
+                    WHERE day >= ? AND day <= ?
+                    """,
+                    (day_7_cutoff, day_30_cutoff, today),
+                ).fetchone()
+                wau = int(wm_row["wau"]) if wm_row else 0
+                mau = int(wm_row["mau"]) if wm_row else 0
+                breakdown_rows = self._conn.execute(
+                    """
+                    SELECT da.version, da.platform, da.channel, COUNT(*) AS cnt
+                    FROM daily_active da
+                    INNER JOIN (
+                        SELECT install_id, MAX(day) AS max_day
+                        FROM daily_active
+                        WHERE day >= ? AND day <= ?
+                        GROUP BY install_id
+                    ) latest
+                    ON da.install_id = latest.install_id AND da.day = latest.max_day
+                    GROUP BY da.version, da.platform, da.channel
+                    """,
+                    (range_cutoff, today),
+                ).fetchall()
+                active_in_range = sum(int(r["cnt"]) for r in breakdown_rows)
+
+            today_end = today_start + 86400.0
+            today_errors = 0
+            today_error_devices = 0
             for row in self._conn.execute(
                 """
-                SELECT strftime('%Y-%m-%d', created_at, 'unixepoch') AS day, COUNT(*) AS cnt
+                SELECT
+                    CASE
+                        WHEN created_at >= ? THEN '__today_all__'
+                        ELSE strftime('%Y-%m-%d', created_at, 'unixepoch')
+                    END AS bucket,
+                    COUNT(*) AS cnt,
+                    SUM(CASE WHEN created_at >= ? AND created_at < ? THEN 1 ELSE 0 END) AS today_exact_cnt,
+                    COUNT(DISTINCT CASE WHEN created_at >= ? THEN install_id END) AS devs
                 FROM error_events
                 WHERE created_at >= ?
-                GROUP BY day
+                GROUP BY bucket
                 """,
-                (trend_start_epoch,),
+                (today_start, today_start, today_end, today_start, trend_start_epoch),
             ).fetchall():
-                if row["day"] in trend_map:
-                    trend_map[row["day"]]["errors"] = int(row["cnt"])
+                bucket = row["bucket"]
+                if bucket == "__today_all__":
+                    today_errors = int(row["cnt"] or 0)
+                    today_error_devices = int(row["devs"] or 0)
+                    trend_map[today]["errors"] = int(row["today_exact_cnt"] or 0)
+                elif bucket in trend_map:
+                    trend_map[bucket]["errors"] = int(row["cnt"] or 0)
 
+            open_error_groups = int(
+                self._conn.execute(
+                    "SELECT COUNT(*) FROM error_groups WHERE status = 'open'"
+                ).fetchone()[0]
+            )
+
+            oauth_stats = {
+                "v1_7d": 0,
+                "v2_7d": 0,
+                "web_7d": 0,
+                "v1_30d": 0,
+                "v2_30d": 0,
+                "today_v1": 0,
+                "today_v2": 0,
+            }
+            server_metrics_7d_raw: dict[str, int] = {}
             for row in self._conn.execute(
                 """
                 SELECT day, metric, count
                 FROM server_metrics_daily
-                WHERE day >= ? AND day <= ? AND metric IN ('oauth_v1_start', 'oauth_v2_start')
-                """,
-                (day_14_cutoff, today),
-            ).fetchall():
-                entry = trend_map.get(row["day"])
-                if entry is not None:
-                    if row["metric"] == "oauth_v1_start":
-                        entry["oauthV1"] = int(row["count"])
-                    elif row["metric"] == "oauth_v2_start":
-                        entry["oauthV2"] = int(row["count"])
-
-            def _sum_metric(metric: str, start_day: str) -> int:
-                row = self._conn.execute(
-                    """
-                    SELECT COALESCE(SUM(count), 0)
-                    FROM server_metrics_daily
-                    WHERE metric = ? AND day >= ? AND day <= ?
-                    """,
-                    (metric, start_day, today),
-                ).fetchone()
-                return int(row[0]) if row else 0
-
-            oauth_stats = {
-                "v1_7d": _sum_metric("oauth_v1_start", day_7_cutoff),
-                "v2_7d": _sum_metric("oauth_v2_start", day_7_cutoff),
-                "web_7d": _sum_metric("oauth_web_login", day_7_cutoff),
-                "v1_30d": _sum_metric("oauth_v1_start", day_30_cutoff),
-                "v2_30d": _sum_metric("oauth_v2_start", day_30_cutoff),
-                "today_v1": _sum_metric("oauth_v1_start", today),
-                "today_v2": _sum_metric("oauth_v2_start", today),
-            }
-
-            server_metrics_7d: dict[str, int] = {}
-            for row in self._conn.execute(
-                """
-                SELECT metric, SUM(count) AS total
-                FROM server_metrics_daily
                 WHERE day >= ? AND day <= ?
-                GROUP BY metric
-                ORDER BY metric ASC
                 """,
-                (day_7_cutoff, today),
+                (day_30_cutoff, today),
             ).fetchall():
-                server_metrics_7d[str(row["metric"])] = int(row["total"])
+                day = str(row["day"])
+                metric = str(row["metric"])
+                cnt = int(row["count"] or 0)
+                if metric == "oauth_v1_start":
+                    oauth_stats["v1_30d"] += cnt
+                    if day >= day_7_cutoff:
+                        oauth_stats["v1_7d"] += cnt
+                    if day == today:
+                        oauth_stats["today_v1"] += cnt
+                    entry = trend_map.get(day)
+                    if entry is not None:
+                        entry["oauthV1"] = cnt
+                elif metric == "oauth_v2_start":
+                    oauth_stats["v2_30d"] += cnt
+                    if day >= day_7_cutoff:
+                        oauth_stats["v2_7d"] += cnt
+                    if day == today:
+                        oauth_stats["today_v2"] += cnt
+                    entry = trend_map.get(day)
+                    if entry is not None:
+                        entry["oauthV2"] = cnt
+                elif metric == "oauth_web_login" and day >= day_7_cutoff:
+                    oauth_stats["web_7d"] += cnt
+                if day >= day_7_cutoff:
+                    server_metrics_7d_raw[metric] = (
+                        server_metrics_7d_raw.get(metric, 0) + cnt
+                    )
+
+            server_metrics_7d = dict(sorted(server_metrics_7d_raw.items()))
+
+        vp_counts: dict[tuple[str | None, str | None], int] = {}
+        plat_counts: dict[str | None, int] = {}
+        chan_counts: dict[str | None, int] = {}
+        for r in breakdown_rows:
+            raw_ver = r["version"]
+            raw_plat = r["platform"]
+            raw_chan = r["channel"]
+            cnt = int(r["cnt"])
+            vp_key = (raw_ver, raw_plat)
+            vp_counts[vp_key] = vp_counts.get(vp_key, 0) + cnt
+            plat_counts[raw_plat] = plat_counts.get(raw_plat, 0) + cnt
+            chan_counts[raw_chan] = chan_counts.get(raw_chan, 0) + cnt
+
+        vp_items = list(vp_counts.items())
+        vp_items.sort(key=lambda item: (item[0][1] is not None, item[0][1] or ""))
+        vp_items.sort(
+            key=lambda item: (item[0][0] is not None, item[0][0] or ""), reverse=True
+        )
+        vp_items.sort(key=lambda item: item[1], reverse=True)
+
+        plat_items = sorted(
+            plat_counts.items(),
+            key=lambda item: (-item[1], item[0] is not None, item[0] or ""),
+        )
+        chan_items = sorted(
+            chan_counts.items(),
+            key=lambda item: (-item[1], item[0] is not None, item[0] or ""),
+        )
 
         version_counts: dict[str, int] = {}
         version_breakdown: list[dict[str, Any]] = []
-        for r in vp_rows:
-            ver = str(r["version"] or "unknown")
-            cnt = int(r["cnt"])
+        for (raw_ver, raw_plat), cnt in vp_items:
+            ver = str(raw_ver or "unknown")
             version_counts[ver] = version_counts.get(ver, 0) + cnt
             version_breakdown.append(
                 {
                     "version": ver,
-                    "platform": str(r["platform"] or "unknown"),
+                    "platform": str(raw_plat or "unknown"),
                     "count": cnt,
                     "sharePct": _share_pct(cnt, active_in_range),
                 }
@@ -929,19 +1097,19 @@ class TelemetryStore:
 
         platform_breakdown = [
             {
-                "platform": str(r["platform"] or "unknown"),
-                "count": int(r["cnt"]),
-                "sharePct": _share_pct(int(r["cnt"]), active_in_range),
+                "platform": str(raw_plat or "unknown"),
+                "count": cnt,
+                "sharePct": _share_pct(cnt, active_in_range),
             }
-            for r in plat_rows
+            for raw_plat, cnt in plat_items
         ]
         channel_breakdown = [
             {
-                "channel": str(r["channel"] or "unknown"),
-                "count": int(r["cnt"]),
-                "sharePct": _share_pct(int(r["cnt"]), active_in_range),
+                "channel": str(raw_chan or "unknown"),
+                "count": cnt,
+                "sharePct": _share_pct(cnt, active_in_range),
             }
-            for r in chan_rows
+            for raw_chan, cnt in chan_items
         ]
 
         latest_version = ""
@@ -1057,12 +1225,36 @@ class TelemetryStore:
         return {"items": items, "total": total}
 
     def get_error_group_detail(
-        self, fingerprint: str, *, limit: int = 20
+        self,
+        fingerprint: str,
+        *,
+        limit: int = 20,
+        include_event_details: bool = False,
     ) -> dict[str, Any] | None:
         fp = (fingerprint or "").strip().lower()
         if not FINGERPRINT_PATTERN.match(fp):
             return None
         safe_limit = max(1, min(100, int(limit)))
+        event_query = (
+            """
+            SELECT id, install_id, version, build_id, platform, os_version,
+                   channel, source, error_type, message, stack, context_json,
+                   created_at
+            FROM error_events
+            WHERE fingerprint = ?
+            ORDER BY created_at DESC, id DESC
+            LIMIT ?
+            """
+            if include_event_details
+            else """
+            SELECT id, install_id, version, build_id, platform, os_version,
+                   channel, source, error_type, message, created_at
+            FROM error_events
+            WHERE fingerprint = ?
+            ORDER BY created_at DESC, id DESC
+            LIMIT ?
+            """
+        )
         with self._lock:
             grp = self._conn.execute(
                 """
@@ -1079,41 +1271,33 @@ class TelemetryStore:
             if grp is None:
                 return None
             event_rows = self._conn.execute(
-                """
-                SELECT id, install_id, version, build_id, platform, os_version,
-                       channel, source, error_type, message, stack, context_json,
-                       created_at
-                FROM error_events
-                WHERE fingerprint = ?
-                ORDER BY created_at DESC, id DESC
-                LIMIT ?
-                """,
+                event_query,
                 (fp, safe_limit),
             ).fetchall()
 
         events = []
         for ev in event_rows:
-            try:
-                ctx_obj = json.loads(ev["context_json"] or "{}")
-            except (ValueError, TypeError):
-                ctx_obj = {}
-            events.append(
-                {
-                    "id": int(ev["id"]),
-                    "installIdShort": str(ev["install_id"] or "")[:8],
-                    "version": str(ev["version"] or ""),
-                    "buildId": str(ev["build_id"] or ""),
-                    "platform": str(ev["platform"] or ""),
-                    "osVersion": str(ev["os_version"] or ""),
-                    "channel": str(ev["channel"] or ""),
-                    "source": str(ev["source"] or ""),
-                    "errorType": str(ev["error_type"] or ""),
-                    "message": str(ev["message"] or ""),
-                    "stack": str(ev["stack"] or ""),
-                    "context": ctx_obj,
-                    "createdAt": float(ev["created_at"] or 0.0),
-                }
-            )
+            event_item: dict[str, Any] = {
+                "id": int(ev["id"]),
+                "installIdShort": str(ev["install_id"] or "")[:8],
+                "version": str(ev["version"] or ""),
+                "buildId": str(ev["build_id"] or ""),
+                "platform": str(ev["platform"] or ""),
+                "osVersion": str(ev["os_version"] or ""),
+                "channel": str(ev["channel"] or ""),
+                "source": str(ev["source"] or ""),
+                "errorType": str(ev["error_type"] or ""),
+                "message": str(ev["message"] or ""),
+                "createdAt": float(ev["created_at"] or 0.0),
+            }
+            if include_event_details:
+                try:
+                    ctx_obj = json.loads(ev["context_json"] or "{}")
+                except (ValueError, TypeError):
+                    ctx_obj = {}
+                event_item["stack"] = str(ev["stack"] or "")
+                event_item["context"] = ctx_obj
+            events.append(event_item)
 
         try:
             sample_context = json.loads(grp["sample_context"] or "{}")

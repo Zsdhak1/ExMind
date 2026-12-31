@@ -610,6 +610,33 @@ _DASHBOARD_JS = r"""
     return td;
   }
 
+  function removeDetailRows(tbody) {
+    Array.prototype.forEach.call(tbody.querySelectorAll('tr.detail-row'), function(row) {
+      if (row.parentNode) row.parentNode.removeChild(row);
+    });
+  }
+
+  function openDetailRow(tbody, tr, fp) {
+    removeDetailRows(tbody);
+    var detailTr = el('tr', { className: 'detail-row' }, [
+      el('td', { colspan: '7', textContent: '正在加载详情...' })
+    ]);
+    tbody.insertBefore(detailTr, tr.nextSibling);
+    apiFetch('/admin/api/errors/' + encodeURIComponent(fp))
+      .then(function(detail) {
+        if (expandedFp !== fp || !detailTr.parentNode) return;
+        clear(detailTr);
+        detailTr.appendChild(buildDetailCell(detail));
+      })
+      .catch(function(err) {
+        if (expandedFp !== fp || !detailTr.parentNode) return;
+        if (err.message !== 'unauthorized') {
+          clear(detailTr);
+          detailTr.appendChild(el('td', { colspan: '7', textContent: '加载失败: ' + err.message }));
+        }
+      });
+  }
+
   function loadErrors() {
     var st = document.getElementById('flt-status').value;
     var ver = document.getElementById('flt-version').value.trim();
@@ -640,11 +667,11 @@ _DASHBOARD_JS = r"""
               onClick: function() {
                 if (expandedFp === it.fingerprint) {
                   expandedFp = null;
-                  loadErrors();
+                  removeDetailRows(tbody);
                   return;
                 }
                 expandedFp = it.fingerprint;
-                loadErrors();
+                openDetailRow(tbody, tr, it.fingerprint);
               }
             }, [
               el('td', null, [el('span', { className: statusClass(it.status), textContent: statusLabel(it.status) })]),
@@ -658,22 +685,7 @@ _DASHBOARD_JS = r"""
             tbody.appendChild(tr);
 
             if (expandedFp === it.fingerprint) {
-              var detailTr = el('tr', { className: 'detail-row' }, [
-                el('td', { colspan: '7', textContent: '正在加载详情...' })
-              ]);
-              tbody.appendChild(detailTr);
-              apiFetch('/admin/api/errors/' + encodeURIComponent(it.fingerprint))
-                .then(function(detail) {
-                  if (expandedFp !== it.fingerprint) return;
-                  clear(detailTr);
-                  detailTr.appendChild(buildDetailCell(detail));
-                })
-                .catch(function(err) {
-                  if (err.message !== 'unauthorized') {
-                    clear(detailTr);
-                    detailTr.appendChild(el('td', { colspan: '7', textContent: '加载失败: ' + err.message }));
-                  }
-                });
+              openDetailRow(tbody, tr, it.fingerprint);
             }
           });
         }

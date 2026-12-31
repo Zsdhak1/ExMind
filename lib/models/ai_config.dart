@@ -33,6 +33,31 @@ extension AiReasoningEffortX on AiReasoningEffort {
   }
 }
 
+/// AI 自动生成/拆解节点写入画布时的确认策略。
+enum AiEditConfirmationMode {
+  reviewBeforeApply,
+  directApplyWithUndo,
+}
+
+extension AiEditConfirmationModeX on AiEditConfirmationMode {
+  String get label => switch (this) {
+        AiEditConfirmationMode.reviewBeforeApply => '先审阅再应用',
+        AiEditConfirmationMode.directApplyWithUndo => '直接写入',
+      };
+
+  bool get requiresReview =>
+      this == AiEditConfirmationMode.reviewBeforeApply;
+
+  static AiEditConfirmationMode fromRaw(Object? raw) {
+    final lower = (raw ?? '').toString().trim().toLowerCase();
+    return switch (lower) {
+      'directapplywithundo' => AiEditConfirmationMode.directApplyWithUndo,
+      'reviewbeforeapply' => AiEditConfirmationMode.reviewBeforeApply,
+      _ => AiEditConfirmationMode.reviewBeforeApply,
+    };
+  }
+}
+
 /// 根据模型 ID 启发式推断常见视觉/推理能力（用户仍可手动覆盖）。
 ({bool supportsVision, bool supportsReasoning}) inferAiModelCapabilities(
   String modelId,
@@ -450,6 +475,7 @@ class AiConfig {
     this.contextCharBudget = 16000,
     this.customSystemPrompt = '',
     this.enableStreaming = true,
+    this.editConfirmationMode = AiEditConfirmationMode.reviewBeforeApply,
   });
 
   final String _baseUrl;
@@ -464,6 +490,7 @@ class AiConfig {
   final int contextCharBudget;
   final String customSystemPrompt;
   final bool enableStreaming;
+  final AiEditConfirmationMode editConfirmationMode;
 
   bool get _hasCustomProviders => _providers != null && _providers.isNotEmpty;
 
@@ -617,6 +644,7 @@ class AiConfig {
       contextCharBudget: contextCharBudget,
       customSystemPrompt: customSystemPrompt,
       enableStreaming: enableStreaming,
+      editConfirmationMode: editConfirmationMode,
     );
   }
 
@@ -655,6 +683,7 @@ class AiConfig {
       contextCharBudget: contextCharBudget,
       customSystemPrompt: customSystemPrompt,
       enableStreaming: enableStreaming,
+      editConfirmationMode: editConfirmationMode,
     );
   }
 
@@ -669,6 +698,7 @@ class AiConfig {
         contextCharBudget: contextCharBudget,
         customSystemPrompt: customSystemPrompt,
         enableStreaming: enableStreaming,
+        editConfirmationMode: editConfirmationMode,
       );
     }
     final keepActive = remaining.any((p) => p.id == activeProvider.id);
@@ -691,6 +721,7 @@ class AiConfig {
       contextCharBudget: contextCharBudget,
       customSystemPrompt: customSystemPrompt,
       enableStreaming: enableStreaming,
+      editConfirmationMode: editConfirmationMode,
     );
   }
 
@@ -706,12 +737,15 @@ class AiConfig {
     int? contextCharBudget,
     String? customSystemPrompt,
     bool? enableStreaming,
+    AiEditConfirmationMode? editConfirmationMode,
   }) {
     final nextTemp = temperature ?? this.temperature;
     final nextEffort = reasoningEffort ?? this.reasoningEffort;
     final nextBudget = contextCharBudget ?? this.contextCharBudget;
     final nextPrompt = customSystemPrompt ?? this.customSystemPrompt;
     final nextStreaming = enableStreaming ?? this.enableStreaming;
+    final nextEditConfirmationMode =
+        editConfirmationMode ?? this.editConfirmationMode;
 
     // 显式传入 providers 时直接使用新列表并对齐激活指针。
     if (providers != null) {
@@ -733,6 +767,7 @@ class AiConfig {
         contextCharBudget: nextBudget,
         customSystemPrompt: nextPrompt,
         enableStreaming: nextStreaming,
+        editConfirmationMode: nextEditConfirmationMode,
       );
     }
 
@@ -800,6 +835,7 @@ class AiConfig {
         contextCharBudget: nextBudget,
         customSystemPrompt: nextPrompt,
         enableStreaming: nextStreaming,
+        editConfirmationMode: nextEditConfirmationMode,
       );
     }
 
@@ -815,6 +851,7 @@ class AiConfig {
       contextCharBudget: nextBudget,
       customSystemPrompt: nextPrompt,
       enableStreaming: nextStreaming,
+      editConfirmationMode: nextEditConfirmationMode,
     );
   }
 
@@ -844,6 +881,7 @@ class AiConfig {
       contextCharBudget: contextCharBudget,
       customSystemPrompt: customSystemPrompt,
       enableStreaming: enableStreaming,
+      editConfirmationMode: editConfirmationMode,
     );
   }
 
@@ -862,6 +900,7 @@ class AiConfig {
       'contextCharBudget': contextCharBudget,
       'customSystemPrompt': customSystemPrompt,
       'enableStreaming': enableStreaming,
+      'editConfirmationMode': editConfirmationMode.name,
     };
   }
 
@@ -879,6 +918,8 @@ class AiConfig {
     final enableStreaming = json['enableStreaming'] is bool
         ? json['enableStreaming'] as bool
         : true;
+    final editConfirmationMode =
+        AiEditConfirmationModeX.fromRaw(json['editConfirmationMode']);
 
     final rawProviders = json['providers'];
     final parsedProviders = <AiProviderProfile>[];
@@ -903,6 +944,7 @@ class AiConfig {
         contextCharBudget: budget,
         customSystemPrompt: customPrompt,
         enableStreaming: enableStreaming,
+        editConfirmationMode: editConfirmationMode,
       );
     }
 
@@ -930,6 +972,7 @@ class AiConfig {
       contextCharBudget: budget,
       customSystemPrompt: customPrompt,
       enableStreaming: enableStreaming,
+      editConfirmationMode: editConfirmationMode,
     );
   }
 }

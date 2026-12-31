@@ -13,6 +13,7 @@ import '../services/global_search_service.dart';
 import '../services/media_preview_service.dart';
 import '../services/online_file_service.dart';
 import '../state/mind_map_controller.dart';
+import '../theme/contrast_colors.dart';
 import '../theme/node_palette.dart';
 import 'exmind_tooltip.dart';
 import 'harness_widgets.dart';
@@ -323,6 +324,11 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
     final ref = payload.fileRef;
     final fileName = ref?.name ?? node.title;
     final badge = describeFileType(fileName, ref?.mimeType);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final badgeStyle = ExMindContrast.fileTypeBadge(
+      badge,
+      surface: isDark ? colors.surfaceContainer : colors.surface,
+    );
     final sizeText = formatFileSizeBytes(payload.fileSizeBytes);
     final uploading = widget.controller.isUploadingOnlineFile(node.id);
     final onlineViewable = payload.onlineViewable;
@@ -360,7 +366,7 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
                         vertical: 2,
                       ),
                       decoration: BoxDecoration(
-                        color: Color(badge.colorValue).withValues(alpha: 0.14),
+                        color: badgeStyle.bg,
                         borderRadius: BorderRadius.circular(5),
                       ),
                       child: Text(
@@ -368,7 +374,7 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
                         style: TextStyle(
                           fontSize: 10,
                           fontWeight: FontWeight.w700,
-                          color: Color(badge.colorValue),
+                          color: badgeStyle.fg,
                         ),
                       ),
                     ),
