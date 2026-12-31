@@ -21,7 +21,7 @@ enum SurfaceStyle {
 class SurfaceTuning {
   const SurfaceTuning._(this.style);
 
-  static const key = 'exmind.appearance.surfaceStyle.v2';
+  static const key = 'exmind.appearance.surfaceStyle.v3';
   static const legacyKey = 'exmind.appearance.surfaceTuning.v1';
 
   static const flat = SurfaceTuning._(SurfaceStyle.flat);
@@ -29,7 +29,7 @@ class SurfaceTuning {
   static const standard = SurfaceTuning._(SurfaceStyle.standard);
   static const expressive = SurfaceTuning._(SurfaceStyle.expressive);
 
-  static const defaults = subtle;
+  static const defaults = expressive;
 
   final SurfaceStyle style;
 

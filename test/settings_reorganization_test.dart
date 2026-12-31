@@ -73,14 +73,14 @@ void main() {
       addTearDown(ctrl.dispose);
 
       ctrl.setThemeMode(ThemeMode.dark);
-      ctrl.setSurfaceStyle(SurfaceStyle.expressive);
+      ctrl.setSurfaceStyle(SurfaceStyle.flat);
       ctrl.setTactileMotionEnabled(false);
       ctrl.setSingleCharTypeToEditEnabled(false);
       ctrl.setAiCanvasEffectsEnabled(false);
 
       ctrl.resetSurfaceSettings();
 
-      expect(ctrl.surfaceStyle, SurfaceStyle.subtle);
+      expect(ctrl.surfaceStyle, SurfaceStyle.expressive);
       expect(ctrl.tactileMotionEnabled, isTrue);
       // Unrelated domains remain untouched
       expect(ctrl.themeMode, ThemeMode.dark);
@@ -112,13 +112,15 @@ void main() {
       expect(ctrl.themeMode, ThemeMode.light);
       expect(ctrl.uiScale, 1.0);
       expect(ctrl.density, AetherDensity.standard);
-      expect(ctrl.surfaceStyle, SurfaceStyle.subtle);
+      expect(ctrl.surfaceStyle, SurfaceStyle.expressive);
       expect(ctrl.tactileMotionEnabled, isTrue);
       expect(ctrl.singleCharTypeToEditEnabled, isFalse);
       expect(ctrl.aiCanvasEffectsEnabled, isFalse);
     });
 
-    test('resetEditingSettings only resets singleCharTypeToEditEnabled', () {
+    test(
+        'resetEditingSettings resets general startup and canvas interaction prefs only',
+        () {
       final ctrl = MindMapController(
         storage: _InMemoryStorage(),
         persistAppearance: false,
@@ -128,34 +130,24 @@ void main() {
 
       ctrl.setThemeMode(ThemeMode.dark);
       ctrl.setSurfaceStyle(SurfaceStyle.flat);
+      ctrl.setStartupView(StartupViewMode.projectHome);
       ctrl.setSingleCharTypeToEditEnabled(false);
+      ctrl.setCanvasWheelMode(CanvasWheelMode.pan);
+      ctrl.setCanvasBlankDoubleClickAction(CanvasBlankDoubleClickAction.none);
       ctrl.setAiCanvasEffectsEnabled(false);
 
       ctrl.resetEditingSettings();
 
+      expect(ctrl.startupView, StartupViewMode.lastProject);
       expect(ctrl.singleCharTypeToEditEnabled, isTrue);
+      expect(ctrl.canvasWheelMode, CanvasWheelMode.zoom);
+      expect(
+        ctrl.canvasBlankDoubleClickAction,
+        CanvasBlankDoubleClickAction.createFloatingNode,
+      );
       expect(ctrl.themeMode, ThemeMode.dark);
       expect(ctrl.surfaceStyle, SurfaceStyle.flat);
       expect(ctrl.aiCanvasEffectsEnabled, isFalse);
-    });
-
-    test('resetAiCanvasEffectsSettings only resets aiCanvasEffectsEnabled', () {
-      final ctrl = MindMapController(
-        storage: _InMemoryStorage(),
-        persistAppearance: false,
-        enableLocalBridge: false,
-      );
-      addTearDown(ctrl.dispose);
-
-      ctrl.setThemeMode(ThemeMode.dark);
-      ctrl.setSingleCharTypeToEditEnabled(false);
-      ctrl.setAiCanvasEffectsEnabled(false);
-
-      ctrl.resetAiCanvasEffectsSettings();
-
-      expect(ctrl.aiCanvasEffectsEnabled, isTrue);
-      expect(ctrl.themeMode, ThemeMode.dark);
-      expect(ctrl.singleCharTypeToEditEnabled, isFalse);
     });
   });
 
@@ -276,7 +268,7 @@ void main() {
       expect(ctrl.themeMode, ThemeMode.light);
       expect(ctrl.uiScale, 1.0);
       expect(ctrl.density, AetherDensity.standard);
-      expect(ctrl.surfaceStyle, SurfaceStyle.subtle);
+      expect(ctrl.surfaceStyle, SurfaceStyle.expressive);
       expect(ctrl.singleCharTypeToEditEnabled, isFalse);
       expect(ctrl.aiCanvasEffectsEnabled, isFalse);
 
@@ -299,13 +291,35 @@ void main() {
       addTearDown(ctrl.dispose);
 
       ctrl.setThemeMode(ThemeMode.dark);
+      ctrl.setStartupView(StartupViewMode.projectHome);
       ctrl.setSingleCharTypeToEditEnabled(false);
+      ctrl.setCanvasWheelMode(CanvasWheelMode.pan);
+      ctrl.setCanvasBlankDoubleClickAction(CanvasBlankDoubleClickAction.none);
       ctrl.setAiCanvasEffectsEnabled(false);
 
       await tester.pumpWidget(_wrapSettingsPage(SettingsPage(controller: ctrl)));
       await tester.pumpAndSettle();
 
+      expect(
+        find.byKey(const ValueKey('settings_startup_view_row')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('settings_canvas_wheel_mode_row')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('settings_canvas_blank_double_click_row')),
+        findsOneWidget,
+      );
+
       final resetBtn = find.byKey(const ValueKey('settings_reset_general_btn'));
+      await tester.scrollUntilVisible(
+        resetBtn,
+        240,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await tester.pumpAndSettle();
       expect(resetBtn, findsOneWidget);
       await tester.tap(resetBtn);
       await tester.pumpAndSettle();
@@ -313,7 +327,13 @@ void main() {
       await tester.tap(find.text('确认恢复'));
       await tester.pumpAndSettle();
 
+      expect(ctrl.startupView, StartupViewMode.lastProject);
       expect(ctrl.singleCharTypeToEditEnabled, isTrue);
+      expect(ctrl.canvasWheelMode, CanvasWheelMode.zoom);
+      expect(
+        ctrl.canvasBlankDoubleClickAction,
+        CanvasBlankDoubleClickAction.createFloatingNode,
+      );
       expect(ctrl.themeMode, ThemeMode.dark);
       expect(ctrl.aiCanvasEffectsEnabled, isFalse);
 
@@ -322,7 +342,7 @@ void main() {
     });
 
     testWidgets(
-        'AI Assistant hosts ai_canvas_effects_switch and scoped reset preserves appearance and editing',
+        'AI Assistant hosts ai_canvas_effects_switch without redundant single-toggle reset card',
         (tester) async {
       await tester.binding.setSurfaceSize(const Size(1280, 820));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -334,10 +354,6 @@ void main() {
       );
       await ctrl.initialize();
       addTearDown(ctrl.dispose);
-
-      ctrl.setThemeMode(ThemeMode.dark);
-      ctrl.setSingleCharTypeToEditEnabled(false);
-      ctrl.setAiCanvasEffectsEnabled(false);
 
       await tester.pumpWidget(
         _wrapSettingsPage(
@@ -356,25 +372,9 @@ void main() {
       );
       expect(aiEffectsSwitch, findsOneWidget);
 
-      final resetBtn = find.byKey(const ValueKey('settings_reset_ai_btn'));
-      await tester.scrollUntilVisible(
-        resetBtn,
-        240,
-        scrollable: find.byType(Scrollable).last,
-      );
-      await tester.pumpAndSettle();
-
-      await tester.tap(resetBtn);
-      await tester.pumpAndSettle();
-      expect(find.text('恢复 AI 助手默认设置？'), findsOneWidget);
-      await tester.tap(find.text('确认恢复'));
-      await tester.pumpAndSettle();
-
-      expect(ctrl.aiCanvasEffectsEnabled, isTrue);
-      expect(ctrl.themeMode, ThemeMode.dark);
-      expect(ctrl.singleCharTypeToEditEnabled, isFalse);
-
-      await tester.pump(const Duration(seconds: 5));
+      // Single-toggle reset card was removed from AI Assistant section
+      expect(find.byKey(const ValueKey('settings_reset_ai_btn')), findsNothing);
+      expect(find.text('恢复 AI 协作动效默认'), findsNothing);
       expect(tester.takeException(), isNull);
     });
 

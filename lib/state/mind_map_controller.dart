@@ -487,7 +487,7 @@ class MindMapController extends ChangeNotifier {
   Set<String> get searchHighlightedNodeIds => _searchHighlightedNodeIds;
   String? get searchActiveMatchId => _searchActiveMatchId;
   ThemeMode themeMode = ThemeMode.light;
-  SurfaceStyle _surfaceStyle = SurfaceStyle.subtle;
+  SurfaceStyle _surfaceStyle = SurfaceTuning.defaults.style;
   bool _tactileMotionEnabled = true;
   bool _aiCanvasEffectsEnabled = true;
   bool _singleCharTypeToEditEnabled = true;

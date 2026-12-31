@@ -1144,7 +1144,7 @@ extension MindMapControllerAppearance on MindMapController {
   }
 
   void resetSurfaceSettings() {
-    _surfaceStyle = SurfaceStyle.subtle;
+    _surfaceStyle = SurfaceTuning.defaults.style;
     _tactileMotionEnabled = true;
     _bumpAppearanceRevision();
     _safeNotify();
@@ -1157,7 +1157,7 @@ extension MindMapControllerAppearance on MindMapController {
     _accentSeed = MindMapController._defaultAccentSeed;
     _uiScale = 1.0;
     uiScaleListenable.value = 1.0;
-    _surfaceStyle = SurfaceStyle.subtle;
+    _surfaceStyle = SurfaceTuning.defaults.style;
     _tactileMotionEnabled = true;
     _bumpAppearanceRevision();
     _safeNotify();
@@ -1175,18 +1175,11 @@ extension MindMapControllerAppearance on MindMapController {
     _scheduleAppearanceSave();
   }
 
-  void resetAiCanvasEffectsSettings() {
-    _aiCanvasEffectsEnabled = true;
-    _bumpAppearanceRevision();
-    _safeNotify();
-    _scheduleAppearanceSave();
-  }
-
   /// Compatibility wrapper that resets all appearance, surface, editing, and AI
   /// canvas effect preferences together.
   void resetAppearanceSettings() {
     themeMode = ThemeMode.light;
-    _surfaceStyle = SurfaceStyle.subtle;
+    _surfaceStyle = SurfaceTuning.defaults.style;
     _tactileMotionEnabled = true;
     _aiCanvasEffectsEnabled = true;
     _singleCharTypeToEditEnabled = true;

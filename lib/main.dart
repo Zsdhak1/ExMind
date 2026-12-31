@@ -269,7 +269,7 @@ class _ExMindAppState extends State<ExMindApp> {
               final preset = style.preset;
               final tactile = _controller.tactileMotionEnabled;
               return AetherSurfaceLab.preset(
-                preset ?? AetherSurfacePreset.subtle,
+                preset ?? AetherSurfacePreset.expressive,
                 enabled: preset != null,
                 tactile: preset != null && tactile,
                 child: ThemeTransitionShell(

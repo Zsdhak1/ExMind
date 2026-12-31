@@ -1558,21 +1558,6 @@ class _AiSettingsSectionState extends State<AiSettingsSection> {
               ],
             ),
           ),
-
-          // 4. 分区级恢复默认
-          SettingsScopedResetCard(
-            buttonKey: const ValueKey('settings_reset_ai_btn'),
-            title: '恢复 AI 协作动效默认',
-            description: '仅恢复 AI 画布协作动效为开启状态，不会清除已配置的供应商或 API 密钥。',
-            buttonLabel: '恢复默认',
-            dialogTitle: '恢复 AI 助手默认设置？',
-            resetFields: const <String>[
-              'AI 画布协作动效（恢复为开启）',
-            ],
-            unchangedHint: '已配置的 AI 供应商、模型列表、API 密钥以及外观和键盘设置均会保留。',
-            successToast: '已恢复 AI 助手默认设置',
-            onConfirmReset: ctrl.resetAiCanvasEffectsSettings,
-          ),
         ],
       ),
     );

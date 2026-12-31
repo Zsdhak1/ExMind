@@ -243,7 +243,7 @@ class AppearanceSettingsSection extends StatelessWidget {
           dialogTitle: '恢复外观与光影默认设置？',
           resetFields: const <String>[
             '明暗主题（浅色）、界面整体缩放（100%）、界面密度（标准）、强调色',
-            '表面光影风格（轻柔）、阻尼与弹性手感（开启）',
+            '表面光影风格（灵动）、阻尼与弹性手感（开启）',
           ],
           unchangedHint: '键盘打字编辑与 AI 画布协作动效等其他分区设置不会被修改。',
           successToast: '已恢复外观与光影默认设置',

@@ -25,7 +25,9 @@ void main() {
       expect(tuning.profile!.lighting, profile.lighting);
     }
 
-    // 异常或旧版 custom 存档安全回退到默认轻柔档位
+    // 异常或旧版 custom 存档安全回退到默认灵动档位
+    expect(SurfaceTuning.key, 'exmind.appearance.surfaceStyle.v3');
+    expect(SurfaceTuning.defaults, SurfaceTuning.expressive);
     expect(SurfaceTuning.decodeLegacy('{'), SurfaceTuning.defaults);
     expect(
       SurfaceTuning.decodeLegacy(
@@ -150,15 +152,21 @@ void main() {
     AetherSurfaceLab? lab() =>
         AetherSurfaceLab.maybeOf(tester.element(selector));
 
-    // 默认轻柔预设
+    // 默认灵动预设
     expect(lab(), isNotNull);
+    expect(
+      lab()!.depth,
+      AetherSurfaceLab.profileOf(AetherSurfacePreset.expressive).depth,
+    );
+    expect(lab()!.tactile, isTrue);
+
+    // 切换到轻柔与标准预设
+    await tap(find.descendant(of: selector, matching: find.text('轻柔')));
     expect(
       lab()!.depth,
       AetherSurfaceLab.profileOf(AetherSurfacePreset.subtle).depth,
     );
-    expect(lab()!.tactile, isTrue);
 
-    // 切换到标准与灵动预设
     await tap(find.descendant(of: selector, matching: find.text('标准')));
     expect(
       lab()!.depth,
@@ -206,7 +214,7 @@ void main() {
     expect(c.surfaceStyle, SurfaceStyle.flat);
     expect(c.tactileMotionEnabled, isFalse);
     c.resetAppearanceSettings();
-    expect(c.surfaceStyle, SurfaceStyle.subtle);
+    expect(c.surfaceStyle, SurfaceStyle.expressive);
     expect(c.tactileMotionEnabled, isTrue);
   });
 }

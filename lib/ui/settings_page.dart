@@ -76,7 +76,7 @@ class _SettingsPageState extends State<SettingsPage> {
       category: SettingsCategory.general,
       group: '常规与界面',
       label: '通用与编辑',
-      subtitle: '画布键盘交互与编辑行为偏好',
+      subtitle: '启动视图、画布键盘交互与编辑行为偏好',
       icon: AetherIcons.tune,
       keyName: 'settings_nav_general',
     ),
