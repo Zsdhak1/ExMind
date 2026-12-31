@@ -100,7 +100,7 @@ enum NodeAlignment {
   distributeVertical,
 }
 
-/// 待用户审阅的 AI 新增节点批次（支持画布上全部接受 / 仅保留选中 / 全部拒绝）。
+/// 待用户审阅的 AI 改动批次（支持新增节点、结构重排与标注添加，画布上全部接受 / 仅保留选中 / 全部拒绝）。
 class AiPendingReviewSession {
   AiPendingReviewSession({
     required this.projectId,
@@ -110,8 +110,16 @@ class AiPendingReviewSession {
     required Set<String> pendingNodeIds,
     required Set<String> keptNodeIds,
     required this.preSnapshot,
+    Set<String> movedNodeIds = const <String>{},
+    Set<String> addedRelationshipIds = const <String>{},
+    Set<String> addedBoundaryIds = const <String>{},
+    Set<String> addedSummaryIds = const <String>{},
   })  : pendingNodeIds = Set<String>.unmodifiable(pendingNodeIds),
-        keptNodeIds = Set<String>.unmodifiable(keptNodeIds);
+        keptNodeIds = Set<String>.unmodifiable(keptNodeIds),
+        movedNodeIds = Set<String>.unmodifiable(movedNodeIds),
+        addedRelationshipIds = Set<String>.unmodifiable(addedRelationshipIds),
+        addedBoundaryIds = Set<String>.unmodifiable(addedBoundaryIds),
+        addedSummaryIds = Set<String>.unmodifiable(addedSummaryIds);
 
   final String projectId;
   final String sheetId;
@@ -120,9 +128,25 @@ class AiPendingReviewSession {
   final Set<String> pendingNodeIds;
   final Set<String> keptNodeIds;
   final MindMapProject preSnapshot;
+  final Set<String> movedNodeIds;
+  final Set<String> addedRelationshipIds;
+  final Set<String> addedBoundaryIds;
+  final Set<String> addedSummaryIds;
 
   int get totalCount => pendingNodeIds.length;
   int get keptCount => keptNodeIds.length;
+
+  bool get hasStructuralOrAnnotationEdits =>
+      movedNodeIds.isNotEmpty ||
+      addedRelationshipIds.isNotEmpty ||
+      addedBoundaryIds.isNotEmpty ||
+      addedSummaryIds.isNotEmpty;
+
+  int get structuralEditCount =>
+      movedNodeIds.length +
+      addedRelationshipIds.length +
+      addedBoundaryIds.length +
+      addedSummaryIds.length;
 
   AiPendingReviewSession copyWith({
     String? summary,
@@ -136,6 +160,10 @@ class AiPendingReviewSession {
       pendingNodeIds: pendingNodeIds,
       keptNodeIds: keptNodeIds ?? this.keptNodeIds,
       preSnapshot: preSnapshot,
+      movedNodeIds: movedNodeIds,
+      addedRelationshipIds: addedRelationshipIds,
+      addedBoundaryIds: addedBoundaryIds,
+      addedSummaryIds: addedSummaryIds,
     );
   }
 }
@@ -173,6 +201,19 @@ class AiCanvasEffectEvent {
   final String? actionSummary;
   final bool isFromMcp;
   final bool isCompletion;
+}
+
+/// AI 结构化变更提案的应用结果（包含成功条数与失败时的可读中止原因）。
+class AiProposalApplyResult {
+  const AiProposalApplyResult({
+    required this.appliedCount,
+    this.failureReason,
+  });
+
+  final int appliedCount;
+  final String? failureReason;
+
+  bool get isSuccess => appliedCount > 0 && failureReason == null;
 }
 
 /// 流式生成中的节点对话草稿快照（展示推理过程与实时正文）。
@@ -517,6 +558,7 @@ class MindMapController extends ChangeNotifier {
   bool _aiFetchWebLinks = false;
   final Set<String> _aiExcludedSourceIds = <String>{};
   AiPendingReviewSession? _pendingAiReview;
+  String? _lastAiProposalFailureReason;
   MindMapProject? _sharedPreviewBackupProject;
   String? _sharedPreviewBackupSelectedNodeId;
   String? _sharedPreviewShareId;
@@ -793,6 +835,7 @@ class MindMapController extends ChangeNotifier {
           ? _pendingAiReview
           : null;
   bool get hasPendingAiReview => pendingAiReview != null;
+  String? get lastAiProposalFailureReason => _lastAiProposalFailureReason;
   bool isPendingAiNode(String nodeId) =>
       pendingAiReview?.pendingNodeIds.contains(nodeId) ?? false;
   bool isPendingAiNodeKept(String nodeId) =>

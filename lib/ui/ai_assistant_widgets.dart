@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:aether_ui/aether_ui.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
@@ -11,6 +12,8 @@ import '../models/mind_map_project.dart';
 import '../models/mind_node.dart';
 import '../models/node_chat.dart';
 import '../services/ai_document_reader_service.dart';
+import '../services/attachment_service.dart';
+import '../services/online_file_service.dart';
 import '../state/mind_map_controller.dart';
 import 'app_update_dialog.dart';
 import 'exmind_tooltip.dart';
@@ -369,14 +372,27 @@ class _NodeAiChatTabState extends State<NodeAiChatTab> {
   }
 
   void _handleApplyProposal(String messageId) {
-    final applied = widget.controller.applyAiActionProposal(
+    final result = widget.controller.applyAiActionProposalWithResult(
       widget.node.id,
       messageId,
     );
-    _showToast(
-      applied > 0 ? '已应用提案变更到画布（支持审阅或 Ctrl+Z 撤销）' : '该提案已应用或没有可执行变更',
-      tone: applied > 0 ? AetherFeedbackTone.success : AetherFeedbackTone.info,
-    );
+    if (result.isSuccess) {
+      _showToast(
+        '已应用提案变更到画布（支持审阅或 Ctrl+Z 撤销）',
+        tone: AetherFeedbackTone.success,
+      );
+    } else if (result.failureReason != null &&
+        result.failureReason!.trim().isNotEmpty) {
+      _showToast(
+        result.failureReason!,
+        tone: AetherFeedbackTone.warning,
+      );
+    } else {
+      _showToast(
+        '该提案已应用或没有可执行变更',
+        tone: AetherFeedbackTone.info,
+      );
+    }
   }
 
   void _handleFocusNode(String nodeId) {
@@ -614,26 +630,34 @@ class _NodeAiChatTabState extends State<NodeAiChatTab> {
                 ],
               ),
               // Row 3: 上下文范围切换 + 主快捷动作
-              AetherSegmentedControl<AiContextScope>(
-                key: const ValueKey('ai_panel_context_scope'),
-                size: AetherControlSize.small,
-                dynamicLift: true,
-                value: ctrl.aiContextScope,
-                onChanged: ctrl.setAiContextScope,
-                segments: const [
-                  AetherSegment<AiContextScope>(
-                    value: AiContextScope.nodeOnly,
-                    label: '当前节点',
-                  ),
-                  AetherSegment<AiContextScope>(
-                    value: AiContextScope.branchSubtree,
-                    label: '当前分支',
-                  ),
-                  AetherSegment<AiContextScope>(
-                    value: AiContextScope.wholeMap,
-                    label: '整张导图',
-                  ),
-                ],
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: AetherSegmentedControl<AiContextScope>(
+                  key: const ValueKey('ai_panel_context_scope'),
+                  size: AetherControlSize.small,
+                  dynamicLift: true,
+                  expand: false,
+                  value: ctrl.aiContextScope,
+                  onChanged: ctrl.setAiContextScope,
+                  segments: const [
+                    AetherSegment<AiContextScope>(
+                      value: AiContextScope.nodeOnly,
+                      label: '当前节点',
+                    ),
+                    AetherSegment<AiContextScope>(
+                      value: AiContextScope.branchSubtree,
+                      label: '当前分支',
+                    ),
+                    AetherSegment<AiContextScope>(
+                      value: AiContextScope.wholeMap,
+                      label: '整张导图',
+                    ),
+                    AetherSegment<AiContextScope>(
+                      value: AiContextScope.allSheets,
+                      label: '全部画布',
+                    ),
+                  ],
+                ),
               ),
               if (!hasDocumentOrImage)
                 AetherButton(
@@ -1892,6 +1916,48 @@ class _ActionProposalCard extends StatelessWidget {
                 color: colors.onSurfaceVariant,
               ),
             ),
+          if (proposal.moveNodes.isNotEmpty)
+            Text(
+              '• 重排/移动 ${proposal.moveNodes.length} 个已有节点',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                color: colors.onSurfaceVariant,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          if (proposal.addRelationships.isNotEmpty)
+            Text(
+              '• 添加 ${proposal.addRelationships.length} 条跨分支联系线',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                color: colors.onSurfaceVariant,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          if (proposal.addBoundary.isNotEmpty)
+            Text(
+              '• 添加 ${proposal.addBoundary.length} 个外框分组（${proposal.addBoundary.map((b) => b.title).take(2).join('、')}）',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+          if (proposal.addSummary.isNotEmpty)
+            Text(
+              '• 添加 ${proposal.addSummary.length} 个同级概要（${proposal.addSummary.map((s) => s.title).take(2).join('、')}）',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                color: colors.onSurfaceVariant,
+              ),
+            ),
           Align(
             alignment: Alignment.centerRight,
             child: proposal.applied
@@ -1963,16 +2029,20 @@ Future<String?> showAiGenerateProjectDialog(
   );
 }
 
-/// 一句话 AI 生成项目导图弹窗内容体（独立 StatefulWidget 避免退出动画期间提前销毁控制器）。
+/// AI 生成项目导图弹窗内容体（支持文本提示词、本地文档/图片导入与公开网页链接导入）。
 class AiGenerateProjectDialog extends StatefulWidget {
   const AiGenerateProjectDialog({
     super.key,
     required this.controller,
     required this.onOpenAiSettings,
+    this.pickFiles,
+    this.documentReader,
   });
 
   final MindMapController controller;
   final VoidCallback onOpenAiSettings;
+  final Future<List<PickedLocalFile>> Function()? pickFiles;
+  final AiDocumentReaderService? documentReader;
 
   @override
   State<AiGenerateProjectDialog> createState() =>
@@ -1982,8 +2052,14 @@ class AiGenerateProjectDialog extends StatefulWidget {
 class _AiGenerateProjectDialogState extends State<AiGenerateProjectDialog> {
   final AetherTextFieldController _promptController =
       AetherTextFieldController();
+  final AetherTextFieldController _urlController =
+      AetherTextFieldController();
   bool _generating = false;
+  bool _showUrlInput = false;
   String? _errorText;
+  String? _selectedFileName;
+  String? _selectedLocalPath;
+  Uint8List? _selectedFileBytes;
 
   static const List<String> _examples = <String>[
     '三个月独立开发个人效率软件并上线',
@@ -1994,13 +2070,76 @@ class _AiGenerateProjectDialogState extends State<AiGenerateProjectDialog> {
   @override
   void dispose() {
     _promptController.dispose();
+    _urlController.dispose();
     super.dispose();
+  }
+
+  Future<void> _pickDocumentOrImage() async {
+    if (_generating) return;
+    try {
+      final picker =
+          widget.pickFiles ?? AttachmentService.instance.pickLocalFiles;
+      final pickedList = await picker();
+      if (!mounted || pickedList.isEmpty) return;
+      final picked = pickedList.first;
+      final reader =
+          widget.documentReader ?? AiDocumentReaderService.instance;
+      if (reader.supportsLocalDiskFiles && picked.path.trim().isNotEmpty) {
+        setState(() {
+          _selectedFileName = picked.name;
+          _selectedLocalPath = picked.path.trim();
+          _selectedFileBytes = null;
+          _errorText = null;
+        });
+        return;
+      }
+
+      final memKey = picked.webMemoryKey?.trim();
+      final bytes = (memKey != null && memKey.isNotEmpty)
+          ? OnlineFileService.instance.getPickedWebFileBytes(memKey)
+          : null;
+      if (bytes == null || bytes.isEmpty) {
+        setState(() {
+          _selectedFileName = null;
+          _selectedLocalPath = null;
+          _selectedFileBytes = null;
+          _errorText = '当前平台无法直接读取该文件（可能超过 20MB 大小限制或路径不可用）';
+        });
+        return;
+      }
+      setState(() {
+        _selectedFileName = picked.name;
+        _selectedLocalPath = null;
+        _selectedFileBytes = bytes;
+        _errorText = null;
+      });
+    } catch (error) {
+      if (mounted) {
+        setState(() => _errorText = '选择文件失败：$error');
+      }
+    }
+  }
+
+  void _clearSelectedFile() {
+    if (_generating) return;
+    setState(() {
+      _selectedFileName = null;
+      _selectedLocalPath = null;
+      _selectedFileBytes = null;
+      _errorText = null;
+    });
   }
 
   Future<void> _submit() async {
     final prompt = _promptController.text.trim();
-    if (prompt.isEmpty) {
-      setState(() => _errorText = '请先输入一句话描述你想规划的项目或主题');
+    final webUrl = _urlController.text.trim();
+    final hasFile = (_selectedLocalPath != null &&
+            _selectedLocalPath!.trim().isNotEmpty) ||
+        (_selectedFileBytes != null && _selectedFileBytes!.isNotEmpty);
+    final hasSource = hasFile || webUrl.isNotEmpty;
+
+    if (prompt.isEmpty && !hasSource) {
+      setState(() => _errorText = '请先输入项目描述、选择本地文档/图片或粘贴网页链接');
       return;
     }
     if (!widget.controller.isAiConfigured) {
@@ -2013,9 +2152,18 @@ class _AiGenerateProjectDialogState extends State<AiGenerateProjectDialog> {
       _errorText = null;
     });
     try {
-      final project = await widget.controller.generateProjectFromAi(
-        prompt: prompt,
-      );
+      final project = hasSource
+          ? await widget.controller.generateProjectFromDocumentOrUrl(
+              prompt: prompt,
+              localFilePath: _selectedLocalPath,
+              fileName: _selectedFileName,
+              fileBytes: _selectedFileBytes,
+              webUrl: webUrl.isEmpty ? null : webUrl,
+              documentReader: widget.documentReader,
+            )
+          : await widget.controller.generateProjectFromAi(
+              prompt: prompt,
+            );
       if (mounted) {
         Navigator.of(context).pop(project.name);
       }
@@ -2040,7 +2188,7 @@ class _AiGenerateProjectDialogState extends State<AiGenerateProjectDialog> {
       spacing: 12,
       children: [
         Text(
-          '用一句话说出你的目标、场景或时间线，AI 会自动生成 3 层导图框架与可执行任务清单，并存为独立新项目。',
+          '输入目标描述，或导入本地 PDF / Office 文档 / 图片 / 公开网页链接，AI 会自动生成 3 层导图框架与可执行任务清单，并存为独立新项目。',
           style: TextStyle(
             fontSize: 12.5,
             height: 1.5,
@@ -2053,7 +2201,7 @@ class _AiGenerateProjectDialogState extends State<AiGenerateProjectDialog> {
             opacity: _generating ? 0.6 : 1.0,
             child: AetherTextArea(
               controller: _promptController,
-              hintText: '例如：准备年底毕业设计，包含调研、系统实现、实验对比与论文答辩',
+              hintText: '例如：准备年底毕业设计，包含调研、系统实现、实验对比与论文答辩（导入文档或链接时可作为补充要求）',
               autoGrow: true,
               autofocus: true,
               minLines: 3,
@@ -2069,6 +2217,84 @@ class _AiGenerateProjectDialogState extends State<AiGenerateProjectDialog> {
             ),
           ),
         ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            AetherButton(
+              key: const ValueKey('ai_project_pick_file_btn'),
+              label: _selectedFileName == null ? '导入文档 / 图片' : '更换文件',
+              leadingIcon: AetherIcons.fileOpen,
+              variant: AetherButtonVariant.tonal,
+              size: AetherControlSize.small,
+              onPressed: _generating ? null : _pickDocumentOrImage,
+            ),
+            AetherButton(
+              key: const ValueKey('ai_project_toggle_url_btn'),
+              label: _showUrlInput ? '收起网页链接' : '从网页链接导入',
+              leadingIcon: AetherIcons.link,
+              variant: _showUrlInput
+                  ? AetherButtonVariant.outlined
+                  : AetherButtonVariant.tonal,
+              size: AetherControlSize.small,
+              onPressed: _generating
+                  ? null
+                  : () {
+                      setState(() {
+                        _showUrlInput = !_showUrlInput;
+                        if (!_showUrlInput) {
+                          _urlController.text = '';
+                        }
+                        _errorText = null;
+                      });
+                    },
+            ),
+            if (_selectedFileName != null)
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 4,
+                children: [
+                  AetherTag(
+                    key: const ValueKey('ai_project_selected_file_tag'),
+                    label: _selectedFileName!,
+                    size: AetherControlSize.small,
+                    tone: AetherTone.primary,
+                  ),
+                  AetherIconButton(
+                    key: const ValueKey('ai_project_clear_file_btn'),
+                    icon: AetherIcons.close,
+                    size: AetherControlSize.small,
+                    semanticLabel: '移除已选文件',
+                    tooltip: '移除已选文件',
+                    onPressed: _generating ? null : _clearSelectedFile,
+                  ),
+                ],
+              ),
+          ],
+        ),
+        if (_showUrlInput)
+          AbsorbPointer(
+            absorbing: _generating,
+            child: Opacity(
+              opacity: _generating ? 0.6 : 1.0,
+              child: AetherTextField(
+                key: const ValueKey('ai_project_url_input'),
+                controller: _urlController,
+                size: AetherControlSize.small,
+                hintText: '粘贴公开网页链接（https://...）',
+                leadingIcon: AetherIcons.link,
+                keyboardType: TextInputType.url,
+                textInputAction: TextInputAction.done,
+                scrollPadding: const EdgeInsets.only(bottom: 96),
+                onChanged: (_) {
+                  if (_errorText != null) {
+                    setState(() => _errorText = null);
+                  }
+                },
+              ),
+            ),
+          ),
         Wrap(
           spacing: 6,
           runSpacing: 6,

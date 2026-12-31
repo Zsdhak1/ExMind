@@ -5396,7 +5396,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                                   ),
                                   Flexible(
                                     child: Text(
-                                      '${review.summary}（已选 ${review.keptCount}/${review.totalCount}，点节点角标可增删）',
+                                      review.totalCount > 0
+                                          ? '${review.summary}（已选 ${review.keptCount}/${review.totalCount}，点节点角标可增删）'
+                                          : '${review.summary}（含结构/标注变更，可接受或全部拒绝）',
                                       style: TextStyle(
                                         fontSize: 12.5,
                                         fontWeight: FontWeight.w600,
@@ -5422,12 +5424,13 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                                     onPressed: widget.controller
                                         .acceptAllPendingAiNodes,
                                   ),
-                                  AetherButton(
-                                    key: const ValueKey(
-                                      'ai_review_keep_selected_btn',
-                                    ),
-                                    label: '仅保留选中 (${review.keptCount})',
-                                    variant: AetherButtonVariant.tonal,
+                                  if (review.totalCount > 0)
+                                    AetherButton(
+                                      key: const ValueKey(
+                                        'ai_review_keep_selected_btn',
+                                      ),
+                                      label: '仅保留选中 (${review.keptCount})',
+                                      variant: AetherButtonVariant.tonal,
                                     size: AetherControlSize.small,
                                     onPressed: widget.controller
                                         .keepSelectedPendingAiNodes,
