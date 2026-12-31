@@ -794,6 +794,230 @@ class TelemetryStoreTest(unittest.TestCase):
             ],
         )
 
+    def test_concurrent_wal_reads_and_snapshot_isolation(self):
+        now = 1_760_000_000.0
+        self.store.record_heartbeat(
+            {"installId": "conc_dev_001", "version": "1.0.0", "platform": "windows"},
+            now=now,
+        )
+        fp = self.store.record_error(
+            {
+                "installId": "conc_dev_001",
+                "version": "1.0.0",
+                "platform": "windows",
+                "source": "app",
+                "errorType": "RuntimeError",
+                "message": "slow read test",
+            },
+            now=now,
+        )
+        self.store.record_server_metric("oauth_v2_start", 2, now=now)
+
+        # Verify read-only WAL connection enforces query_only=ON inside a BEGIN read transaction
+        with self.store._read_connection() as read_conn:
+            query_only = read_conn.execute("PRAGMA query_only").fetchone()[0]
+            self.assertEqual(int(query_only), 1)
+            self.assertTrue(read_conn.in_transaction)
+
+        # Holding self._lock must NOT block WAL reads
+        read_errors: list[BaseException] = []
+        read_results: dict[str, object] = {}
+
+        def _run_reads() -> None:
+            try:
+                read_results["overview"] = self.store.get_overview(days=7, now=now)
+                read_results["groups"] = self.store.list_error_groups()
+                read_results["detail"] = self.store.get_error_group_detail(fp)
+            except BaseException as exc:  # pragma: no cover - assertion path
+                read_errors.append(exc)
+
+        with self.store._lock:
+            worker = threading.Thread(target=_run_reads)
+            worker.start()
+            worker.join(timeout=2.0)
+            finished_while_locked = not worker.is_alive()
+
+        self.assertTrue(
+            finished_while_locked,
+            "WAL reads blocked while self._lock was held",
+        )
+        self.assertEqual(read_errors, [])
+        self.assertEqual(read_results["overview"]["oauthStats"]["today_v2"], 2)  # type: ignore[index]
+        self.assertEqual(read_results["groups"]["total"], 1)  # type: ignore[index]
+        self.assertEqual(read_results["detail"]["fingerprint"], fp)  # type: ignore[index]
+
+        # Holding a slow read-only connection must NOT delay record_server_metric(),
+        # and all queries within get_overview() must observe a single WAL snapshot.
+        first_query_done = threading.Event()
+        release_overview = threading.Event()
+        orig_open = self.store._open_read_conn
+
+        class _SnapshotGateConn:
+            def __init__(self, inner):
+                self._inner = inner
+                self._select_count = 0
+
+            def execute(self, sql, parameters=()):
+                res = self._inner.execute(sql, parameters)
+                if sql.lstrip().upper().startswith("SELECT"):
+                    self._select_count += 1
+                    if self._select_count == 1:
+                        first_query_done.set()
+                        release_overview.wait(timeout=2.0)
+                return res
+
+            def __getattr__(self, name):
+                return getattr(self._inner, name)
+
+        self.store._open_read_conn = lambda: _SnapshotGateConn(orig_open())  # type: ignore[method-assign]
+        overview_holder: dict[str, object] = {}
+        try:
+            reader = threading.Thread(
+                target=lambda: overview_holder.setdefault(
+                    "ov", self.store.get_overview(days=7, now=now)
+                )
+            )
+            reader.start()
+            self.assertTrue(first_query_done.wait(timeout=2.0))
+
+            # Commit new writes while get_overview() is paused after its first SELECT
+            t0 = time.perf_counter()
+            for _ in range(20):
+                self.store.record_server_metric("releases_fetch", 1, now=now)
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            self.assertLess(elapsed_ms, 200.0)
+            self.store.record_server_metric("oauth_v2_start", 5, now=now)
+        finally:
+            release_overview.set()
+            self.store._open_read_conn = orig_open  # type: ignore[method-assign]
+            reader.join(timeout=2.0)
+
+        # In-flight overview must see the pre-commit snapshot consistently (2, not 7)
+        in_flight_ov = overview_holder["ov"]
+        self.assertEqual(in_flight_ov["oauthStats"]["today_v2"], 2)  # type: ignore[index]
+        self.assertNotIn("releases_fetch", in_flight_ov["serverMetrics7d"])  # type: ignore[index]
+
+        # A subsequent overview sees the committed totals exactly once (no double counting)
+        after_ov = self.store.get_overview(days=7, now=now)
+        self.assertEqual(after_ov["oauthStats"]["today_v2"], 7)
+        self.assertEqual(after_ov["serverMetrics7d"]["releases_fetch"], 20)
+
+    def test_maintenance_logs_errors_and_prune_advances_timestamp_only_after_commit(self):
+        db_path = os.path.join(self.tmpdir.name, "maint.db")
+        store = TelemetryStore(db_path, prune_interval_seconds=60.0)
+        now = 1_760_000_000.0
+        try:
+            with self.assertRaises(ValueError):
+                store.record_server_metric("BAD METRIC!")
+            store.record_server_metric("oauth_v1_start", 0, now=now)
+            store.record_server_metric("oauth_v1_start", 3, now=now - 200 * 86400.0)
+
+            # Simulate a failure during _prune_locked() -> rollback must NOT advance _last_prune_at
+            self.assertEqual(store._last_prune_at, 0.0)
+
+            class _FailingConn:
+                def __init__(self, inner):
+                    self._inner = inner
+
+                def execute(self, sql, *args):
+                    if sql == "COMMIT":
+                        raise telemetry_store.sqlite3.OperationalError("simulated commit failure")
+                    return self._inner.execute(sql, *args)
+
+                def __getattr__(self, name):
+                    return getattr(self._inner, name)
+
+            orig_conn = store._conn
+            store._conn = _FailingConn(orig_conn)  # type: ignore[assignment]
+            try:
+                with self.assertRaises(telemetry_store.sqlite3.OperationalError):
+                    store.prune(now=now)
+            finally:
+                store._conn = orig_conn
+
+            self.assertEqual(store._last_prune_at, 0.0)
+            self.assertFalse(store._conn.in_transaction)
+            # Rolled-back delete must not have removed the expired metric row
+            with store._lock:
+                remaining_metrics = store._conn.execute(
+                    "SELECT COUNT(*) FROM server_metrics_daily"
+                ).fetchone()[0]
+            self.assertEqual(remaining_metrics, 1)
+
+            # Successful prune advances _last_prune_at after COMMIT
+            pruned = store.prune(now=now)
+            self.assertEqual(pruned["deletedServerMetrics"], 1)
+            self.assertEqual(store._last_prune_at, now)
+        finally:
+            store.close()
+
+        self.assertFalse(store._maintenance_thread.is_alive())
+        # close() is idempotent
+        store.close()
+
+        # Verify _maintenance_loop logs exceptions instead of silently swallowing them
+        # and stays alive to run subsequent ticks.
+        bg_db_path = os.path.join(self.tmpdir.name, "maint_bg.db")
+        bg_store = TelemetryStore(bg_db_path, prune_interval_seconds=0.03)
+        tick_calls = 0
+        recovered = threading.Event()
+        orig_tick = bg_store._run_maintenance_tick
+
+        def _flaky_tick() -> None:
+            nonlocal tick_calls
+            tick_calls += 1
+            if tick_calls == 1:
+                raise RuntimeError("simulated maintenance failure")
+            orig_tick()
+            recovered.set()
+
+        bg_store._run_maintenance_tick = _flaky_tick  # type: ignore[method-assign]
+        try:
+            with self.assertLogs("telemetry_store", level="ERROR") as captured:
+                self.assertTrue(
+                    recovered.wait(timeout=2.0),
+                    "maintenance loop did not continue after logging an exception",
+                )
+            self.assertTrue(
+                any("simulated maintenance failure" in msg for msg in captured.output),
+                f"expected maintenance error to be logged, got: {captured.output}",
+            )
+            self.assertGreater(bg_store._last_prune_at, 0.0)
+        finally:
+            bg_store.close()
+        self.assertFalse(bg_store._maintenance_thread.is_alive())
+
+    def test_memory_store_fallback(self):
+        mem = TelemetryStore(":memory:", prune_interval_seconds=60.0)
+        now = 1_760_000_000.0
+        try:
+            mem.record_heartbeat(
+                {"installId": "mem_dev_0001", "version": "1.0.0", "platform": "linux"},
+                now=now,
+            )
+            fp = mem.record_error(
+                {
+                    "installId": "mem_dev_0001",
+                    "version": "1.0.0",
+                    "platform": "linux",
+                    "source": "app",
+                    "errorType": "MemErr",
+                    "message": "in-memory test",
+                },
+                now=now,
+            )
+            mem.record_server_metric("oauth_v1_start", 2, now=now)
+            ov = mem.get_overview(days=7, now=now)
+            self.assertEqual(ov["dau"], 1)
+            self.assertEqual(ov["oauthStats"]["today_v1"], 2)
+            self.assertEqual(mem.list_error_groups()["total"], 1)
+            self.assertIsNotNone(mem.get_error_group_detail(fp))
+            pruned = mem.prune(now=now)
+            self.assertEqual(pruned["deletedServerMetrics"], 0)
+        finally:
+            mem.close()
+        self.assertFalse(mem._maintenance_thread.is_alive())
+
 
 class TelemetryAndAdminHttpTest(unittest.TestCase):
     def setUp(self):
