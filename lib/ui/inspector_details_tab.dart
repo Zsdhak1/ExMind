@@ -15,6 +15,7 @@ import 'app_update_dialog.dart';
 import 'exmind_tooltip.dart';
 import 'harness_widgets.dart';
 import 'inspector_shared.dart';
+import 'word_paste_helper.dart';
 
 /// 详情标签页：任务开关、截止日期、AI Harness、附件、Markdown 正文与备注编辑/预览。
 class InspectorDetailsTab extends StatefulWidget {
@@ -989,6 +990,20 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
                           onPressed: () =>
                               _insertMarkdownSnippet('==', '==', '重点'),
                         ),
+                        _MdToolbarButton(
+                          tooltip: '行内公式（\$...\$）',
+                          iconWidget: Text(
+                            '∑',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: colors.onSurfaceVariant,
+                              height: 1.0,
+                            ),
+                          ),
+                          onPressed: () =>
+                              _insertMarkdownSnippet(r'$', r'$', 'E = mc^2'),
+                        ),
                         Container(
                           width: 1,
                           height: 14,
@@ -1033,21 +1048,29 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
                 ),
               ),
               const SizedBox(height: 8),
-              AetherTextField(
+              WordSmartPasteShortcut(
                 controller: _titleController,
-                focusNode: _titleFocus,
-                minLines: 2,
-                maxLines: 6,
-                size: AetherControlSize.small,
-                keyboardType: TextInputType.multiline,
-                textInputAction: TextInputAction.newline,
-                scrollPadding: const EdgeInsets.only(bottom: 96),
-                hintText: '输入节点内容，支持 **加粗**、`代码`、列表',
-                onChanged: (value) {
-                  if (value.trim().isNotEmpty) {
-                    widget.controller.renameNode(node.id, value);
+                onAfterChange: () {
+                  if (_titleController.text.trim().isNotEmpty) {
+                    widget.controller.renameNode(node.id, _titleController.text);
                   }
                 },
+                child: AetherTextField(
+                  controller: _titleController,
+                  focusNode: _titleFocus,
+                  minLines: 2,
+                  maxLines: 6,
+                  size: AetherControlSize.small,
+                  keyboardType: TextInputType.multiline,
+                  textInputAction: TextInputAction.newline,
+                  scrollPadding: const EdgeInsets.only(bottom: 96),
+                  hintText: '输入节点内容，支持 **加粗**、`代码`、\$公式\$、列表',
+                  onChanged: (value) {
+                    if (value.trim().isNotEmpty) {
+                      widget.controller.renameNode(node.id, value);
+                    }
+                  },
+                ),
               ),
               const SizedBox(height: 8),
               Text(
@@ -1064,28 +1087,54 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
 
         InspectorSectionHeader(
           title: '上下文备注',
-          trailing: SizedBox(
-            width: isTouch ? 136 : 124,
-            child: AetherSegmentedControl<bool>(
-              key: const ValueKey('inspector_note_mode_segmented'),
-              size: AetherControlSize.small,
-              value: _previewNote,
-              segments: const [
-                AetherSegment<bool>(value: false, label: '编辑'),
-                AetherSegment<bool>(value: true, label: '预览'),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (!_previewNote) ...[
+                ExMindTooltip(
+                  message: '粘贴 Word / 公式并转为 Markdown（支持 Ctrl+V）',
+                  child: AetherIconButton(
+                    key: const ValueKey('inspector_note_word_paste_btn'),
+                    icon: AetherIcons.contentPaste,
+                    semanticLabel: '粘贴 Word 或富文本为 Markdown',
+                    size: AetherControlSize.small,
+                    onPressed: () {
+                      unawaited(
+                        pasteWordAwareIntoController(
+                          _noteController,
+                          onAfterChange: _commitNote,
+                          toastContext: context,
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(width: 4),
               ],
-              onChanged: (preview) {
-                if (preview) {
-                  _commitNote();
-                  _noteHasFocus = false;
-                }
-                widget.controller.setInspectorNotePreview(preview);
-                setState(() {
-                  _lastControllerPreviewNote = preview;
-                  _previewNote = preview;
-                });
-              },
-            ),
+              SizedBox(
+                width: isTouch ? 136 : 124,
+                child: AetherSegmentedControl<bool>(
+                  key: const ValueKey('inspector_note_mode_segmented'),
+                  size: AetherControlSize.small,
+                  value: _previewNote,
+                  segments: const [
+                    AetherSegment<bool>(value: false, label: '编辑'),
+                    AetherSegment<bool>(value: true, label: '预览'),
+                  ],
+                  onChanged: (preview) {
+                    if (preview) {
+                      _commitNote();
+                      _noteHasFocus = false;
+                    }
+                    widget.controller.setInspectorNotePreview(preview);
+                    setState(() {
+                      _lastControllerPreviewNote = preview;
+                      _previewNote = preview;
+                    });
+                  },
+                ),
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 8),
@@ -1126,16 +1175,20 @@ class _InspectorDetailsTabState extends State<InspectorDetailsTab> {
                   _noteHasFocus = hasFocus;
                   if (!hasFocus) _commitNote();
                 },
-                child: AetherTextArea(
+                child: WordSmartPasteShortcut(
                   controller: _noteController,
-                  autoGrow: true,
-                  minLines: 4,
-                  maxLines: 10,
-                  showCounter: false,
-                  textInputAction: TextInputAction.newline,
-                  scrollPadding: const EdgeInsets.only(bottom: 96),
-                  hintText: '写下想法、背景或参考要点...',
-                  onChanged: (_) => _commitNote(),
+                  onAfterChange: _commitNote,
+                  child: AetherTextArea(
+                    controller: _noteController,
+                    autoGrow: true,
+                    minLines: 4,
+                    maxLines: 10,
+                    showCounter: false,
+                    textInputAction: TextInputAction.newline,
+                    scrollPadding: const EdgeInsets.only(bottom: 96),
+                    hintText: '写下想法、背景或参考要点（支持粘贴 Word 公式）...',
+                    onChanged: (_) => _commitNote(),
+                  ),
                 ),
               ),
             ),

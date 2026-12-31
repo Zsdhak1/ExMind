@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:aether_ui/aether_ui.dart';
@@ -12,6 +13,7 @@ import 'stylus_state.dart';
 import '../theme/node_contrast.dart';
 import '../theme/node_palette.dart';
 import '../ui/exmind_tooltip.dart';
+import '../ui/word_paste_helper.dart';
 import 'functional_node_bodies.dart';
 import 'markdown_node_content.dart';
 import 'rich_node_body.dart';
@@ -355,6 +357,17 @@ class _NodeCardState extends State<NodeCard> {
             return KeyEventResult.handled;
           }
 
+          if (key == LogicalKeyboardKey.keyV) {
+            unawaited(
+              pasteWordAwareIntoController(
+                controller,
+                toastContext: mounted ? context : null,
+                rawPlainText: isShift,
+              ),
+            );
+            return KeyEventResult.handled;
+          }
+
           if (widget.onAdjustFontSize != null) {
             final isDecreaseFont = (!isShift &&
                     (key == LogicalKeyboardKey.bracketLeft ||
@@ -646,6 +659,31 @@ class _NodeCardState extends State<NodeCard> {
                           border: InputBorder.none,
                           contentPadding: EdgeInsets.zero,
                         ),
+                        contextMenuBuilder: (menuContext, editableTextState) {
+                          final items =
+                              editableTextState.contextMenuButtonItems.map((item) {
+                            if (item.type == ContextMenuButtonType.paste) {
+                              return ContextMenuButtonItem(
+                                type: ContextMenuButtonType.paste,
+                                label: item.label,
+                                onPressed: () {
+                                  ContextMenuController.removeAny();
+                                  unawaited(
+                                    pasteWordAwareIntoController(
+                                      _textController!,
+                                      toastContext: mounted ? context : null,
+                                    ),
+                                  );
+                                },
+                              );
+                            }
+                            return item;
+                          }).toList();
+                          return AdaptiveTextSelectionToolbar.buttonItems(
+                            anchors: editableTextState.contextMenuAnchors,
+                            buttonItems: items,
+                          );
+                        },
                       ),
                     ),
                   ),
