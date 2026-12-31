@@ -11,6 +11,7 @@ import '../models/mind_node.dart';
 import '../services/github_sync_service.dart';
 import '../state/mind_map_controller.dart';
 import 'exmind_glyphs.dart';
+import 'outline_editor_view.dart';
 import 'sync_conflict_audit_dialog.dart';
 import 'workbench_chrome.dart';
 
@@ -31,6 +32,8 @@ class MobileWorkbenchTopBar extends StatelessWidget {
     required this.onOpenCloudSyncSettings,
     this.onOpenOutlineSheet,
     this.onOpenTodoSheet,
+    this.viewMode = WorkbenchViewMode.canvas,
+    this.onToggleOutlineMode,
     this.onShareProject,
     this.onOpenSharedLink,
     this.onOpenShareLinksManager,
@@ -48,6 +51,8 @@ class MobileWorkbenchTopBar extends StatelessWidget {
   final VoidCallback onOpenCloudSyncSettings;
   final VoidCallback? onOpenOutlineSheet;
   final VoidCallback? onOpenTodoSheet;
+  final WorkbenchViewMode viewMode;
+  final VoidCallback? onToggleOutlineMode;
   final VoidCallback? onShareProject;
   final VoidCallback? onOpenSharedLink;
   final VoidCallback? onOpenShareLinksManager;
@@ -70,6 +75,14 @@ class MobileWorkbenchTopBar extends StatelessWidget {
         '视图与画布',
         icon: AetherIcons.visibility,
         submenu: <AetherMenuEntry>[
+          if (onToggleOutlineMode != null)
+            AetherMenuItem(
+              viewMode == WorkbenchViewMode.outline ? '切回导图视图' : '切换全屏大纲编辑',
+              icon: viewMode == WorkbenchViewMode.outline
+                  ? AetherIcons.hub
+                  : AetherIcons.viewList,
+              onPressed: onToggleOutlineMode,
+            ),
           if (onOpenOutlineSheet != null)
             AetherMenuItem(
               '大纲与画布标签页',
@@ -370,6 +383,18 @@ class MobileWorkbenchTopBar extends StatelessWidget {
             ),
           ),
         ),
+        if (onToggleOutlineMode != null)
+          AetherIconButton(
+            key: const ValueKey('mobile_view_mode_toggle_btn'),
+            icon: viewMode == WorkbenchViewMode.outline
+                ? AetherIcons.hub
+                : AetherIcons.viewList,
+            semanticLabel:
+                viewMode == WorkbenchViewMode.outline ? '切回导图视图' : '切换大纲视图',
+            size: AetherControlSize.small,
+            selected: viewMode == WorkbenchViewMode.outline,
+            onPressed: onToggleOutlineMode,
+          ),
         AetherIconButton(
           key: const ValueKey('mobile_undo_btn'),
           icon: AetherIcons.undo,

@@ -15,6 +15,7 @@ import '../state/mind_map_controller.dart';
 import 'exmind_brand_mark.dart';
 import 'exmind_glyphs.dart';
 import 'exmind_tooltip.dart';
+import 'outline_editor_view.dart';
 import 'sync_conflict_audit_dialog.dart';
 
 /// 采用 GitHub 冲突中的云端版本并弹出结果提示。
@@ -1415,6 +1416,10 @@ class WorkbenchCenterToolbarPill extends StatelessWidget {
     required this.onSearch,
     required this.onOpenDetails,
     required this.onOpenAi,
+    this.viewMode = WorkbenchViewMode.canvas,
+    this.canSplit = true,
+    this.compactViewModeSwitcher = false,
+    this.onViewModeChanged,
     this.addChildButtonKey,
     this.compact = false,
     this.ultraCompact = false,
@@ -1424,9 +1429,102 @@ class WorkbenchCenterToolbarPill extends StatelessWidget {
   final VoidCallback onSearch;
   final VoidCallback onOpenDetails;
   final VoidCallback onOpenAi;
+  final WorkbenchViewMode viewMode;
+  final bool canSplit;
+  final bool compactViewModeSwitcher;
+  final ValueChanged<WorkbenchViewMode>? onViewModeChanged;
   final GlobalKey? addChildButtonKey;
   final bool compact;
   final bool ultraCompact;
+
+  Widget _buildViewModeSwitcher() {
+    final effectiveMode = (!canSplit && viewMode == WorkbenchViewMode.split)
+        ? WorkbenchViewMode.canvas
+        : viewMode;
+    if (compactViewModeSwitcher) {
+      final modeIcon = switch (effectiveMode) {
+        WorkbenchViewMode.canvas => AetherIcons.hub,
+        WorkbenchViewMode.split => AetherIcons.splitscreen,
+        WorkbenchViewMode.outline => AetherIcons.viewList,
+      };
+      final modeLabel = switch (effectiveMode) {
+        WorkbenchViewMode.canvas => '导图视图',
+        WorkbenchViewMode.split => '分栏视图',
+        WorkbenchViewMode.outline => '大纲视图',
+      };
+      return AetherMenu(
+        width: 176,
+        adaptToMobileSheet: true,
+        items: [
+          const AetherMenuSectionHeader('视图模式'),
+          AetherMenuItem(
+            '导图视图',
+            icon: AetherIcons.hub,
+            checked: effectiveMode == WorkbenchViewMode.canvas,
+            onPressed: () =>
+                onViewModeChanged?.call(WorkbenchViewMode.canvas),
+          ),
+          if (canSplit)
+            AetherMenuItem(
+              '分栏视图',
+              icon: AetherIcons.splitscreen,
+              checked: effectiveMode == WorkbenchViewMode.split,
+              onPressed: () =>
+                  onViewModeChanged?.call(WorkbenchViewMode.split),
+            ),
+          AetherMenuItem(
+            '大纲视图',
+            icon: AetherIcons.viewList,
+            checked: effectiveMode == WorkbenchViewMode.outline,
+            onPressed: () =>
+                onViewModeChanged?.call(WorkbenchViewMode.outline),
+          ),
+        ],
+        trigger: (_, open) => WorkbenchToolbarIconButton(
+          key: const ValueKey('view_mode_switcher'),
+          icon: modeIcon,
+          semanticLabel: '切换视图模式（当前：$modeLabel）',
+          tooltip: '视图模式：$modeLabel',
+          selected: effectiveMode != WorkbenchViewMode.canvas,
+          onPressed: open,
+        ),
+      );
+    }
+    return Row(
+      key: const ValueKey('view_mode_switcher'),
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        WorkbenchToolbarIconButton(
+          key: const ValueKey('view_mode_canvas_btn'),
+          icon: AetherIcons.hub,
+          semanticLabel: '导图视图',
+          tooltip: '导图视图',
+          selected: effectiveMode == WorkbenchViewMode.canvas,
+          onPressed: () =>
+              onViewModeChanged?.call(WorkbenchViewMode.canvas),
+        ),
+        if (canSplit)
+          WorkbenchToolbarIconButton(
+            key: const ValueKey('view_mode_split_btn'),
+            icon: AetherIcons.splitscreen,
+            semanticLabel: '分栏视图',
+            tooltip: '分栏视图（大纲 + 导图）',
+            selected: effectiveMode == WorkbenchViewMode.split,
+            onPressed: () =>
+                onViewModeChanged?.call(WorkbenchViewMode.split),
+          ),
+        WorkbenchToolbarIconButton(
+          key: const ValueKey('view_mode_outline_btn'),
+          icon: AetherIcons.viewList,
+          semanticLabel: '大纲视图',
+          tooltip: '全屏大纲视图',
+          selected: effectiveMode == WorkbenchViewMode.outline,
+          onPressed: () =>
+              onViewModeChanged?.call(WorkbenchViewMode.outline),
+        ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1522,11 +1620,44 @@ class WorkbenchCenterToolbarPill extends StatelessWidget {
             onPressed: onSearch,
           ),
         ],
+        if (onViewModeChanged != null && !isCompactLayout) ...[
+          WorkbenchToolbarDivider(
+            horizontalPadding: compactViewModeSwitcher ? 2 : 5,
+          ),
+          _buildViewModeSwitcher(),
+        ],
         if (isCompactLayout)
           AetherMenu(
             width: 216,
             adaptToMobileSheet: true,
             items: [
+              if (onViewModeChanged != null) ...[
+                const AetherMenuSectionHeader('视图模式'),
+                AetherMenuItem(
+                  '导图视图',
+                  icon: AetherIcons.hub,
+                  checked: (!canSplit && viewMode == WorkbenchViewMode.split) ||
+                      viewMode == WorkbenchViewMode.canvas,
+                  onPressed: () =>
+                      onViewModeChanged?.call(WorkbenchViewMode.canvas),
+                ),
+                if (canSplit)
+                  AetherMenuItem(
+                    '分栏视图',
+                    icon: AetherIcons.splitscreen,
+                    checked: viewMode == WorkbenchViewMode.split,
+                    onPressed: () =>
+                        onViewModeChanged?.call(WorkbenchViewMode.split),
+                  ),
+                AetherMenuItem(
+                  '大纲视图',
+                  icon: AetherIcons.viewList,
+                  checked: viewMode == WorkbenchViewMode.outline,
+                  onPressed: () =>
+                      onViewModeChanged?.call(WorkbenchViewMode.outline),
+                ),
+                const AetherMenuSeparator(),
+              ],
               AetherMenuItem(
                 '新建同级主题',
                 icon: AetherIcons.add,
