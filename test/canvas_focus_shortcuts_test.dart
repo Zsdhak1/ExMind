@@ -254,4 +254,86 @@ void main() {
       expect(reloaded.singleCharTypeToEditEnabled, isTrue);
     },
   );
+
+  testWidgets(
+    'clicking a task node releases focus from an inner MindMapCanvas button so Space toggles task completion',
+    (WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final ctrl = await _pumpWorkbench(tester);
+      final rootId = ctrl.activeProject!.rootNodeId;
+      final childId = ctrl.addChildNode(rootId, startEdit: false)!;
+      ctrl.renameNode(childId, '画布内焦点测试任务');
+      ctrl.toggleTask(childId);
+      ctrl.selectNode(childId);
+      await tester.pumpAndSettle();
+
+      // Focus an inner focusable button inside MindMapCanvas (e.g. node quick bar button).
+      final innerFocus = tester
+          .widgetList<Focus>(
+            find.descendant(
+              of: find.byKey(const ValueKey('node_quick_bar_layer')),
+              matching: find.byType(Focus),
+            ),
+          )
+          .firstWhere((f) => f.focusNode != null && f.focusNode!.canRequestFocus)
+          .focusNode!;
+      innerFocus.requestFocus();
+      await tester.pumpAndSettle();
+      expect(innerFocus.hasPrimaryFocus, isTrue);
+
+      final taskCard = find.ancestor(
+        of: find.text('画布内焦点测试任务'),
+        matching: find.byType(NodeCard),
+      );
+      expect(taskCard, findsOneWidget);
+      await tester.tap(taskCard);
+      await tester.pumpAndSettle();
+      expect(innerFocus.hasPrimaryFocus, isFalse);
+
+      await _sendCombo(tester, LogicalKeyboardKey.space, character: ' ');
+      expect(ctrl.activeProject!.nodes[childId]!.isDone, isTrue);
+    },
+  );
+
+  testWidgets(
+    '根节点与自由节点在思维导图及组织结构图下按方向键导航不抛出不可变列表异常',
+    (WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final ctrl = await _pumpWorkbench(tester);
+      final rootId = ctrl.activeProject!.rootNodeId;
+      final floatingId = ctrl.addFloatingNodeAt(const Offset(0, -180))!;
+      await tester.pumpAndSettle();
+
+      // 1) 思维导图模式：根节点与自由节点按 ↑ / ↓
+      ctrl.selectNode(rootId);
+      await tester.pumpAndSettle();
+      await _sendCombo(tester, LogicalKeyboardKey.arrowUp);
+      await _sendCombo(tester, LogicalKeyboardKey.arrowDown);
+      expect(tester.takeException(), isNull);
+
+      ctrl.selectNode(floatingId);
+      await tester.pumpAndSettle();
+      await _sendCombo(tester, LogicalKeyboardKey.arrowUp);
+      await _sendCombo(tester, LogicalKeyboardKey.arrowDown);
+      expect(tester.takeException(), isNull);
+
+      // 2) 组织结构图模式：根节点与自由节点按 ← / →
+      ctrl.updateCanvasStyle(
+        (s) => s.copyWith(structure: MapStructure.orgChart),
+      );
+      await tester.pumpAndSettle();
+
+      ctrl.selectNode(rootId);
+      await tester.pumpAndSettle();
+      await _sendCombo(tester, LogicalKeyboardKey.arrowLeft);
+      await _sendCombo(tester, LogicalKeyboardKey.arrowRight);
+      expect(tester.takeException(), isNull);
+
+      ctrl.selectNode(floatingId);
+      await tester.pumpAndSettle();
+      await _sendCombo(tester, LogicalKeyboardKey.arrowLeft);
+      await _sendCombo(tester, LogicalKeyboardKey.arrowRight);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

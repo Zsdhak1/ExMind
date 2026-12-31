@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 import '../models/mind_map_project.dart';
 import '../models/project_index.dart';
 import '../state/mind_map_controller.dart';
@@ -74,41 +76,108 @@ class _CachedProjectSearch {
     required this.projectName,
     required this.summaryName,
     required this.updatedAt,
+    required this.revision,
     required this.nodes,
+    this.sourceProject,
   });
 
   final String projectId;
   final String projectName;
   final String summaryName;
   final DateTime updatedAt;
+  final int revision;
   final List<_CachedSearchNode> nodes;
+  final MindMapProject? sourceProject;
+}
+
+class _ControllerSearchCache {
+  final Map<String, _CachedProjectSearch> entries =
+      <String, _CachedProjectSearch>{};
+  _CachedProjectSearch? activeEntry;
+  int totalNodes = 0;
 }
 
 class GlobalSearchService {
   static final _spaces = RegExp(r'\s+');
   static const int _maxConcurrentLoads = 5;
+  static const int _maxCachedProjects = 48;
+  static const int _maxCachedNodes = 60000;
 
-  static final Expando<Map<String, _CachedProjectSearch>> _cacheByController =
-      Expando<Map<String, _CachedProjectSearch>>('globalSearchCache');
+  static final Expando<_ControllerSearchCache> _cacheByController =
+      Expando<_ControllerSearchCache>('globalSearchCache');
 
-  static Map<String, _CachedProjectSearch> _cacheFor(
-    MindMapController controller,
-  ) {
-    return _cacheByController[controller] ??=
-        <String, _CachedProjectSearch>{};
+  @visibleForTesting
+  static int debugActiveBuildCount = 0;
+
+  @visibleForTesting
+  static int debugCachedEntryCount(MindMapController controller) =>
+      _cacheByController[controller]?.entries.length ?? 0;
+
+  @visibleForTesting
+  static bool debugHasActiveEntry(MindMapController controller) =>
+      _cacheByController[controller]?.activeEntry != null;
+
+  @visibleForTesting
+  static List<String> debugCachedProjectIds(MindMapController controller) =>
+      _cacheByController[controller]?.entries.keys.toList(growable: false) ??
+      const <String>[];
+
+  static _ControllerSearchCache _cacheFor(MindMapController controller) {
+    return _cacheByController[controller] ??= _ControllerSearchCache();
   }
 
-  /// 移除指定非活动项目的搜索缓存（如快照恢复或删除项目时）。
+  static void _removeEntry(_ControllerSearchCache cache, String projectId) {
+    final removed = cache.entries.remove(projectId);
+    if (removed != null) {
+      cache.totalNodes -= removed.nodes.length;
+    }
+  }
+
+  static void _touchEntry(
+    _ControllerSearchCache cache,
+    String projectId,
+    _CachedProjectSearch entry,
+  ) {
+    cache.entries.remove(projectId);
+    cache.entries[projectId] = entry;
+  }
+
+  static void _putEntry(
+    _ControllerSearchCache cache,
+    String projectId,
+    _CachedProjectSearch entry,
+  ) {
+    _removeEntry(cache, projectId);
+    cache.entries[projectId] = entry;
+    cache.totalNodes += entry.nodes.length;
+    while (cache.entries.length > _maxCachedProjects ||
+        cache.totalNodes > _maxCachedNodes) {
+      if (cache.entries.isEmpty) break;
+      final oldestKey = cache.entries.keys.first;
+      _removeEntry(cache, oldestKey);
+    }
+  }
+
+  /// 移除指定项目的搜索缓存（如快照恢复、重命名、拉取更新或删除项目时）。
   static void invalidateProjectCache(
     MindMapController controller,
     String projectId,
   ) {
-    _cacheByController[controller]?.remove(projectId);
+    final cache = _cacheByController[controller];
+    if (cache == null) return;
+    _removeEntry(cache, projectId);
+    if (cache.activeEntry?.projectId == projectId) {
+      cache.activeEntry = null;
+    }
   }
 
   /// 清空指定控制器的全部搜索缓存（如重载工作区或释放控制器时）。
   static void clearCache(MindMapController controller) {
-    _cacheByController[controller]?.clear();
+    final cache = _cacheByController[controller];
+    if (cache == null) return;
+    cache.entries.clear();
+    cache.totalNodes = 0;
+    cache.activeEntry = null;
   }
 
   static String _normalize(String? value) {
@@ -120,6 +189,8 @@ class GlobalSearchService {
     MindMapProject project, {
     required DateTime updatedAt,
     required String summaryName,
+    required int revision,
+    MindMapProject? sourceProject,
   }) {
     final entries = <_CachedSearchNode>[];
     for (final sheet in project.resolvedSheets) {
@@ -194,7 +265,9 @@ class GlobalSearchService {
       projectName: project.name,
       summaryName: summaryName,
       updatedAt: updatedAt,
+      revision: revision,
       nodes: entries,
+      sourceProject: sourceProject,
     );
   }
 
@@ -308,7 +381,15 @@ class GlobalSearchService {
     final cache = _cacheFor(controller);
 
     final validIds = <String>{for (final s in summaries) s.id};
-    cache.removeWhere((projectId, _) => !validIds.contains(projectId));
+    final staleKeys = cache.entries.keys
+        .where((projectId) => !validIds.contains(projectId))
+        .toList(growable: false);
+    for (final key in staleKeys) {
+      _removeEntry(cache, key);
+    }
+    if (active == null || !validIds.contains(active.id)) {
+      cache.activeEntry = null;
+    }
 
     final hits = <GlobalSearchHit>[];
     final coldMisses = <ProjectSummary>[];
@@ -316,12 +397,28 @@ class GlobalSearchService {
     for (final summary in summaries) {
       if (cancelled()) return const [];
       if (summary.id == active?.id && active != null) {
-        cache.remove(summary.id);
-        final liveIndex = _buildProjectIndex(
-          active,
-          updatedAt: active.updatedAt,
-          summaryName: summary.name,
-        );
+        _removeEntry(cache, summary.id);
+        final cachedActive = cache.activeEntry;
+        final _CachedProjectSearch liveIndex;
+        if (cachedActive != null &&
+            identical(cachedActive.sourceProject, active) &&
+            cachedActive.projectId == active.id &&
+            cachedActive.summaryName == summary.name) {
+          liveIndex = cachedActive;
+        } else {
+          liveIndex = _buildProjectIndex(
+            active,
+            updatedAt: active.updatedAt,
+            summaryName: summary.name,
+            revision: controller.projectRevisionOf(active.id),
+            sourceProject: active,
+          );
+          cache.activeEntry = liveIndex;
+          assert(() {
+            debugActiveBuildCount++;
+            return true;
+          }());
+        }
         _searchProjectIndex(
           liveIndex,
           pattern: pattern,
@@ -331,10 +428,13 @@ class GlobalSearchService {
         );
         continue;
       }
-      final cached = cache[summary.id];
+      final currentRev = controller.projectRevisionOf(summary.id);
+      final cached = cache.entries[summary.id];
       if (cached != null &&
           cached.updatedAt == summary.updatedAt &&
-          cached.summaryName == summary.name) {
+          cached.summaryName == summary.name &&
+          cached.revision == currentRev) {
+        _touchEntry(cache, summary.id, cached);
         _searchProjectIndex(
           cached,
           pattern: pattern,
@@ -362,6 +462,7 @@ class GlobalSearchService {
             final i = nextIndex++;
             if (i >= coldMisses.length) break;
             final summary = coldMisses[i];
+            final revisionBefore = controller.projectRevisionOf(summary.id);
             final project = await controller.loadProjectSnapshot(
               summary.id,
               cachePreview: false,
@@ -372,17 +473,19 @@ class GlobalSearchService {
               project,
               updatedAt: summary.updatedAt,
               summaryName: summary.name,
+              revision: revisionBefore,
             );
+            final latestSummary = controller.findProjectSummary(summary.id);
+            final revisionAfter = controller.projectRevisionOf(summary.id);
             final stillCurrentNonActive =
                 controller.activeProject?.id != summary.id &&
-                controller.projects.any(
-                  (p) =>
-                      p.id == summary.id &&
-                      p.updatedAt == summary.updatedAt &&
-                      p.name == summary.name,
-                );
+                latestSummary != null &&
+                latestSummary.isActive &&
+                latestSummary.updatedAt == summary.updatedAt &&
+                latestSummary.name == summary.name &&
+                revisionAfter == revisionBefore;
             if (stillCurrentNonActive) {
-              cache[summary.id] = index;
+              _putEntry(cache, summary.id, index);
             }
             loadedIndexes[i] = index;
           }

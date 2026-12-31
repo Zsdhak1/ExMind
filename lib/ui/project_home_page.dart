@@ -12,6 +12,7 @@ import 'exmind_brand_mark.dart';
 import 'exmind_dialog.dart';
 import 'exmind_tooltip.dart';
 import 'project_preview_painter.dart';
+import 'workbench_chrome.dart';
 
 /// 主页左侧导航分类。
 enum ProjectHomeSection {
@@ -138,20 +139,7 @@ class _ProjectHomePageState extends State<ProjectHomePage> {
     final gh = ctrl.githubSyncConfig;
     final cloudConnected = gh.enabled && gh.isConfigured;
     if (cloudConnected) {
-      try {
-        final count = await ctrl.pullProjectsFromGitHub();
-        if (!mounted) return;
-        AetherToastManager.of(context).show(
-          count > 0 ? '已从 GitHub 同步 $count 个项目' : '云端导图已是最新状态',
-          tone: AetherFeedbackTone.success,
-        );
-      } catch (e) {
-        if (!mounted) return;
-        AetherToastManager.of(context).show(
-          '云端同步失败：$e',
-          tone: AetherFeedbackTone.danger,
-        );
-      }
+      await pullGitHubProjectsWithToast(context, ctrl);
       return;
     }
     await Future<void>.delayed(const Duration(milliseconds: 220));

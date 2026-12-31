@@ -12,8 +12,10 @@ import 'package:exmind/state/mind_map_controller.dart';
 import 'package:exmind/storage/storage_repository.dart';
 import 'package:exmind/theme/app_theme.dart';
 import 'package:exmind/ui/node_inspector.dart';
+import 'package:exmind/ui/settings_page.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class _MemoryStorage implements ProjectStorageRepository {
   ProjectIndex _index = ProjectIndex();
@@ -708,6 +710,159 @@ void main() {
       // 推进 Toast 计时器避免残留 Timer
       await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'AI 面板切换上下文范围与抓取网页开关会持久化并在重启后恢复',
+    (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      await tester.binding.setSurfaceSize(const Size(1280, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final storage = _MemoryStorage();
+      final project = MindMapProject.createEmpty(id: 'p_persist', name: '持久化测试');
+      final root = project.nodes['root']!.copyWith(
+        kind: NodeKind.link,
+        payload: NodePayload(linkUrl: 'https://example.com/spec'),
+      );
+      storage.seedProject(
+        project.copyWith(
+          nodes: <String, MindNode>{...project.nodes, 'root': root},
+        ),
+      );
+
+      final ctrl = MindMapController(
+        storage: storage,
+        aiService: _FakeEnhancedAiService(),
+        persistAppearance: true,
+        enableLocalBridge: false,
+      );
+      await tester.runAsync(() => ctrl.initialize());
+      ctrl.updateAiConfig(_multiProviderConfig());
+      addTearDown(ctrl.dispose);
+
+      await tester.pumpWidget(
+        _wrapNarrowInspector(controller: ctrl, sidebarWidth: 320),
+      );
+      await tester.pumpAndSettle();
+
+      // 在 AI 面板中切换上下文范围与抓取网页开关
+      await tester.tap(find.text('当前分支'));
+      await tester.pumpAndSettle();
+      expect(ctrl.aiContextScope, AiContextScope.branchSubtree);
+
+      final fetchToggle = find.byKey(const ValueKey('ai_fetch_web_links_toggle'));
+      expect(fetchToggle, findsOneWidget);
+      await tester.tap(fetchToggle);
+      await tester.pumpAndSettle();
+      expect(ctrl.aiFetchWebLinks, isTrue);
+
+      // 推进防抖计时器完成 SharedPreferences 写入
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.runAsync(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+
+      final reloaded = MindMapController(
+        storage: storage,
+        aiService: _FakeEnhancedAiService(),
+        persistAppearance: true,
+        enableLocalBridge: false,
+      );
+      await tester.runAsync(() => reloaded.initialize());
+      addTearDown(reloaded.dispose);
+
+      expect(reloaded.aiContextScope, AiContextScope.branchSubtree);
+      expect(reloaded.aiFetchWebLinks, isTrue);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'SettingsPage 温度滑块支持 0.0-1.5（15 档）且 AI 修改写入方式可切换',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final storage = _MemoryStorage();
+      storage.seedProject(
+        MindMapProject.createEmpty(id: 'p_settings', name: '设置测试'),
+      );
+      final ctrl = MindMapController(
+        storage: storage,
+        aiService: _FakeEnhancedAiService(),
+        persistAppearance: false,
+        enableLocalBridge: false,
+      );
+      await ctrl.initialize();
+      ctrl.updateAiConfig(_multiProviderConfig().copyWith(temperature: 1.4));
+      addTearDown(ctrl.dispose);
+
+      final aether = AppTheme.aetherData(brightness: Brightness.light);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.enhanceMaterialTheme(aether.toThemeData()),
+          home: AetherTheme(
+            data: aether,
+            child: AetherOverlayHost(
+              child: AetherToastManager(
+                child: Scaffold(
+                  body: Center(
+                    child: SizedBox(
+                      width: 880,
+                      height: 760,
+                      child: SettingsPage(
+                        controller: ctrl,
+                        focusAiSection: true,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final sliderFinder =
+          find.byKey(const ValueKey('settings_ai_temperature_slider'));
+      await tester.ensureVisible(sliderFinder);
+      await tester.pumpAndSettle();
+
+      final slider = tester.widget<AetherSlider>(sliderFinder);
+      expect(slider.min, 0.0);
+      expect(slider.max, 1.5);
+      expect(slider.divisions, 15);
+      expect(slider.value, closeTo(1.4, 1e-6));
+      expect(find.text('1.4'), findsOneWidget);
+
+      // 触发 onChanged 设置到上限 1.5，验证展示与控制器更新无越界错误
+      slider.onChanged!(1.5);
+      await tester.pumpAndSettle();
+      expect(ctrl.aiConfig.temperature, closeTo(1.5, 1e-6));
+      expect(find.text('1.5'), findsOneWidget);
+
+      // 切换 AI 修改写入方式为直接写入
+      final modeFinder =
+          find.byKey(const ValueKey('settings_ai_edit_confirmation_mode'));
+      await tester.ensureVisible(modeFinder);
+      await tester.pumpAndSettle();
+      expect(
+        ctrl.aiConfig.editConfirmationMode,
+        AiEditConfirmationMode.reviewBeforeApply,
+      );
+
+      await tester.tap(
+        find.descendant(of: modeFinder, matching: find.text('直接写入')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        ctrl.aiConfig.editConfirmationMode,
+        AiEditConfirmationMode.directApplyWithUndo,
+      );
       expect(tester.takeException(), isNull);
     },
   );

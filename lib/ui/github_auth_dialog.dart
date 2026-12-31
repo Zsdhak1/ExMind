@@ -833,6 +833,16 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody>
                         color: colors.onSurfaceVariant,
                       ),
                     ),
+                    SelectableText(
+                      _nativeSession!.verificationUri.toString(),
+                      key: const ValueKey('gh_native_oauth_verification_url'),
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontFamily: 'Cascadia Mono',
+                        fontFamilyFallback: const ['Consolas', 'monospace'],
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
                   ] else
                     Text(
                       _statusText ?? '正在准备授权会话...',
@@ -853,12 +863,15 @@ class _GitHubAuthDialogBodyState extends State<_GitHubAuthDialogBody>
                           leadingIcon: AetherIcons.openInNew,
                           variant: AetherButtonVariant.filled,
                           size: AetherControlSize.small,
-                          onPressed: () {
-                            unawaited(
-                              _helper.openUrlInBrowser(
-                                _nativeSession!.verificationUri,
-                              ),
-                            );
+                          onPressed: () async {
+                            final uri = _nativeSession!.verificationUri;
+                            final opened = await _helper.openUrlInBrowser(uri);
+                            if (!opened && mounted) {
+                              setState(() {
+                                _errorText =
+                                    '无法打开系统浏览器，请手动访问 ${uri.toString()} 或改用 Token 登录';
+                              });
+                            }
                           },
                         ),
                       if (_nativeSession != null)

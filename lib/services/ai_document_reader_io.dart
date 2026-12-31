@@ -4,7 +4,6 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:http/http.dart' as http;
 import 'package:pdfrx/pdfrx.dart';
 
 import 'ai_document_reader_service.dart';
@@ -556,9 +555,6 @@ class IoAiDocumentReaderService implements AiDocumentReaderService {
   static bool isBlockedAddress(InternetAddress addr) =>
       isBlockedInternetAddress(addr);
 
-  static Future<String?> _validateTargetUri(Uri uri) =>
-      SsrfGuard.validateOutboundUri(uri);
-
   @override
   Future<AiExtractedSource> readWebLinkText({
     required String sourceId,
@@ -582,76 +578,50 @@ class IoAiDocumentReaderService implements AiDocumentReaderService {
       );
     }
 
-    const redirectCodes = <int>{301, 302, 303, 307, 308};
     const maxRedirects = 3;
-    final client = http.Client();
     var currentUri = initialUri;
     try {
-      http.StreamedResponse? response;
-      for (var hop = 0; hop <= maxRedirects; hop++) {
-        final blockedReason = await _validateTargetUri(currentUri);
-        if (blockedReason != null) {
-          return AiExtractedSource(
-            id: sourceId,
-            nodeId: nodeId,
-            label: currentUri.host.isEmpty ? trimmed : currentUri.host,
-            kind: 'link',
-            status: AiReadSourceStatus.error,
-            note: blockedReason,
-          );
-        }
-
-        final request = http.Request('GET', currentUri)
-          ..followRedirects = false
-          ..headers['Accept'] =
-              'text/html,text/plain,application/json;q=0.9,*/*;q=0.5';
-        final currentRes =
-            await client.send(request).timeout(const Duration(seconds: 8));
-        if (redirectCodes.contains(currentRes.statusCode)) {
-          unawaited(
-            currentRes.stream
-                .listen((_) {}, onError: (_) {}, cancelOnError: true)
-                .cancel(),
-          );
-          if (hop >= maxRedirects) {
-            return AiExtractedSource(
-              id: sourceId,
-              nodeId: nodeId,
-              label: currentUri.host,
-              kind: 'link',
-              status: AiReadSourceStatus.error,
-              note: '网页重定向次数过多（超过 $maxRedirects 次）',
-            );
-          }
-          final location = currentRes.headers['location']?.trim();
-          if (location == null || location.isEmpty) {
-            return AiExtractedSource(
-              id: sourceId,
-              nodeId: nodeId,
-              label: currentUri.host,
-              kind: 'link',
-              status: AiReadSourceStatus.error,
-              note: '网页重定向缺少 Location 目标地址',
-            );
-          }
-          try {
-            currentUri = currentUri.resolve(location);
-          } on FormatException {
-            return AiExtractedSource(
-              id: sourceId,
-              nodeId: nodeId,
-              label: currentUri.host,
-              kind: 'link',
-              status: AiReadSourceStatus.error,
-              note: '网页重定向目标地址格式不正确',
-            );
-          }
-          continue;
-        }
-        response = currentRes;
-        break;
+      final guarded = await SsrfGuard.sendGetWithRedirectGuard(
+        initialUri: initialUri,
+        headers: const <String, String>{
+          'Accept': 'text/html,text/plain,application/json;q=0.9,*/*;q=0.5',
+        },
+        timeout: const Duration(seconds: 8),
+        maxRedirects: maxRedirects,
+      );
+      currentUri = guarded.finalUri;
+      if (guarded.blockedReason != null) {
+        return AiExtractedSource(
+          id: sourceId,
+          nodeId: nodeId,
+          label: currentUri.host.isEmpty ? trimmed : currentUri.host,
+          kind: 'link',
+          status: AiReadSourceStatus.error,
+          note: guarded.blockedReason,
+        );
+      }
+      if (guarded.tooManyRedirects) {
+        return AiExtractedSource(
+          id: sourceId,
+          nodeId: nodeId,
+          label: currentUri.host,
+          kind: 'link',
+          status: AiReadSourceStatus.error,
+          note: '网页重定向次数过多（超过 $maxRedirects 次）',
+        );
+      }
+      if (guarded.errorMessage != null) {
+        return AiExtractedSource(
+          id: sourceId,
+          nodeId: nodeId,
+          label: currentUri.host,
+          kind: 'link',
+          status: AiReadSourceStatus.error,
+          note: guarded.errorMessage,
+        );
       }
 
+      final response = guarded.response;
       if (response == null) {
         return AiExtractedSource(
           id: sourceId,
@@ -664,11 +634,7 @@ class IoAiDocumentReaderService implements AiDocumentReaderService {
       }
 
       if (response.statusCode < 200 || response.statusCode >= 300) {
-        unawaited(
-          response.stream
-              .listen((_) {}, onError: (_) {}, cancelOnError: true)
-              .cancel(),
-        );
+        SsrfGuard.discardStream(response.stream);
         return AiExtractedSource(
           id: sourceId,
           nodeId: nodeId,
@@ -735,8 +701,6 @@ class IoAiDocumentReaderService implements AiDocumentReaderService {
         status: AiReadSourceStatus.error,
         note: '读取网页失败：$e',
       );
-    } finally {
-      client.close();
     }
   }
 

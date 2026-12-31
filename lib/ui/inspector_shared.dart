@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:aether_ui/aether_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../theme/contrast_colors.dart';
 import 'exmind_tooltip.dart';
 
 /// 检查器内可折叠分组容器。
@@ -495,8 +496,14 @@ class InspectorCustomPropsSection extends StatelessWidget {
                                   fontSize: 12.5,
                                   fontWeight: FontWeight.w500,
                                   color: entries[i].value.isEmpty
-                                      ? colors.onSurfaceVariant
-                                          .withValues(alpha: 0.65)
+                                      ? ExMindContrast.mutedText(
+                                          base: colors.onSurfaceVariant,
+                                          surface:
+                                              Theme.of(context).brightness ==
+                                                      Brightness.dark
+                                                  ? colors.surfaceContainer
+                                                  : colors.surface,
+                                        )
                                       : colors.onSurface,
                                   fontFeatures: const [
                                     FontFeature.tabularFigures(),

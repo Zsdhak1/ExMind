@@ -1,25 +1,25 @@
 import 'dart:async';
 
 import 'package:aether_ui/aether_ui.dart';
-import 'package:aether_ui/surface_lab.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/ai_config.dart';
-import '../models/mind_node.dart';
 import '../services/app_release_update_service.dart';
+import '../services/desktop_tray_service.dart';
 import '../services/github_oauth_helper.dart';
 import '../services/github_sync_service.dart';
 import '../services/harness_bridge_service.dart';
+import '../services/telemetry_service.dart';
 import '../services/web_update_service.dart';
 import '../state/mind_map_controller.dart';
 import '../theme/app_theme.dart';
+import '../theme/surface_tuning.dart';
 import 'app_update_dialog.dart';
 import 'exmind_tooltip.dart';
 import 'github_auth_dialog.dart';
 import 'harness_self_setup_card.dart';
-import 'surface_tuning_panel.dart';
 import 'sync_conflict_audit_dialog.dart';
 import 'workbench_chrome.dart';
 
@@ -122,7 +122,7 @@ class _SettingsPageState extends State<SettingsPage> {
       category: SettingsCategory.surface,
       group: '界面',
       label: '光影与手感',
-      subtitle: '控件光影材质、阻尼回弹与交互预览',
+      subtitle: '控件光影风格、阻尼手感与画布协作动效',
       icon: AetherIcons.layers,
       keyName: 'settings_nav_surface',
     ),
@@ -155,10 +155,7 @@ class _SettingsPageState extends State<SettingsPage> {
   late SettingsCategory _selectedCategory;
   final ScrollController _contentScrollController = ScrollController();
 
-  int _previewSegment = 1;
   int _mcpConfigTab = 0;
-  bool _previewSwitch = true;
-  double _previewSlider = .4;
   bool _testingAi = false;
   String? _aiTestResult;
   bool _aiTestSuccess = false;
@@ -171,10 +168,8 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _testingGitHub = false;
   String? _githubTestResult;
   bool _githubTestSuccess = false;
+  late bool _ghManualConfigExpanded;
 
-  final TextEditingController _previewField = TextEditingController(
-    text: 'ExMind 工作台',
-  );
   late final TextEditingController _aiProviderNameField;
   late final TextEditingController _aiBaseUrlField;
   late final TextEditingController _aiApiKeyField;
@@ -212,6 +207,7 @@ class _SettingsPageState extends State<SettingsPage> {
       text: widget.controller.mcpConfiguredPort.toString(),
     );
     final gh = widget.controller.githubSyncConfig;
+    _ghManualConfigExpanded = !(gh.hasAccount && gh.authMethod == 'oauth');
     _ghOwnerField = TextEditingController(text: gh.owner);
     _ghRepoField = TextEditingController(text: gh.repo);
     _ghBranchField = TextEditingController(text: gh.branch);
@@ -221,6 +217,10 @@ class _SettingsPageState extends State<SettingsPage> {
       (widget.appUpdateService ?? AppReleaseUpdateService.instance)
           .loadPreferences(),
     );
+    if (DesktopTrayService.instance.isSupported) {
+      unawaited(DesktopTrayService.instance.refreshLaunchAtStartup());
+      unawaited(DesktopTrayService.instance.refreshMemoryUsage());
+    }
   }
 
   @override
@@ -229,16 +229,20 @@ class _SettingsPageState extends State<SettingsPage> {
     if (widget.focusCloudSyncSection && !oldWidget.focusCloudSyncSection) {
       _selectCategory(SettingsCategory.cloudSync);
     } else if (widget.focusMcpSection && !oldWidget.focusMcpSection) {
-      _selectCategory(SettingsCategory.localMcp);
+      _selectCategory(
+        _normalizeCategory(SettingsCategory.localMcp, widget.controller),
+      );
     } else if (widget.focusAiSection && !oldWidget.focusAiSection) {
       _selectCategory(SettingsCategory.aiModel);
+    } else if (_selectedCategory == SettingsCategory.localMcp &&
+        !widget.controller.supportsLocalMcpServer) {
+      _selectCategory(SettingsCategory.appearance);
     }
   }
 
   @override
   void dispose() {
     _contentScrollController.dispose();
-    _previewField.dispose();
     _aiProviderNameField.dispose();
     _aiBaseUrlField.dispose();
     _aiApiKeyField.dispose();
@@ -323,7 +327,11 @@ class _SettingsPageState extends State<SettingsPage> {
     );
     if (!mounted || summary == null) return;
     _refreshGitHubFieldsFromConfig();
+    final updatedGh = widget.controller.githubSyncConfig;
     setState(() {
+      if (updatedGh.hasAccount && updatedGh.authMethod == 'oauth') {
+        _ghManualConfigExpanded = false;
+      }
       _githubTestSuccess = true;
       _githubTestResult = summary.repoCreated
           ? '已登录 @${summary.accountLogin} 并自动创建私有库 ${summary.repoFullName}'
@@ -337,20 +345,41 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
+  List<_SettingsNavItem> _visibleNavItems(MindMapController ctrl) {
+    if (ctrl.supportsLocalMcpServer) return _navItems;
+    return _navItems
+        .where((item) => item.category != SettingsCategory.localMcp)
+        .toList(growable: false);
+  }
+
+  SettingsCategory _normalizeCategory(
+    SettingsCategory category,
+    MindMapController ctrl,
+  ) {
+    if (category == SettingsCategory.localMcp &&
+        !ctrl.supportsLocalMcpServer) {
+      return SettingsCategory.appearance;
+    }
+    return category;
+  }
+
   SettingsCategory _resolveInitialCategory({
     required bool focusAi,
     required bool focusMcp,
     required bool focusCloudSync,
   }) {
     if (focusCloudSync) return SettingsCategory.cloudSync;
-    if (focusMcp) return SettingsCategory.localMcp;
+    if (focusMcp) {
+      return _normalizeCategory(SettingsCategory.localMcp, widget.controller);
+    }
     if (focusAi) return SettingsCategory.aiModel;
     return SettingsCategory.appearance;
   }
 
   void _selectCategory(SettingsCategory category) {
-    if (_selectedCategory == category) return;
-    setState(() => _selectedCategory = category);
+    final resolved = _normalizeCategory(category, widget.controller);
+    if (_selectedCategory == resolved) return;
+    setState(() => _selectedCategory = resolved);
     if (_contentScrollController.hasClients) {
       _contentScrollController.jumpTo(0);
     }
@@ -379,44 +408,6 @@ class _SettingsPageState extends State<SettingsPage> {
     if (!toastCtx.mounted) return;
     AetherToastManager.of(toastCtx).show(
       '已复制接入配置到剪贴板',
-      tone: AetherFeedbackTone.success,
-    );
-  }
-
-  void _simulateHarnessPush(BuildContext toastCtx) {
-    final ctrl = widget.controller;
-    final targetId = ctrl.selectedNodeId ?? ctrl.activeProject?.rootNodeId;
-    if (targetId == null) return;
-    ctrl.bindHarnessSession(
-      nodeId: targetId,
-      harnessName: 'Antigravity',
-      sessionId: 'demo-session-01',
-      sessionTitle: 'ExMind 阶段二联调对话',
-      status: 'running',
-      summary: '本地 MCP 联动模拟：正在联调核心模块与单元测试',
-      todos: const <HarnessTodoItem>[
-        HarnessTodoItem(
-          id: 't1',
-          title: '读取导图节点上下文与备注',
-          isDone: true,
-          status: 'done',
-        ),
-        HarnessTodoItem(
-          id: 't2',
-          title: '实时推送当前执行 TodoList',
-          isDone: false,
-          status: 'in_progress',
-        ),
-        HarnessTodoItem(
-          id: 't3',
-          title: '完成后回写摘要并勾选节点',
-          isDone: false,
-          status: 'pending',
-        ),
-      ],
-    );
-    AetherToastManager.of(toastCtx).show(
-      '已向当前节点推送模拟进度，关闭设置即可查看卡片状态',
       tone: AetherFeedbackTone.success,
     );
   }
@@ -884,8 +875,11 @@ class _SettingsPageState extends State<SettingsPage> {
         final scheme = colors.scheme;
         final isDark = scheme.brightness == Brightness.dark;
         final hairline = _hairlineColor(scheme, isDark);
-        final activeNav = _navItems.firstWhere(
-          (item) => item.category == _selectedCategory,
+        final visibleNavItems = _visibleNavItems(ctrl);
+        final effectiveCategory = _normalizeCategory(_selectedCategory, ctrl);
+        final activeNav = visibleNavItems.firstWhere(
+          (item) => item.category == effectiveCategory,
+          orElse: () => visibleNavItems.first,
         );
 
         return Material(
@@ -1010,7 +1004,7 @@ class _SettingsPageState extends State<SettingsPage> {
                             switchInCurve: Curves.easeOutCubic,
                             switchOutCurve: Curves.easeInCubic,
                             child: KeyedSubtree(
-                              key: ValueKey(_selectedCategory),
+                              key: ValueKey(effectiveCategory),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
@@ -1021,7 +1015,7 @@ class _SettingsPageState extends State<SettingsPage> {
                                     isDark,
                                   ),
                                   const SizedBox(height: 16),
-                                  switch (_selectedCategory) {
+                                  switch (effectiveCategory) {
                                     SettingsCategory.appearance =>
                                       _buildAppearanceSection(
                                         ctrl,
@@ -1081,6 +1075,8 @@ class _SettingsPageState extends State<SettingsPage> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           _buildMobileCategoryBar(
+                            items: visibleNavItems,
+                            selectedCategory: effectiveCategory,
                             ctrl: ctrl,
                             colors: colors,
                             scheme: scheme,
@@ -1110,6 +1106,8 @@ class _SettingsPageState extends State<SettingsPage> {
                               vertical: 12,
                             ),
                             children: _buildGroupedNavWidgets(
+                              items: visibleNavItems,
+                              selectedCategory: effectiveCategory,
                               ctrl: ctrl,
                               scheme: scheme,
                             ),
@@ -1130,6 +1128,8 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Widget _buildMobileCategoryBar({
+    required List<_SettingsNavItem> items,
+    required SettingsCategory selectedCategory,
     required MindMapController ctrl,
     required AetherColorPalette colors,
     required ColorScheme scheme,
@@ -1149,10 +1149,11 @@ class _SettingsPageState extends State<SettingsPage> {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         child: Row(
           children: [
-            for (var i = 0; i < _navItems.length; i++) ...[
+            for (var i = 0; i < items.length; i++) ...[
               if (i > 0) const SizedBox(width: 8),
               _buildMobileNavPill(
-                item: _navItems[i],
+                item: items[i],
+                selectedCategory: selectedCategory,
                 ctrl: ctrl,
                 colors: colors,
                 scheme: scheme,
@@ -1168,13 +1169,14 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _buildMobileNavPill({
     required _SettingsNavItem item,
+    required SettingsCategory selectedCategory,
     required MindMapController ctrl,
     required AetherColorPalette colors,
     required ColorScheme scheme,
     required bool isDark,
     required bool isTouch,
   }) {
-    final selected = _selectedCategory == item.category;
+    final selected = selectedCategory == item.category;
     final statusTone = _navStatusDotTone(item.category, ctrl);
     final bg = selected
         ? colors.primaryContainer
@@ -1240,13 +1242,15 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   List<Widget> _buildGroupedNavWidgets({
+    required List<_SettingsNavItem> items,
+    required SettingsCategory selectedCategory,
     required MindMapController ctrl,
     required ColorScheme scheme,
   }) {
     final widgets = <Widget>[];
     String? lastGroup;
 
-    for (final item in _navItems) {
+    for (final item in items) {
       if (item.group != lastGroup) {
         if (lastGroup != null) {
           widgets.add(const SizedBox(height: 16));
@@ -1270,7 +1274,7 @@ class _SettingsPageState extends State<SettingsPage> {
         lastGroup = item.group;
       }
 
-      final selected = _selectedCategory == item.category;
+      final selected = selectedCategory == item.category;
       final statusTone = _navStatusDotTone(item.category, ctrl);
 
       widgets.add(
@@ -1637,6 +1641,8 @@ class _SettingsPageState extends State<SettingsPage> {
     final startupViewWidth = compact ? 172.0 : 196.0;
     final scaleWidth = compact ? 200.0 : 240.0;
     final densityWidth = compact ? 176.0 : 204.0;
+    final wheelModeSegWidth = compact ? 164.0 : 188.0;
+    final blankDoubleClickSegWidth = compact ? 228.0 : 264.0;
 
     final themeControl = AetherSegmentedControl<ThemeMode>(
       size: AetherControlSize.small,
@@ -1683,16 +1689,60 @@ class _SettingsPageState extends State<SettingsPage> {
         ],
       ),
     );
+    final viewportWidth = MediaQuery.sizeOf(context).width;
+    final isCompactDensityViewport =
+        AppTheme.isCompactDensityViewport(viewportWidth);
+    final effectiveDensity = AppTheme.resolveEffectiveDensity(
+      ctrl.density,
+      viewportWidth: viewportWidth,
+    );
     final densityControl = AetherSegmentedControl<AetherDensity>(
+      key: const ValueKey('settings_density_segmented_control'),
       size: AetherControlSize.small,
-      value: ctrl.density,
+      value: isCompactDensityViewport ? effectiveDensity : ctrl.density,
       onChanged: ctrl.setDensity,
+      segments: isCompactDensityViewport
+          ? const [
+              AetherSegment(value: AetherDensity.compact, label: '紧凑'),
+              AetherSegment(value: AetherDensity.touch, label: '舒展'),
+            ]
+          : const [
+              AetherSegment(value: AetherDensity.compact, label: '紧凑'),
+              AetherSegment(value: AetherDensity.standard, label: '标准'),
+              AetherSegment(value: AetherDensity.touch, label: '舒展'),
+            ],
+    );
+    final wheelModeControl = AetherSegmentedControl<CanvasWheelMode>(
+      key: const ValueKey('canvas_wheel_mode_segmented'),
+      size: AetherControlSize.small,
+      value: ctrl.canvasWheelMode,
+      onChanged: ctrl.setCanvasWheelMode,
       segments: const [
-        AetherSegment(value: AetherDensity.compact, label: '紧凑'),
-        AetherSegment(value: AetherDensity.standard, label: '标准'),
-        AetherSegment(value: AetherDensity.touch, label: '舒展'),
+        AetherSegment(value: CanvasWheelMode.zoom, label: '缩放画布'),
+        AetherSegment(value: CanvasWheelMode.pan, label: '平移画布'),
       ],
     );
+    final blankDoubleClickControl =
+        AetherSegmentedControl<CanvasBlankDoubleClickAction>(
+          key: const ValueKey('canvas_blank_double_click_segmented'),
+          size: AetherControlSize.small,
+          value: ctrl.canvasBlankDoubleClickAction,
+          onChanged: ctrl.setCanvasBlankDoubleClickAction,
+          segments: const [
+            AetherSegment(
+              value: CanvasBlankDoubleClickAction.createFloatingNode,
+              label: '自由主题',
+            ),
+            AetherSegment(
+              value: CanvasBlankDoubleClickAction.fitToScreen,
+              label: '适应屏幕',
+            ),
+            AetherSegment(
+              value: CanvasBlankDoubleClickAction.none,
+              label: '无动作',
+            ),
+          ],
+        );
     final isTouch =
         AetherTheme.metricsOf(context).density == AetherDensity.touch;
     final swatchDim = isTouch ? 32.0 : 24.0;
@@ -1763,7 +1813,9 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
             _ResponsiveSettingItem(
               title: '界面密度',
-              subtitle: '调节控件高度与留白紧凑度',
+              subtitle: isCompactDensityViewport
+                  ? '窄屏默认采用舒展触控密度，可按需切换为紧凑'
+                  : '调节控件高度与留白紧凑度',
               icon: AetherIcons.densityMedium,
               trailing: SizedBox(width: densityWidth, child: densityControl),
               mobileControl: densityControl,
@@ -1805,6 +1857,28 @@ class _SettingsPageState extends State<SettingsPage> {
                 value: ctrl.singleCharTypeToEditEnabled,
                 onChanged: ctrl.setSingleCharTypeToEditEnabled,
               ),
+            ),
+            _ResponsiveSettingItem(
+              rowKey: const ValueKey('settings_canvas_wheel_mode_row'),
+              title: '滚轮默认行为',
+              subtitle: '平移模式下按住 Ctrl / Command + 滚轮缩放，Shift + 滚轮横向平移',
+              icon: AetherIcons.mouse,
+              trailing: SizedBox(
+                width: wheelModeSegWidth,
+                child: wheelModeControl,
+              ),
+              mobileControl: wheelModeControl,
+            ),
+            _ResponsiveSettingItem(
+              rowKey: const ValueKey('settings_canvas_blank_double_click_row'),
+              title: '双击空白画布',
+              subtitle: '自定义双击空白画布时的默认动作',
+              icon: AetherIcons.touchApp,
+              trailing: SizedBox(
+                width: blankDoubleClickSegWidth,
+                child: blankDoubleClickControl,
+              ),
+              mobileControl: blankDoubleClickControl,
             ),
           ],
         ),
@@ -2014,42 +2088,58 @@ class _SettingsPageState extends State<SettingsPage> {
                       trailing: versionActions,
                       mobileControl: versionActions,
                     ),
-                    _ResponsiveSettingItem(
-                      rowKey: const ValueKey('settings_beta_channel_row'),
-                      title: '接收测试版（Beta）更新',
-                      subtitle: kIsWeb
-                          ? '仅桌面端与 Android 客户端生效（网页版固定跟随线上部署）'
-                          : (nativeUpdater.includeBetaUpdates
-                              ? '已开启：检查并接收测试版（Beta）及更高正式版更新，随时可切回正式版'
-                              : '默认关闭，仅接收正式版（Stable）更新；开启后可提前体验包含不稳定改动的测试版'),
-                      icon: AetherIcons.autoAwesome,
-                      stackOnMobile: false,
-                      trailing: Builder(
-                        builder: (toastCtx) => AetherSwitch(
-                          key: const ValueKey('settings_beta_channel_switch'),
-                          value: nativeUpdater.includeBetaUpdates,
-                          onChanged: (kIsWeb || nativeUpdater.isInstalling)
-                              ? null
-                              : (enabled) async {
-                                  await nativeUpdater.setIncludeBetaUpdates(
-                                    enabled,
-                                    recheck: isNative,
-                                  );
-                                  if (!toastCtx.mounted) return;
-                                  try {
-                                    AetherToastManager.of(toastCtx).show(
-                                      enabled
-                                          ? '已切换至测试版（Beta）更新通道'
-                                          : (nativeUpdater
-                                                  .isCurrentVersionPrerelease
-                                              ? '已切回正式版通道；不支持自动降级，将等待不低于当前版本的正式版发布'
-                                              : '已切回正式版（Stable）更新通道'),
-                                      tone: AetherFeedbackTone.info,
+                    if (!kIsWeb)
+                      _ResponsiveSettingItem(
+                        rowKey: const ValueKey('settings_beta_channel_row'),
+                        title: '接收测试版（Beta）更新',
+                        subtitle: nativeUpdater.includeBetaUpdates
+                            ? '已开启：检查并接收测试版（Beta）及更高正式版更新，随时可切回正式版'
+                            : '默认关闭，仅接收正式版（Stable）更新；开启后可提前体验包含不稳定改动的测试版',
+                        icon: AetherIcons.autoAwesome,
+                        stackOnMobile: false,
+                        trailing: Builder(
+                          builder: (toastCtx) => AetherSwitch(
+                            key: const ValueKey('settings_beta_channel_switch'),
+                            value: nativeUpdater.includeBetaUpdates,
+                            onChanged: nativeUpdater.isInstalling
+                                ? null
+                                : (enabled) async {
+                                    await nativeUpdater.setIncludeBetaUpdates(
+                                      enabled,
+                                      recheck: isNative,
                                     );
-                                  } catch (_) {
-                                    // 允许无 Toast 宿主的单测环境安全忽略提示
-                                  }
-                                },
+                                    if (!toastCtx.mounted) return;
+                                    try {
+                                      AetherToastManager.of(toastCtx).show(
+                                        enabled
+                                            ? '已切换至测试版（Beta）更新通道'
+                                            : (nativeUpdater
+                                                    .isCurrentVersionPrerelease
+                                                ? '已切回正式版通道；不支持自动降级，将等待不低于当前版本的正式版发布'
+                                                : '已切回正式版（Stable）更新通道'),
+                                        tone: AetherFeedbackTone.info,
+                                      );
+                                    } catch (_) {
+                                      // 允许无 Toast 宿主的单测环境安全忽略提示
+                                    }
+                                  },
+                          ),
+                        ),
+                      ),
+                    _ResponsiveSettingItem(
+                      rowKey: const ValueKey('settings_telemetry_row'),
+                      title: '匿名版本统计与崩溃日志',
+                      subtitle:
+                          '仅上报版本号、系统平台与脱敏报错堆栈，不含任何导图内容与个人账号信息，可随时关闭',
+                      icon: AetherIcons.shield,
+                      stackOnMobile: false,
+                      trailing: ListenableBuilder(
+                        listenable: TelemetryService.instance,
+                        builder: (context, _) => AetherSwitch(
+                          key: const ValueKey('settings_telemetry_switch'),
+                          value: TelemetryService.instance.enabled,
+                          onChanged: (v) =>
+                              unawaited(TelemetryService.instance.setEnabled(v)),
                         ),
                       ),
                     ),
@@ -2168,17 +2258,18 @@ class _SettingsPageState extends State<SettingsPage> {
     required bool compact,
     required bool mobileStacked,
   }) {
-    final finishWidth = compact ? 204.0 : 256.0;
-    final finishControl = AetherSegmentedControl<AetherFinish>(
+    final styleWidth = compact ? 204.0 : 256.0;
+    final styleControl = AetherSegmentedControl<SurfaceStyle>(
+      key: const ValueKey('surface_style_selector'),
       size: AetherControlSize.small,
       dynamicLift: true,
-      value: ctrl.surfaceFinish,
-      onChanged: ctrl.setSurfaceFinish,
+      value: ctrl.surfaceStyle,
+      onChanged: ctrl.setSurfaceStyle,
       segments: const [
-        AetherSegment(value: AetherFinish.dynamic, label: '动感'),
-        AetherSegment(value: AetherFinish.relief, label: '浮雕'),
-        AetherSegment(value: AetherFinish.shadow, label: '投影'),
-        AetherSegment(value: AetherFinish.flat, label: '纯平'),
+        AetherSegment(value: SurfaceStyle.flat, label: '纯平'),
+        AetherSegment(value: SurfaceStyle.subtle, label: '轻柔'),
+        AetherSegment(value: SurfaceStyle.standard, label: '标准'),
+        AetherSegment(value: SurfaceStyle.expressive, label: '灵动'),
       ],
     );
 
@@ -2190,31 +2281,20 @@ class _SettingsPageState extends State<SettingsPage> {
           colors: colors,
           items: [
             _ResponsiveSettingItem(
-              title: '开启立体光影质感',
-              subtitle: '启用按钮、滑块与开关的边缘高光与柔和投影',
+              title: '表面光影风格',
+              subtitle: '统一控制按钮、滑块与开关的立体光影与层次表现，选择纯平可关闭立体光影',
               icon: AetherIcons.layers,
-              stackOnMobile: false,
-              trailing: AetherSwitch(
-                value: ctrl.surfaceLightingEnabled,
-                onChanged: ctrl.setSurfaceLightingEnabled,
-              ),
+              trailing: SizedBox(width: styleWidth, child: styleControl),
+              mobileControl: styleControl,
             ),
-            if (ctrl.surfaceLightingEnabled)
-              _ResponsiveSettingItem(
-                title: '表面材质模式',
-                subtitle: '切换控件光影与层次表现',
-                icon: AetherIcons.tune,
-                trailing: SizedBox(width: finishWidth, child: finishControl),
-                mobileControl: finishControl,
-              ),
-            if (ctrl.surfaceLightingEnabled &&
-                ctrl.surfaceFinish == AetherFinish.dynamic)
+            if (ctrl.surfaceStyle != SurfaceStyle.flat)
               _ResponsiveSettingItem(
                 title: '阻尼与弹性手感',
                 subtitle: '拖动开关和分段滑块时启用档位吸附回弹',
                 icon: AetherIcons.touchApp,
                 stackOnMobile: false,
                 trailing: AetherSwitch(
+                  key: const ValueKey('tactile_motion_switch'),
                   value: ctrl.tactileMotionEnabled,
                   onChanged: ctrl.setTactileMotionEnabled,
                 ),
@@ -2232,83 +2312,6 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ],
         ),
-        const SizedBox(height: 16),
-        _buildSubSectionLabel('实时手感试玩区', colors),
-        _buildSectionCard(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: 16,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: AetherSegmentedControl<int>(
-                      size: mobileStacked
-                          ? AetherControlSize.small
-                          : AetherControlSize.standard,
-                      dynamicLift: true,
-                      value: _previewSegment,
-                      onChanged: (v) => setState(() => _previewSegment = v),
-                      segments: const [
-                        AetherSegment(value: 0, label: '平面'),
-                        AetherSegment(value: 1, label: '浮雕'),
-                        AetherSegment(value: 2, label: '动感'),
-                      ],
-                    ),
-                  ),
-                  SizedBox(width: mobileStacked ? 12 : 16),
-                  AetherSwitch(
-                    value: _previewSwitch,
-                    onChanged: (v) => setState(() => _previewSwitch = v),
-                  ),
-                ],
-              ),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  AetherButton(
-                    label: '主按钮',
-                    size: AetherControlSize.small,
-                    onPressed: () {},
-                  ),
-                  AetherButton(
-                    label: '次按钮',
-                    variant: AetherButtonVariant.tonal,
-                    size: AetherControlSize.small,
-                    onPressed: () {},
-                  ),
-                  AetherButton(
-                    label: '描边按钮',
-                    variant: AetherButtonVariant.outlined,
-                    tone: AetherTone.neutral,
-                    size: AetherControlSize.small,
-                    onPressed: () {},
-                  ),
-                ],
-              ),
-              AetherSlider(
-                semanticLabel: '试玩滑块',
-                value: _previewSlider,
-                onChanged: (value) => setState(() => _previewSlider = value),
-              ),
-              AetherTextField(
-                controller: _previewField,
-                leadingIcon: AetherIcons.edit,
-                hintText: '输入文本查看聚焦状态',
-                textInputAction: TextInputAction.done,
-                scrollPadding: const EdgeInsets.only(bottom: 96),
-                clearable: true,
-              ),
-            ],
-          ),
-        ),
-        if (ctrl.surfaceLightingEnabled &&
-            ctrl.surfaceFinish != AetherFinish.flat) ...[
-          const SizedBox(height: 16),
-          SurfaceTuningPanel(controller: ctrl),
-        ],
       ],
     );
   }
@@ -2589,6 +2592,18 @@ class _SettingsPageState extends State<SettingsPage> {
         AetherSegment(value: 16000, label: '16K'),
         AetherSegment(value: 32000, label: '32K'),
         AetherSegment(value: 64000, label: '64K'),
+      ],
+    );
+
+    final editConfirmationControl =
+        AetherSegmentedControl<AiEditConfirmationMode>(
+      key: const ValueKey('settings_ai_edit_confirmation_mode'),
+      size: AetherControlSize.small,
+      value: ai.editConfirmationMode,
+      onChanged: ctrl.setAiEditConfirmationMode,
+      segments: [
+        for (final mode in AiEditConfirmationMode.values)
+          AetherSegment(value: mode, label: mode.label),
       ],
     );
 
@@ -3167,10 +3182,11 @@ class _SettingsPageState extends State<SettingsPage> {
                     const SizedBox(width: 14),
                     Expanded(
                       child: AetherSlider(
-                        value: ai.temperature,
+                        key: const ValueKey('settings_ai_temperature_slider'),
+                        value: ai.temperature.clamp(0.0, 1.5),
                         min: 0.0,
-                        max: 1.0,
-                        divisions: 10,
+                        max: 1.5,
+                        divisions: 15,
                         defaultValue: 0.4,
                         onChanged: (v) => ctrl.updateAiConfig(
                           ctrl.aiConfig.copyWith(temperature: v),
@@ -3229,6 +3245,66 @@ class _SettingsPageState extends State<SettingsPage> {
                     ),
                   ],
                 ),
+                const AetherDivider(),
+                if (compact)
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: 8,
+                    children: [
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: 2,
+                        children: [
+                          Text(
+                            'AI 修改写入方式',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                              color: colors.onSurface,
+                            ),
+                          ),
+                          Text(
+                            '控制 AI 拆解、转子节点与文档提炼是否先进入待审阅，直接写入仍支持 Ctrl+Z 一步撤销',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: colors.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                      editConfirmationControl,
+                    ],
+                  )
+                else
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          spacing: 2,
+                          children: [
+                            Text(
+                              'AI 修改写入方式',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                                color: colors.onSurface,
+                              ),
+                            ),
+                            Text(
+                              '控制 AI 拆解、转子节点与文档提炼是否先进入待审阅，直接写入仍支持 Ctrl+Z 一步撤销',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: colors.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      SizedBox(width: 224, child: editConfirmationControl),
+                    ],
+                  ),
                 const AetherDivider(),
                 if (compact)
                   Column(
@@ -3430,88 +3506,219 @@ class _SettingsPageState extends State<SettingsPage> {
                   ],
                 ),
               ),
+              if (DesktopTrayService.instance.isSupported) ...[
+                const SizedBox(height: 12),
+                ListenableBuilder(
+                  listenable: DesktopTrayService.instance,
+                  builder: (trayCtx, _) {
+                    final tray = DesktopTrayService.instance;
+                    final memBytes = tray.lastMemoryUsageBytes;
+                    final memLabel = memBytes != null && memBytes > 0
+                        ? '当前内存：${(memBytes / (1024 * 1024)).toStringAsFixed(1)} MB'
+                        : '当前内存：--';
+                    return _buildSectionCard(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: 12,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  spacing: 2,
+                                  children: [
+                                    Text(
+                                      '关闭窗口时最小化到托盘保活',
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w500,
+                                        color: colors.onSurface,
+                                      ),
+                                    ),
+                                    Text(
+                                      '关闭后卸载画布并释放缓存，本地 MCP 保持运行以便 AI 随时操作',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: colors.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 16),
+                              AetherSwitch(
+                                key: const ValueKey(
+                                  'settings_tray_keep_alive_switch',
+                                ),
+                                value: ctrl.trayKeepAliveEnabled,
+                                onChanged: ctrl.setTrayKeepAliveEnabled,
+                              ),
+                            ],
+                          ),
+                          const AetherDivider(),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  spacing: 2,
+                                  children: [
+                                    Text(
+                                      '开机静默自启到系统托盘',
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w500,
+                                        color: colors.onSurface,
+                                      ),
+                                    ),
+                                    Text(
+                                      '登录 Windows 后以 --background 静默启动，不弹出主窗口直接保活 MCP',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: colors.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 16),
+                              AetherSwitch(
+                                key: const ValueKey(
+                                  'settings_launch_at_startup_switch',
+                                ),
+                                value: tray.launchAtStartup,
+                                onChanged: (enabled) async {
+                                  final ok =
+                                      await tray.setLaunchAtStartup(enabled);
+                                  if (!toastCtx.mounted) return;
+                                  if (!ok) {
+                                    AetherToastManager.of(toastCtx).show(
+                                      '更新开机启动项失败，请检查系统权限',
+                                      tone: AetherFeedbackTone.danger,
+                                    );
+                                  }
+                                },
+                              ),
+                            ],
+                          ),
+                          const AetherDivider(),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              AetherBadge(
+                                label: memLabel,
+                                tone: AetherTone.neutral,
+                              ),
+                              AetherButton(
+                                key: const ValueKey(
+                                  'settings_minimize_to_tray_now_btn',
+                                ),
+                                label: '立即退入托盘保活',
+                                leadingIcon: AetherIcons.minimize,
+                                variant: AetherButtonVariant.outlined,
+                                tone: AetherTone.neutral,
+                                size: AetherControlSize.small,
+                                onPressed: () => unawaited(
+                                  tray.enterHeadlessTrayMode(
+                                    ctrl,
+                                    hideNativeWindow: true,
+                                  ),
+                                ),
+                              ),
+                              AetherButton(
+                                key: const ValueKey('settings_quit_app_btn'),
+                                label: '彻底退出应用',
+                                variant: AetherButtonVariant.text,
+                                tone: AetherTone.danger,
+                                size: AetherControlSize.small,
+                                onPressed: () =>
+                                    unawaited(tray.quitApplication(ctrl)),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ],
               const SizedBox(height: 12),
+              HarnessSelfSetupCard(
+                controller: ctrl,
+                keyPrefix: 'settings',
+                cardKey: const ValueKey('settings_harness_self_setup_card'),
+              ),
+              const SizedBox(height: 10),
+              _buildSubSectionLabel('手动接入配置片段', colors),
+              _buildSectionCard(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 10,
+                  children: [
+                    SizedBox(
+                      width: double.infinity,
+                      child: AetherSegmentedControl<int>(
+                        size: AetherControlSize.small,
+                        value: _mcpConfigTab,
+                        onChanged: (v) => setState(() => _mcpConfigTab = v),
+                        segments: [
+                          const AetherSegment(value: 0, label: 'MCP'),
+                          const AetherSegment(value: 1, label: 'Codex'),
+                          const AetherSegment(value: 2, label: 'Hook'),
+                          AetherSegment(
+                            value: 3,
+                            label: (compact && isTouch) ? '规则' : 'Agent 规则',
+                          ),
+                        ],
+                      ),
+                    ),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: _insetBg(colors, isDark),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: SelectableText(
+                        snippet,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          height: 1.45,
+                          fontFamily: _monoFontFallback.first,
+                          fontFamilyFallback: _monoFontFallback,
+                          color: colors.onSurface,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        AetherButton(
+                          label: '复制接入配置',
+                          leadingIcon: AetherIcons.contentCopy,
+                          variant: AetherButtonVariant.tonal,
+                          size: AetherControlSize.small,
+                          onPressed: () =>
+                              unawaited(_copyMcpSnippet(toastCtx, snippet)),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
             ] else ...[
               const AetherInlineAlert(
                 tone: AetherFeedbackTone.info,
                 message: '网页端不支持本机监听，仅只读展示桌面端同步的联动快照。',
               ),
-              const SizedBox(height: 12),
             ],
-            HarnessSelfSetupCard(
-              controller: ctrl,
-              keyPrefix: 'settings',
-              cardKey: const ValueKey('settings_harness_self_setup_card'),
-            ),
-            const SizedBox(height: 10),
-            _buildSubSectionLabel('手动接入配置片段', colors),
-            _buildSectionCard(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                spacing: 10,
-                children: [
-                  SizedBox(
-                    width: double.infinity,
-                    child: AetherSegmentedControl<int>(
-                      size: AetherControlSize.small,
-                      value: _mcpConfigTab,
-                      onChanged: (v) => setState(() => _mcpConfigTab = v),
-                      segments: [
-                        const AetherSegment(value: 0, label: 'MCP'),
-                        const AetherSegment(value: 1, label: 'Codex'),
-                        const AetherSegment(value: 2, label: 'Hook'),
-                        AetherSegment(
-                          value: 3,
-                          label: (compact && isTouch) ? '规则' : 'Agent 规则',
-                        ),
-                      ],
-                    ),
-                  ),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: _insetBg(colors, isDark),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: SelectableText(
-                      snippet,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        height: 1.45,
-                        fontFamily: _monoFontFallback.first,
-                        fontFamilyFallback: _monoFontFallback,
-                        color: colors.onSurface,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      AetherButton(
-                        label: '复制接入配置',
-                        leadingIcon: AetherIcons.contentCopy,
-                        variant: AetherButtonVariant.tonal,
-                        size: AetherControlSize.small,
-                        onPressed: () =>
-                            unawaited(_copyMcpSnippet(toastCtx, snippet)),
-                      ),
-                      AetherButton(
-                        label: '模拟上报到当前节点',
-                        leadingIcon: AetherIcons.playArrow,
-                        variant: AetherButtonVariant.outlined,
-                        tone: AetherTone.neutral,
-                        size: AetherControlSize.small,
-                        onPressed: () => _simulateHarnessPush(toastCtx),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
           ],
         );
       },
@@ -3715,7 +3922,10 @@ class _SettingsPageState extends State<SettingsPage> {
                         onPressed: () {
                           ctrl.signOutGitHubSync();
                           _refreshGitHubFieldsFromConfig();
-                          setState(() => _githubTestResult = null);
+                          setState(() {
+                            _githubTestResult = null;
+                            _ghManualConfigExpanded = true;
+                          });
                           AetherToastManager.of(toastCtx).show(
                             '已退出 GitHub 云端同步账号',
                             tone: AetherFeedbackTone.info,
@@ -3748,34 +3958,54 @@ class _SettingsPageState extends State<SettingsPage> {
               AetherSettingRow(
                 title: '保存后自动防抖推送',
                 subtitle: '每次编辑落盘 6 秒后静默合并提交；若检测到远端冲突则暂停并提示',
-                icon: AetherIcons.cloudSync,
+                icon: AetherIcons.cloudUpload,
                 trailing: AetherSwitch(
-                  value: gh.autoSyncOnSave,
-                  onChanged: (v) {
-                    _syncGitHubConfig();
-                    ctrl.updateGitHubSyncConfig(
-                      ctrl.githubSyncConfig.copyWith(autoSyncOnSave: v),
-                    );
-                  },
+                  key: const ValueKey('github_sync_auto_push_switch'),
+                  value: gh.autoPushOnSave,
+                  onChanged: !gh.enabled
+                      ? null
+                      : (v) {
+                          _syncGitHubConfig();
+                          ctrl.updateGitHubSyncConfig(
+                            ctrl.githubSyncConfig.copyWith(autoPushOnSave: v),
+                          );
+                        },
+                ),
+              ),
+              AetherSettingRow(
+                title: '启动与切回前台时自动拉取',
+                subtitle: '打开应用、切换项目或切回前台时静默检查云端更新；本地无未推送改动时自动快进',
+                icon: AetherIcons.cloudDownload,
+                trailing: AetherSwitch(
+                  key: const ValueKey('github_sync_auto_pull_switch'),
+                  value: gh.autoPullOnLaunch,
+                  onChanged: !gh.enabled
+                      ? null
+                      : (v) {
+                          _syncGitHubConfig();
+                          ctrl.updateGitHubSyncConfig(
+                            ctrl.githubSyncConfig.copyWith(autoPullOnLaunch: v),
+                          );
+                        },
                 ),
               ),
             ],
           ),
           const SizedBox(height: 16),
-          _buildSectionCard(
-            padding: const EdgeInsets.all(16),
+          AetherExpander(
+            key: const ValueKey('gh_manual_config_expander'),
+            title: '仓库与访问令牌 (PAT)',
+            subtitle: (gh.hasAccount && gh.authMethod == 'oauth')
+                ? '已通过 OAuth 授权自动配置，展开可手动调整仓库或改用 PAT'
+                : '手动填写仓库地址、分支与 Personal Access Token',
+            icon: AetherIcons.key,
+            paddingSize: 16,
+            expanded: _ghManualConfigExpanded,
+            onChanged: (expanded) =>
+                setState(() => _ghManualConfigExpanded = expanded),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  '仓库与访问令牌 (PAT)',
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
-                    color: colors.onSurface,
-                  ),
-                ),
-                const SizedBox(height: 12),
                 if (compact) ...[
                   ownerField,
                   const SizedBox(height: 12),
@@ -3817,14 +4047,23 @@ class _SettingsPageState extends State<SettingsPage> {
                   scrollPadding: const EdgeInsets.only(bottom: 96),
                   onChanged: (_) => _syncGitHubConfig(),
                 ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          _buildSectionCard(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
                 if (_githubTestResult != null) ...[
-                  const SizedBox(height: 10),
                   AetherInlineAlert(
                     tone: _githubTestSuccess
                         ? AetherFeedbackTone.success
                         : AetherFeedbackTone.danger,
                     message: _githubTestResult!,
                   ),
+                  const SizedBox(height: 10),
                 ],
                 ValueListenableBuilder<bool>(
                   valueListenable: ctrl.isSyncingGitHubListenable,
@@ -3893,24 +4132,14 @@ class _SettingsPageState extends State<SettingsPage> {
                               size: AetherControlSize.small,
                               onPressed: isSyncing
                                   ? null
-                                  : () async {
+                                  : () {
                                       _syncGitHubConfig();
-                                      try {
-                                        final n =
-                                            await ctrl.pullProjectsFromGitHub();
-                                        if (!toastCtx.mounted) return;
-                                        AetherToastManager.of(toastCtx).show(
-                                          ctrl.githubSyncConfig.lastSyncMessage ??
-                                              '已从 GitHub 拉取 $n 个项目',
-                                          tone: AetherFeedbackTone.success,
-                                        );
-                                      } catch (e) {
-                                        if (!toastCtx.mounted) return;
-                                        AetherToastManager.of(toastCtx).show(
-                                          '拉取失败：$e',
-                                          tone: AetherFeedbackTone.danger,
-                                        );
-                                      }
+                                      unawaited(
+                                        pullGitHubProjectsWithToast(
+                                          toastCtx,
+                                          ctrl,
+                                        ),
+                                      );
                                     },
                             ),
                             AetherButton(
@@ -3922,26 +4151,15 @@ class _SettingsPageState extends State<SettingsPage> {
                               size: AetherControlSize.small,
                               onPressed: isSyncing
                                   ? null
-                                  : () async {
+                                  : () {
                                       _syncGitHubConfig();
-                                      try {
-                                        final n = await ctrl
-                                            .pullProjectsFromGitHub(
+                                      unawaited(
+                                        pullGitHubProjectsWithToast(
+                                          toastCtx,
+                                          ctrl,
                                           forceFullPull: true,
-                                        );
-                                        if (!toastCtx.mounted) return;
-                                        AetherToastManager.of(toastCtx).show(
-                                          ctrl.githubSyncConfig.lastSyncMessage ??
-                                              '已从 GitHub 强制全量拉取 $n 个项目',
-                                          tone: AetherFeedbackTone.success,
-                                        );
-                                      } catch (e) {
-                                        if (!toastCtx.mounted) return;
-                                        AetherToastManager.of(toastCtx).show(
-                                          '拉取失败：$e',
-                                          tone: AetherFeedbackTone.danger,
-                                        );
-                                      }
+                                        ),
+                                      );
                                     },
                             ),
                             AetherButton(

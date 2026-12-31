@@ -5,6 +5,7 @@ part of 'mind_map_controller.dart';
 extension MindMapControllerAi on MindMapController {
   /// 更新 AI 接口配置并仅保存在本机偏好，不写入导图 JSON 文件。
   void updateAiConfig(AiConfig next) {
+    _aiSecretDirtyInSession = true;
     _aiConfig = next.copyWith(
       baseUrl: next.baseUrl.trim(),
       apiKey: next.apiKey.trim(),
@@ -32,6 +33,14 @@ extension MindMapControllerAi on MindMapController {
     _scheduleAppearanceSave();
   }
 
+  /// 更新 AI 生成/拆解节点写入画布前的确认模式。
+  void setAiEditConfirmationMode(AiEditConfirmationMode mode) {
+    if (_aiConfig.editConfirmationMode == mode) return;
+    _aiConfig = _aiConfig.copyWith(editConfirmationMode: mode);
+    _safeNotify();
+    _scheduleAppearanceSave();
+  }
+
   /// 新增或更新某个 AI 服务商档案，可选立即设为激活项。
   void upsertAiProvider(
     AiProviderProfile profile, {
@@ -44,6 +53,7 @@ extension MindMapControllerAi on MindMapController {
       apiKey: profile.apiKey.trim(),
     );
     if (sanitized.id.isEmpty) return;
+    _aiSecretDirtyInSession = true;
     _aiConfig = _aiConfig.upsertProvider(sanitized, activate: activate);
     _safeNotify();
     _scheduleAppearanceSave();
@@ -51,6 +61,7 @@ extension MindMapControllerAi on MindMapController {
 
   /// 删除指定 AI 服务商档案；若删除的是当前激活项则自动切换到剩余首个服务商。
   void removeAiProvider(String providerId) {
+    _aiSecretDirtyInSession = true;
     _aiConfig = _aiConfig.removeProvider(providerId);
     _safeNotify();
     _scheduleAppearanceSave();
@@ -96,6 +107,7 @@ extension MindMapControllerAi on MindMapController {
     if (_aiContextScope == scope) return;
     _aiContextScope = scope;
     _safeNotify();
+    _scheduleAppearanceSave();
   }
 
   /// 设置是否在构建上下文时抓取网页书签节点的正文文本。
@@ -103,6 +115,7 @@ extension MindMapControllerAi on MindMapController {
     if (_aiFetchWebLinks == enabled) return;
     _aiFetchWebLinks = enabled;
     _safeNotify();
+    _scheduleAppearanceSave();
   }
 
   /// 切换某个上下文来源芯片的排除状态（保留芯片可见但跳过内容注入）。
@@ -856,7 +869,7 @@ extension MindMapControllerAi on MindMapController {
       return _appendDraftSubtrees(
         nodeId,
         drafts,
-        startPendingReview: true,
+        startPendingReview: _aiConfig.editConfirmationMode.requiresReview,
         reviewSummaryBuilder: (count) => 'AI 拆解新增 $count 个子任务',
       );
     } finally {
@@ -969,7 +982,7 @@ extension MindMapControllerAi on MindMapController {
     return _appendDraftSubtrees(
       parentNodeId,
       drafts,
-      startPendingReview: true,
+      startPendingReview: _aiConfig.editConfirmationMode.requiresReview,
       reviewSummaryBuilder: (count) => 'AI 建议新增 $count 个节点',
     );
   }
@@ -1022,7 +1035,7 @@ extension MindMapControllerAi on MindMapController {
       return _appendDraftSubtrees(
         nodeId,
         drafts,
-        startPendingReview: true,
+        startPendingReview: _aiConfig.editConfirmationMode.requiresReview,
         reviewSummaryBuilder: (count) => 'AI 文档/图片提炼新增 $count 个节点',
       );
     } finally {

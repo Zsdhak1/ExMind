@@ -104,7 +104,7 @@ class _FloatingPdfPipWindowState extends State<FloatingPdfPipWindow> {
     if (service.supportsLocalMedia &&
         path != null &&
         path.isNotEmpty &&
-        localFileExistsSync(path)) {
+        await localFileExistsAsync(path)) {
       return service.loadFilePreview(
         localPath: path,
         fileName: name,
@@ -377,7 +377,7 @@ class _FloatingPdfPipWindowState extends State<FloatingPdfPipWindow> {
     final headerTitleContent = Row(
       children: [
         const ExMindGlyphIcon(ExMindGlyph.pdfPipWindow, size: 16),
-        const SizedBox(width: 8),
+        SizedBox(width: compactHeader ? 2 : 8),
         Expanded(
           child: Text(
             title,
@@ -386,6 +386,12 @@ class _FloatingPdfPipWindowState extends State<FloatingPdfPipWindow> {
             style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
           ),
         ),
+        if (compactHeader)
+          AetherIcon(
+            AetherIcons.expandMore,
+            size: 12,
+            color: colors.onSurfaceVariant,
+          ),
       ],
     );
     return Positioned(
@@ -417,7 +423,7 @@ class _FloatingPdfPipWindowState extends State<FloatingPdfPipWindow> {
                     padding: const EdgeInsets.symmetric(vertical: 4),
                     child: Row(
                       children: [
-                        const SizedBox(width: 8),
+                        SizedBox(width: compactHeader ? 4 : 8),
                         Expanded(
                           child: compactHeader
                               ? AetherMenu(
@@ -426,23 +432,13 @@ class _FloatingPdfPipWindowState extends State<FloatingPdfPipWindow> {
                                   items: windowControlItems,
                                   trigger: (_, open) => ExMindTooltip(
                                     message: '小窗位置与尺寸',
-                                    child: Semantics(
-                                      button: true,
-                                      label: '小窗位置与尺寸',
-                                      child: GestureDetector(
-                                        key: const ValueKey(
-                                          'pip_window_controls_btn',
-                                        ),
-                                        behavior: HitTestBehavior.opaque,
-                                        onTap: open,
-                                        onLongPress: open,
-                                        child: ConstrainedBox(
-                                          constraints: const BoxConstraints(
-                                            minHeight: 28,
-                                          ),
-                                          child: headerTitleContent,
-                                        ),
+                                    child: _CompactPipControlsTrigger(
+                                      key: const ValueKey(
+                                        'pip_window_controls_btn',
                                       ),
+                                      label: '小窗位置与尺寸',
+                                      onPressed: open,
+                                      child: headerTitleContent,
                                     ),
                                   ),
                                 )
@@ -455,12 +451,17 @@ class _FloatingPdfPipWindowState extends State<FloatingPdfPipWindow> {
                           _page > 1 ? () => _flip(-1) : null,
                         ),
                         Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          padding: EdgeInsets.symmetric(
+                            horizontal: compactHeader ? 2 : 4,
+                          ),
                           child: ConstrainedBox(
                             constraints: BoxConstraints(
-                              maxWidth: math.max(
-                                32.0,
-                                width - (compactHeader ? 168.0 : 200.0),
+                              maxWidth: math.min(
+                                72.0,
+                                math.max(
+                                  32.0,
+                                  width - (compactHeader ? 204.0 : 236.0),
+                                ),
                               ),
                             ),
                             child: Text(
@@ -616,4 +617,73 @@ class _Grip extends CustomPainter {
 
   @override
   bool shouldRepaint(_Grip old) => color != old.color;
+}
+
+class _CompactPipControlsTrigger extends StatefulWidget {
+  const _CompactPipControlsTrigger({
+    super.key,
+    required this.label,
+    required this.onPressed,
+    required this.child,
+  });
+
+  final String label;
+  final VoidCallback onPressed;
+  final Widget child;
+
+  @override
+  State<_CompactPipControlsTrigger> createState() =>
+      _CompactPipControlsTriggerState();
+}
+
+class _CompactPipControlsTriggerState
+    extends State<_CompactPipControlsTrigger> {
+  bool _hovered = false;
+  bool _pressed = false;
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final borderRadius = BorderRadius.circular(6);
+    return Semantics(
+      button: true,
+      label: widget.label,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: FocusableActionDetector(
+          onShowHoverHighlight: (v) => setState(() => _hovered = v),
+          onShowFocusHighlight: (v) => setState(() => _focused = v),
+          actions: <Type, Action<Intent>>{
+            ActivateIntent: CallbackAction<ActivateIntent>(
+              onInvoke: (_) {
+                widget.onPressed();
+                return null;
+              },
+            ),
+          },
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: widget.onPressed,
+            onLongPress: widget.onPressed,
+            onTapDown: (_) => setState(() => _pressed = true),
+            onTapUp: (_) => setState(() => _pressed = false),
+            onTapCancel: () => setState(() => _pressed = false),
+            child: AetherFocusRing(
+              focused: _focused,
+              borderRadius: borderRadius,
+              child: AetherStateLayer(
+                hovered: _hovered,
+                pressed: _pressed,
+                borderRadius: borderRadius,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 28),
+                  child: widget.child,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
