@@ -9,6 +9,7 @@ import '../models/mind_node.dart';
 import '../services/attachment_service.dart';
 import '../services/harness_bridge_service.dart';
 import '../state/mind_map_controller.dart';
+import '../theme/contrast_colors.dart';
 import '../theme/node_palette.dart';
 import 'exmind_tooltip.dart';
 
@@ -803,7 +804,7 @@ class _OutlineNodeTileState extends State<_OutlineNodeTile> {
                       margin: const EdgeInsets.only(left: 5),
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        color: _harnessStatusColor(harness.status),
+                        color: _harnessStatusBadge(context, harness.status).fg,
                       ),
                     ),
                   if (node.attachments.isNotEmpty) ...[
@@ -1084,7 +1085,8 @@ class _HarnessMonitorCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final statusColor = _harnessStatusColor(binding.status);
+    final statusTone = _harnessStatusBadge(context, binding.status);
+    final doneTone = _harnessStatusBadge(context, 'done');
     final nodeTitle = extractPlainFirstLine(node.title);
     final sessionLabel = (binding.sessionTitle ?? '').trim().isNotEmpty
         ? binding.sessionTitle!.trim()
@@ -1108,7 +1110,7 @@ class _HarnessMonitorCard extends StatelessWidget {
                 height: 7,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: statusColor,
+                  color: statusTone.fg,
                 ),
               ),
               const SizedBox(width: 6),
@@ -1126,7 +1128,7 @@ class _HarnessMonitorCard extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 decoration: BoxDecoration(
-                  color: statusColor.withValues(alpha: 0.14),
+                  color: statusTone.bg,
                   borderRadius: BorderRadius.circular(99),
                 ),
                 child: Text(
@@ -1134,7 +1136,7 @@ class _HarnessMonitorCard extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 10,
                     fontWeight: FontWeight.w600,
-                    color: statusColor,
+                    color: statusTone.fg,
                   ),
                 ),
               ),
@@ -1199,7 +1201,7 @@ class _HarnessMonitorCard extends StatelessWidget {
                 Expanded(
                   child: AetherProgressBar(
                     value: binding.doneTodoCount / binding.totalTodoCount,
-                    color: statusColor,
+                    color: statusTone.fg,
                     trackColor: scheme.outlineVariant.withValues(alpha: 0.35),
                     height: 4,
                     showStopIndicator: false,
@@ -1227,7 +1229,7 @@ class _HarnessMonitorCard extends StatelessWidget {
                               : AetherIcons.radioButtonUnchecked),
                       size: 11.5,
                       color: todo.isDone || todo.status == 'done'
-                          ? _harnessStatusColor('done')
+                          ? doneTone.fg
                           : (todo.status == 'in_progress'
                               ? scheme.primary
                               : scheme.onSurfaceVariant),
@@ -1661,13 +1663,18 @@ class _StateLayerLinkState extends State<_StateLayerLink> {
   }
 }
 
-Color _harnessStatusColor(String status) => switch (status.toLowerCase()) {
-      'running' => const Color(0xFF10B981),
-      'waiting' => const Color(0xFFD97706),
-      'error' => const Color(0xFFDC2626),
-      'done' => const Color(0xFF2563EB),
-      _ => const Color(0xFF64748B),
-    };
+({Color fg, Color bg, Color effectiveBg}) _harnessStatusBadge(
+  BuildContext context,
+  String status,
+) {
+  final colors = AetherTheme.colorsOf(context);
+  return ExMindContrast.harnessStatusBadge(
+    status,
+    colors: colors,
+    brightness: Theme.of(context).brightness,
+    surface: colors.surface,
+  );
+}
 
 String _harnessStatusLabel(String status) => switch (status.toLowerCase()) {
       'running' => '运行中',

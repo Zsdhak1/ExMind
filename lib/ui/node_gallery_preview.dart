@@ -7,6 +7,7 @@ import '../canvas/rich_node_body.dart';
 import '../models/mind_node.dart';
 import '../models/node_template.dart';
 import '../services/media_preview_service.dart';
+import '../theme/contrast_colors.dart';
 
 /// 节点/模板画廊缩略画布舞台：带轻微点阵底纹与安全缩放包装，禁止内部手势与语义干扰外层卡片。
 class NodePreviewMiniStage extends StatelessWidget {
@@ -163,7 +164,7 @@ class MiniNodeCardPreview extends StatelessWidget {
           onToggleContentCollapsed: _noop,
           onEditContent: _noop,
         ),
-      NodeKind.file => _buildFilePlaceholderBody(scheme, isDark),
+      NodeKind.file => _buildFilePlaceholderBody(scheme, isDark, tintedBg),
       NodeKind.image => _buildImagePlaceholderBody(scheme, isDark),
     };
 
@@ -272,13 +273,22 @@ class MiniNodeCardPreview extends StatelessWidget {
     );
   }
 
-  Widget _buildFilePlaceholderBody(ColorScheme scheme, bool isDark) {
+  Widget _buildFilePlaceholderBody(
+    ColorScheme scheme,
+    bool isDark,
+    Color cardSurface,
+  ) {
     final ref = node.payload?.fileRef;
     final fileName = (ref?.name.trim().isNotEmpty ?? false)
         ? ref!.name.trim()
         : extractPlainFirstLine(node.title);
     final badge = describeFileType(fileName, ref?.mimeType);
     final badgeColor = Color(badge.colorValue);
+    final badgeTone = ExMindContrast.fileTypeBadge(
+      badge,
+      surface: cardSurface,
+      fillAlpha: isDark ? 0.22 : 0.14,
+    );
     final hasFile = ref != null &&
         ((ref.localPath?.trim().isNotEmpty ?? false) ||
             (ref.webFallbackUrl?.trim().isNotEmpty ?? false));
@@ -294,7 +304,7 @@ class MiniNodeCardPreview extends StatelessWidget {
               height: 40,
               alignment: Alignment.center,
               decoration: BoxDecoration(
-                color: badgeColor.withValues(alpha: isDark ? 0.22 : 0.14),
+                color: badgeTone.bg,
                 borderRadius: BorderRadius.circular(7),
                 border: Border.all(
                   color: badgeColor.withValues(alpha: 0.35),
@@ -305,7 +315,7 @@ class MiniNodeCardPreview extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 9.5,
                   fontWeight: FontWeight.w700,
-                  color: badgeColor,
+                  color: badgeTone.fg,
                 ),
               ),
             ),
