@@ -17,6 +17,7 @@ import 'package:exmind/storage/local_storage_io.dart';
 import 'package:exmind/storage/storage_repository.dart';
 import 'package:exmind/theme/app_theme.dart';
 import 'package:exmind/ui/github_auth_dialog.dart';
+import 'package:exmind/ui/settings_page.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -196,6 +197,16 @@ void main() {
           }
           if (request.method == 'PUT') {
             final body = jsonDecode(request.body) as Map<String, dynamic>;
+            final existing = remoteFiles[relPath];
+            final providedSha = body['sha']?.toString();
+            if (existing != null && providedSha != existing.sha) {
+              return http.Response('{"message":"Conflict"}', 409);
+            }
+            if (existing == null &&
+                providedSha != null &&
+                providedSha.isNotEmpty) {
+              return http.Response('{"message":"Conflict"}', 409);
+            }
             final decodedContent =
                 utf8.decode(base64Decode(body['content'] as String));
             final newSha = 'sha_${shaCounter++}';
@@ -795,6 +806,20 @@ void main() {
             200,
           );
         }
+        if (req.method == 'PUT' &&
+            path ==
+                '/repos/alice/exmind-vault/contents/exmind-data/projects/proj_big.json') {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          if (body['sha'] != 'sha_big_1') {
+            return http.Response('{"message":"Conflict"}', 409);
+          }
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'content': <String, dynamic>{'sha': 'sha_big_2'},
+            }),
+            200,
+          );
+        }
         return http.Response('Not Found', 404);
       });
 
@@ -835,12 +860,11 @@ void main() {
             req.url.path ==
                 '/repos/alice/exmind-vault/contents/exmind-data/projects/proj_c.json') {
           getCount++;
-          final isRefetch = getCount >= 2;
-          final proj = isRefetch ? freshProject : staleProject;
           return http.Response(
             jsonEncode(<String, dynamic>{
-              'sha': isRefetch ? 'sha_fresh_409' : 'sha_stale_1',
-              'content': base64Encode(utf8.encode(jsonEncode(proj.toJson()))),
+              'sha': 'sha_fresh_409',
+              'content':
+                  base64Encode(utf8.encode(jsonEncode(freshProject.toJson()))),
             }),
             200,
           );
@@ -866,7 +890,7 @@ void main() {
       expect(res.projectId, 'proj_c');
       expect(res.remoteSha, 'sha_fresh_409');
       expect(res.remoteProject?.name, '最新远端');
-      expect(getCount, 2);
+      expect(getCount, 1);
     });
 
     test('pullProjectsFromGitHub 为未同步的本地冲突项目创建备份副本', () async {
@@ -1848,6 +1872,703 @@ void main() {
       expect(root.attachments.last.localPath, r'C:\Docs\notes.md');
       expect(root.harness?.resumeCommand, isNull);
       expect(root.harness?.workspacePath, r'C:\Projects\Demo');
+    });
+  });
+
+  group('乐观 SHA 推送与条件 ETag 轻量检查回归测试', () {
+    test('pushProject 携带已知 SHA 时发 0 次 GET、1 次 PUT、0 下载字节', () async {
+      final project = MindMapProject.createEmpty(
+        id: 'proj_opt_ok',
+        name: '乐观推送测试',
+      );
+      var getCount = 0;
+      var putCount = 0;
+      var downloadedBytes = 0;
+      String? sentSha;
+
+      final mockClient = MockClient((req) async {
+        if (req.method == 'GET') {
+          getCount++;
+          const body = '{"message":"unexpected GET"}';
+          downloadedBytes += utf8.encode(body).length;
+          return http.Response(body, 500);
+        }
+        if (req.method == 'PUT' &&
+            req.url.path ==
+                '/repos/alice/exmind-vault/contents/exmind-data/projects/proj_opt_ok.json') {
+          putCount++;
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          sentSha = body['sha']?.toString();
+          expect(sentSha, 'sha_known_1');
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'content': <String, dynamic>{'sha': 'sha_known_2'},
+            }),
+            200,
+          );
+        }
+        return http.Response('Not Found', 404);
+      });
+
+      final service = GitHubSyncService(client: mockClient);
+      const cfg = GitHubSyncConfig(
+        enabled: true,
+        owner: 'alice',
+        repo: 'exmind-vault',
+        token: 'ghp_tok',
+      );
+
+      final res = await service.pushProject(
+        cfg,
+        project,
+        knownRemoteSha: 'sha_known_1',
+      );
+
+      expect(res.outcome, GitHubPushOutcome.synced);
+      expect(res.remoteSha, 'sha_known_2');
+      expect(res.shaReconciled, isFalse);
+      expect(getCount, 0);
+      expect(putCount, 1);
+      expect(downloadedBytes, 0);
+      expect(sentSha, 'sha_known_1');
+    });
+
+    test('pushProject 未提供 knownRemoteSha 时保留预检 GET 以拦截冲突或自动校准', () async {
+      final local = MindMapProject.createEmpty(
+        id: 'proj_no_sha_push',
+        name: '本地项目',
+      );
+      final remoteDiff = local.copyWith(name: '远端已有项目');
+      var getCount = 0;
+      var putCount = 0;
+
+      final mockClient = MockClient((req) async {
+        if (req.method == 'GET') {
+          getCount++;
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'sha': 'sha_remote_existing',
+              'content':
+                  base64Encode(utf8.encode(jsonEncode(remoteDiff.toJson()))),
+            }),
+            200,
+          );
+        }
+        if (req.method == 'PUT') {
+          putCount++;
+          return http.Response('{"message":"should not PUT"}', 500);
+        }
+        return http.Response('Not Found', 404);
+      });
+
+      final service = GitHubSyncService(client: mockClient);
+      const cfg = GitHubSyncConfig(
+        enabled: true,
+        owner: 'alice',
+        repo: 'exmind-vault',
+        token: 'ghp_tok',
+      );
+
+      final conflict = await service.pushProject(cfg, local);
+      expect(conflict.outcome, GitHubPushOutcome.conflict);
+      expect(conflict.remoteSha, 'sha_remote_existing');
+      expect(conflict.remoteProject?.name, '远端已有项目');
+      expect(getCount, 1);
+      expect(putCount, 0);
+
+      // 空字符串 knownRemoteSha 同样走预检，语义一致时自动校准
+      final sameRemoteClient = MockClient((req) async {
+        if (req.method == 'GET') {
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'sha': 'sha_remote_same',
+              'content': base64Encode(utf8.encode(jsonEncode(local.toJson()))),
+            }),
+            200,
+          );
+        }
+        return http.Response('{"message":"should not PUT"}', 500);
+      });
+      final reconciled = await GitHubSyncService(client: sameRemoteClient)
+          .pushProject(cfg, local, knownRemoteSha: '   ');
+      expect(reconciled.outcome, GitHubPushOutcome.synced);
+      expect(reconciled.shaReconciled, isTrue);
+      expect(reconciled.remoteSha, 'sha_remote_same');
+    });
+
+    test('乐观 PUT 遇到 HTTP 409：语义一致时单次回拉校准，内容分歧时返回冲突，forceOverwrite 单次重试成功',
+        () async {
+      final base = MindMapProject.createEmpty(
+        id: 'proj_409_flow',
+        name: '并发冲突测试',
+      );
+      final remoteSameSemantic = base.copyWith(
+        updatedAt: DateTime.utc(2026, 12, 30, 20, 0),
+      );
+      final remoteDiverged = base.copyWith(name: '远端并发修改版');
+
+      // 1) 409 + 语义一致 -> 单次 GET 回拉 + shaReconciled: true
+      var getCount = 0;
+      var putCount = 0;
+      final reconcileClient = MockClient((req) async {
+        if (req.method == 'PUT') {
+          putCount++;
+          return http.Response('{"message":"Conflict"}', 409);
+        }
+        if (req.method == 'GET') {
+          getCount++;
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'sha': 'sha_fresh_same',
+              'content': base64Encode(
+                utf8.encode(jsonEncode(remoteSameSemantic.toJson())),
+              ),
+            }),
+            200,
+          );
+        }
+        return http.Response('Not Found', 404);
+      });
+
+      const cfg = GitHubSyncConfig(
+        enabled: true,
+        owner: 'alice',
+        repo: 'exmind-vault',
+        token: 'ghp_tok',
+      );
+      final reconcileRes = await GitHubSyncService(client: reconcileClient)
+          .pushProject(cfg, base, knownRemoteSha: 'sha_stale');
+      expect(reconcileRes.outcome, GitHubPushOutcome.synced);
+      expect(reconcileRes.shaReconciled, isTrue);
+      expect(reconcileRes.remoteSha, 'sha_fresh_same');
+      expect(putCount, 1);
+      expect(getCount, 1);
+
+      // 2) 409 + forceOverwrite: true -> 单次 GET 获取最新 SHA + 单次重试 PUT 成功
+      getCount = 0;
+      putCount = 0;
+      final putShas = <String?>[];
+      final forceClient = MockClient((req) async {
+        if (req.method == 'PUT') {
+          putCount++;
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          final sha = body['sha']?.toString();
+          putShas.add(sha);
+          if (sha != 'sha_latest_remote') {
+            return http.Response('{"message":"Conflict"}', 409);
+          }
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'content': <String, dynamic>{'sha': 'sha_forced_new'},
+            }),
+            200,
+          );
+        }
+        if (req.method == 'GET') {
+          getCount++;
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'sha': 'sha_latest_remote',
+              'content': base64Encode(
+                utf8.encode(jsonEncode(remoteDiverged.toJson())),
+              ),
+            }),
+            200,
+          );
+        }
+        return http.Response('Not Found', 404);
+      });
+
+      final forceRes = await GitHubSyncService(client: forceClient).pushProject(
+        cfg,
+        base,
+        knownRemoteSha: 'sha_stale',
+        forceOverwrite: true,
+      );
+      expect(forceRes.outcome, GitHubPushOutcome.synced);
+      expect(forceRes.shaReconciled, isFalse);
+      expect(forceRes.remoteSha, 'sha_forced_new');
+      expect(getCount, 1);
+      expect(putCount, 2);
+      expect(putShas, <String?>['sha_stale', 'sha_latest_remote']);
+    });
+
+    test(
+        'syncActiveProjectFromGitHubIfClean 发送 If-None-Match 并在 HTTP 304 与 HTTP 200 同 SHA 时零解码零 Blob 回退',
+        () async {
+      final project = MindMapProject.createEmpty(
+        id: 'proj_etag_clean',
+        name: 'ETag 轻量检查项目',
+      );
+      final storage = _MemStorage()..projects[project.id] = project;
+      await storage.saveIndex(
+        ProjectIndex(
+          lastActiveProjectId: project.id,
+          projects: <ProjectSummary>[
+            ProjectSummary(
+              id: project.id,
+              name: project.name,
+              updatedAt: project.updatedAt,
+              nodeCount: project.nodes.length,
+            ),
+          ],
+        ),
+      );
+
+      var mode = '304';
+      var getCount = 0;
+      var blobFetchCount = 0;
+      final receivedIfNoneMatch = <String?>[];
+
+      final mockClient = MockClient((req) async {
+        if (req.method == 'GET' && req.url.path.contains('/git/blobs/')) {
+          blobFetchCount++;
+          return http.Response('{"message":"should not fetch blob"}', 500);
+        }
+        if (req.method == 'GET' &&
+            req.url.path ==
+                '/repos/alice/exmind-vault/contents/exmind-data/projects/proj_etag_clean.json') {
+          getCount++;
+          receivedIfNoneMatch.add(req.headers['If-None-Match']);
+          if (mode == '304') {
+            return http.Response('', 304);
+          }
+          // HTTP 200 且 sha 匹配，但故意提供空 content（>1MB 场景）以验证不会触发 /git/blobs 或解码
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'sha': 'sha_etag_1',
+              'content': mode == '200_empty' ? '' : '!!!not_valid_base64!!!',
+            }),
+            200,
+          );
+        }
+        return http.Response('Not Found', 404);
+      });
+
+      final ctrl = MindMapController(
+        storage: storage,
+        githubSyncService: GitHubSyncService(client: mockClient),
+        persistAppearance: false,
+        enableLocalBridge: false,
+      );
+      await ctrl.initialize();
+      addTearDown(ctrl.dispose);
+
+      final initialHash = computeProjectSemanticHash(project);
+      ctrl.updateGitHubSyncConfig(
+        GitHubSyncConfig(
+          enabled: true,
+          owner: 'alice',
+          repo: 'exmind-vault',
+          token: 'ghp_tok',
+          remoteShas: <String, String>{project.id: 'sha_etag_1'},
+          syncedContentHashes: <String, String>{project.id: initialHash},
+        ),
+      );
+
+      // 1) HTTP 304 Not Modified
+      mode = '304';
+      expect(await ctrl.syncActiveProjectFromGitHubIfClean(), isFalse);
+      expect(receivedIfNoneMatch.last, '"sha_etag_1"');
+      expect(blobFetchCount, 0);
+
+      // 2) HTTP 200 同 SHA + 空 content（>1 MB 场景）：不回退 /git/blobs
+      mode = '200_empty';
+      expect(await ctrl.syncActiveProjectFromGitHubIfClean(), isFalse);
+      expect(receivedIfNoneMatch.last, '"sha_etag_1"');
+      expect(blobFetchCount, 0);
+
+      // 3) HTTP 200 同 SHA + 非法 base64：不触发 base64Decode / jsonDecode
+      mode = '200_bad_b64';
+      expect(await ctrl.syncActiveProjectFromGitHubIfClean(), isFalse);
+      expect(blobFetchCount, 0);
+      expect(getCount, 3);
+
+      // 4) 缺失 syncedContentHashes 时在 HTTP 304 上完成一次性回填
+      ctrl.updateGitHubSyncConfig(
+        ctrl.githubSyncConfig.copyWith(
+          syncedContentHashes: const <String, String>{},
+        ),
+      );
+      mode = '304';
+      expect(await ctrl.syncActiveProjectFromGitHubIfClean(), isFalse);
+      expect(ctrl.githubSyncConfig.syncedContentHashes[project.id], initialHash);
+    });
+  });
+
+  group('GitHub 同步开关解耦、定时器取消与 PAT 折叠回归测试', () {
+    test('GitHubSyncConfig.decodeJson 兼容旧版 autoSyncOnSave 并独立持久化推送/拉取开关', () {
+      // 1. 旧版配置仅含 autoSyncOnSave: false -> 新字段均应为 false
+      final legacyOff = GitHubSyncConfig.decodeJson(
+        jsonEncode(<String, dynamic>{
+          'enabled': true,
+          'owner': 'alice',
+          'repo': 'exmind-vault',
+          'autoSyncOnSave': false,
+        }),
+      );
+      expect(legacyOff.autoPushOnSave, isFalse);
+      expect(legacyOff.autoPullOnLaunch, isFalse);
+
+      // 2. 旧版配置仅含 autoSyncOnSave: true -> 新字段均应为 true
+      final legacyOn = GitHubSyncConfig.decodeJson(
+        jsonEncode(<String, dynamic>{
+          'enabled': true,
+          'autoSyncOnSave': true,
+        }),
+      );
+      expect(legacyOn.autoPushOnSave, isTrue);
+      expect(legacyOn.autoPullOnLaunch, isTrue);
+
+      // 3. 新版独立字段序列化/反序列化、copyWith 与 signOut 均保持各自状态
+      final independent = const GitHubSyncConfig(
+        enabled: true,
+        owner: 'alice',
+        repo: 'exmind-vault',
+        token: 'ghp_tok',
+        authMethod: 'oauth',
+        accountLogin: 'alice',
+        autoPushOnSave: false,
+        autoPullOnLaunch: true,
+      );
+      final encoded = independent.encodeJson(includeSecrets: true);
+      final decoded = GitHubSyncConfig.decodeJson(encoded);
+      expect(decoded.autoPushOnSave, isFalse);
+      expect(decoded.autoPullOnLaunch, isTrue);
+
+      final toggled = decoded.copyWith(
+        autoPushOnSave: true,
+        autoPullOnLaunch: false,
+      );
+      expect(toggled.autoPushOnSave, isTrue);
+      expect(toggled.autoPullOnLaunch, isFalse);
+
+      final signedOut = toggled.signOut();
+      expect(signedOut.enabled, isFalse);
+      expect(signedOut.autoPushOnSave, isTrue);
+      expect(signedOut.autoPullOnLaunch, isFalse);
+    });
+
+    test('autoPushOnSave 与 autoPullOnLaunch 互相独立门控，且诊断文本输出双开关状态', () async {
+      final storage = _MemStorage();
+      final projA = MindMapProject.createEmpty(id: 'proj_a', name: '本地项目 A');
+      final projB = MindMapProject.createEmpty(id: 'proj_b', name: '本地项目 B');
+      await storage.saveProject(projA);
+      await storage.saveProject(projB);
+      await storage.saveIndex(
+        ProjectIndex(
+          lastActiveProjectId: projA.id,
+          projects: <ProjectSummary>[
+            ProjectSummary(
+              id: projA.id,
+              name: projA.name,
+              updatedAt: projA.updatedAt,
+              nodeCount: projA.nodes.length,
+            ),
+            ProjectSummary(
+              id: projB.id,
+              name: projB.name,
+              updatedAt: projB.updatedAt,
+              nodeCount: projB.nodes.length,
+            ),
+          ],
+        ),
+      );
+
+      final remoteA = projA.copyWith(name: '云端更新 A');
+      final remoteB = projB.copyWith(name: '云端更新 B');
+      final getRequests = <String>[];
+      final mockClient = MockClient((req) async {
+        if (req.method == 'GET') {
+          getRequests.add(req.url.path);
+          if (req.url.path.endsWith('/proj_a.json')) {
+            return http.Response(
+              jsonEncode(<String, dynamic>{
+                'sha': 'sha_remote_a_v2',
+                'content': base64Encode(utf8.encode(jsonEncode(remoteA.toJson()))),
+              }),
+              200,
+            );
+          }
+          if (req.url.path.endsWith('/proj_b.json')) {
+            return http.Response(
+              jsonEncode(<String, dynamic>{
+                'sha': 'sha_remote_b_v2',
+                'content': base64Encode(utf8.encode(jsonEncode(remoteB.toJson()))),
+              }),
+              200,
+            );
+          }
+        }
+        return http.Response('Not Found', 404);
+      });
+
+      final ctrl = MindMapController(
+        storage: storage,
+        githubSyncService: GitHubSyncService(client: mockClient),
+        persistAppearance: false,
+        enableLocalBridge: false,
+      );
+      await ctrl.initialize();
+      addTearDown(ctrl.dispose);
+
+      final hashA = computeProjectSemanticHash(projA);
+      final hashB = computeProjectSemanticHash(projB);
+
+      // 场景 1：仅开启自动拉取（autoPushOnSave: false, autoPullOnLaunch: true）
+      ctrl.updateGitHubSyncConfig(
+        GitHubSyncConfig(
+          enabled: true,
+          owner: 'alice',
+          repo: 'exmind-vault',
+          token: 'ghp_tok',
+          autoPushOnSave: false,
+          autoPullOnLaunch: true,
+          remoteShas: const <String, String>{
+            'proj_a': 'sha_a_v1',
+            'proj_b': 'sha_b_v1',
+          },
+          syncedContentHashes: <String, String>{
+            'proj_a': hashA,
+            'proj_b': hashB,
+          },
+        ),
+      );
+
+      final diag1 = ctrl.buildSyncAuditDiagnosticText();
+      expect(diag1, contains('自动推送: 关闭'));
+      expect(diag1, contains('自动拉取: 开启'));
+
+      // 切回前台应触发自动拉取并快进更新 projA
+      final resumedPulled = await ctrl.handleAppResumedForSync();
+      expect(resumedPulled, isTrue);
+      expect(ctrl.activeProject!.name, '云端更新 A');
+      expect(getRequests, isNotEmpty);
+
+      // 本地编辑后 flushSave(scheduleAutoSync: true) 不应调度防抖推送
+      ctrl.renameNode(ctrl.activeProject!.rootNodeId, '本地修改不自动推送');
+      await ctrl.flushSave(scheduleAutoSync: true);
+      expect(ctrl.hasPendingAutoSyncPush, isFalse);
+
+      // 场景 2：仅开启自动推送（autoPushOnSave: true, autoPullOnLaunch: false）
+      getRequests.clear();
+      ctrl.updateGitHubSyncConfig(
+        ctrl.githubSyncConfig.copyWith(
+          autoPushOnSave: true,
+          autoPullOnLaunch: false,
+        ),
+      );
+      final diag2 = ctrl.buildSyncAuditDiagnosticText();
+      expect(diag2, contains('自动推送: 开启'));
+      expect(diag2, contains('自动拉取: 关闭'));
+
+      // 切换项目到 projB 不应触发自动拉取
+      await ctrl.switchProject('proj_b');
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(getRequests, isEmpty);
+      expect(ctrl.activeProject!.name, '本地项目 B');
+
+      // 切回前台也不应触发自动拉取
+      final resumedBlocked = await ctrl.handleAppResumedForSync();
+      expect(resumedBlocked, isFalse);
+      expect(getRequests, isEmpty);
+
+      // 本地编辑后应调度防抖推送
+      ctrl.renameNode(ctrl.activeProject!.rootNodeId, '本地修改应调度推送');
+      await ctrl.flushSave(scheduleAutoSync: true);
+      expect(ctrl.hasPendingAutoSyncPush, isTrue);
+    });
+
+    test('关闭 enabled 或 autoPushOnSave 时立即取消挂起的 _autoSyncTimer', () async {
+      final storage = _MemStorage();
+      var putCount = 0;
+      final mockClient = MockClient((req) async {
+        if (req.method == 'PUT') {
+          putCount++;
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'content': <String, dynamic>{'sha': 'sha_put_$putCount'},
+            }),
+            200,
+          );
+        }
+        return http.Response('Not Found', 404);
+      });
+
+      final ctrl = MindMapController(
+        storage: storage,
+        githubSyncService: GitHubSyncService(client: mockClient),
+        persistAppearance: false,
+        enableLocalBridge: false,
+      );
+      await ctrl.initialize();
+      addTearDown(ctrl.dispose);
+
+      const baseCfg = GitHubSyncConfig(
+        enabled: true,
+        owner: 'alice',
+        repo: 'exmind-vault',
+        token: 'ghp_tok',
+        autoPushOnSave: true,
+        autoPullOnLaunch: true,
+      );
+      ctrl.updateGitHubSyncConfig(baseCfg);
+
+      // 1. 关闭 enabled 应取消挂起定时器
+      ctrl.renameNode(ctrl.activeProject!.rootNodeId, '修改 1');
+      await ctrl.flushSave(scheduleAutoSync: true);
+      expect(ctrl.hasPendingAutoSyncPush, isTrue);
+
+      ctrl.updateGitHubSyncConfig(baseCfg.copyWith(enabled: false));
+      expect(ctrl.hasPendingAutoSyncPush, isFalse);
+      await ctrl.flushPendingGitHubSync();
+      expect(putCount, 0);
+
+      // 2. 保持 enabled: true 但关闭 autoPushOnSave 也应取消挂起定时器
+      ctrl.updateGitHubSyncConfig(baseCfg);
+      ctrl.renameNode(ctrl.activeProject!.rootNodeId, '修改 2');
+      await ctrl.flushSave(scheduleAutoSync: true);
+      expect(ctrl.hasPendingAutoSyncPush, isTrue);
+
+      ctrl.updateGitHubSyncConfig(baseCfg.copyWith(autoPushOnSave: false));
+      expect(ctrl.hasPendingAutoSyncPush, isFalse);
+      await ctrl.flushPendingGitHubSync();
+      expect(putCount, 0);
+    });
+
+    testWidgets('设置页：关闭总开关时子开关禁用；OAuth 登录时默认折叠 PAT 表单并保留操作按钮与编辑值',
+        (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final storage = _MemStorage();
+      final ctrl = MindMapController(
+        storage: storage,
+        persistAppearance: false,
+        enableLocalBridge: false,
+      );
+      await ctrl.initialize();
+      addTearDown(ctrl.dispose);
+
+      // 预设为 OAuth 已登录但同步总开关关闭，以同时验证两个场景
+      ctrl.updateGitHubSyncConfig(
+        const GitHubSyncConfig(
+          enabled: false,
+          owner: 'octocat',
+          repo: 'exmind-vault',
+          branch: 'main',
+          basePath: 'exmind-data',
+          token: 'gho_oauth_token',
+          accountLogin: 'octocat',
+          authMethod: 'oauth',
+          autoPushOnSave: true,
+          autoPullOnLaunch: true,
+        ),
+      );
+
+      final aether = AppTheme.aetherData(
+        brightness: Brightness.light,
+        seedColor: AppTheme.defaultSeed,
+        density: AetherDensity.standard,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.enhanceMaterialTheme(aether.toThemeData()),
+          builder: (context, inner) => AetherTheme(
+            data: aether,
+            child: inner!,
+          ),
+          home: AetherOverlayHost(
+            child: Scaffold(
+              body: SettingsPage(
+                controller: ctrl,
+                focusCloudSyncSection: true,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. gh.enabled 为 false 时，两个子开关均禁用（onChanged == null）
+      final pushSwitchDisabled = tester.widget<AetherSwitch>(
+        find.byKey(const ValueKey('github_sync_auto_push_switch')),
+      );
+      final pullSwitchDisabled = tester.widget<AetherSwitch>(
+        find.byKey(const ValueKey('github_sync_auto_pull_switch')),
+      );
+      expect(pushSwitchDisabled.onChanged, isNull);
+      expect(pullSwitchDisabled.onChanged, isNull);
+
+      // 开启总开关后，两个子开关恢复可交互并可独立切换
+      await tester.tap(find.byKey(const ValueKey('github_sync_enabled_switch')));
+      await tester.pumpAndSettle();
+      expect(ctrl.githubSyncConfig.enabled, isTrue);
+
+      final pushSwitchEnabled = tester.widget<AetherSwitch>(
+        find.byKey(const ValueKey('github_sync_auto_push_switch')),
+      );
+      final pullSwitchEnabled = tester.widget<AetherSwitch>(
+        find.byKey(const ValueKey('github_sync_auto_pull_switch')),
+      );
+      expect(pushSwitchEnabled.onChanged, isNotNull);
+      expect(pullSwitchEnabled.onChanged, isNotNull);
+
+      await tester.tap(find.byKey(const ValueKey('github_sync_auto_push_switch')));
+      await tester.pumpAndSettle();
+      expect(ctrl.githubSyncConfig.autoPushOnSave, isFalse);
+      expect(ctrl.githubSyncConfig.autoPullOnLaunch, isTrue);
+
+      await tester.tap(find.byKey(const ValueKey('github_sync_auto_pull_switch')));
+      await tester.pumpAndSettle();
+      expect(ctrl.githubSyncConfig.autoPushOnSave, isFalse);
+      expect(ctrl.githubSyncConfig.autoPullOnLaunch, isFalse);
+
+      // 2. OAuth 登录状态下手动仓库与 PAT 表单默认折叠，但操作按钮保持可见
+      expect(find.byKey(const ValueKey('gh_manual_config_expander')), findsOneWidget);
+      expect(find.byKey(const ValueKey('gh_owner_input')), findsNothing);
+      expect(find.byKey(const ValueKey('gh_token_input')), findsNothing);
+      expect(find.byKey(const ValueKey('gh_test_btn')), findsOneWidget);
+      expect(find.byKey(const ValueKey('gh_push_btn')), findsOneWidget);
+      expect(find.byKey(const ValueKey('gh_pull_btn')), findsOneWidget);
+      expect(find.byKey(const ValueKey('gh_open_audit_log_btn')), findsOneWidget);
+
+      // 3. 点击展开后可编辑字段，折叠再展开不丢失编辑内容
+      await tester.tap(find.text('仓库与访问令牌 (PAT)'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('gh_owner_input')), findsOneWidget);
+      expect(find.byKey(const ValueKey('gh_repo_input')), findsOneWidget);
+      expect(find.byKey(const ValueKey('gh_token_input')), findsOneWidget);
+
+      await tester.enterText(
+        find.byKey(const ValueKey('gh_repo_input')),
+        'custom-vault',
+      );
+      await tester.pumpAndSettle();
+      expect(ctrl.githubSyncConfig.repo, 'custom-vault');
+
+      // 折叠后再展开，编辑值仍保留
+      await tester.tap(find.text('仓库与访问令牌 (PAT)'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('gh_repo_input')), findsNothing);
+
+      await tester.tap(find.text('仓库与访问令牌 (PAT)'));
+      await tester.pumpAndSettle();
+      final repoField = tester.widget<AetherTextField>(
+        find.byKey(const ValueKey('gh_repo_input')),
+      );
+      expect(repoField.controller?.text, 'custom-vault');
+
+      // 4. 退出登录后自动展开手动配置区域，便于重新填写 PAT
+      await tester.tap(find.text('仓库与访问令牌 (PAT)'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('gh_token_input')), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('gh_sign_out_btn')));
+      await tester.pumpAndSettle();
+      expect(ctrl.githubSyncConfig.hasAccount, isFalse);
+      expect(find.byKey(const ValueKey('gh_token_input')), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   });
 }
