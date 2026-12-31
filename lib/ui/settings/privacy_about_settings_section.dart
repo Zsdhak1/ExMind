@@ -343,41 +343,41 @@ class _PrivacyAboutSettingsSectionState
                   trailing: versionActions,
                   mobileControl: versionActions,
                 ),
-                SettingsResponsiveItem(
-                  rowKey: const ValueKey('settings_beta_channel_row'),
-                  title: '接收测试版（Beta）更新',
-                  subtitle: kIsWeb
-                      ? '仅桌面端与 Android 客户端生效（网页版固定跟随线上部署）'
-                      : (nativeUpdater.includeBetaUpdates
-                          ? '已开启：检查并接收测试版（Beta）及更高正式版更新，随时可切回正式版'
-                          : '默认关闭，仅接收正式版（Stable）更新；开启后可提前体验包含不稳定改动的测试版'),
-                  icon: AetherIcons.autoAwesome,
-                  stackOnMobile: false,
-                  trailing: Builder(
-                    builder: (toastCtx) => AetherSwitch(
-                      key: const ValueKey('settings_beta_channel_switch'),
-                      value: nativeUpdater.includeBetaUpdates,
-                      onChanged: (kIsWeb || nativeUpdater.isInstalling)
-                          ? null
-                          : (enabled) async {
-                              await nativeUpdater.setIncludeBetaUpdates(
-                                enabled,
-                                recheck: isNative,
-                              );
-                              if (!toastCtx.mounted) return;
-                              showSettingsToast(
-                                toastCtx,
-                                enabled
-                                    ? '已切换至测试版（Beta）更新通道'
-                                    : (nativeUpdater.isCurrentVersionPrerelease
-                                        ? '已切回正式版通道；不支持自动降级，将等待不低于当前版本的正式版发布'
-                                        : '已切回正式版（Stable）更新通道'),
-                                tone: AetherFeedbackTone.info,
-                              );
-                            },
+                if (!kIsWeb)
+                  SettingsResponsiveItem(
+                    rowKey: const ValueKey('settings_beta_channel_row'),
+                    title: '接收测试版（Beta）更新',
+                    subtitle: nativeUpdater.includeBetaUpdates
+                        ? '已开启：检查并接收测试版（Beta）及更高正式版更新，随时可切回正式版'
+                        : '默认关闭，仅接收正式版（Stable）更新；开启后可提前体验包含不稳定改动的测试版',
+                    icon: AetherIcons.autoAwesome,
+                    stackOnMobile: false,
+                    trailing: Builder(
+                      builder: (toastCtx) => AetherSwitch(
+                        key: const ValueKey('settings_beta_channel_switch'),
+                        value: nativeUpdater.includeBetaUpdates,
+                        onChanged: nativeUpdater.isInstalling
+                            ? null
+                            : (enabled) async {
+                                await nativeUpdater.setIncludeBetaUpdates(
+                                  enabled,
+                                  recheck: isNative,
+                                );
+                                if (!toastCtx.mounted) return;
+                                showSettingsToast(
+                                  toastCtx,
+                                  enabled
+                                      ? '已切换至测试版（Beta）更新通道'
+                                      : (nativeUpdater
+                                              .isCurrentVersionPrerelease
+                                          ? '已切回正式版通道；不支持自动降级，将等待不低于当前版本的正式版发布'
+                                          : '已切回正式版（Stable）更新通道'),
+                                  tone: AetherFeedbackTone.info,
+                                );
+                              },
+                      ),
                     ),
                   ),
-                ),
               ],
             ),
             if (!kIsWeb && nativeUpdater.includeBetaUpdates)

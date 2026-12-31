@@ -141,9 +141,14 @@ class _SettingsPageState extends State<SettingsPage> {
     if (widget.focusCloudSyncSection && !oldWidget.focusCloudSyncSection) {
       _selectCategory(SettingsCategory.syncBackup);
     } else if (widget.focusMcpSection && !oldWidget.focusMcpSection) {
-      _selectCategory(SettingsCategory.localMcp);
+      _selectCategory(
+        _normalizeCategory(SettingsCategory.localMcp, widget.controller),
+      );
     } else if (widget.focusAiSection && !oldWidget.focusAiSection) {
       _selectCategory(SettingsCategory.aiModel);
+    } else if (_selectedCategory == SettingsCategory.localMcp &&
+        !widget.controller.supportsLocalMcpServer) {
+      _selectCategory(SettingsCategory.general);
     }
   }
 
@@ -153,20 +158,41 @@ class _SettingsPageState extends State<SettingsPage> {
     super.dispose();
   }
 
+  List<_SettingsNavItem> _visibleNavItems(MindMapController ctrl) {
+    if (ctrl.supportsLocalMcpServer) return _navItems;
+    return _navItems
+        .where((item) => item.category != SettingsCategory.localMcp)
+        .toList(growable: false);
+  }
+
+  SettingsCategory _normalizeCategory(
+    SettingsCategory category,
+    MindMapController ctrl,
+  ) {
+    if (category == SettingsCategory.localMcp &&
+        !ctrl.supportsLocalMcpServer) {
+      return SettingsCategory.general;
+    }
+    return category;
+  }
+
   SettingsCategory _resolveInitialCategory({
     required bool focusAi,
     required bool focusMcp,
     required bool focusCloudSync,
   }) {
     if (focusCloudSync) return SettingsCategory.syncBackup;
-    if (focusMcp) return SettingsCategory.localMcp;
+    if (focusMcp) {
+      return _normalizeCategory(SettingsCategory.localMcp, widget.controller);
+    }
     if (focusAi) return SettingsCategory.aiModel;
     return SettingsCategory.general;
   }
 
   void _selectCategory(SettingsCategory category) {
-    if (_selectedCategory == category) return;
-    setState(() => _selectedCategory = category);
+    final resolved = _normalizeCategory(category, widget.controller);
+    if (_selectedCategory == resolved) return;
+    setState(() => _selectedCategory = resolved);
     if (_contentScrollController.hasClients) {
       _contentScrollController.jumpTo(0);
     }
@@ -216,8 +242,11 @@ class _SettingsPageState extends State<SettingsPage> {
         final scheme = colors.scheme;
         final isDark = scheme.brightness == Brightness.dark;
         final hairline = settingsHairlineColor(scheme, isDark);
-        final activeNav = _navItems.firstWhere(
-          (item) => item.category == _selectedCategory,
+        final visibleNavItems = _visibleNavItems(ctrl);
+        final effectiveCategory = _normalizeCategory(_selectedCategory, ctrl);
+        final activeNav = visibleNavItems.firstWhere(
+          (item) => item.category == effectiveCategory,
+          orElse: () => visibleNavItems.first,
         );
 
         return Material(
@@ -310,7 +339,7 @@ class _SettingsPageState extends State<SettingsPage> {
                             switchInCurve: Curves.easeOutCubic,
                             switchOutCurve: Curves.easeInCubic,
                             child: KeyedSubtree(
-                              key: ValueKey(_selectedCategory),
+                              key: ValueKey(effectiveCategory),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
@@ -321,10 +350,11 @@ class _SettingsPageState extends State<SettingsPage> {
                                     isDark,
                                   ),
                                   const SizedBox(height: 16),
-                                  switch (_selectedCategory) {
+                                  switch (effectiveCategory) {
                                     SettingsCategory.general =>
                                       GeneralSettingsSection(
                                         controller: ctrl,
+                                        compact: compactContent,
                                         mobileStacked: mobileStacked,
                                       ),
                                     SettingsCategory.appearance =>
@@ -379,6 +409,8 @@ class _SettingsPageState extends State<SettingsPage> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           _buildMobileCategoryBar(
+                            items: visibleNavItems,
+                            selectedCategory: effectiveCategory,
                             ctrl: ctrl,
                             colors: colors,
                             scheme: scheme,
@@ -408,6 +440,8 @@ class _SettingsPageState extends State<SettingsPage> {
                               vertical: 12,
                             ),
                             children: _buildGroupedNavWidgets(
+                              items: visibleNavItems,
+                              selectedCategory: effectiveCategory,
                               ctrl: ctrl,
                               scheme: scheme,
                             ),
@@ -428,6 +462,8 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Widget _buildMobileCategoryBar({
+    required List<_SettingsNavItem> items,
+    required SettingsCategory selectedCategory,
     required MindMapController ctrl,
     required AetherColorPalette colors,
     required ColorScheme scheme,
@@ -447,10 +483,11 @@ class _SettingsPageState extends State<SettingsPage> {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         child: Row(
           children: [
-            for (var i = 0; i < _navItems.length; i++) ...[
+            for (var i = 0; i < items.length; i++) ...[
               if (i > 0) const SizedBox(width: 8),
               _buildMobileNavPill(
-                item: _navItems[i],
+                item: items[i],
+                selectedCategory: selectedCategory,
                 ctrl: ctrl,
                 colors: colors,
                 scheme: scheme,
@@ -466,13 +503,14 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _buildMobileNavPill({
     required _SettingsNavItem item,
+    required SettingsCategory selectedCategory,
     required MindMapController ctrl,
     required AetherColorPalette colors,
     required ColorScheme scheme,
     required bool isDark,
     required bool isTouch,
   }) {
-    final selected = _selectedCategory == item.category;
+    final selected = selectedCategory == item.category;
     final statusTone = _navStatusDotTone(item.category, ctrl);
     final bg = selected
         ? colors.primaryContainer
@@ -538,13 +576,15 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   List<Widget> _buildGroupedNavWidgets({
+    required List<_SettingsNavItem> items,
+    required SettingsCategory selectedCategory,
     required MindMapController ctrl,
     required ColorScheme scheme,
   }) {
     final widgets = <Widget>[];
     String? lastGroup;
 
-    for (final item in _navItems) {
+    for (final item in items) {
       if (item.group != lastGroup) {
         if (lastGroup != null) {
           widgets.add(const SizedBox(height: 16));
@@ -568,7 +608,7 @@ class _SettingsPageState extends State<SettingsPage> {
         lastGroup = item.group;
       }
 
-      final selected = _selectedCategory == item.category;
+      final selected = selectedCategory == item.category;
       final statusTone = _navStatusDotTone(item.category, ctrl);
 
       widgets.add(

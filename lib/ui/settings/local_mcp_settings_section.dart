@@ -336,79 +336,78 @@ class _LocalMcpSettingsSectionState extends State<LocalMcpSettingsSection> {
                 ),
               ],
               const SizedBox(height: 12),
+              HarnessSelfSetupCard(
+                controller: ctrl,
+                keyPrefix: 'settings',
+                cardKey: const ValueKey('settings_harness_self_setup_card'),
+              ),
+              const SizedBox(height: 10),
+              buildSettingsSubSectionLabel('手动接入配置片段', colors),
+              buildSettingsSectionCard(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 10,
+                  children: [
+                    SizedBox(
+                      width: double.infinity,
+                      child: AetherSegmentedControl<int>(
+                        size: AetherControlSize.small,
+                        value: _mcpConfigTab,
+                        onChanged: (v) => setState(() => _mcpConfigTab = v),
+                        segments: [
+                          const AetherSegment(value: 0, label: 'MCP'),
+                          const AetherSegment(value: 1, label: 'Codex'),
+                          const AetherSegment(value: 2, label: 'Hook'),
+                          AetherSegment(
+                            value: 3,
+                            label: (compact && isTouch) ? '规则' : 'Agent 规则',
+                          ),
+                        ],
+                      ),
+                    ),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: settingsInsetBg(colors, isDark),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: SelectableText(
+                        snippet,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          height: 1.45,
+                          fontFamily: settingsMonoFontFallback.first,
+                          fontFamilyFallback: settingsMonoFontFallback,
+                          color: colors.onSurface,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        AetherButton(
+                          label: '复制接入配置',
+                          leadingIcon: AetherIcons.contentCopy,
+                          variant: AetherButtonVariant.tonal,
+                          size: AetherControlSize.small,
+                          onPressed: () =>
+                              unawaited(_copyMcpSnippet(toastCtx, snippet)),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
             ] else ...[
               const AetherInlineAlert(
                 tone: AetherFeedbackTone.info,
                 message: '网页端不支持本机监听，仅只读展示桌面端同步的联动快照。',
               ),
-              const SizedBox(height: 12),
             ],
-            HarnessSelfSetupCard(
-              controller: ctrl,
-              keyPrefix: 'settings',
-              cardKey: const ValueKey('settings_harness_self_setup_card'),
-            ),
-            const SizedBox(height: 10),
-            buildSettingsSubSectionLabel('手动接入配置片段', colors),
-            buildSettingsSectionCard(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                spacing: 10,
-                children: [
-                  SizedBox(
-                    width: double.infinity,
-                    child: AetherSegmentedControl<int>(
-                      size: AetherControlSize.small,
-                      value: _mcpConfigTab,
-                      onChanged: (v) => setState(() => _mcpConfigTab = v),
-                      segments: [
-                        const AetherSegment(value: 0, label: 'MCP'),
-                        const AetherSegment(value: 1, label: 'Codex'),
-                        const AetherSegment(value: 2, label: 'Hook'),
-                        AetherSegment(
-                          value: 3,
-                          label: (compact && isTouch) ? '规则' : 'Agent 规则',
-                        ),
-                      ],
-                    ),
-                  ),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: settingsInsetBg(colors, isDark),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: SelectableText(
-                      snippet,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        height: 1.45,
-                        fontFamily: settingsMonoFontFallback.first,
-                        fontFamilyFallback: settingsMonoFontFallback,
-                        color: colors.onSurface,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      AetherButton(
-                        label: '复制接入配置',
-                        leadingIcon: AetherIcons.contentCopy,
-                        variant: AetherButtonVariant.tonal,
-                        size: AetherControlSize.small,
-                        onPressed: () =>
-                            unawaited(_copyMcpSnippet(toastCtx, snippet)),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
           ],
         );
       },

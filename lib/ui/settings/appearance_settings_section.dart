@@ -83,15 +83,28 @@ class AppearanceSettingsSection extends StatelessWidget {
         ],
       ),
     );
+    final viewportWidth = MediaQuery.sizeOf(context).width;
+    final isCompactDensityViewport =
+        AppTheme.isCompactDensityViewport(viewportWidth);
+    final effectiveDensity = AppTheme.resolveEffectiveDensity(
+      ctrl.density,
+      viewportWidth: viewportWidth,
+    );
     final densityControl = AetherSegmentedControl<AetherDensity>(
+      key: const ValueKey('settings_density_segmented_control'),
       size: AetherControlSize.small,
-      value: ctrl.density,
+      value: isCompactDensityViewport ? effectiveDensity : ctrl.density,
       onChanged: ctrl.setDensity,
-      segments: const [
-        AetherSegment(value: AetherDensity.compact, label: '紧凑'),
-        AetherSegment(value: AetherDensity.standard, label: '标准'),
-        AetherSegment(value: AetherDensity.touch, label: '舒展'),
-      ],
+      segments: isCompactDensityViewport
+          ? const [
+              AetherSegment(value: AetherDensity.compact, label: '紧凑'),
+              AetherSegment(value: AetherDensity.touch, label: '舒展'),
+            ]
+          : const [
+              AetherSegment(value: AetherDensity.compact, label: '紧凑'),
+              AetherSegment(value: AetherDensity.standard, label: '标准'),
+              AetherSegment(value: AetherDensity.touch, label: '舒展'),
+            ],
     );
     final isTouch =
         AetherTheme.metricsOf(context).density == AetherDensity.touch;
@@ -178,7 +191,9 @@ class AppearanceSettingsSection extends StatelessWidget {
             ),
             SettingsResponsiveItem(
               title: '界面密度',
-              subtitle: '调节控件高度与留白紧凑度',
+              subtitle: isCompactDensityViewport
+                  ? '窄屏默认采用舒展触控密度，可按需切换为紧凑'
+                  : '调节控件高度与留白紧凑度',
               icon: AetherIcons.densityMedium,
               trailing: SizedBox(width: densityWidth, child: densityControl),
               mobileControl: densityControl,
