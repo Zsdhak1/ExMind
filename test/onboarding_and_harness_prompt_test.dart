@@ -623,16 +623,26 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('零配置接入：复制提示词让本地 Harness 自行接入'), findsOneWidget);
-      // 保留原有手动接入按钮
+      // 保留原有手动接入按钮，并确认不展示演示上报按钮
       expect(find.text('复制接入配置'), findsOneWidget);
-      expect(find.text('模拟上报到当前节点'), findsOneWidget);
+      expect(find.text('模拟上报到当前节点'), findsNothing);
 
-      // 回归验证：在 WorkbenchCenterOverlay (880x760) 中不滚动即可直接点击「模拟上报到当前节点」
-      await tester.tap(find.text('模拟上报到当前节点'));
+      // 直接通过控制器绑定 Harness 会话并验证节点状态更新
+      final targetNodeId =
+          controller.selectedNodeId ?? controller.activeProject!.rootNodeId;
+      controller.bindHarnessSession(
+        nodeId: targetNodeId,
+        harnessName: 'Antigravity',
+        sessionId: 'harness-session-01',
+        sessionTitle: 'ExMind 联调对话',
+        status: 'running',
+        summary: '本地 MCP 联动验证',
+      );
       await tester.pumpAndSettle();
-      expect(controller.activeProject?.nodes[controller.selectedNodeId]?.harness, isNotNull);
-      await tester.pump(const Duration(seconds: 5));
-      await tester.pumpAndSettle();
+      expect(
+        controller.activeProject?.nodes[targetNodeId]?.harness,
+        isNotNull,
+      );
 
       // 切换到 Codex CLI，展开预览再一键复制
       await tester.tap(

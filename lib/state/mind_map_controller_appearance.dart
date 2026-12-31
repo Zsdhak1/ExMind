@@ -30,14 +30,13 @@ extension MindMapControllerAppearance on MindMapController {
           themeIdx < ThemeMode.values.length) {
         themeMode = ThemeMode.values[themeIdx];
       }
-      _surfaceLightingEnabled =
-          prefs.getBool(MindMapController._prefSurfaceLighting) ?? true;
-      final finishIdx = prefs.getInt(MindMapController._prefSurfaceFinish);
-      if (finishIdx != null &&
-          finishIdx >= 0 &&
-          finishIdx < AetherFinish.values.length) {
-        _surfaceFinish = AetherFinish.values[finishIdx];
-      }
+      _surfaceStyle = SurfaceTuning.migrate(
+        savedStyle: prefs.get(SurfaceTuning.key),
+        legacyLightingEnabled:
+            prefs.getBool(MindMapController._prefSurfaceLighting),
+        legacyFinishIndex: prefs.getInt(MindMapController._prefSurfaceFinish),
+        legacyTuningRaw: prefs.get(SurfaceTuning.legacyKey),
+      ).style;
       _tactileMotionEnabled =
           prefs.getBool(MindMapController._prefTactileMotion) ?? true;
       _aiCanvasEffectsEnabled =
@@ -49,7 +48,6 @@ extension MindMapControllerAppearance on MindMapController {
       );
       _trayKeepAliveEnabled =
           prefs.getBool(MindMapController._prefTrayKeepAlive) ?? true;
-      _surfaceTuning.value = SurfaceTuning.decode(prefs.get(SurfaceTuning.key));
       final densityIdx = prefs.getInt(MindMapController._prefDensity);
       if (densityIdx != null &&
           densityIdx >= 0 &&
@@ -752,13 +750,9 @@ extension MindMapControllerAppearance on MindMapController {
     if (prefs == null) return;
     try {
       await prefs.setInt(MindMapController._prefThemeMode, themeMode.index);
-      await prefs.setBool(
-        MindMapController._prefSurfaceLighting,
-        _surfaceLightingEnabled,
-      );
-      await prefs.setInt(
-        MindMapController._prefSurfaceFinish,
-        _surfaceFinish.index,
+      await prefs.setString(
+        SurfaceTuning.key,
+        SurfaceTuning.ofStyle(_surfaceStyle).encode(),
       );
       await prefs.setBool(
         MindMapController._prefTactileMotion,
@@ -908,37 +902,9 @@ extension MindMapControllerAppearance on MindMapController {
     );
   }
 
-  void setSurfaceTuning(SurfaceTuning value) {
-    _surfaceTuning.value = value;
-    if (!persistAppearance) return;
-    // 连续拖动只合并写入光影配置，不重写其余偏好。
-    _surfaceSaveTimer?.cancel();
-    _surfaceSaveTimer = Timer(const Duration(milliseconds: 260), () {
-      unawaited(_saveSurfaceTuning());
-    });
-  }
-
-  Future<void> _saveSurfaceTuning() async {
-    final snapshot = _surfaceTuning.value.encode();
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(SurfaceTuning.key, snapshot);
-    } catch (_) {
-      // 与其他外观偏好一致，写入失败仍保留本次会话的设置。
-    }
-  }
-
-  void setSurfaceLightingEnabled(bool enabled) {
-    if (_surfaceLightingEnabled == enabled) return;
-    _surfaceLightingEnabled = enabled;
-    _bumpAppearanceRevision();
-    _safeNotify();
-    _scheduleAppearanceSave();
-  }
-
-  void setSurfaceFinish(AetherFinish finish) {
-    if (_surfaceFinish == finish) return;
-    _surfaceFinish = finish;
+  void setSurfaceStyle(SurfaceStyle style) {
+    if (_surfaceStyle == style) return;
+    _surfaceStyle = style;
     _bumpAppearanceRevision();
     _safeNotify();
     _scheduleAppearanceSave();
@@ -1114,8 +1080,7 @@ extension MindMapControllerAppearance on MindMapController {
 
   void resetAppearanceSettings() {
     themeMode = ThemeMode.light;
-    _surfaceLightingEnabled = true;
-    _surfaceFinish = AetherFinish.dynamic;
+    _surfaceStyle = SurfaceStyle.subtle;
     _tactileMotionEnabled = true;
     _aiCanvasEffectsEnabled = true;
     _singleCharTypeToEditEnabled = true;
@@ -1124,7 +1089,6 @@ extension MindMapControllerAppearance on MindMapController {
     _accentSeed = MindMapController._defaultAccentSeed;
     _uiScale = 1.0;
     uiScaleListenable.value = 1.0;
-    setSurfaceTuning(SurfaceTuning.defaults);
     _bumpAppearanceRevision();
     _safeNotify();
     _scheduleAppearanceSave();
