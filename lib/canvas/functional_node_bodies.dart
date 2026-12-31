@@ -3,7 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/mind_node.dart';
-import '../theme/node_contrast.dart';
+import '../theme/contrast_colors.dart';
 import '../ui/exmind_tooltip.dart';
 import 'markdown_node_content.dart';
 import 'rich_node_body.dart';
@@ -68,10 +68,14 @@ class ChecklistNodeBody extends StatelessWidget {
     final fg = isInverted ? textColor : scheme.onSurface;
     final mutedFg = isInverted
         ? (surfaceColor != null
-            ? NodeContrast.resolveMutedInk(textColor, surfaceColor!, alpha: 0.78)
+            ? ExMindContrast.resolveMutedInk(
+                textColor,
+                surfaceColor!,
+                alpha: 0.78,
+              )
             : textColor.withValues(alpha: 0.78))
         : (surfaceColor != null
-            ? NodeContrast.ensureTextContrast(
+            ? ExMindContrast.onBackdrop(
                 scheme.onSurfaceVariant,
                 surfaceColor!,
               )
@@ -79,11 +83,11 @@ class ChecklistNodeBody extends StatelessWidget {
     final checkAccent = isInverted
         ? textColor
         : (surfaceColor != null
-            ? NodeContrast.ensureGraphicalContrast(accentColor, surfaceColor!)
+            ? ExMindContrast.ensureGraphicalContrast(accentColor, surfaceColor!)
             : accentColor);
-    final checkMarkColor = NodeContrast.resolveOnColor(checkAccent);
+    final checkMarkColor = ExMindContrast.onNodeFill(checkAccent);
     final doneItemFg = surfaceColor != null
-        ? NodeContrast.resolveMutedInk(fg, surfaceColor!, alpha: 0.72)
+        ? ExMindContrast.resolveMutedInk(fg, surfaceColor!, alpha: 0.72)
         : mutedFg.withValues(alpha: 0.72);
 
     return Column(
@@ -618,10 +622,14 @@ class CalloutNodeBody extends StatelessWidget {
     final fg = isInverted ? textColor : scheme.onSurface;
     final mutedFg = isInverted
         ? (surfaceColor != null
-            ? NodeContrast.resolveMutedInk(textColor, surfaceColor!, alpha: 0.78)
+            ? ExMindContrast.resolveMutedInk(
+                textColor,
+                surfaceColor!,
+                alpha: 0.78,
+              )
             : textColor.withValues(alpha: 0.78))
         : (surfaceColor != null
-            ? NodeContrast.ensureTextContrast(
+            ? ExMindContrast.onBackdrop(
                 scheme.onSurfaceVariant,
                 surfaceColor!,
               )

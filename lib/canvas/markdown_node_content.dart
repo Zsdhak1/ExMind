@@ -4,7 +4,7 @@ import 'package:aether_ui/aether_ui.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../theme/node_contrast.dart';
+import '../theme/contrast_colors.dart';
 import 'math_formula_widget.dart';
 
 /// 双向联动 Markdown 格式开关（对应右侧面板 `B / I / S / U / Code` 按钮）。
@@ -1517,7 +1517,7 @@ TextSpan _buildInlineSpan(
   final effectiveFillIsDark = fillIsDark ??
       (isInverted ? (baseStyle.color?.computeLuminance() ?? 1.0) > 0.5 : isDark);
   final resolvedInk = baseStyle.color ??
-      (effectiveFillIsDark ? Colors.white : NodeContrast.darkInk);
+      (effectiveFillIsDark ? Colors.white : ExMindContrast.darkInk);
   final codeBg = isInverted
       ? (effectiveFillIsDark
           ? Colors.white.withValues(alpha: 0.18)
@@ -1528,9 +1528,10 @@ TextSpan _buildInlineSpan(
           : accentColor.withValues(alpha: 0.12));
   final codeFg = isInverted
       ? (surfaceColor != null
-          ? NodeContrast.ensureTextContrast(
+          ? ExMindContrast.resolveMutedInk(
               resolvedInk,
               AetherColorMath.composite(codeBg, surfaceColor),
+              alpha: 1.0,
             )
           : resolvedInk)
       : (isDark
@@ -1546,9 +1547,11 @@ TextSpan _buildInlineSpan(
       : (isDark
           ? (Color.lerp(accentColor, Colors.white, 0.35) ?? accentColor)
           : accentColor);
-  final linkColor = surfaceColor != null
-      ? NodeContrast.ensureTextContrast(rawLinkColor, surfaceColor)
-      : rawLinkColor;
+  final linkColor = isInverted
+      ? resolvedInk
+      : (surfaceColor != null
+          ? ExMindContrast.onBackdrop(rawLinkColor, surfaceColor)
+          : rawLinkColor);
 
   return TextSpan(
     style: baseStyle,
@@ -2068,11 +2071,11 @@ class _MarkdownNodeContentState extends State<MarkdownNodeContent> {
     final scheme = Theme.of(context).colorScheme;
     final isDark = scheme.brightness == Brightness.dark;
     final resolvedInk =
-        effectiveBase.color ?? (isDark ? Colors.white : NodeContrast.darkInk);
+        effectiveBase.color ?? (isDark ? Colors.white : ExMindContrast.darkInk);
     final surfaceColor = widget.surfaceColor;
     final fillIsDark = widget.isDarkFill ??
         (surfaceColor != null
-            ? NodeContrast.isDarkFill(
+            ? ExMindContrast.isDarkFill(
                 resolvedInk: resolvedInk,
                 background: surfaceColor,
               )
@@ -2081,14 +2084,14 @@ class _MarkdownNodeContentState extends State<MarkdownNodeContent> {
                 : isDark));
     final muted = widget.isInverted
         ? (surfaceColor != null
-            ? NodeContrast.resolveMutedInk(
+            ? ExMindContrast.resolveMutedInk(
                 resolvedInk,
                 surfaceColor,
                 alpha: 0.85,
               )
             : resolvedInk.withValues(alpha: 0.85))
         : (surfaceColor != null
-            ? NodeContrast.ensureTextContrast(
+            ? ExMindContrast.onBackdrop(
                 scheme.onSurfaceVariant,
                 surfaceColor,
               )
@@ -2324,7 +2327,7 @@ class _MarkdownNodeContentState extends State<MarkdownNodeContent> {
         final bulletColor = widget.isInverted
             ? resolvedInk
             : (surfaceColor != null
-                ? NodeContrast.ensureTextContrast(
+                ? ExMindContrast.onBackdrop(
                     widget.accentColor,
                     surfaceColor,
                   )
@@ -2457,7 +2460,11 @@ class _MarkdownNodeContentState extends State<MarkdownNodeContent> {
             ? AetherColorMath.composite(codeBg, surfaceColor)
             : null;
         final codeTextColor = codeEffectiveBg != null
-            ? NodeContrast.ensureTextContrast(resolvedInk, codeEffectiveBg)
+            ? ExMindContrast.resolveMutedInk(
+                resolvedInk,
+                codeEffectiveBg,
+                alpha: 1.0,
+              )
             : effectiveBase.color;
         final codeStyle = effectiveBase.copyWith(
           color: codeTextColor,
@@ -2472,7 +2479,7 @@ class _MarkdownNodeContentState extends State<MarkdownNodeContent> {
                 : Colors.black.withValues(alpha: 0.05))
             : scheme.onSurface.withValues(alpha: 0.05);
         final headerTextColor = codeEffectiveBg != null
-            ? NodeContrast.resolveMutedInk(
+            ? ExMindContrast.resolveMutedInk(
                 resolvedInk,
                 AetherColorMath.composite(headerBg, codeEffectiveBg),
                 alpha: 0.85,

@@ -3,9 +3,6 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-import 'rich_clipboard_platform_web.dart'
-    if (dart.library.io) 'rich_clipboard_platform_io.dart' as platform;
-
 /// Android 原生系统能力通道（通过 `MainActivity.kt` 提供，零额外第三方插件依赖）：
 /// - 系统浏览器打开链接（支撑 GitHub OAuth 登录与外部附件链接）
 /// - `exmind://auth/...` OAuth 回调 Deep Link 监听
@@ -58,7 +55,8 @@ class AndroidPlatformBridge {
     }
   }
 
-  static bool get isAndroid => !kIsWeb && platform.isNativeAndroidHost;
+  static bool get isAndroid =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
   static Future<bool> openExternalUrl(String url) async {
     if (!isAndroid) return false;

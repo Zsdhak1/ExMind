@@ -15,7 +15,6 @@ import 'package:exmind/state/mind_map_controller.dart';
 import 'package:exmind/storage/storage_repository.dart';
 import 'package:exmind/theme/app_theme.dart';
 import 'package:exmind/theme/contrast_colors.dart';
-import 'package:exmind/theme/node_contrast.dart';
 import 'package:exmind/theme/node_palette.dart';
 import 'package:exmind/ui/inspector_details_tab.dart';
 import 'package:exmind/ui/inspector_shared.dart';
@@ -1012,24 +1011,57 @@ void main() {
     );
 
     test(
-      'NodeContrast.resolveOnColor meets >= 4.5:1 for all 50 colorGrid50, 28 rainbowPalettes, and 50 colorSchemes solid fills',
+      'ExMindContrast.onNodeFill keeps crisp white on dark/mid-tone brand fills (>= 3.0:1) and switches light/pastel/bright fills to dark ink (>= 4.5:1) across all palettes',
       () {
+        ExMindContrast.clearCache();
+
+        void checkSolidFill(Color bg, String label) {
+          final ink = ExMindContrast.onNodeFill(bg);
+          final whiteRatio = AetherColorMath.contrastRatio(Colors.white, bg);
+          final ratio = AetherColorMath.contrastRatio(ink, bg);
+          if (whiteRatio >= ExMindContrast.wcagAaLargeText) {
+            expect(
+              ink,
+              Colors.white,
+              reason: '$label (white CR=$whiteRatio) should keep crisp white',
+            );
+            expect(
+              ratio,
+              greaterThanOrEqualTo(ExMindContrast.wcagAaLargeText),
+              reason: '$label white ink contrast was $ratio',
+            );
+          } else {
+            expect(
+              ink.computeLuminance(),
+              lessThan(0.2),
+              reason: '$label (white CR=$whiteRatio) should switch to dark ink',
+            );
+            expect(
+              ratio,
+              greaterThanOrEqualTo(ExMindContrast.wcagAaNormalText),
+              reason: '$label dark ink contrast was $ratio',
+            );
+          }
+        }
+
         // 50 colorGrid50 swatches
         expect(NodePalette.colorGrid50.length, 50);
         for (final hex in NodePalette.colorGrid50) {
           final bg = _parseHex(hex);
-          final ink = NodeContrast.resolveOnColor(bg);
-          final ratio = AetherColorMath.contrastRatio(ink, bg);
-          expect(
-            ratio,
-            greaterThanOrEqualTo(4.5),
-            reason: 'colorGrid50 $hex primary ink contrast was $ratio',
-          );
-          final muted = NodeContrast.resolveMutedInk(ink, bg, alpha: 0.85);
+          checkSolidFill(bg, 'colorGrid50 $hex');
+          final ink = ExMindContrast.onNodeFill(bg);
+          final muted = ExMindContrast.resolveMutedInk(ink, bg, alpha: 0.85);
+          final minExpected =
+              AetherColorMath.contrastRatio(Colors.white, bg) >=
+                      ExMindContrast.wcagAaLargeText &&
+                  AetherColorMath.contrastRatio(Colors.white, bg) <
+                      ExMindContrast.wcagAaNormalText
+                  ? ExMindContrast.wcagAaLargeText
+                  : ExMindContrast.wcagAaNormalText;
           final mutedRatio = AetherColorMath.contrastRatio(muted, bg);
           expect(
             mutedRatio,
-            greaterThanOrEqualTo(4.5),
+            greaterThanOrEqualTo(minExpected),
             reason: 'colorGrid50 $hex muted ink contrast was $mutedRatio',
           );
         }
@@ -1039,13 +1071,9 @@ void main() {
         for (final palette in NodePalette.rainbowPalettes) {
           for (final bg in palette.colors) {
             rainbowCount++;
-            final ink = NodeContrast.resolveOnColor(bg);
-            final ratio = AetherColorMath.contrastRatio(ink, bg);
-            expect(
-              ratio,
-              greaterThanOrEqualTo(4.5),
-              reason:
-                  'rainbowPalette ${palette.id} #${bg.toARGB32().toRadixString(16)} contrast was $ratio',
+            checkSolidFill(
+              bg,
+              'rainbowPalette ${palette.id} #${bg.toARGB32().toRadixString(16)}',
             );
           }
         }
@@ -1056,36 +1084,59 @@ void main() {
         for (final scheme in NodePalette.colorSchemes) {
           for (final bg in scheme.branchColors) {
             schemeBranchCount++;
-            final ink = NodeContrast.resolveOnColor(bg);
-            final ratio = AetherColorMath.contrastRatio(ink, bg);
-            expect(
-              ratio,
-              greaterThanOrEqualTo(4.5),
-              reason:
-                  'colorScheme ${scheme.id} #${bg.toARGB32().toRadixString(16)} contrast was $ratio',
+            checkSolidFill(
+              bg,
+              'colorScheme ${scheme.id} #${bg.toARGB32().toRadixString(16)}',
             );
           }
         }
         expect(schemeBranchCount, 50);
 
-        // Spot-check bright and mid-tone presets explicitly mentioned in spec
+        // Spot-check mid-tone brand fills keep white text (not flipped to black)
         for (final hex in const <String>[
-          '#FBBF24',
           '#0284C7',
           '#8B5CF6',
           '#3B6EF5',
           '#6366F1',
           '#C85A48',
           '#5D7FA3',
+          '#0D9488',
+          '#EA580C',
         ]) {
           final bg = _parseHex(hex);
-          final ink = NodeContrast.resolveOnColor(bg);
+          expect(
+            ExMindContrast.onNodeFill(bg),
+            Colors.white,
+            reason: 'Mid-tone brand fill $hex should keep white text',
+          );
+        }
+
+        // Spot-check bright/light fills switch to dark ink with >= 4.5:1
+        for (final hex in const <String>[
+          '#FFFFFF',
+          '#FDE68A',
+          '#FBBF24',
+          '#4ADE80',
+          '#38BDF8',
+          '#9CA3AF',
+        ]) {
+          final bg = _parseHex(hex);
+          final ink = ExMindContrast.onNodeFill(bg);
+          expect(ink, ExMindContrast.darkInk);
           expect(
             AetherColorMath.contrastRatio(ink, bg),
             greaterThanOrEqualTo(4.5),
-            reason: 'Preset $hex must meet >= 4.5:1',
+            reason: 'Light/bright fill $hex must meet >= 4.5:1',
           );
         }
+
+        // Verify lightweight bounded cache records hits without growing on repeats
+        final sizeAfterFirstPass = ExMindContrast.cacheSize;
+        expect(sizeAfterFirstPass, greaterThan(0));
+        for (final hex in NodePalette.colorGrid50) {
+          ExMindContrast.onNodeFill(_parseHex(hex));
+        }
+        expect(ExMindContrast.cacheSize, sizeAfterFirstPass);
       },
     );
 
@@ -1232,15 +1283,21 @@ void main() {
           );
         }
 
-        // Verify all 50 colorGrid50 solid fills pass >= 4.5:1 for links, bullets, and muted text
+        // Verify all 50 colorGrid50 solid fills pass contrast for links, bullets, and muted text
         final lightData = AppTheme.aetherData(brightness: Brightness.light);
         for (final hex in NodePalette.colorGrid50) {
           final bg = _parseHex(hex);
-          final ink = NodeContrast.resolveOnColor(bg);
-          final isDarkFill = NodeContrast.isDarkFill(
+          final ink = ExMindContrast.onNodeFill(bg);
+          final isDarkFill = ExMindContrast.isDarkFill(
             resolvedInk: ink,
             background: bg,
           );
+          final whiteRatio = AetherColorMath.contrastRatio(Colors.white, bg);
+          final minExpected =
+              whiteRatio >= ExMindContrast.wcagAaLargeText &&
+                      whiteRatio < ExMindContrast.wcagAaNormalText
+                  ? ExMindContrast.wcagAaLargeText
+                  : ExMindContrast.wcagAaNormalText;
           await tester.pumpWidget(
             MaterialApp(
               theme: AppTheme.enhanceMaterialTheme(lightData.toThemeData()),
@@ -1267,17 +1324,17 @@ void main() {
 
           expect(
             AetherColorMath.contrastRatio(bulletColor, bg),
-            greaterThanOrEqualTo(4.5),
+            greaterThanOrEqualTo(minExpected),
             reason: 'colorGrid50 $hex bullet contrast failed',
           );
           expect(
             AetherColorMath.contrastRatio(linkColor, bg),
-            greaterThanOrEqualTo(4.5),
+            greaterThanOrEqualTo(minExpected),
             reason: 'colorGrid50 $hex link contrast failed',
           );
           expect(
             AetherColorMath.contrastRatio(mutedColor, bg),
-            greaterThanOrEqualTo(4.5),
+            greaterThanOrEqualTo(minExpected),
             reason: 'colorGrid50 $hex muted contrast failed',
           );
         }
@@ -1495,11 +1552,11 @@ void main() {
           );
         }
 
-        // 1. Low-contrast custom textColorHex on light solid fill (#FFFFFF with #FDE68A text)
+        // 1. User-explicit style.textColorHex on light solid fill is preserved verbatim (never silently overwritten)
         await pumpCard(
           MindNode(
             id: 'custom_text_1',
-            title: 'Guarded custom text',
+            title: 'Explicit custom text',
             style: const NodeStyle(
               fillMode: NodeFillMode.solid,
               fillColorHex: '#FFFFFF',
@@ -1507,18 +1564,15 @@ void main() {
             ),
           ),
         );
-        final guardedColor1 =
-            tester.widget<Text>(find.text('Guarded custom text')).style!.color!;
-        expect(
-          AetherColorMath.contrastRatio(guardedColor1, _parseHex('#FFFFFF')),
-          greaterThanOrEqualTo(4.5),
-        );
+        final explicitColor1 =
+            tester.widget<Text>(find.text('Explicit custom text')).style!.color!;
+        expect(explicitColor1, _parseHex('#FDE68A'));
 
-        // 2. Low-contrast custom textColorHex on dark solid fill (#111827 with #1F2937 text)
+        // 2. User-explicit style.textColorHex on dark solid fill is preserved verbatim
         await pumpCard(
           MindNode(
             id: 'custom_text_2',
-            title: 'Guarded dark custom text',
+            title: 'Explicit dark custom text',
             style: const NodeStyle(
               fillMode: NodeFillMode.solid,
               fillColorHex: '#111827',
@@ -1526,14 +1580,11 @@ void main() {
             ),
           ),
         );
-        final guardedColor2 = tester
-            .widget<Text>(find.text('Guarded dark custom text'))
+        final explicitColor2 = tester
+            .widget<Text>(find.text('Explicit dark custom text'))
             .style!
             .color!;
-        expect(
-          AetherColorMath.contrastRatio(guardedColor2, _parseHex('#111827')),
-          greaterThanOrEqualTo(4.5),
-        );
+        expect(explicitColor2, _parseHex('#1F2937'));
 
         // 3. Undone underline node over custom dark canvas background in light mode
         const darkCanvasHex = '#121316';

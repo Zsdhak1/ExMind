@@ -10,7 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/mind_map_project.dart';
 import '../models/mind_node.dart';
 import 'stylus_state.dart';
-import '../theme/node_contrast.dart';
+import '../theme/contrast_colors.dart';
 import '../theme/node_palette.dart';
 import '../ui/exmind_tooltip.dart';
 import '../ui/word_paste_helper.dart';
@@ -552,23 +552,21 @@ class _NodeCardState extends State<NodeCard> {
             : Color.alphaBlend(fillColor, canvasBg))
         : (fillColor.a == 1 ? fillColor : surfaceBase);
     final autoTextColor = isSolid
-        ? NodeContrast.resolveOnColor(effectiveTextBg)
-        : NodeContrast.ensureTextContrast(
+        ? ExMindContrast.onNodeFill(effectiveTextBg)
+        : ExMindContrast.onBackdrop(
             widget.node.isDone ? scheme.onSurfaceVariant : scheme.onSurface,
             effectiveTextBg,
           );
     final customTextColor = NodePalette.parseHex(style.textColorHex);
-    final textColor = customTextColor != null
-        ? NodeContrast.ensureTextContrast(customTextColor, effectiveTextBg)
-        : autoTextColor;
+    final textColor = customTextColor ?? autoTextColor;
     final isDarkFill = isSolid &&
-        NodeContrast.isDarkFill(
+        ExMindContrast.isDarkFill(
           resolvedInk: textColor,
           background: effectiveTextBg,
         );
     final taskCheckboxAccent = isSolid
         ? textColor
-        : NodeContrast.ensureGraphicalContrast(accent, effectiveTextBg);
+        : ExMindContrast.ensureGraphicalContrast(accent, effectiveTextBg);
 
     final hasFooterMeta = widget.progress.hasTasks ||
         widget.node.hasNote ||
@@ -831,12 +829,12 @@ class _NodeCardState extends State<NodeCard> {
         : null;
     final Color? inlineNoteTextColor = showInlineNote
         ? (isSolid
-            ? NodeContrast.resolveMutedInk(
+            ? ExMindContrast.resolveMutedInk(
                 textColor,
                 inlineNoteBg!,
                 alpha: 0.92,
               )
-            : NodeContrast.resolveMutedInk(
+            : ExMindContrast.resolveMutedInk(
                 scheme.onSurface,
                 inlineNoteBg!,
                 alpha: 0.88,
@@ -844,7 +842,7 @@ class _NodeCardState extends State<NodeCard> {
         : null;
     final bool inlineNoteIsDarkFill = showInlineNote &&
         isSolid &&
-        NodeContrast.isDarkFill(
+        ExMindContrast.isDarkFill(
           resolvedInk: inlineNoteTextColor!,
           background: inlineNoteBg!,
         );
@@ -1622,7 +1620,7 @@ class _TaskCheckbox extends StatelessWidget {
             ? AetherIcon(
                 AetherIcons.check,
                 size: 13,
-                color: NodeContrast.resolveOnColor(accentColor),
+                color: ExMindContrast.onNodeFill(accentColor),
               )
             : null,
       ),
