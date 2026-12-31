@@ -53,16 +53,10 @@ class InspectorCanvasTab extends StatelessWidget {
             mainAxisExtent: isTouch ? 68 : 60,
           ),
           children: [
-            for (final item in const [
-              (st: MapStructure.mindMap, label: '思维导图'),
-              (st: MapStructure.logicRight, label: '逻辑向右'),
-              (st: MapStructure.logicLeft, label: '逻辑向左'),
-              (st: MapStructure.brace, label: '括号图'),
-              (st: MapStructure.orgChart, label: '组织结构图'),
-            ])
+            for (final st in MapStructure.values)
               Builder(
                 builder: (_) {
-                  final selected = cs.structure == item.st;
+                  final selected = cs.structure == st;
                   return AetherCard(
                     compact: true,
                     selected: selected,
@@ -77,14 +71,14 @@ class InspectorCanvasTab extends StatelessWidget {
                       vertical: 5,
                     ),
                     onPressed: () =>
-                        update((c) => c.copyWith(structure: item.st)),
+                        update((c) => c.copyWith(structure: st)),
                     child: Center(
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           StructureMiniPreview(
-                            structure: item.st,
+                            structure: st,
                             accentColor: selected
                                 ? scheme.primary
                                 : scheme.onSurface.withValues(alpha: 0.72),
@@ -92,7 +86,7 @@ class InspectorCanvasTab extends StatelessWidget {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            item.label,
+                            st.label,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -219,13 +213,9 @@ class InspectorCanvasTab extends StatelessWidget {
                         size: AetherControlSize.small,
                         adaptToMobileSheet: true,
                         searchHintText: '筛选...',
-                        items: const ['default', 'serif', 'mono'],
+                        items: CanvasStyle.globalFontFamilies,
                         value: cs.globalFontFamily,
-                        labelFor: (v) => switch (v) {
-                          'serif' => '雅致衬线',
-                          'mono' => '等宽代码风',
-                          _ => '默认无衬线',
-                        },
+                        labelFor: CanvasStyle.globalFontFamilyLabel,
                         onChanged: (v) {
                           if (v != null) {
                             update((c) => c.copyWith(globalFontFamily: v));
@@ -422,7 +412,8 @@ class InspectorCanvasTab extends StatelessWidget {
                   pill: false,
                   onPressed: () {
                     if (controller.saveActiveCanvasStyleAsDefault()) {
-                      AetherToastManager.of(context).show(
+                      _showToastIfAvailable(
+                        context,
                         '已保存为新建项目默认样式',
                         tone: AetherFeedbackTone.success,
                       );
@@ -445,7 +436,8 @@ class InspectorCanvasTab extends StatelessWidget {
                   pill: false,
                   onPressed: () {
                     controller.resetDefaultCanvasStyle();
-                    AetherToastManager.of(context).show(
+                    _showToastIfAvailable(
+                      context,
                       '已恢复新建项目默认样式',
                       tone: AetherFeedbackTone.info,
                     );
@@ -468,5 +460,17 @@ class InspectorCanvasTab extends StatelessWidget {
         ),
       ],
     );
+  }
+
+  void _showToastIfAvailable(
+    BuildContext context,
+    String message, {
+    AetherFeedbackTone tone = AetherFeedbackTone.info,
+  }) {
+    if (!context.mounted) return;
+    if (context.findAncestorWidgetOfExactType<AetherToastManager>() == null) {
+      return;
+    }
+    AetherToastManager.of(context).show(message, tone: tone);
   }
 }

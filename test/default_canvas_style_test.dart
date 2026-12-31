@@ -243,6 +243,62 @@ void main() {
         ctrl.dispose();
       }
 
+      // Per-field fallback: an unknown/invalid structure or colorSchemeId only
+      // falls back that field while preserving other valid fields.
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        _prefDefaultCanvasStyleKey: jsonEncode(<String, dynamic>{
+          'structure': 'nonexistent',
+          'colorSchemeId': 'mint',
+          'globalFontFamily': 'serif',
+          'showGrid': false,
+          'compactLayout': true,
+        }),
+      });
+      final badStructureCtrl = MindMapController(
+        storage: InMemoryStorageRepository(),
+        persistAppearance: true,
+        enableLocalBridge: false,
+      );
+      addTearDown(badStructureCtrl.dispose);
+      await badStructureCtrl.initialize();
+      expect(
+        badStructureCtrl.defaultCanvasStyle,
+        const CanvasStyle(
+          structure: MapStructure.logicRight,
+          colorSchemeId: 'mint',
+          globalFontFamily: 'serif',
+          showGrid: false,
+          compactLayout: true,
+        ),
+      );
+
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        _prefDefaultCanvasStyleKey: jsonEncode(<String, dynamic>{
+          'structure': 'orgChart',
+          'colorSchemeId': 'unknown_palette',
+          'globalFontFamily': 'mono',
+          'showGrid': false,
+          'compactLayout': true,
+        }),
+      });
+      final badSchemeCtrl = MindMapController(
+        storage: InMemoryStorageRepository(),
+        persistAppearance: true,
+        enableLocalBridge: false,
+      );
+      addTearDown(badSchemeCtrl.dispose);
+      await badSchemeCtrl.initialize();
+      expect(
+        badSchemeCtrl.defaultCanvasStyle,
+        const CanvasStyle(
+          structure: MapStructure.orgChart,
+          colorSchemeId: 'colorful',
+          globalFontFamily: 'mono',
+          showGrid: false,
+          compactLayout: true,
+        ),
+      );
+
       // Partial JSON with wrong types on non-enum fields degrades cleanly.
       SharedPreferences.setMockInitialValues(<String, Object>{
         _prefDefaultCanvasStyleKey: jsonEncode(<String, dynamic>{
@@ -259,6 +315,29 @@ void main() {
       addTearDown(partialCtrl.dispose);
       await partialCtrl.initialize();
       expect(partialCtrl.defaultCanvasStyle, const CanvasStyle());
+    });
+
+    test(
+        'dirty non-String defaultCanvasStyle pref does not abort subsequent tray/AI/MCP prefs',
+        () async {
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        _prefDefaultCanvasStyleKey: 12345,
+        'exmind.tray.keepAlive': false,
+        'exmind.ai.fetchWebLinks': true,
+        'exmind.mcp.port': 9123,
+      });
+      final ctrl = MindMapController(
+        storage: InMemoryStorageRepository(),
+        persistAppearance: true,
+        enableLocalBridge: false,
+      );
+      addTearDown(ctrl.dispose);
+      await ctrl.initialize();
+
+      expect(ctrl.defaultCanvasStyle, const CanvasStyle());
+      expect(ctrl.trayKeepAliveEnabled, isFalse);
+      expect(ctrl.aiFetchWebLinks, isTrue);
+      expect(ctrl.mcpConfiguredPort, 9123);
     });
   });
 
@@ -379,6 +458,22 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      // Default canvas section is collapsed inside AetherExpander by default.
+      final expander = find.byKey(
+        const ValueKey('settings_default_canvas_expander'),
+      );
+      await tester.ensureVisible(expander);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('settings_default_canvas_structure_combo')),
+        findsNothing,
+      );
+      expect(find.text('逻辑向右 · 多彩 · 默认无衬线'), findsOneWidget);
+
+      // Expand to access the 5 controls.
+      await tester.tap(find.text('新建项目默认画布'));
+      await tester.pumpAndSettle();
+
       // Change structure, color scheme, and font via combo boxes.
       Future<void> pickComboOption(ValueKey<String> key, String optionLabel) async {
         final combo = find.byKey(key);
@@ -453,6 +548,103 @@ void main() {
       await tester.binding.setSurfaceSize(const Size(360, 800));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'InspectorCanvasTab and SettingsPage do not throw without AetherToastManager',
+        (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1200, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final ctrl = MindMapController(
+        storage: InMemoryStorageRepository(),
+        persistAppearance: false,
+      );
+      addTearDown(ctrl.dispose);
+      await ctrl.initialize();
+      ctrl.updateCanvasStyle(
+        (c) => c.copyWith(structure: MapStructure.mindMap),
+      );
+
+      // InspectorCanvasTab without AetherToastManager ancestor.
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: AetherTheme(
+            data: AppTheme.aetherLight(),
+            child: Scaffold(
+              body: SizedBox(
+                width: 300,
+                height: 800,
+                child: InspectorCanvasTab(controller: ctrl),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final saveBtn = find.byKey(
+        const ValueKey('inspector_save_default_canvas_style_btn'),
+      );
+      await tester.scrollUntilVisible(
+        saveBtn,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(saveBtn);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(ctrl.defaultCanvasStyle.structure, MapStructure.mindMap);
+
+      final inspectorResetBtn = find.byKey(
+        const ValueKey('inspector_reset_default_canvas_style_btn'),
+      );
+      await tester.ensureVisible(inspectorResetBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(inspectorResetBtn);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(ctrl.defaultCanvasStyle, const CanvasStyle());
+
+      // SettingsPage without AetherToastManager ancestor.
+      ctrl.setDefaultCanvasStyle(
+        const CanvasStyle(structure: MapStructure.orgChart),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light(),
+          home: AetherTheme(
+            data: AppTheme.aetherLight(),
+            child: Scaffold(
+              body: SettingsPage(
+                controller: ctrl,
+                onClose: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final expander = find.byKey(
+        const ValueKey('settings_default_canvas_expander'),
+      );
+      await tester.ensureVisible(expander);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('新建项目默认画布'));
+      await tester.pumpAndSettle();
+
+      final settingsResetBtn = find.byKey(
+        const ValueKey('settings_reset_default_canvas_style_btn'),
+      );
+      await tester.ensureVisible(settingsResetBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(settingsResetBtn);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(ctrl.defaultCanvasStyle, const CanvasStyle());
     });
   });
 }

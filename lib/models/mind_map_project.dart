@@ -43,8 +43,30 @@ enum MapStructure {
   orgChart,
 }
 
+extension MapStructureX on MapStructure {
+  String get label => switch (this) {
+        MapStructure.mindMap => '思维导图',
+        MapStructure.logicRight => '逻辑向右',
+        MapStructure.logicLeft => '逻辑向左',
+        MapStructure.brace => '括号图',
+        MapStructure.orgChart => '组织结构图',
+      };
+}
+
 /// 画布全局样式与布局设置（对应右侧「画布」标签页）。
 class CanvasStyle {
+  static const List<String> globalFontFamilies = <String>[
+    'default',
+    'serif',
+    'mono',
+  ];
+
+  static String globalFontFamilyLabel(String family) => switch (family) {
+        'serif' => '雅致衬线',
+        'mono' => '等宽代码风',
+        _ => '默认无衬线',
+      };
+
   const CanvasStyle({
     this.structure = MapStructure.logicRight,
     this.colorSchemeId = 'colorful',

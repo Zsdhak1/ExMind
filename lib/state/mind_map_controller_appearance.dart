@@ -43,8 +43,10 @@ extension MindMapControllerAppearance on MindMapController {
           prefs.getBool(MindMapController._prefAiCanvasEffects) ?? true;
       _singleCharTypeToEditEnabled =
           prefs.getBool(MindMapController._prefSingleCharTypeToEdit) ?? true;
+      final rawDefaultCanvasStyle =
+          prefs.get(MindMapController._prefDefaultCanvasStyle);
       _defaultCanvasStyle = _decodeDefaultCanvasStyle(
-        prefs.getString(MindMapController._prefDefaultCanvasStyle),
+        rawDefaultCanvasStyle is String ? rawDefaultCanvasStyle : null,
       );
       final wheelModeIdx = prefs.getInt(MindMapController._prefCanvasWheelMode);
       if (wheelModeIdx != null &&
@@ -1092,17 +1094,12 @@ extension MindMapControllerAppearance on MindMapController {
     _scheduleAppearanceSave();
   }
 
-  static const Set<String> _validDefaultCanvasFonts = <String>{
-    'default',
-    'serif',
-    'mono',
-  };
-
   static CanvasStyle _sanitizeDefaultCanvasStyle(CanvasStyle style) {
     final validScheme = NodePalette.colorSchemes.any(
       (s) => s.id == style.colorSchemeId,
     );
-    final validFont = _validDefaultCanvasFonts.contains(style.globalFontFamily);
+    final validFont =
+        CanvasStyle.globalFontFamilies.contains(style.globalFontFamily);
     return CanvasStyle(
       structure: style.structure,
       colorSchemeId: validScheme ? style.colorSchemeId : 'colorful',
@@ -1127,35 +1124,31 @@ extension MindMapControllerAppearance on MindMapController {
     if (raw == null || raw.trim().isEmpty) return const CanvasStyle();
     try {
       final decoded = jsonDecode(raw);
-      if (decoded is! Map<String, dynamic>) return const CanvasStyle();
+      if (decoded is! Map) return const CanvasStyle();
 
       MapStructure structure = MapStructure.logicRight;
-      if (decoded.containsKey('structure')) {
-        final rawStructure = decoded['structure'];
-        if (rawStructure is! String) return const CanvasStyle();
-        final matched = MapStructure.values.where(
-          (e) => e.name == rawStructure,
-        );
-        if (matched.isEmpty) return const CanvasStyle();
-        structure = matched.first;
+      final rawStructure = decoded['structure'];
+      if (rawStructure is String) {
+        for (final value in MapStructure.values) {
+          if (value.name == rawStructure) {
+            structure = value;
+            break;
+          }
+        }
       }
 
       String colorSchemeId = 'colorful';
-      if (decoded.containsKey('colorSchemeId')) {
-        final rawScheme = decoded['colorSchemeId'];
-        if (rawScheme is! String) return const CanvasStyle();
-        final validScheme = NodePalette.colorSchemes.any(
-          (s) => s.id == rawScheme,
-        );
-        if (!validScheme) return const CanvasStyle();
+      final rawScheme = decoded['colorSchemeId'];
+      if (rawScheme is String &&
+          NodePalette.colorSchemes.any((s) => s.id == rawScheme)) {
         colorSchemeId = rawScheme;
       }
 
       final rawFont = decoded['globalFontFamily'];
-      final globalFontFamily =
-          rawFont is String && _validDefaultCanvasFonts.contains(rawFont)
-              ? rawFont
-              : 'default';
+      final globalFontFamily = rawFont is String &&
+              CanvasStyle.globalFontFamilies.contains(rawFont)
+          ? rawFont
+          : 'default';
 
       final rawShowGrid = decoded['showGrid'];
       final showGrid = rawShowGrid is bool ? rawShowGrid : true;

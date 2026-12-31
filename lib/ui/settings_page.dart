@@ -171,6 +171,7 @@ class _SettingsPageState extends State<SettingsPage> {
   String? _githubTestResult;
   bool _githubTestSuccess = false;
   late bool _ghManualConfigExpanded;
+  bool _defaultCanvasExpanded = false;
 
   late final TextEditingController _aiProviderNameField;
   late final TextEditingController _aiBaseUrlField;
@@ -1647,20 +1648,13 @@ class _SettingsPageState extends State<SettingsPage> {
     final wheelModeSegWidth = compact ? 164.0 : 188.0;
     final blankDoubleClickSegWidth = compact ? 228.0 : 264.0;
     final defaultCanvas = ctrl.defaultCanvasStyle;
-
-    String structureLabel(MapStructure st) => switch (st) {
-          MapStructure.mindMap => '思维导图',
-          MapStructure.logicRight => '逻辑向右',
-          MapStructure.logicLeft => '逻辑向左',
-          MapStructure.brace => '括号图',
-          MapStructure.orgChart => '组织结构图',
-        };
-
-    String fontLabel(String font) => switch (font) {
-          'serif' => '雅致衬线',
-          'mono' => '等宽代码风',
-          _ => '默认无衬线',
-        };
+    final defaultCanvasSummary = <String>[
+      defaultCanvas.structure.label,
+      NodePalette.schemeById(defaultCanvas.colorSchemeId).name,
+      CanvasStyle.globalFontFamilyLabel(defaultCanvas.globalFontFamily),
+      if (!defaultCanvas.showGrid) '无网格',
+      if (defaultCanvas.compactLayout) '紧凑布局',
+    ].join(' · ');
 
     final defaultStructureControl = AetherComboBox<MapStructure>(
       key: const ValueKey('settings_default_canvas_structure_combo'),
@@ -1669,7 +1663,7 @@ class _SettingsPageState extends State<SettingsPage> {
       searchHintText: '筛选...',
       items: MapStructure.values,
       value: defaultCanvas.structure,
-      labelFor: structureLabel,
+      labelFor: (st) => st.label,
       onChanged: (v) {
         if (v != null) {
           ctrl.updateDefaultCanvasStyle((c) => c.copyWith(structure: v));
@@ -1695,9 +1689,9 @@ class _SettingsPageState extends State<SettingsPage> {
       size: AetherControlSize.small,
       adaptToMobileSheet: true,
       searchHintText: '筛选...',
-      items: const <String>['default', 'serif', 'mono'],
+      items: CanvasStyle.globalFontFamilies,
       value: defaultCanvas.globalFontFamily,
-      labelFor: fontLabel,
+      labelFor: CanvasStyle.globalFontFamilyLabel,
       onChanged: (v) {
         if (v != null) {
           ctrl.updateDefaultCanvasStyle((c) => c.copyWith(globalFontFamily: v));
@@ -1902,108 +1896,121 @@ class _SettingsPageState extends State<SettingsPage> {
           ],
         ),
         const SizedBox(height: 16),
-        Padding(
-          padding: const EdgeInsets.only(left: 4, bottom: 8),
-          child: Row(
+        AetherExpander(
+          key: const ValueKey('settings_default_canvas_expander'),
+          title: '新建项目默认画布',
+          subtitle: defaultCanvasSummary,
+          icon: AetherIcons.accountTree,
+          paddingSize: 12,
+          expanded: _defaultCanvasExpanded,
+          onChanged: (expanded) =>
+              setState(() => _defaultCanvasExpanded = expanded),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Expanded(
-                child: Text(
-                  '新建项目默认画布',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                    color: colors.onSurfaceVariant,
+              _buildResponsiveSettingGroup(
+                stacked: mobileStacked,
+                colors: colors,
+                items: [
+                  _ResponsiveSettingItem(
+                    rowKey: const ValueKey(
+                      'settings_default_canvas_structure_row',
+                    ),
+                    title: '导图结构',
+                    subtitle: '新建项目时默认采用的整体排布结构',
+                    icon: AetherIcons.accountTree,
+                    trailing: SizedBox(
+                      width: defaultCanvasComboWidth,
+                      child: defaultStructureControl,
+                    ),
+                    mobileControl: defaultStructureControl,
                   ),
-                ),
+                  _ResponsiveSettingItem(
+                    rowKey: const ValueKey(
+                      'settings_default_canvas_scheme_row',
+                    ),
+                    title: '配色方案',
+                    subtitle: '新建项目时默认采用的分支与画布配色',
+                    icon: AetherIcons.palette,
+                    trailing: SizedBox(
+                      width: defaultCanvasComboWidth,
+                      child: defaultSchemeControl,
+                    ),
+                    mobileControl: defaultSchemeControl,
+                  ),
+                  _ResponsiveSettingItem(
+                    rowKey: const ValueKey('settings_default_canvas_font_row'),
+                    title: '全局字体',
+                    subtitle: '新建项目时默认的节点正文字体风格',
+                    icon: AetherIcons.formatSize,
+                    trailing: SizedBox(
+                      width: defaultCanvasComboWidth,
+                      child: defaultFontControl,
+                    ),
+                    mobileControl: defaultFontControl,
+                  ),
+                  _ResponsiveSettingItem(
+                    rowKey: const ValueKey('settings_default_canvas_grid_row'),
+                    title: '点阵网格',
+                    subtitle: '新建项目时默认显示画布背景点阵网格',
+                    icon: AetherIcons.gridView,
+                    stackOnMobile: false,
+                    trailing: AetherSwitch(
+                      key: const ValueKey(
+                        'settings_default_canvas_grid_switch',
+                      ),
+                      value: defaultCanvas.showGrid,
+                      onChanged: (v) => ctrl.updateDefaultCanvasStyle(
+                        (c) => c.copyWith(showGrid: v),
+                      ),
+                    ),
+                  ),
+                  _ResponsiveSettingItem(
+                    rowKey: const ValueKey(
+                      'settings_default_canvas_compact_row',
+                    ),
+                    title: '紧凑型布局',
+                    subtitle: '新建项目时默认使用更紧凑的节点间距',
+                    icon: AetherIcons.densityMedium,
+                    stackOnMobile: false,
+                    trailing: AetherSwitch(
+                      key: const ValueKey(
+                        'settings_default_canvas_compact_switch',
+                      ),
+                      value: defaultCanvas.compactLayout,
+                      onChanged: (v) => ctrl.updateDefaultCanvasStyle(
+                        (c) => c.copyWith(compactLayout: v),
+                      ),
+                    ),
+                  ),
+                ],
               ),
-              Builder(
-                builder: (toastCtx) => AetherButton(
-                  key: const ValueKey(
-                    'settings_reset_default_canvas_style_btn',
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerRight,
+                child: Builder(
+                  builder: (toastCtx) => AetherButton(
+                    key: const ValueKey(
+                      'settings_reset_default_canvas_style_btn',
+                    ),
+                    label: '恢复默认',
+                    leadingIcon: AetherIcons.restartAlt,
+                    variant: AetherButtonVariant.text,
+                    tone: AetherTone.neutral,
+                    size: AetherControlSize.small,
+                    onPressed: () {
+                      ctrl.resetDefaultCanvasStyle();
+                      _showToastIfAvailable(
+                        toastCtx,
+                        '已恢复新建项目默认画布',
+                        tone: AetherFeedbackTone.info,
+                      );
+                    },
                   ),
-                  label: '恢复默认',
-                  leadingIcon: AetherIcons.restartAlt,
-                  variant: AetherButtonVariant.text,
-                  tone: AetherTone.neutral,
-                  size: AetherControlSize.small,
-                  onPressed: () {
-                    ctrl.resetDefaultCanvasStyle();
-                    AetherToastManager.of(toastCtx).show(
-                      '已恢复新建项目默认画布',
-                      tone: AetherFeedbackTone.info,
-                    );
-                  },
                 ),
               ),
             ],
           ),
-        ),
-        _buildResponsiveSettingGroup(
-          stacked: mobileStacked,
-          colors: colors,
-          items: [
-            _ResponsiveSettingItem(
-              rowKey: const ValueKey('settings_default_canvas_structure_row'),
-              title: '导图结构',
-              subtitle: '新建项目时默认采用的整体排布结构',
-              icon: AetherIcons.accountTree,
-              trailing: SizedBox(
-                width: defaultCanvasComboWidth,
-                child: defaultStructureControl,
-              ),
-              mobileControl: defaultStructureControl,
-            ),
-            _ResponsiveSettingItem(
-              rowKey: const ValueKey('settings_default_canvas_scheme_row'),
-              title: '配色方案',
-              subtitle: '新建项目时默认采用的分支与画布配色',
-              icon: AetherIcons.palette,
-              trailing: SizedBox(
-                width: defaultCanvasComboWidth,
-                child: defaultSchemeControl,
-              ),
-              mobileControl: defaultSchemeControl,
-            ),
-            _ResponsiveSettingItem(
-              rowKey: const ValueKey('settings_default_canvas_font_row'),
-              title: '全局字体',
-              subtitle: '新建项目时默认的节点正文字体风格',
-              icon: AetherIcons.formatSize,
-              trailing: SizedBox(
-                width: defaultCanvasComboWidth,
-                child: defaultFontControl,
-              ),
-              mobileControl: defaultFontControl,
-            ),
-            _ResponsiveSettingItem(
-              rowKey: const ValueKey('settings_default_canvas_grid_row'),
-              title: '点阵网格',
-              subtitle: '新建项目时默认显示画布背景点阵网格',
-              icon: AetherIcons.gridView,
-              stackOnMobile: false,
-              trailing: AetherSwitch(
-                key: const ValueKey('settings_default_canvas_grid_switch'),
-                value: defaultCanvas.showGrid,
-                onChanged: (v) => ctrl.updateDefaultCanvasStyle(
-                  (c) => c.copyWith(showGrid: v),
-                ),
-              ),
-            ),
-            _ResponsiveSettingItem(
-              rowKey: const ValueKey('settings_default_canvas_compact_row'),
-              title: '紧凑型布局',
-              subtitle: '新建项目时默认使用更紧凑的节点间距',
-              icon: AetherIcons.densityMedium,
-              stackOnMobile: false,
-              trailing: AetherSwitch(
-                key: const ValueKey('settings_default_canvas_compact_switch'),
-                value: defaultCanvas.compactLayout,
-                onChanged: (v) => ctrl.updateDefaultCanvasStyle(
-                  (c) => c.copyWith(compactLayout: v),
-                ),
-              ),
-            ),
-          ],
         ),
         const SizedBox(height: 16),
         _buildSubSectionLabel('键盘与交互', colors),
@@ -4369,5 +4376,17 @@ class _SettingsPageState extends State<SettingsPage> {
         ],
       ),
     );
+  }
+
+  void _showToastIfAvailable(
+    BuildContext context,
+    String message, {
+    AetherFeedbackTone tone = AetherFeedbackTone.info,
+  }) {
+    if (!context.mounted) return;
+    if (context.findAncestorWidgetOfExactType<AetherToastManager>() == null) {
+      return;
+    }
+    AetherToastManager.of(context).show(message, tone: tone);
   }
 }
