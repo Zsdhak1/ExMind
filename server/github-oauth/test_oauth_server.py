@@ -108,6 +108,7 @@ class OAuthServerTest(unittest.TestCase):
             self.assertEqual(resp.headers.get("X-Frame-Options"), "DENY")
             csp = resp.headers.get("Content-Security-Policy", "")
             self.assertIn("frame-ancestors 'none'", csp)
+            self.assertIn("form-action 'self' https://github.com", csp)
             html_text = resp.read().decode("utf-8")
             resp_headers = resp.headers
         return self._extract_verify_csrf(resp_headers, html_text)

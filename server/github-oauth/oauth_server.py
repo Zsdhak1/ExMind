@@ -3393,7 +3393,7 @@ def build_handler_class(
                 ),
                 csp=(
                     "default-src 'none'; style-src 'unsafe-inline'; "
-                    "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+                    "base-uri 'none'; form-action 'self' https://github.com; frame-ancestors 'none'"
                 ),
                 frame_deny=True,
                 retry_after=retry_after,
