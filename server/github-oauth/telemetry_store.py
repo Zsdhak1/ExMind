@@ -1165,12 +1165,36 @@ class TelemetryStore:
         return {"items": items, "total": total}
 
     def get_error_group_detail(
-        self, fingerprint: str, *, limit: int = 20
+        self,
+        fingerprint: str,
+        *,
+        limit: int = 20,
+        include_event_details: bool = False,
     ) -> dict[str, Any] | None:
         fp = (fingerprint or "").strip().lower()
         if not FINGERPRINT_PATTERN.match(fp):
             return None
         safe_limit = max(1, min(100, int(limit)))
+        event_query = (
+            """
+            SELECT id, install_id, version, build_id, platform, os_version,
+                   channel, source, error_type, message, stack, context_json,
+                   created_at
+            FROM error_events
+            WHERE fingerprint = ?
+            ORDER BY created_at DESC, id DESC
+            LIMIT ?
+            """
+            if include_event_details
+            else """
+            SELECT id, install_id, version, build_id, platform, os_version,
+                   channel, source, error_type, message, created_at
+            FROM error_events
+            WHERE fingerprint = ?
+            ORDER BY created_at DESC, id DESC
+            LIMIT ?
+            """
+        )
         with self._lock:
             grp = self._conn.execute(
                 """
@@ -1187,41 +1211,33 @@ class TelemetryStore:
             if grp is None:
                 return None
             event_rows = self._conn.execute(
-                """
-                SELECT id, install_id, version, build_id, platform, os_version,
-                       channel, source, error_type, message, stack, context_json,
-                       created_at
-                FROM error_events
-                WHERE fingerprint = ?
-                ORDER BY created_at DESC, id DESC
-                LIMIT ?
-                """,
+                event_query,
                 (fp, safe_limit),
             ).fetchall()
 
         events = []
         for ev in event_rows:
-            try:
-                ctx_obj = json.loads(ev["context_json"] or "{}")
-            except (ValueError, TypeError):
-                ctx_obj = {}
-            events.append(
-                {
-                    "id": int(ev["id"]),
-                    "installIdShort": str(ev["install_id"] or "")[:8],
-                    "version": str(ev["version"] or ""),
-                    "buildId": str(ev["build_id"] or ""),
-                    "platform": str(ev["platform"] or ""),
-                    "osVersion": str(ev["os_version"] or ""),
-                    "channel": str(ev["channel"] or ""),
-                    "source": str(ev["source"] or ""),
-                    "errorType": str(ev["error_type"] or ""),
-                    "message": str(ev["message"] or ""),
-                    "stack": str(ev["stack"] or ""),
-                    "context": ctx_obj,
-                    "createdAt": float(ev["created_at"] or 0.0),
-                }
-            )
+            event_item: dict[str, Any] = {
+                "id": int(ev["id"]),
+                "installIdShort": str(ev["install_id"] or "")[:8],
+                "version": str(ev["version"] or ""),
+                "buildId": str(ev["build_id"] or ""),
+                "platform": str(ev["platform"] or ""),
+                "osVersion": str(ev["os_version"] or ""),
+                "channel": str(ev["channel"] or ""),
+                "source": str(ev["source"] or ""),
+                "errorType": str(ev["error_type"] or ""),
+                "message": str(ev["message"] or ""),
+                "createdAt": float(ev["created_at"] or 0.0),
+            }
+            if include_event_details:
+                try:
+                    ctx_obj = json.loads(ev["context_json"] or "{}")
+                except (ValueError, TypeError):
+                    ctx_obj = {}
+                event_item["stack"] = str(ev["stack"] or "")
+                event_item["context"] = ctx_obj
+            events.append(event_item)
 
         try:
             sample_context = json.loads(grp["sample_context"] or "{}")

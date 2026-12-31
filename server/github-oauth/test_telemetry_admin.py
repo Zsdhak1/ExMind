@@ -460,6 +460,58 @@ class TelemetryStoreTest(unittest.TestCase):
             ).fetchone()[0]
         self.assertEqual(egd_remaining, 3)
 
+    def test_error_group_detail_omits_event_bodies_by_default_and_supports_opt_in(self):
+        fp = self.store.record_error(
+            {
+                "installId": "dev_detail_0001",
+                "version": "1.2.3",
+                "buildId": "build-42",
+                "platform": "windows",
+                "osVersion": "Windows 11",
+                "channel": "beta",
+                "source": "flutter",
+                "errorType": "RangeError",
+                "message": "Index out of range",
+                "stack": "#0 main (package:exmind/app.dart:10:5)",
+                "context": {"route": "/editor", "nodeCount": 12},
+            },
+            now=1_700_000_123.0,
+        )
+
+        default_detail = self.store.get_error_group_detail(fp)
+        self.assertIsNotNone(default_detail)
+        assert default_detail is not None
+        self.assertEqual(default_detail["fingerprint"], fp)
+        self.assertIn("package:exmind/app.dart", default_detail["sampleStack"])
+        self.assertEqual(default_detail["sampleContext"]["route"], "/editor")
+        self.assertEqual(len(default_detail["events"]), 1)
+        ev_default = default_detail["events"][0]
+        self.assertNotIn("stack", ev_default)
+        self.assertNotIn("context", ev_default)
+        for key in (
+            "id",
+            "installIdShort",
+            "version",
+            "buildId",
+            "platform",
+            "osVersion",
+            "channel",
+            "source",
+            "errorType",
+            "message",
+            "createdAt",
+        ):
+            self.assertIn(key, ev_default)
+        self.assertEqual(ev_default["installIdShort"], "dev_deta")
+        self.assertEqual(ev_default["osVersion"], "Windows 11")
+
+        full_detail = self.store.get_error_group_detail(fp, include_event_details=True)
+        self.assertIsNotNone(full_detail)
+        assert full_detail is not None
+        ev_full = full_detail["events"][0]
+        self.assertIn("package:exmind/app.dart", ev_full["stack"])
+        self.assertEqual(ev_full["context"], {"route": "/editor", "nodeCount": 12})
+
 
 class TelemetryAndAdminHttpTest(unittest.TestCase):
     def setUp(self):
@@ -1132,6 +1184,127 @@ class TelemetryAndAdminHttpTest(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+    def test_admin_error_detail_default_and_include_event_details_query(self):
+        pw_hash = _pbkdf2_hash("detail-test-pass")
+        server, base, _ = self._start(admin_password_hash=pw_hash)
+        opener = _build_opener()
+        try:
+            with urlopen(f"{base}/admin/login") as resp:
+                login_html = resp.read().decode("utf-8")
+                jar = self._extract_cookies(resp.headers)
+            login_cookie = (
+                f"exmind_admin_login_csrf={jar['exmind_admin_login_csrf'].value}"
+            )
+            csrf_match = re.search(r'name="csrf_token"\s+value="([^"]+)"', login_html)
+            self.assertIsNotNone(csrf_match)
+            assert csrf_match is not None
+            login_csrf = csrf_match.group(1)
+
+            form = urlencode(
+                {"password": "detail-test-pass", "csrf_token": login_csrf}
+            ).encode("utf-8")
+            with self.assertRaises(HTTPError) as ok_ctx:
+                opener.open(
+                    Request(
+                        f"{base}/admin/login",
+                        data=form,
+                        method="POST",
+                        headers={
+                            "Content-Type": "application/x-www-form-urlencoded",
+                            "Cookie": login_cookie,
+                        },
+                    )
+                )
+            self.assertEqual(ok_ctx.exception.code, 302)
+            sess_jar = self._extract_cookies(ok_ctx.exception.headers)
+            sess_cookie = (
+                f"exmind_admin_session={sess_jar['exmind_admin_session'].value}"
+            )
+
+            fp = self.telemetry.record_error(
+                {
+                    "installId": "admin_det_001",
+                    "version": "1.0.2",
+                    "platform": "macos",
+                    "osVersion": "macOS 15",
+                    "source": "sync",
+                    "errorType": "SyncError",
+                    "message": "sync failed",
+                    "stack": "#0 syncNow (package:exmind/sync.dart:88:2)",
+                    "context": {"phase": "upload", "attempt": 2},
+                }
+            )
+
+            with urlopen(
+                Request(
+                    f"{base}/admin/api/errors/{fp}",
+                    headers={"Cookie": sess_cookie},
+                )
+            ) as resp:
+                default_detail = json.loads(resp.read().decode("utf-8"))
+            self.assertTrue(default_detail["ok"])
+            self.assertIn("syncNow", default_detail["sampleStack"])
+            self.assertEqual(default_detail["sampleContext"]["phase"], "upload")
+            self.assertEqual(len(default_detail["events"]), 1)
+            ev0 = default_detail["events"][0]
+            self.assertNotIn("stack", ev0)
+            self.assertNotIn("context", ev0)
+            for key in (
+                "createdAt",
+                "version",
+                "platform",
+                "osVersion",
+                "installIdShort",
+                "message",
+            ):
+                self.assertIn(key, ev0)
+
+            with urlopen(
+                Request(
+                    f"{base}/admin/api/errors/{fp}?includeEventDetails=0",
+                    headers={"Cookie": sess_cookie},
+                )
+            ) as resp:
+                disabled_detail = json.loads(resp.read().decode("utf-8"))
+            self.assertNotIn("stack", disabled_detail["events"][0])
+            self.assertNotIn("context", disabled_detail["events"][0])
+
+            for query_val in ("1", "true"):
+                with urlopen(
+                    Request(
+                        f"{base}/admin/api/errors/{fp}?includeEventDetails={query_val}",
+                        headers={"Cookie": sess_cookie},
+                    )
+                ) as resp:
+                    full_detail = json.loads(resp.read().decode("utf-8"))
+                self.assertIn("syncNow", full_detail["events"][0]["stack"])
+                self.assertEqual(
+                    full_detail["events"][0]["context"],
+                    {"phase": "upload", "attempt": 2},
+                )
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_admin_ui_row_click_toggles_detail_in_place(self):
+        dash_html = render_admin_dashboard_html(
+            admin_sub="tester",
+            auth_method="password",
+            csrf_token="csrf-tok",
+        ).decode("utf-8")
+        click_match = re.search(
+            r"className:\s*'clickable',\s*onClick:\s*function\(\)\s*\{(.*?)\}\s*\},",
+            dash_html,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(click_match)
+        assert click_match is not None
+        click_body = click_match.group(1)
+        self.assertNotIn("loadErrors(", click_body)
+        self.assertIn("removeDetailRows(tbody)", click_body)
+        self.assertIn("openDetailRow(tbody, tr, it.fingerprint)", click_body)
+        self.assertIn("if (expandedFp !== fp || !detailTr.parentNode) return;", dash_html)
 
 
 if __name__ == "__main__":
