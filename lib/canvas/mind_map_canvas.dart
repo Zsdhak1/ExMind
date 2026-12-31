@@ -254,6 +254,9 @@ class _LayoutCacheEntry {
     required this.projectId,
     required this.sheetId,
     required this.nodes,
+    required this.boundaries,
+    required this.summaries,
+    required this.pendingAiNodeIds,
     required this.layoutMode,
     required this.canvasStyle,
     required this.rootPrimary,
@@ -264,6 +267,9 @@ class _LayoutCacheEntry {
   final String projectId;
   final String sheetId;
   final Map<String, MindNode> nodes;
+  final List<MindBoundary> boundaries;
+  final List<MindSummary> summaries;
+  final Set<String> pendingAiNodeIds;
   final LayoutMode layoutMode;
   final CanvasStyle canvasStyle;
   final Color rootPrimary;
@@ -393,6 +399,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
   MindMapProject? _cachedLayoutProject;
   Color? _cachedRootPrimary;
   String? _cachedDrillRootId;
+  Set<String> _cachedPendingAiNodeIds = const <String>{};
   LayoutResult _latestLayout = LayoutResult.empty;
 
   /// 多画布 / 多项目 LRU 布局缓存（最多保留 8 份）：
@@ -405,9 +412,16 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
 
   LayoutResult _layoutFor(MindMapProject project, Color rootPrimary) {
     final drillId = widget.controller.drillDownRootId;
+    final review = widget.controller.pendingAiReview;
+    final pendingAiNodeIds = (review != null &&
+            review.projectId == project.id &&
+            review.sheetId == project.activeSheetId)
+        ? review.pendingNodeIds
+        : const <String>{};
     if (identical(_cachedLayoutProject, project) &&
         _cachedRootPrimary == rootPrimary &&
-        _cachedDrillRootId == drillId) {
+        _cachedDrillRootId == drillId &&
+        identical(_cachedPendingAiNodeIds, pendingAiNodeIds)) {
       return _latestLayout;
     }
     for (var i = _layoutLruCache.length - 1; i >= 0; i--) {
@@ -415,6 +429,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       if (entry.projectId == project.id &&
           entry.sheetId == project.activeSheetId &&
           identical(entry.nodes, project.nodes) &&
+          identical(entry.boundaries, project.boundaries) &&
+          identical(entry.summaries, project.summaries) &&
+          identical(entry.pendingAiNodeIds, pendingAiNodeIds) &&
           entry.layoutMode == project.layoutMode &&
           entry.canvasStyle == project.canvasStyle &&
           entry.rootPrimary == rootPrimary &&
@@ -426,6 +443,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         _cachedLayoutProject = project;
         _cachedRootPrimary = rootPrimary;
         _cachedDrillRootId = drillId;
+        _cachedPendingAiNodeIds = pendingAiNodeIds;
         _latestLayout = entry.result;
         return entry.result;
       }
@@ -434,12 +452,16 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       project,
       rootPrimary: rootPrimary,
       overrideRootId: drillId,
+      pendingAiNodeIds: pendingAiNodeIds,
     );
     _layoutLruCache.add(
       _LayoutCacheEntry(
         projectId: project.id,
         sheetId: project.activeSheetId,
         nodes: project.nodes,
+        boundaries: project.boundaries,
+        summaries: project.summaries,
+        pendingAiNodeIds: pendingAiNodeIds,
         layoutMode: project.layoutMode,
         canvasStyle: project.canvasStyle,
         rootPrimary: rootPrimary,
@@ -453,6 +475,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     _cachedLayoutProject = project;
     _cachedRootPrimary = rootPrimary;
     _cachedDrillRootId = drillId;
+    _cachedPendingAiNodeIds = pendingAiNodeIds;
     _latestLayout = computed;
     return computed;
   }
@@ -3717,92 +3740,6 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                 ),
               ),
             ),
-          if (widget.controller.editingNodeId != null &&
-              layout.nodeRects.containsKey(widget.controller.editingNodeId!) &&
-              project.nodes.containsKey(widget.controller.editingNodeId!))
-            () {
-              final editId = widget.controller.editingNodeId!;
-              final editRect = layout.nodeRects[editId]!;
-              return Positioned(
-                key: ValueKey('node_$editId'),
-                left: editRect.left - worldOrigin.dx,
-                top: editRect.top - worldOrigin.dy,
-                width: editRect.width,
-                child: NodeCard(
-                  node: project.nodes[editId]!,
-                  allowOfficeAutomation: !widget.controller.isViewingSharedProject,
-                  depth: layout.depths[editId] ?? 0,
-                  accentColor: NodePalette.resolveBranchColor(
-                    project,
-                    editId,
-                    scheme.primary,
-                    topBranchIndexMap: topBranchIndexMap,
-                  ),
-                  canvasStyle: cs,
-                  numberLabel: layout.numberLabels[editId],
-                  progress:
-                      layout.taskProgressMap[editId] ?? TaskProgress.empty,
-                  hiddenDescendantCount: project.nodes[editId]!.isCollapsed
-                      ? widget.controller.countDescendants(editId)
-                      : 0,
-                  isSelected: widget.controller.isNodeSelected(editId),
-                  isEditing: true,
-                  editReplaceInitialText:
-                      widget.controller.editingReplaceInitialText,
-                  minEditHeight: editRect.height,
-                  isDimmed: hasFocusFilter && !focusedIds.contains(editId),
-                  isBeingDragged: false,
-                  onTap: () {},
-                  onDoubleTap: () {},
-                  onToggleDone: () => widget.controller.toggleDone(editId),
-                  onToggleCollapse: () =>
-                      widget.controller.toggleCollapse(editId),
-                  onToggleNoteExpanded: () {
-                    if (cs.showAllNotes) {
-                      widget.onEditNote(editId);
-                    } else {
-                      widget.controller.toggleNodeNoteExpanded(editId);
-                    }
-                  },
-                  onCommitEdit: (value) =>
-                      widget.controller.renameNode(editId, value),
-                  onCancelEdit: widget.controller.stopEditing,
-                  onCommitAndAddChild: (text) {
-                    widget.controller.renameNode(editId, text);
-                    widget.controller.addChildNode(editId, startEdit: true);
-                  },
-                  onAttachEditorHandlers: ({
-                    applyInlineFormat,
-                    commitAndAddChild,
-                  }) =>
-                      widget.viewportController.attachActiveEditorHandlers(
-                    applyInlineFormat: applyInlineFormat,
-                    commitAndAddChild: commitAndAddChild,
-                  ),
-                  onDetachEditorHandlers: ({
-                    applyInlineFormat,
-                    commitAndAddChild,
-                  }) =>
-                      widget.viewportController.detachActiveEditorHandlers(
-                    applyInlineFormat: applyInlineFormat,
-                    commitAndAddChild: commitAndAddChild,
-                  ),
-                  onAdjustFontSize: (delta) =>
-                      widget.controller.adjustNodeFontSize(editId, delta),
-                  onContextAction: (action) =>
-                      _handleContextAction(editId, action),
-                  onOpenContextMenu: (globalPos) =>
-                      _openNodeContextMenu(editId, globalPos),
-                  onTapHarness: widget.onTapHarnessChip == null
-                      ? null
-                      : () => widget.onTapHarnessChip!(editId),
-                  onDragStart: (_) {},
-                  onDragUpdate: (_) {},
-                  onDragEnd: () {},
-                  onDragCancel: () {},
-                ),
-              );
-            }(),
           // 展开/折叠分支按钮独立渲染在画布外层 Stack（完整 30×28+ 命中盒，不再受 NodeCard 边界裁切导致外侧半边点不到）
           for (final entry in layout.nodeRects.entries)
             if (project.nodes.containsKey(entry.key) &&
@@ -3825,12 +3762,17 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                 final outwardShift = (node.isCollapsed && !isOrg)
                     ? math.max(0.0, visualW * 0.5 - 4.0)
                     : 0.0;
+                final cardBottom = rect.bottom -
+                    (node.harness != null
+                        ? TreeLayoutEngine.harnessCapsuleReserve
+                        : 0.0);
+                final cardCenterY = (rect.top + cardBottom) * 0.5;
                 final anchorX = isOrg
                     ? rect.center.dx
                     : (expandLeft
                         ? rect.left - outwardShift
                         : rect.right + outwardShift);
-                final anchorY = isOrg ? rect.bottom : rect.center.dy;
+                final anchorY = isOrg ? rect.bottom : cardCenterY;
                 final isTouchViewport =
                     MediaQuery.sizeOf(context).width < 600.0 ||
                         AetherTheme.modalityOf(context).hoverSuppressed;
@@ -4009,6 +3951,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                       widget.controller.deleteBoundary(b.boundary.id),
                 ),
                 child: Container(
+                  constraints: const BoxConstraints(maxWidth: 220),
                   padding: const EdgeInsets.symmetric(
                     horizontal: 8,
                     vertical: 2.5,
@@ -4026,6 +3969,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                   ),
                   child: Text(
                     b.boundary.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w600,
@@ -4036,66 +3981,70 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                 ),
               ),
             ),
-          // 概要总结卡片（紧贴花括号尖端，点击编辑文字、配色或删除）
+          // 概要总结卡片（紧贴花括号尖端，左侧概要按右缘锚定，点击编辑文字、配色或删除）
           for (final s in resolvedSummaries)
             Positioned(
-              key: ValueKey('summary_card_${s.summary.id}'),
               left: s.isLeftSide
-                  ? s.tipPoint.dx - worldOrigin.dx - 134
+                  ? s.tipPoint.dx - worldOrigin.dx - 8
                   : s.tipPoint.dx - worldOrigin.dx + 8,
               top: s.tipPoint.dy - worldOrigin.dy - 17,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () => _showAnnotationEditDialog(
-                  dialogTitle: '编辑分支概要',
-                  initialText: s.summary.title,
-                  initialColorHex: s.summary.colorHex,
-                  onSave: (title, hex) => widget.controller.updateSummary(
-                    s.summary.id,
-                    title: title,
-                    colorHex: hex,
-                    clearColor: hex == null,
-                  ),
-                  onDelete: () =>
-                      widget.controller.deleteSummary(s.summary.id),
-                ),
-                child: Container(
-                  constraints: const BoxConstraints(
-                    minWidth: 72,
-                    maxWidth: 168,
-                  ),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: isDark
-                        ? const Color(0xFF1F2430)
-                        : Colors.white,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                      color: s.color.withValues(alpha: 0.65),
-                      width: 1.4,
+              child: FractionalTranslation(
+                translation:
+                    s.isLeftSide ? const Offset(-1.0, 0.0) : Offset.zero,
+                child: GestureDetector(
+                  key: ValueKey('summary_card_${s.summary.id}'),
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => _showAnnotationEditDialog(
+                    dialogTitle: '编辑分支概要',
+                    initialText: s.summary.title,
+                    initialColorHex: s.summary.colorHex,
+                    onSave: (title, hex) => widget.controller.updateSummary(
+                      s.summary.id,
+                      title: title,
+                      colorHex: hex,
+                      clearColor: hex == null,
                     ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(
-                          alpha: isDark ? 0.28 : 0.07,
-                        ),
-                        blurRadius: 6,
-                        offset: const Offset(0, 2),
-                      ),
-                    ],
+                    onDelete: () =>
+                        widget.controller.deleteSummary(s.summary.id),
                   ),
-                  child: Text(
-                    s.summary.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: scheme.onSurface,
-                      height: 1.25,
+                  child: Container(
+                    constraints: const BoxConstraints(
+                      minWidth: 72,
+                      maxWidth: 168,
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? const Color(0xFF1F2430)
+                          : Colors.white,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: s.color.withValues(alpha: 0.65),
+                        width: 1.4,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(
+                            alpha: isDark ? 0.28 : 0.07,
+                          ),
+                          blurRadius: 6,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                    child: Text(
+                      s.summary.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: scheme.onSurface,
+                        height: 1.25,
+                      ),
                     ),
                   ),
                 ),
@@ -4925,6 +4874,177 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                         surfaceColor: canvasBg,
                       ),
                     ),
+                  ),
+                ),
+              // 行内编辑器视口对齐覆盖层：在 0.25x–2.5x 缩放下将屏幕视觉倍率钳位在 0.85x–1.35x 并限制视口高度占比
+              if (widget.controller.editingNodeId != null &&
+                  layout.nodeRects.containsKey(widget.controller.editingNodeId!) &&
+                  project.nodes.containsKey(widget.controller.editingNodeId!))
+                Positioned.fill(
+                  key: const ValueKey('inline_editor_overlay_layer'),
+                  child: ListenableBuilder(
+                    listenable: _camera,
+                    builder: (context, _) {
+                      final editId = widget.controller.editingNodeId!;
+                      final editRect = layout.nodeRects[editId]!;
+                      final pan = _camera.pan;
+                      final scale = _camera.scale;
+                      final effectiveScale = scale.clamp(0.85, 1.35);
+                      final mediaSize = MediaQuery.sizeOf(context);
+                      final viewInsetBottom =
+                          MediaQuery.viewInsetsOf(context).bottom;
+                      final viewportWidth = _viewportSize.width > 0
+                          ? _viewportSize.width
+                          : mediaSize.width;
+                      final viewportHeight = _viewportSize.height > 0
+                          ? _viewportSize.height
+                          : mediaSize.height;
+                      final viewportAvailableHeight =
+                          math.max(120.0, viewportHeight - viewInsetBottom);
+                      final maxScreenEditorHeight =
+                          math.min(280.0, viewportAvailableHeight * 0.45);
+                      const edgeMargin = 12.0;
+                      final showEditHint =
+                          mediaSize.width >= 600.0 && viewInsetBottom <= 80.0;
+                      final editorLogicalWidth = math.min(
+                        editRect.width,
+                        math.max(
+                          120.0,
+                          (viewportWidth - edgeMargin * 2) / effectiveScale,
+                        ),
+                      );
+                      final scaledEditorWidth =
+                          editorLogicalWidth * effectiveScale;
+                      final hintReserve =
+                          showEditHint ? 28.0 * effectiveScale : 0.0;
+                      final estimatedScreenHeight = math.min(
+                            editRect.height * effectiveScale,
+                            maxScreenEditorHeight,
+                          ) +
+                          hintReserve;
+                      final rawScreenLeft = editRect.left * scale + pan.dx;
+                      final rawScreenTop = editRect.top * scale + pan.dy;
+                      final maxLeft = math.max(
+                        edgeMargin,
+                        viewportWidth - edgeMargin - scaledEditorWidth,
+                      );
+                      final maxTop = math.max(
+                        edgeMargin,
+                        viewportAvailableHeight -
+                            edgeMargin -
+                            estimatedScreenHeight,
+                      );
+                      final screenLeft =
+                          rawScreenLeft.clamp(edgeMargin, maxLeft).toDouble();
+                      final screenTop =
+                          rawScreenTop.clamp(edgeMargin, maxTop).toDouble();
+                      final alignHintRight = showEditHint &&
+                          screenLeft + 360.0 * effectiveScale >
+                              viewportWidth - edgeMargin;
+                      return Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          Positioned(
+                            key: ValueKey('node_$editId'),
+                            left: screenLeft,
+                            top: screenTop,
+                            child: Transform.scale(
+                              scale: effectiveScale,
+                              alignment: Alignment.topLeft,
+                              child: SizedBox(
+                                width: editorLogicalWidth,
+                                child: NodeCard(
+                                  node: project.nodes[editId]!,
+                                  allowOfficeAutomation:
+                                      !widget.controller.isViewingSharedProject,
+                                  depth: layout.depths[editId] ?? 0,
+                                  accentColor: NodePalette.resolveBranchColor(
+                                    project,
+                                    editId,
+                                    scheme.primary,
+                                    topBranchIndexMap: topBranchIndexMap,
+                                  ),
+                                  canvasStyle: cs,
+                                  numberLabel: layout.numberLabels[editId],
+                                  progress: layout.taskProgressMap[editId] ??
+                                      TaskProgress.empty,
+                                  hiddenDescendantCount:
+                                      project.nodes[editId]!.isCollapsed
+                                          ? widget.controller
+                                              .countDescendants(editId)
+                                          : 0,
+                                  isSelected:
+                                      widget.controller.isNodeSelected(editId),
+                                  isEditing: true,
+                                  editReplaceInitialText: widget
+                                      .controller.editingReplaceInitialText,
+                                  minEditHeight: editRect.height,
+                                  maxEditHeight:
+                                      maxScreenEditorHeight / effectiveScale,
+                                  alignEditHintRight: alignHintRight,
+                                  isDimmed: hasFocusFilter &&
+                                      !focusedIds.contains(editId),
+                                  isBeingDragged: false,
+                                  onTap: () {},
+                                  onDoubleTap: () {},
+                                  onToggleDone: () =>
+                                      widget.controller.toggleDone(editId),
+                                  onToggleCollapse: () =>
+                                      widget.controller.toggleCollapse(editId),
+                                  onToggleNoteExpanded: () {
+                                    if (cs.showAllNotes) {
+                                      widget.onEditNote(editId);
+                                    } else {
+                                      widget.controller
+                                          .toggleNodeNoteExpanded(editId);
+                                    }
+                                  },
+                                  onCommitEdit: (value) =>
+                                      widget.controller.renameNode(editId, value),
+                                  onCancelEdit: widget.controller.stopEditing,
+                                  onCommitAndAddChild: (text) {
+                                    widget.controller.renameNode(editId, text);
+                                    widget.controller
+                                        .addChildNode(editId, startEdit: true);
+                                  },
+                                  onAttachEditorHandlers: ({
+                                    applyInlineFormat,
+                                    commitAndAddChild,
+                                  }) =>
+                                      widget.viewportController
+                                          .attachActiveEditorHandlers(
+                                    applyInlineFormat: applyInlineFormat,
+                                    commitAndAddChild: commitAndAddChild,
+                                  ),
+                                  onDetachEditorHandlers: ({
+                                    applyInlineFormat,
+                                    commitAndAddChild,
+                                  }) =>
+                                      widget.viewportController
+                                          .detachActiveEditorHandlers(
+                                    applyInlineFormat: applyInlineFormat,
+                                    commitAndAddChild: commitAndAddChild,
+                                  ),
+                                  onAdjustFontSize: (delta) => widget.controller
+                                      .adjustNodeFontSize(editId, delta),
+                                  onContextAction: (action) =>
+                                      _handleContextAction(editId, action),
+                                  onOpenContextMenu: (globalPos) =>
+                                      _openNodeContextMenu(editId, globalPos),
+                                  onTapHarness: widget.onTapHarnessChip == null
+                                      ? null
+                                      : () => widget.onTapHarnessChip!(editId),
+                                  onDragStart: (_) {},
+                                  onDragUpdate: (_) {},
+                                  onDragEnd: () {},
+                                  onDragCancel: () {},
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      );
+                    },
                   ),
                 ),
               // 拾取模式顶部统一轻提示条（四类模式互斥，窄屏与大字号自动换行防溢出）

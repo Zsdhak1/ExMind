@@ -100,6 +100,16 @@ class _ChildPlacement {
   final Offset offset;
 }
 
+class _AnnotationGroupSpec {
+  const _AnnotationGroupSpec({
+    required this.memberChildIds,
+    required this.isSummary,
+  });
+
+  final Set<String> memberChildIds;
+  final bool isSummary;
+}
+
 class _IndexedRects {
   _IndexedRects._({
     required this.rects,
@@ -287,10 +297,27 @@ class TreeLayoutEngine {
   /// 节点下方独立悬浮 Harness 胶囊预留的垂直空间（6px 间距 + 22px 胶囊高度）。
   static const double harnessCapsuleReserve = 28.0;
 
+  /// 外框顶部与标题胶囊预留空间（外框上扩 22px + 胶囊上探 11px = 33px，取 36px 保证零碰撞）。
+  static const double boundaryTopReserve = 36.0;
+
+  /// 外框底部与左右两侧预留空间（对应 ResolvedBoundaryGeometry 14px/16px 膨胀）。
+  static const double boundaryBottomReserve = 14.0;
+  static const double boundarySideReserve = 16.0;
+
+  /// 概要花括号与总结卡片外侧水平预留空间（花括号 18 + 尖端 16 + 间距 8 + 最大卡片宽 168）。
+  static const double summarySideReserve = 210.0;
+
+  /// 概要总结卡片垂直冗余预留（防止多行概要卡片在单行节点上挤压相邻同级）。
+  static const double summaryVerticalReserve = 8.0;
+
+  /// 节点右上角徽标（AI 审阅胶囊 / 自由定位图钉）顶部预留空间，避免紧凑模式 (vGap=10) 裁剪。
+  static const double badgeTopReserve = 10.0;
+
   LayoutResult compute(
     MindMapProject project, {
     Color rootPrimary = const Color(0xFF2563EB),
     String? overrideRootId,
+    Set<String> pendingAiNodeIds = const <String>{},
   }) {
     final effectiveRootId =
         (overrideRootId != null && project.nodes.containsKey(overrideRootId))
@@ -312,6 +339,7 @@ class TreeLayoutEngine {
     final progressMap = project.computeAllTaskProgress();
     final sizes = <String, Size>{};
     final depths = <String, int>{};
+    final parentInTree = <String, String>{};
     final visibleChildrenMap = <String, List<String>>{};
     final numberLabels = <String, String>{};
     final branchSide = <String, int>{root.id: 0}; // 1=右, -1=左, 0=垂直/根
@@ -332,6 +360,9 @@ class TreeLayoutEngine {
                 if (project.nodes.containsKey(cid) && claimed.add(cid)) cid,
             ];
       visibleChildrenMap[nodeId] = visibleChildren;
+      for (final cid in visibleChildren) {
+        parentInTree[cid] = nodeId;
+      }
 
       for (var i = 0; i < visibleChildren.length; i++) {
         final cid = visibleChildren[i];
@@ -470,6 +501,137 @@ class TreeLayoutEngine {
       isOrgChart ? 0 : (structure == MapStructure.logicLeft ? -1 : 1),
     );
 
+    final groupAnnotationsByParent = <String, List<_AnnotationGroupSpec>>{};
+    var rootHasSelfBoundary = false;
+
+    bool isTreeAncestor(String ancestorId, String nodeId) {
+      var cur = parentInTree[nodeId];
+      while (cur != null) {
+        if (cur == ancestorId) return true;
+        cur = parentInTree[cur];
+      }
+      return false;
+    }
+
+    String findLca(List<String> ids) {
+      var lca = ids.first;
+      for (var i = 1; i < ids.length; i++) {
+        var a = lca;
+        var b = ids[i];
+        var da = depths[a] ?? 0;
+        var db = depths[b] ?? 0;
+        while (da > db && parentInTree[a] != null) {
+          a = parentInTree[a]!;
+          da--;
+        }
+        while (db > da && parentInTree[b] != null) {
+          b = parentInTree[b]!;
+          db--;
+        }
+        while (a != b && parentInTree[a] != null && parentInTree[b] != null) {
+          a = parentInTree[a]!;
+          b = parentInTree[b]!;
+        }
+        lca = a;
+      }
+      return lca;
+    }
+
+    String? directChildToward(String ancestorId, String descendantId) {
+      var cur = descendantId;
+      while (true) {
+        final p = parentInTree[cur];
+        if (p == null) return null;
+        if (p == ancestorId) return cur;
+        cur = p;
+      }
+    }
+
+    for (final b in project.boundaries) {
+      final visibleIds = <String>[
+        for (final id in b.nodeIds)
+          if (depths.containsKey(id)) id,
+      ];
+      if (visibleIds.isEmpty) continue;
+      final uniqueVisible = visibleIds.toSet().toList(growable: false);
+      final rootMost = <String>[
+        for (final id in uniqueVisible)
+          if (!uniqueVisible.any((other) => other != id && isTreeAncestor(other, id)))
+            id,
+      ];
+      if (rootMost.isEmpty) continue;
+      if (rootMost.length == 1) {
+        final u = rootMost.first;
+        final owner = parentInTree[u];
+        if (owner == null) {
+          if (u == root.id) rootHasSelfBoundary = true;
+        } else {
+          (groupAnnotationsByParent[owner] ??= <_AnnotationGroupSpec>[]).add(
+            _AnnotationGroupSpec(
+              memberChildIds: <String>{u},
+              isSummary: false,
+            ),
+          );
+        }
+      } else {
+        final lca = findLca(rootMost);
+        final memberChildIds = <String>{};
+        for (final u in rootMost) {
+          final child = directChildToward(lca, u);
+          if (child != null) memberChildIds.add(child);
+        }
+        if (memberChildIds.isNotEmpty) {
+          (groupAnnotationsByParent[lca] ??= <_AnnotationGroupSpec>[]).add(
+            _AnnotationGroupSpec(
+              memberChildIds: memberChildIds,
+              isSummary: false,
+            ),
+          );
+        }
+      }
+    }
+
+    for (final s in project.summaries) {
+      if (!depths.containsKey(s.parentId)) continue;
+      final memberChildIds = <String>{
+        for (final cid in s.childIds)
+          if (parentInTree[cid] == s.parentId && depths.containsKey(cid)) cid,
+      };
+      if (memberChildIds.isEmpty) continue;
+      (groupAnnotationsByParent[s.parentId] ??= <_AnnotationGroupSpec>[]).add(
+        _AnnotationGroupSpec(
+          memberChildIds: memberChildIds,
+          isSummary: true,
+        ),
+      );
+    }
+
+    Rect applyNodeOwnClearance(
+      String nodeId,
+      MindNode node,
+      Rect ownRect,
+      Rect baseBounds,
+    ) {
+      var adjusted = baseBounds;
+      if (!node.isFreePositioned && pendingAiNodeIds.contains(nodeId)) {
+        adjusted = Rect.fromLTRB(
+          adjusted.left,
+          math.min(adjusted.top, ownRect.top - badgeTopReserve),
+          adjusted.right,
+          adjusted.bottom,
+        );
+      }
+      if (nodeId == root.id && rootHasSelfBoundary) {
+        adjusted = Rect.fromLTRB(
+          adjusted.left - boundarySideReserve,
+          adjusted.top - boundaryTopReserve,
+          adjusted.right + boundarySideReserve,
+          adjusted.bottom + boundaryBottomReserve,
+        );
+      }
+      return adjusted;
+    }
+
     final visiting = <String>{};
 
     _SubtreeLayout layoutSubtree(String nodeId) {
@@ -490,13 +652,15 @@ class TreeLayoutEngine {
         final visibleChildren = visibleChildrenMap[nodeId] ?? const <String>[];
 
         if (visibleChildren.isEmpty) {
+          final leafBounds =
+              applyNodeOwnClearance(nodeId, node, ownRect, ownRect);
           return _SubtreeLayout(
             nodeId: nodeId,
             ownRect: ownRect,
-            autoBounds: ownRect,
-            allBounds: ownRect,
+            autoBounds: leafBounds,
+            allBounds: leafBounds,
             isFreeRoot: node.isFreePositioned,
-            freeSubtreeBounds: node.isFreePositioned ? ownRect : null,
+            freeSubtreeBounds: node.isFreePositioned ? leafBounds : null,
           );
         }
 
@@ -530,25 +694,75 @@ class TreeLayoutEngine {
 
         final autoAnchor = <String, Offset>{};
         var baseAutoBounds = ownRect;
+        final parentGroups = groupAnnotationsByParent[nodeId];
 
         void stackHorizontalGroup(List<String> group, {required int side}) {
           if (group.isEmpty) return;
+          final indexById = <String, int>{
+            for (var i = 0; i < group.length; i++) group[i]: i,
+          };
+          final extraBefore = List<double>.filled(group.length, 0.0);
+          final extraAfter = List<double>.filled(group.length, 0.0);
+          final activeGroups = <({
+            _AnnotationGroupSpec spec,
+            List<String> members,
+          })>[];
+
+          if (parentGroups != null) {
+            for (final spec in parentGroups) {
+              var minIdx = group.length;
+              var maxIdx = -1;
+              final members = <String>[];
+              for (final mid in spec.memberChildIds) {
+                final idx = indexById[mid];
+                if (idx == null) continue;
+                members.add(mid);
+                if (idx < minIdx) minIdx = idx;
+                if (idx > maxIdx) maxIdx = idx;
+              }
+              if (members.isEmpty) continue;
+              activeGroups.add((spec: spec, members: members));
+              final topR = spec.isSummary
+                  ? summaryVerticalReserve
+                  : boundaryTopReserve;
+              final bottomR = spec.isSummary
+                  ? summaryVerticalReserve
+                  : boundaryBottomReserve;
+              extraBefore[minIdx] = math.max(extraBefore[minIdx], topR);
+              extraAfter[maxIdx] = math.max(extraAfter[maxIdx], bottomR);
+            }
+          }
+
           var totalHeight = 0.0;
           for (var i = 0; i < group.length; i++) {
-            totalHeight += childLayouts[group[i]]!.autoBounds.height;
+            totalHeight += extraBefore[i] +
+                childLayouts[group[i]]!.autoBounds.height +
+                extraAfter[i];
             if (i < group.length - 1) totalHeight += vGap;
           }
           var cursorY = size.height / 2 - totalHeight / 2;
-          for (final cid in group) {
-            final childAutoBounds = childLayouts[cid]!.autoBounds;
-            final x = side >= 0
-                ? size.width + hGap - childAutoBounds.left
-                : -hGap - childAutoBounds.right;
+          for (var i = 0; i < group.length; i++) {
+            final cid = group[i];
+            final childLayout = childLayouts[cid]!;
+            final childAutoBounds = childLayout.autoBounds;
+            cursorY += extraBefore[i];
+            final double x;
+            if (side >= 0) {
+              final leftOverflow =
+                  math.max(0.0, -childAutoBounds.left - (hGap - 8.0));
+              x = size.width + hGap + leftOverflow;
+            } else {
+              final rightProtrusion =
+                  childAutoBounds.right - childLayout.ownRect.right;
+              final rightOverflow =
+                  math.max(0.0, rightProtrusion - (hGap - 8.0));
+              x = -hGap - childLayout.ownRect.right - rightOverflow;
+            }
             final anchor = Offset(x, cursorY - childAutoBounds.top);
             autoAnchor[cid] = anchor;
             baseAutoBounds =
                 baseAutoBounds.expandToInclude(childAutoBounds.shift(anchor));
-            cursorY += childAutoBounds.height + vGap;
+            cursorY += childAutoBounds.height + extraAfter[i] + vGap;
           }
 
           final hasAnyObstacle = directFreeObstacles.isNotEmpty ||
@@ -564,27 +778,91 @@ class TreeLayoutEngine {
               side: side,
             );
           }
+
+          final summaryOnLeft = side < 0 &&
+              structure != MapStructure.logicRight &&
+              structure != MapStructure.brace;
+          for (final ag in activeGroups) {
+            Rect? groupBox;
+            for (final mid in ag.members) {
+              final r = childLayouts[mid]!.autoBounds.shift(autoAnchor[mid]!);
+              groupBox = groupBox == null ? r : groupBox.expandToInclude(r);
+            }
+            if (groupBox == null) continue;
+            final inflated = ag.spec.isSummary
+                ? Rect.fromLTRB(
+                    groupBox.left - (summaryOnLeft ? summarySideReserve : 0.0),
+                    groupBox.top - summaryVerticalReserve,
+                    groupBox.right + (summaryOnLeft ? 0.0 : summarySideReserve),
+                    groupBox.bottom + summaryVerticalReserve,
+                  )
+                : Rect.fromLTRB(
+                    groupBox.left - boundarySideReserve,
+                    groupBox.top - boundaryTopReserve,
+                    groupBox.right + boundarySideReserve,
+                    groupBox.bottom + boundaryBottomReserve,
+                  );
+            baseAutoBounds = baseAutoBounds.expandToInclude(inflated);
+          }
         }
 
         void stackOrgChartGroup(List<String> group) {
           if (group.isEmpty) return;
+          final indexById = <String, int>{
+            for (var i = 0; i < group.length; i++) group[i]: i,
+          };
+          final extraBefore = List<double>.filled(group.length, 0.0);
+          final extraAfter = List<double>.filled(group.length, 0.0);
+          final activeGroups = <({
+            _AnnotationGroupSpec spec,
+            List<String> members,
+          })>[];
+
+          if (parentGroups != null) {
+            for (final spec in parentGroups) {
+              var minIdx = group.length;
+              var maxIdx = -1;
+              final members = <String>[];
+              for (final mid in spec.memberChildIds) {
+                final idx = indexById[mid];
+                if (idx == null) continue;
+                members.add(mid);
+                if (idx < minIdx) minIdx = idx;
+                if (idx > maxIdx) maxIdx = idx;
+              }
+              if (members.isEmpty) continue;
+              activeGroups.add((spec: spec, members: members));
+              final sideR =
+                  spec.isSummary ? summarySideReserve : boundarySideReserve;
+              extraBefore[minIdx] = math.max(extraBefore[minIdx], sideR);
+              extraAfter[maxIdx] = math.max(extraAfter[maxIdx], sideR);
+            }
+          }
+
           var totalWidth = 0.0;
           for (var i = 0; i < group.length; i++) {
-            totalWidth += childLayouts[group[i]]!.autoBounds.width;
+            totalWidth += extraBefore[i] +
+                childLayouts[group[i]]!.autoBounds.width +
+                extraAfter[i];
             if (i < group.length - 1) totalWidth += orgHGap;
           }
           var cursorX = size.width / 2 - totalWidth / 2;
           final childY = size.height + orgVGap;
-          for (final cid in group) {
-            final childAutoBounds = childLayouts[cid]!.autoBounds;
+          for (var i = 0; i < group.length; i++) {
+            final cid = group[i];
+            final childLayout = childLayouts[cid]!;
+            final childAutoBounds = childLayout.autoBounds;
+            cursorX += extraBefore[i];
+            final topOverflow =
+                math.max(0.0, -childAutoBounds.top - (orgVGap - 8.0));
             final anchor = Offset(
               cursorX - childAutoBounds.left,
-              childY - childAutoBounds.top,
+              childY + topOverflow,
             );
             autoAnchor[cid] = anchor;
             baseAutoBounds =
                 baseAutoBounds.expandToInclude(childAutoBounds.shift(anchor));
-            cursorX += childAutoBounds.width + orgHGap;
+            cursorX += childAutoBounds.width + extraAfter[i] + orgHGap;
           }
 
           final hasAnyObstacle = directFreeObstacles.isNotEmpty ||
@@ -599,6 +877,29 @@ class TreeLayoutEngine {
               verticalStack: false,
               side: 0,
             );
+          }
+
+          for (final ag in activeGroups) {
+            Rect? groupBox;
+            for (final mid in ag.members) {
+              final r = childLayouts[mid]!.autoBounds.shift(autoAnchor[mid]!);
+              groupBox = groupBox == null ? r : groupBox.expandToInclude(r);
+            }
+            if (groupBox == null) continue;
+            final inflated = ag.spec.isSummary
+                ? Rect.fromLTRB(
+                    groupBox.left - summarySideReserve,
+                    groupBox.top - summaryVerticalReserve,
+                    groupBox.right + summarySideReserve,
+                    groupBox.bottom + summaryVerticalReserve,
+                  )
+                : Rect.fromLTRB(
+                    groupBox.left - boundarySideReserve,
+                    groupBox.top - boundaryTopReserve,
+                    groupBox.right + boundarySideReserve,
+                    groupBox.bottom + boundaryBottomReserve,
+                  );
+            baseAutoBounds = baseAutoBounds.expandToInclude(inflated);
           }
         }
 
@@ -645,14 +946,48 @@ class TreeLayoutEngine {
           }
         }
 
+        // 若存在仅挂在自由子节点上的分组注解，将其外包盒同步扩展到 allBounds
+        if (parentGroups != null && freeChildren.isNotEmpty) {
+          final freeSet = freeChildren.toSet();
+          for (final spec in parentGroups) {
+            Rect? freeGroupBox;
+            for (final mid in spec.memberChildIds) {
+              if (!freeSet.contains(mid)) continue;
+              final freePos = project.nodes[mid]!.freePosition!;
+              final r = childLayouts[mid]!.allBounds.shift(freePos);
+              freeGroupBox =
+                  freeGroupBox == null ? r : freeGroupBox.expandToInclude(r);
+            }
+            if (freeGroupBox == null) continue;
+            final inflated = spec.isSummary
+                ? Rect.fromLTRB(
+                    freeGroupBox.left - summarySideReserve,
+                    freeGroupBox.top - summaryVerticalReserve,
+                    freeGroupBox.right + summarySideReserve,
+                    freeGroupBox.bottom + summaryVerticalReserve,
+                  )
+                : Rect.fromLTRB(
+                    freeGroupBox.left - boundarySideReserve,
+                    freeGroupBox.top - boundaryTopReserve,
+                    freeGroupBox.right + boundarySideReserve,
+                    freeGroupBox.bottom + boundaryBottomReserve,
+                  );
+            allBounds = allBounds.expandToInclude(inflated);
+          }
+        }
+
+        final finalAutoBounds =
+            applyNodeOwnClearance(nodeId, node, ownRect, baseAutoBounds);
+        final finalAllBounds = allBounds.expandToInclude(finalAutoBounds);
+
         return _SubtreeLayout(
           nodeId: nodeId,
           ownRect: ownRect,
-          autoBounds: baseAutoBounds,
-          allBounds: allBounds,
+          autoBounds: finalAutoBounds,
+          allBounds: finalAllBounds,
           isFreeRoot: node.isFreePositioned,
           freeSubtreeBounds:
-              node.isFreePositioned ? allBounds : freeSubtreeBounds,
+              node.isFreePositioned ? finalAllBounds : freeSubtreeBounds,
           children: placements,
         );
       } finally {
