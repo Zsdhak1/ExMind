@@ -1,10 +1,66 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:path_provider/path_provider.dart';
 
+import '../models/mind_map_project.dart';
 import '../models/project_snapshot.dart';
+import '../models/sync_conflict_diff.dart';
 import 'project_snapshot_service.dart';
+
+PreparedProjectSnapshot _prepareProjectSnapshotInIsolate(
+  MindMapProject project,
+  String? previousContentHash,
+) {
+  final projectJson = project.toJson();
+  final contentHash = computeProjectSemanticHashFromJson(projectJson);
+  if (previousContentHash != null && contentHash == previousContentHash) {
+    return PreparedProjectSnapshot(contentHash: contentHash);
+  }
+  return PreparedProjectSnapshot(
+    contentHash: contentHash,
+    encodedProjectJson: jsonEncode(projectJson),
+  );
+}
+
+Future<void> _writeEncodedSnapshotTempFile(
+  Map<String, dynamic> metaJson,
+  String encodedProjectJson,
+  String tempPath,
+) async {
+  final payload =
+      '{"meta":${jsonEncode(metaJson)},\n"projectJson":$encodedProjectJson}';
+  await File(tempPath).writeAsString(payload, flush: true);
+}
+
+Future<void> _writeSnapshotRecordTempFile(
+  ProjectSnapshotRecord record,
+  String tempPath,
+) async {
+  final payload =
+      '{"meta":${jsonEncode(record.meta)},\n"projectJson":${jsonEncode(record.projectJson)}}';
+  await File(tempPath).writeAsString(payload, flush: true);
+}
+
+Future<ProjectSnapshotRecord?> _readAndDecodeSnapshotFile(
+  String path,
+  String projectId,
+  String snapshotId,
+) async {
+  try {
+    final record = ProjectSnapshotRecord.fromJson(
+      jsonDecode(await File(path).readAsString()) as Map<String, dynamic>,
+    );
+    return record.meta.projectId == projectId && record.meta.id == snapshotId
+        ? record
+        : null;
+  } on FileSystemException {
+    rethrow;
+  } catch (_) {
+    return null;
+  }
+}
 
 ProjectSnapshotRepository createPlatformSnapshotRepository() =>
     IoProjectSnapshotRepository();
@@ -67,23 +123,47 @@ class IoProjectSnapshotRepository extends BaseSnapshotRepository {
   }
 
   @override
+  Future<PreparedProjectSnapshot> prepareSnapshot(
+    MindMapProject project, {
+    String? previousContentHash,
+  }) => Isolate.run(
+    () => _prepareProjectSnapshotInIsolate(project, previousContentHash),
+  );
+
+  @override
   Future<ProjectSnapshotRecord?> loadSnapshot(
     String projectId,
     String snapshotId,
   ) async {
     final file = await _file(projectId, snapshotId);
     if (!await file.exists()) return null;
-    try {
-      final record = ProjectSnapshotRecord.fromJson(
-        jsonDecode(await file.readAsString()) as Map<String, dynamic>,
-      );
-      return record.meta.projectId == projectId && record.meta.id == snapshotId
-          ? record
-          : null;
-    } on FileSystemException {
-      rethrow;
-    } catch (_) {
-      return null;
+    final path = file.path;
+    return Isolate.run(
+      () => _readAndDecodeSnapshotFile(path, projectId, snapshotId),
+    );
+  }
+
+  @override
+  Future<void> writePreparedSnapshot(
+    ProjectSnapshotMeta meta,
+    PreparedProjectSnapshot prepared,
+    List<ProjectSnapshotMeta> expired,
+  ) async {
+    final encodedProjectJson = prepared.encodedProjectJson;
+    if (encodedProjectJson == null) {
+      return super.writePreparedSnapshot(meta, prepared, expired);
+    }
+    final file = await _file(meta.projectId, meta.id);
+    await file.parent.create(recursive: true);
+    final temp = File('${file.path}.tmp');
+    final metaJson = meta.toJson();
+    final tempPath = temp.path;
+    await Isolate.run(
+      () => _writeEncodedSnapshotTempFile(metaJson, encodedProjectJson, tempPath),
+    );
+    await temp.rename(file.path);
+    for (final old in expired) {
+      await _remove(meta.projectId, old.id);
     }
   }
 
@@ -96,10 +176,8 @@ class IoProjectSnapshotRepository extends BaseSnapshotRepository {
     final file = await _file(meta.projectId, meta.id);
     await file.parent.create(recursive: true);
     final temp = File('${file.path}.tmp');
-    await temp.writeAsString(
-      '{"meta":${jsonEncode(meta)},\n"projectJson":${jsonEncode(record.projectJson)}}',
-      flush: true,
-    );
+    final tempPath = temp.path;
+    await Isolate.run(() => _writeSnapshotRecordTempFile(record, tempPath));
     await temp.rename(file.path);
     for (final old in expired) {
       await _remove(meta.projectId, old.id);

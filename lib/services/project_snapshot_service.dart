@@ -23,6 +23,18 @@ abstract class ProjectSnapshotRepository {
   Future<void> deleteProjectSnapshots(String projectId);
 }
 
+class PreparedProjectSnapshot {
+  const PreparedProjectSnapshot({
+    required this.contentHash,
+    this.projectJson,
+    this.encodedProjectJson,
+  });
+
+  final String contentHash;
+  final Map<String, dynamic>? projectJson;
+  final String? encodedProjectJson;
+}
+
 /// 串行处理写入和清理，避免自动保存与手动快照同时读到旧列表。
 abstract class BaseSnapshotRepository implements ProjectSnapshotRepository {
   Future<void>? _pending;
@@ -38,6 +50,27 @@ abstract class BaseSnapshotRepository implements ProjectSnapshotRepository {
     return result;
   }
 
+  Future<PreparedProjectSnapshot> prepareSnapshot(
+    MindMapProject project, {
+    String? previousContentHash,
+  }) async {
+    final projectJson = project.toJson();
+    final hash = computeProjectSemanticHashFromJson(projectJson);
+    return PreparedProjectSnapshot(
+      contentHash: hash,
+      projectJson: projectJson,
+    );
+  }
+
+  Future<void> writePreparedSnapshot(
+    ProjectSnapshotMeta meta,
+    PreparedProjectSnapshot prepared,
+    List<ProjectSnapshotMeta> expired,
+  ) => writeSnapshot(
+    ProjectSnapshotRecord(meta: meta, projectJson: prepared.projectJson!),
+    expired,
+  );
+
   Future<void> writeSnapshot(
     ProjectSnapshotRecord record,
     List<ProjectSnapshotMeta> expired,
@@ -52,7 +85,11 @@ abstract class BaseSnapshotRepository implements ProjectSnapshotRepository {
   }) => serialize(() async {
     if (maxPerProject < 1) throw ArgumentError.value(maxPerProject);
     final list = await listSnapshots(project.id);
-    final hash = computeProjectSemanticHash(project);
+    final prepared = await prepareSnapshot(
+      project,
+      previousContentHash: skipIfSameHash ? list.firstOrNull?.contentHash : null,
+    );
+    final hash = prepared.contentHash;
     if (skipIfSameHash && list.firstOrNull?.contentHash == hash) return null;
     final now = DateTime.now().toUtc();
     final meta = ProjectSnapshotMeta(
@@ -66,8 +103,9 @@ abstract class BaseSnapshotRepository implements ProjectSnapshotRepository {
       nodeCount: project.nodes.length,
       contentHash: hash,
     );
-    await writeSnapshot(
-      ProjectSnapshotRecord(meta: meta, projectJson: project.toJson()),
+    await writePreparedSnapshot(
+      meta,
+      prepared,
       list.skip(maxPerProject - 1).toList(),
     );
     return meta;
