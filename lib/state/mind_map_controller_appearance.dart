@@ -30,15 +30,26 @@ extension MindMapControllerAppearance on MindMapController {
           themeIdx < ThemeMode.values.length) {
         themeMode = ThemeMode.values[themeIdx];
       }
-      _surfaceStyle = SurfaceTuning.migrate(
-        savedStyle: prefs.get(SurfaceTuning.key),
-        legacyLightingEnabled:
-            prefs.getBool(MindMapController._prefSurfaceLighting),
-        legacyFinishIndex: prefs.getInt(MindMapController._prefSurfaceFinish),
-        legacyTuningRaw: prefs.get(SurfaceTuning.legacyKey),
-      ).style;
-      _tactileMotionEnabled =
-          prefs.getBool(MindMapController._prefTactileMotion) ?? true;
+      final savedStyleV3 =
+          SurfaceTuning.tryDecodeStyle(prefs.get(SurfaceTuning.key));
+      if (savedStyleV3 != null) {
+        _surfaceStyle = savedStyleV3.style;
+        _tactileMotionEnabled =
+            prefs.getBool(MindMapController._prefTactileMotion) ?? true;
+      } else {
+        // 升级到 v3 时一次性将所有历史光影/手感预设覆写为「灵动」并开启阻尼手感。
+        _surfaceStyle = SurfaceStyle.expressive;
+        _tactileMotionEnabled = true;
+        await prefs.setString(
+          SurfaceTuning.key,
+          SurfaceTuning.expressive.encode(),
+        );
+        await prefs.setBool(MindMapController._prefTactileMotion, true);
+        await prefs.remove(SurfaceTuning.legacyKey);
+        await prefs.remove(SurfaceTuning.legacyV2Key);
+        await prefs.remove(MindMapController._prefSurfaceLighting);
+        await prefs.remove(MindMapController._prefSurfaceFinish);
+      }
       _aiCanvasEffectsEnabled =
           prefs.getBool(MindMapController._prefAiCanvasEffects) ?? true;
       _singleCharTypeToEditEnabled =
@@ -1134,7 +1145,7 @@ extension MindMapControllerAppearance on MindMapController {
 
   void resetAppearanceSettings() {
     themeMode = ThemeMode.light;
-    _surfaceStyle = SurfaceStyle.subtle;
+    _surfaceStyle = SurfaceStyle.expressive;
     _tactileMotionEnabled = true;
     _aiCanvasEffectsEnabled = true;
     _singleCharTypeToEditEnabled = true;

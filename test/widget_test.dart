@@ -433,7 +433,7 @@ void main() {
     await tester.pumpWidget(ExMindApp(storage: _FakeStorage()));
     await tester.pumpAndSettle();
 
-    // 默认开启立体光影质感（轻柔预设）
+    // 默认开启立体光影质感（灵动预设）
     expect(
       AetherSurfaceLab.maybeOf(tester.element(find.byType(MindMapCanvas))),
       isNotNull,

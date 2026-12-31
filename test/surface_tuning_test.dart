@@ -25,8 +25,9 @@ void main() {
       expect(tuning.profile!.lighting, profile.lighting);
     }
 
-    // 异常或旧版 custom 存档安全回退到默认轻柔档位
+    // 异常或旧版 custom 存档安全回退到默认灵动档位
     expect(SurfaceTuning.decodeLegacy('{'), SurfaceTuning.defaults);
+    expect(SurfaceTuning.defaults, SurfaceTuning.expressive);
     expect(
       SurfaceTuning.decodeLegacy(
         '{"preset":"custom","custom":{"pull":42,"gap":-3},"shadowOnly":true}',
@@ -83,41 +84,59 @@ void main() {
     );
   });
 
-  testWidgets('本机偏好保存统一光影风格并正确迁移旧版键', (tester) async {
-    // 1. 模拟旧版关闭光影 -> 迁移为纯平
-    SharedPreferences.setMockInitialValues({
-      'exmind.appearance.surfaceLighting': false,
-      'exmind.appearance.surfaceFinish': AetherFinish.dynamic.index,
-      SurfaceTuning.legacyKey: '{"preset":"expressive"}',
-    });
+  testWidgets('升级到 v3 时一次性覆写历史光影/手感预设为灵动，此后用户更改正常持久化', (tester) async {
     MindMapController create() => MindMapController(
       storage: InMemoryStorageRepository(),
       persistAppearance: true,
       enableLocalBridge: false,
     );
-    final migratedFlat = create();
-    addTearDown(migratedFlat.dispose);
-    await migratedFlat.initialize();
-    expect(migratedFlat.surfaceStyle, SurfaceStyle.flat);
 
-    // 2. 模拟旧版预设 -> 迁移为标准档
+    // 1. 新装默认即为灵动预设且开启阻尼手感
+    final fresh = create();
+    addTearDown(fresh.dispose);
+    expect(fresh.surfaceStyle, SurfaceStyle.expressive);
+    expect(fresh.tactileMotionEnabled, isTrue);
+
+    // 2. 模拟从任意旧版（v1 / v2 / surfaceLighting / surfaceFinish / tactileMotion=false）升级
     SharedPreferences.setMockInitialValues({
-      'exmind.appearance.surfaceLighting': true,
-      'exmind.appearance.surfaceFinish': AetherFinish.dynamic.index,
-      SurfaceTuning.legacyKey: '{"preset":"standard","shadowOnly":true}',
+      'exmind.appearance.surfaceLighting': false,
+      'exmind.appearance.surfaceFinish': AetherFinish.flat.index,
+      SurfaceTuning.legacyKey: '{"preset":"subtle"}',
+      SurfaceTuning.legacyV2Key: SurfaceStyle.flat.name,
+      'exmind.appearance.tactileMotion': false,
     });
-    final migratedStandard = create();
-    addTearDown(migratedStandard.dispose);
-    await migratedStandard.initialize();
-    expect(migratedStandard.surfaceStyle, SurfaceStyle.standard);
+    final upgraded = create();
+    addTearDown(upgraded.dispose);
+    await upgraded.initialize();
+    expect(upgraded.surfaceStyle, SurfaceStyle.expressive);
+    expect(upgraded.tactileMotionEnabled, isTrue);
 
-    // 3. 切换风格后持久化并在新实例恢复
-    migratedStandard.setSurfaceStyle(SurfaceStyle.expressive);
+    final prefsAfterUpgrade = await SharedPreferences.getInstance();
+    expect(
+      prefsAfterUpgrade.getString(SurfaceTuning.key),
+      SurfaceStyle.expressive.name,
+    );
+    expect(prefsAfterUpgrade.getBool('exmind.appearance.tactileMotion'), isTrue);
+    expect(prefsAfterUpgrade.containsKey(SurfaceTuning.legacyKey), isFalse);
+    expect(prefsAfterUpgrade.containsKey(SurfaceTuning.legacyV2Key), isFalse);
+    expect(
+      prefsAfterUpgrade.containsKey('exmind.appearance.surfaceLighting'),
+      isFalse,
+    );
+    expect(
+      prefsAfterUpgrade.containsKey('exmind.appearance.surfaceFinish'),
+      isFalse,
+    );
+
+    // 3. 升级覆写完成后，用户再次手动修改为纯平并关闭手感，重启不会再被覆盖
+    upgraded.setSurfaceStyle(SurfaceStyle.flat);
+    upgraded.setTactileMotionEnabled(false);
     await tester.pump(const Duration(milliseconds: 500));
     final next = create();
     addTearDown(next.dispose);
     await next.initialize();
-    expect(next.surfaceStyle, SurfaceStyle.expressive);
+    expect(next.surfaceStyle, SurfaceStyle.flat);
+    expect(next.tactileMotionEnabled, isFalse);
   });
 
   testWidgets('光影与手感页仅展示统一风格选择器、阻尼手感开关和 AI 画布动效开关', (tester) async {
@@ -154,25 +173,25 @@ void main() {
     AetherSurfaceLab? lab() =>
         AetherSurfaceLab.maybeOf(tester.element(selector));
 
-    // 默认轻柔预设
+    // 默认灵动预设
     expect(lab(), isNotNull);
+    expect(
+      lab()!.depth,
+      AetherSurfaceLab.profileOf(AetherSurfacePreset.expressive).depth,
+    );
+    expect(lab()!.tactile, isTrue);
+
+    // 切换到轻柔与标准预设
+    await tap(find.descendant(of: selector, matching: find.text('轻柔')));
     expect(
       lab()!.depth,
       AetherSurfaceLab.profileOf(AetherSurfacePreset.subtle).depth,
     );
-    expect(lab()!.tactile, isTrue);
 
-    // 切换到标准与灵动预设
     await tap(find.descendant(of: selector, matching: find.text('标准')));
     expect(
       lab()!.depth,
       AetherSurfaceLab.profileOf(AetherSurfacePreset.standard).depth,
-    );
-
-    await tap(find.descendant(of: selector, matching: find.text('灵动')));
-    expect(
-      lab()!.depth,
-      AetherSurfaceLab.profileOf(AetherSurfacePreset.expressive).depth,
     );
 
     // 独立关闭阻尼与弹性手感：关闭触感但不出现 shadowOnly
@@ -203,7 +222,7 @@ void main() {
     expect(c.surfaceStyle, SurfaceStyle.flat);
     expect(c.tactileMotionEnabled, isFalse);
     c.resetAppearanceSettings();
-    expect(c.surfaceStyle, SurfaceStyle.subtle);
+    expect(c.surfaceStyle, SurfaceStyle.expressive);
     expect(c.tactileMotionEnabled, isTrue);
   });
 }
