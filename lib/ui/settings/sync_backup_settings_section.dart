@@ -39,6 +39,7 @@ class _SyncBackupSettingsSectionState extends State<SyncBackupSettingsSection> {
   bool _testingGitHub = false;
   String? _githubTestResult;
   bool _githubTestSuccess = false;
+  late bool _ghManualConfigExpanded;
 
   late final TextEditingController _ghOwnerField;
   late final TextEditingController _ghRepoField;
@@ -50,6 +51,7 @@ class _SyncBackupSettingsSectionState extends State<SyncBackupSettingsSection> {
   void initState() {
     super.initState();
     final gh = widget.controller.githubSyncConfig;
+    _ghManualConfigExpanded = !(gh.hasAccount && gh.authMethod == 'oauth');
     _ghOwnerField = TextEditingController(text: gh.owner);
     _ghRepoField = TextEditingController(text: gh.repo);
     _ghBranchField = TextEditingController(text: gh.branch);
@@ -130,7 +132,11 @@ class _SyncBackupSettingsSectionState extends State<SyncBackupSettingsSection> {
     );
     if (!mounted || summary == null) return;
     _refreshGitHubFieldsFromConfig();
+    final updatedGh = widget.controller.githubSyncConfig;
     setState(() {
+      if (updatedGh.hasAccount && updatedGh.authMethod == 'oauth') {
+        _ghManualConfigExpanded = false;
+      }
       _githubTestSuccess = true;
       _githubTestResult = summary.repoCreated
           ? '已登录 @${summary.accountLogin} 并自动创建私有库 ${summary.repoFullName}'
@@ -360,7 +366,10 @@ class _SyncBackupSettingsSectionState extends State<SyncBackupSettingsSection> {
                             onPressed: () {
                               ctrl.signOutGitHubSync();
                               _refreshGitHubFieldsFromConfig();
-                              setState(() => _githubTestResult = null);
+                              setState(() {
+                                _githubTestResult = null;
+                                _ghManualConfigExpanded = true;
+                              });
                               showSettingsToast(
                                 toastCtx,
                                 '已退出 GitHub 云端同步账号',
@@ -394,34 +403,56 @@ class _SyncBackupSettingsSectionState extends State<SyncBackupSettingsSection> {
                   AetherSettingRow(
                     title: '保存后自动防抖推送',
                     subtitle: '每次编辑落盘 6 秒后静默合并提交；若检测到远端冲突则暂停并提示',
-                    icon: AetherIcons.cloudSync,
+                    icon: AetherIcons.cloudUpload,
                     trailing: AetherSwitch(
-                      value: gh.autoSyncOnSave,
-                      onChanged: (v) {
-                        _syncGitHubConfig();
-                        ctrl.updateGitHubSyncConfig(
-                          ctrl.githubSyncConfig.copyWith(autoSyncOnSave: v),
-                        );
-                      },
+                      key: const ValueKey('github_sync_auto_push_switch'),
+                      value: gh.autoPushOnSave,
+                      onChanged: !gh.enabled
+                          ? null
+                          : (v) {
+                              _syncGitHubConfig();
+                              ctrl.updateGitHubSyncConfig(
+                                ctrl.githubSyncConfig
+                                    .copyWith(autoPushOnSave: v),
+                              );
+                            },
+                    ),
+                  ),
+                  AetherSettingRow(
+                    title: '启动与切回前台时自动拉取',
+                    subtitle: '打开应用、切换项目或切回前台时静默检查云端更新；本地无未推送改动时自动快进',
+                    icon: AetherIcons.cloudDownload,
+                    trailing: AetherSwitch(
+                      key: const ValueKey('github_sync_auto_pull_switch'),
+                      value: gh.autoPullOnLaunch,
+                      onChanged: !gh.enabled
+                          ? null
+                          : (v) {
+                              _syncGitHubConfig();
+                              ctrl.updateGitHubSyncConfig(
+                                ctrl.githubSyncConfig
+                                    .copyWith(autoPullOnLaunch: v),
+                              );
+                            },
                     ),
                   ),
                 ],
               ),
               const SizedBox(height: 16),
-              buildSettingsSectionCard(
-                padding: const EdgeInsets.all(16),
+              AetherExpander(
+                key: const ValueKey('gh_manual_config_expander'),
+                title: '仓库与访问令牌 (PAT)',
+                subtitle: (gh.hasAccount && gh.authMethod == 'oauth')
+                    ? '已通过 OAuth 授权自动配置，展开可手动调整仓库或改用 PAT'
+                    : '手动填写仓库地址、分支与 Personal Access Token',
+                icon: AetherIcons.key,
+                paddingSize: 16,
+                expanded: _ghManualConfigExpanded,
+                onChanged: (expanded) =>
+                    setState(() => _ghManualConfigExpanded = expanded),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text(
-                      '仓库与访问令牌 (PAT)',
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w600,
-                        color: colors.onSurface,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
                     if (compact) ...[
                       ownerField,
                       const SizedBox(height: 12),
@@ -463,14 +494,23 @@ class _SyncBackupSettingsSectionState extends State<SyncBackupSettingsSection> {
                       scrollPadding: const EdgeInsets.only(bottom: 96),
                       onChanged: (_) => _syncGitHubConfig(),
                     ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              buildSettingsSectionCard(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
                     if (_githubTestResult != null) ...[
-                      const SizedBox(height: 10),
                       AetherInlineAlert(
                         tone: _githubTestSuccess
                             ? AetherFeedbackTone.success
                             : AetherFeedbackTone.danger,
                         message: _githubTestResult!,
                       ),
+                      const SizedBox(height: 10),
                     ],
                     ValueListenableBuilder<bool>(
                       valueListenable: ctrl.isSyncingGitHubListenable,

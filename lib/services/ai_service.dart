@@ -1331,7 +1331,9 @@ List<AiDraftNode> parseMarkdownOutlineForPaste(String markdown) {
   final entries = <({int level, String title, bool isTask})>[];
   var lastHeadingLevel = -1;
   var inCodeBlock = false;
+  var inMathBlock = false;
   final codeBuffer = <String>[];
+  final mathBuffer = <String>[];
 
   void flushCodeBlock() {
     if (codeBuffer.isEmpty) return;
@@ -1345,9 +1347,21 @@ List<AiDraftNode> parseMarkdownOutlineForPaste(String markdown) {
     ));
   }
 
+  void flushMathBlock() {
+    if (mathBuffer.isEmpty) return;
+    final mathText = mathBuffer.join('\n').trim();
+    mathBuffer.clear();
+    if (mathText.isEmpty) return;
+    entries.add((
+      level: lastHeadingLevel >= 0 ? lastHeadingLevel + 1 : 0,
+      title: mathText,
+      isTask: false,
+    ));
+  }
+
   for (final rawLine in lines) {
     final trimmed = rawLine.trim();
-    if (trimmed.startsWith('```')) {
+    if (!inMathBlock && trimmed.startsWith('```')) {
       if (inCodeBlock) {
         codeBuffer.add(rawLine);
         inCodeBlock = false;
@@ -1360,6 +1374,21 @@ List<AiDraftNode> parseMarkdownOutlineForPaste(String markdown) {
     }
     if (inCodeBlock) {
       codeBuffer.add(rawLine);
+      continue;
+    }
+    if (trimmed == r'$$') {
+      if (inMathBlock) {
+        mathBuffer.add(rawLine);
+        inMathBlock = false;
+        flushMathBlock();
+      } else {
+        inMathBlock = true;
+        mathBuffer.add(rawLine);
+      }
+      continue;
+    }
+    if (inMathBlock) {
+      mathBuffer.add(rawLine);
       continue;
     }
     if (trimmed.isEmpty) continue;
@@ -1398,6 +1427,7 @@ List<AiDraftNode> parseMarkdownOutlineForPaste(String markdown) {
     ));
   }
   flushCodeBlock();
+  flushMathBlock();
 
   if (entries.isEmpty) return const <AiDraftNode>[];
   return _buildHierarchyFromLevels(entries);

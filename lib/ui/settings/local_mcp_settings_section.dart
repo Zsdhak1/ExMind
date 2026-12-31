@@ -4,7 +4,6 @@ import 'package:aether_ui/aether_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../models/mind_node.dart';
 import '../../services/desktop_tray_service.dart';
 import '../../services/harness_bridge_service.dart';
 import '../../state/mind_map_controller.dart';
@@ -79,45 +78,6 @@ class _LocalMcpSettingsSectionState extends State<LocalMcpSettingsSection> {
     showSettingsToast(
       toastCtx,
       '已复制接入配置到剪贴板',
-      tone: AetherFeedbackTone.success,
-    );
-  }
-
-  void _simulateHarnessPush(BuildContext toastCtx) {
-    final ctrl = widget.controller;
-    final targetId = ctrl.selectedNodeId ?? ctrl.activeProject?.rootNodeId;
-    if (targetId == null) return;
-    ctrl.bindHarnessSession(
-      nodeId: targetId,
-      harnessName: 'Antigravity',
-      sessionId: 'demo-session-01',
-      sessionTitle: 'ExMind 阶段二联调对话',
-      status: 'running',
-      summary: '本地 MCP 联动模拟：正在联调核心模块与单元测试',
-      todos: const <HarnessTodoItem>[
-        HarnessTodoItem(
-          id: 't1',
-          title: '读取导图节点上下文与备注',
-          isDone: true,
-          status: 'done',
-        ),
-        HarnessTodoItem(
-          id: 't2',
-          title: '实时推送当前执行 TodoList',
-          isDone: false,
-          status: 'in_progress',
-        ),
-        HarnessTodoItem(
-          id: 't3',
-          title: '完成后回写摘要并勾选节点',
-          isDone: false,
-          status: 'pending',
-        ),
-      ],
-    );
-    showSettingsToast(
-      toastCtx,
-      '已向当前节点推送模拟进度，关闭设置即可查看卡片状态',
       tone: AetherFeedbackTone.success,
     );
   }
@@ -443,14 +403,6 @@ class _LocalMcpSettingsSectionState extends State<LocalMcpSettingsSection> {
                         size: AetherControlSize.small,
                         onPressed: () =>
                             unawaited(_copyMcpSnippet(toastCtx, snippet)),
-                      ),
-                      AetherButton(
-                        label: '模拟上报到当前节点',
-                        leadingIcon: AetherIcons.playArrow,
-                        variant: AetherButtonVariant.outlined,
-                        tone: AetherTone.neutral,
-                        size: AetherControlSize.small,
-                        onPressed: () => _simulateHarnessPush(toastCtx),
                       ),
                     ],
                   ),

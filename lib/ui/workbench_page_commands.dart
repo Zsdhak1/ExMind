@@ -755,19 +755,14 @@ extension _WorkbenchCommandsExt on _WorkbenchPageState {
       resolvedFloatingPos = _viewportController.viewportCenterRelativeToRoot();
     }
 
-    ClipboardData? clipData;
-    try {
-      clipData = await Clipboard.getData(Clipboard.kTextPlain);
-    } catch (_) {
-      clipData = null;
-    }
+    final richPayload = await RichClipboardService.instance.read();
     if (!mounted) return;
 
-    final clipText = clipData?.text ?? '';
-    final trimmed = clipText.trim();
+    final rawPlain = richPayload.plainText ?? '';
+    final plainTrimmed = rawPlain.trim();
 
-    // 当剪贴板无文本时，优先探测系统剪贴板位图（截图直接粘贴为独立图片节点）
-    if (trimmed.isEmpty &&
+    // 当剪贴板无文本与富文本时，优先探测系统剪贴板位图（截图直接粘贴为独立图片节点）
+    if (richPayload.isEmpty &&
         !ctrl.hasInternalClipboard &&
         MediaPreviewService.instance.supportsLocalMedia) {
       final pastedImg = await MediaPreviewService.instance
@@ -813,8 +808,8 @@ extension _WorkbenchCommandsExt on _WorkbenchPageState {
     }
 
     if (ctrl.hasInternalClipboard &&
-        (trimmed.isEmpty ||
-            trimmed == ctrl.lastCopiedPlainText?.trim())) {
+        (plainTrimmed.isEmpty ||
+            plainTrimmed == ctrl.lastCopiedPlainText?.trim())) {
       final pasted = ctrl.pasteInternalSubtrees(
         targetParentId: resolvedParentId,
         floatingRelativeToRoot: resolvedFloatingPos,
@@ -828,6 +823,9 @@ extension _WorkbenchCommandsExt on _WorkbenchPageState {
       return;
     }
 
+    final wordResult = WordMarkdownConverter.convert(richPayload);
+    final clipText = wordResult.markdown;
+    final trimmed = clipText.trim();
     if (trimmed.isEmpty) return;
 
     // 单条 http(s) 网址直接智能生成网页书签节点
@@ -876,7 +874,9 @@ extension _WorkbenchCommandsExt on _WorkbenchPageState {
         );
         if (added > 0 && mounted) {
           AetherToastManager.of(context).show(
-            '已自动分段粘贴 $added 个节点（Ctrl+Z 可撤销）',
+            wordResult.converted
+                ? '已转换 Word 内容并分段粘贴 $added 个节点（Ctrl+Z 可撤销）'
+                : '已自动分段粘贴 $added 个节点（Ctrl+Z 可撤销）',
             tone: AetherFeedbackTone.success,
           );
         }
@@ -888,7 +888,11 @@ extension _WorkbenchCommandsExt on _WorkbenchPageState {
         );
         if (id != null && mounted) {
           AetherToastManager.of(context).show(
-            '已按原文粘贴为 1 个节点',
+            wordResult.converted
+                ? (wordResult.hasMath
+                    ? '已将 Word 公式/富文本转为 Markdown 粘贴'
+                    : '已将 Word 富文本转为 Markdown 粘贴')
+                : '已按原文粘贴为 1 个节点',
             tone: AetherFeedbackTone.success,
           );
         }
@@ -903,7 +907,11 @@ extension _WorkbenchCommandsExt on _WorkbenchPageState {
     );
     if (id != null && mounted) {
       AetherToastManager.of(context).show(
-        '已粘贴为新节点',
+        wordResult.converted
+            ? (wordResult.hasMath
+                ? '已将 Word 公式/富文本转为 Markdown 粘贴'
+                : '已将 Word 富文本转为 Markdown 粘贴')
+            : '已粘贴为新节点',
         tone: AetherFeedbackTone.success,
       );
     }
@@ -944,7 +952,7 @@ extension _WorkbenchCommandsExt on _WorkbenchPageState {
         _cmdCacheSelectedId == ctrl.selectedNodeId &&
         _cmdCacheIsDark == isDark &&
         _cmdCacheFocusMode == ctrl.isFocusBranchMode &&
-        _cmdCacheLighting == ctrl.surfaceLightingEnabled &&
+        _cmdCacheSurfaceStyle == ctrl.surfaceStyle &&
         _cmdCacheUiScale == ctrl.uiScale &&
         _cmdCacheDensity == ctrl.density &&
         _cmdCacheLeftSidebar == _showLeftSidebar &&
@@ -957,7 +965,7 @@ extension _WorkbenchCommandsExt on _WorkbenchPageState {
     _cmdCacheSelectedId = ctrl.selectedNodeId;
     _cmdCacheIsDark = isDark;
     _cmdCacheFocusMode = ctrl.isFocusBranchMode;
-    _cmdCacheLighting = ctrl.surfaceLightingEnabled;
+    _cmdCacheSurfaceStyle = ctrl.surfaceStyle;
     _cmdCacheUiScale = ctrl.uiScale;
     _cmdCacheDensity = ctrl.density;
     _cmdCacheLeftSidebar = _showLeftSidebar;
@@ -1063,7 +1071,7 @@ extension _WorkbenchCommandsExt on _WorkbenchPageState {
       AetherCommandItem(
         '外观与光影设置',
         group: '快捷操作',
-        subtitle: '开关立体光影、材质模式、阻尼手感、界面缩放与强调色',
+        subtitle: '切换光影风格、阻尼手感、界面缩放与强调色',
         keywords: 'settings appearance lighting scale zoom 主题 光影 设置 缩放',
         icon: AetherIcons.settings,
         onPressed: _openSettings,

@@ -21,6 +21,7 @@ import 'package:exmind/ui/github_auth_dialog.dart';
 import 'package:exmind/ui/left_global_sidebar.dart';
 import 'package:exmind/ui/node_inspector.dart';
 import 'package:exmind/ui/workbench_chrome.dart';
+import 'package:exmind/ui/workbench_page.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -424,7 +425,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('默认开启 AetherSurfaceLab 光影，设置页可切换开关且命令面板可用',
+  testWidgets('默认开启 AetherSurfaceLab 光影，设置页可切换风格预设且命令面板可用',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(1440, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -432,7 +433,7 @@ void main() {
     await tester.pumpWidget(ExMindApp(storage: _FakeStorage()));
     await tester.pumpAndSettle();
 
-    // 默认开启立体光影质感
+    // 默认开启立体光影质感（轻柔预设）
     expect(
       AetherSurfaceLab.maybeOf(tester.element(find.byType(MindMapCanvas))),
       isNotNull,
@@ -445,33 +446,33 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
 
-    // 打开设置页并切换到“外观与光影”分类测试“开启立体光影质感”开关
+    // 打开设置页并切换到“外观与光影”分类测试统一光影风格选择器
     await tester.tap(findExMindTooltip('外观与光影设置'));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('settings_nav_appearance')));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('开启立体光影质感'));
+    await tester.ensureVisible(find.text('表面光影风格'));
     await tester.pumpAndSettle();
-    expect(find.text('开启立体光影质感'), findsOneWidget);
+    expect(find.text('表面光影风格'), findsOneWidget);
 
-    final lightingSwitch = find.descendant(
-      of: find.ancestor(
-        of: find.text('开启立体光影质感'),
-        matching: find.byType(AetherSettingRow),
-      ),
-      matching: find.byType(AetherSwitch),
+    final styleSelector = find.byKey(const ValueKey('surface_style_selector'));
+    expect(styleSelector, findsOneWidget);
+
+    await tester.tap(
+      find.descendant(of: styleSelector, matching: find.text('纯平')),
     );
-    await tester.tap(lightingSwitch);
     await tester.pumpAndSettle();
     expect(
-      AetherSurfaceLab.maybeOf(tester.element(find.text('开启立体光影质感'))),
+      AetherSurfaceLab.maybeOf(tester.element(styleSelector)),
       isNull,
     );
 
-    await tester.tap(lightingSwitch);
+    await tester.tap(
+      find.descendant(of: styleSelector, matching: find.text('标准')),
+    );
     await tester.pumpAndSettle();
     expect(
-      AetherSurfaceLab.maybeOf(tester.element(find.text('开启立体光影质感'))),
+      AetherSurfaceLab.maybeOf(tester.element(styleSelector)),
       isNotNull,
     );
     expect(tester.takeException(), isNull);
@@ -830,16 +831,44 @@ void main() {
     await tester.pumpWidget(ExMindApp(storage: _FakeStorage()));
     await tester.pumpAndSettle();
 
-    // 1. 进入设置页，点击左侧“本地 MCP”分类并点击“模拟上报到当前节点”
+    // 1. 进入设置页确认“本地 MCP”仅保留复制配置按钮，随后直接通过控制器绑定 Harness 会话
     await tester.tap(findExMindTooltip('外观与光影设置'));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('settings_nav_mcp')));
     await tester.pumpAndSettle();
     expect(find.text('复制接入配置'), findsOneWidget);
+    expect(find.text('模拟上报到当前节点'), findsNothing);
 
-    await tester.tap(find.text('模拟上报到当前节点'));
-    await tester.pumpAndSettle();
-    await tester.pump(const Duration(seconds: 5));
+    final ctrl = tester.widget<WorkbenchPage>(find.byType(WorkbenchPage)).controller;
+    final targetId = ctrl.selectedNodeId ?? ctrl.activeProject!.rootNodeId;
+    ctrl.bindHarnessSession(
+      nodeId: targetId,
+      harnessName: 'Antigravity',
+      sessionId: 'demo-session-01',
+      sessionTitle: 'ExMind 阶段二联调对话',
+      status: 'running',
+      summary: '本地 MCP 联动：正在联调核心模块与单元测试',
+      todos: const <HarnessTodoItem>[
+        HarnessTodoItem(
+          id: 't1',
+          title: '读取导图节点上下文与备注',
+          isDone: true,
+          status: 'done',
+        ),
+        HarnessTodoItem(
+          id: 't2',
+          title: '实时推送当前执行 TodoList',
+          isDone: false,
+          status: 'in_progress',
+        ),
+        HarnessTodoItem(
+          id: 't3',
+          title: '完成后回写摘要并勾选节点',
+          isDone: false,
+          status: 'pending',
+        ),
+      ],
+    );
     await tester.pumpAndSettle();
 
     // 2. 返回画布，根节点上出现克制 Harness 状态徽条（Antigravity + 1/3）
@@ -1383,16 +1412,37 @@ void main() {
     await tester.pumpWidget(ExMindApp(storage: _FakeStorage()));
     await tester.pumpAndSettle();
 
-    // 1. 先给节点挂载一条模拟 Harness 与一条在线链接附件，便于测试 AI 监视与资料页
-    await tester.tap(findExMindTooltip('外观与光影设置'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('settings_nav_mcp')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('模拟上报到当前节点'));
-    await tester.pumpAndSettle();
-    await tester.pump(const Duration(seconds: 5));
-    await tester.pumpAndSettle();
-    await tester.tap(find.bySemanticsLabel('返回工作台'));
+    // 1. 先给节点挂载一条 Harness 会话与一条在线链接附件，便于测试 AI 监视与资料页
+    final ctrl = tester.widget<WorkbenchPage>(find.byType(WorkbenchPage)).controller;
+    final targetId = ctrl.selectedNodeId ?? ctrl.activeProject!.rootNodeId;
+    ctrl.bindHarnessSession(
+      nodeId: targetId,
+      harnessName: 'Antigravity',
+      sessionId: 'demo-session-01',
+      sessionTitle: 'ExMind 阶段二联调对话',
+      status: 'running',
+      summary: '本地 MCP 联动：正在联调核心模块与单元测试',
+      todos: const <HarnessTodoItem>[
+        HarnessTodoItem(
+          id: 't1',
+          title: '读取导图节点上下文与备注',
+          isDone: true,
+          status: 'done',
+        ),
+        HarnessTodoItem(
+          id: 't2',
+          title: '实时推送当前执行 TodoList',
+          isDone: false,
+          status: 'in_progress',
+        ),
+        HarnessTodoItem(
+          id: 't3',
+          title: '完成后回写摘要并勾选节点',
+          isDone: false,
+          status: 'pending',
+        ),
+      ],
+    );
     await tester.pumpAndSettle();
 
     // 打开右侧详情页添加一个在线资料链接
@@ -1672,10 +1722,12 @@ void main() {
     expect(find.text('明暗主题'), findsOneWidget);
     expect(find.text('界面整体缩放'), findsOneWidget);
     expect(find.text('强调色'), findsOneWidget);
-    expect(find.text('开启立体光影质感'), findsOneWidget);
-    expect(find.text('实时手感试玩区'), findsOneWidget);
+    expect(find.text('表面光影风格'), findsOneWidget);
+    expect(find.text('实时手感试玩区'), findsNothing);
+    expect(find.text('高级手感与光影'), findsNothing);
     expect(find.text('选中节点直接打字编辑'), findsNothing);
     expect(find.text('AI 画布协作动效'), findsNothing);
+    expect(find.text('测试连接'), findsNothing);
 
     await tester.drag(contentScroll, const Offset(0, -180));
     await tester.pumpAndSettle();
@@ -1689,7 +1741,7 @@ void main() {
     );
     expect(find.text('接口地址 (Base URL)'), findsOneWidget);
     expect(find.text('测试连接'), findsOneWidget);
-    expect(find.text('开启立体光影质感'), findsNothing);
+    expect(find.text('表面光影风格'), findsNothing);
     final scrollPos = tester.widget<SingleChildScrollView>(contentScroll)
         .controller!
         .offset;
@@ -1703,7 +1755,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('复制接入配置'), findsOneWidget);
-    expect(find.text('模拟上报到当前节点'), findsOneWidget);
+    expect(find.text('模拟上报到当前节点'), findsNothing);
     expect(find.text('接口地址 (Base URL)'), findsNothing);
 
     // 窄窗口适配验证（700x560）：两栏布局仍成立，切换全部 6 类均零溢出异常

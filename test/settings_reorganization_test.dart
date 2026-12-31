@@ -1,5 +1,4 @@
 import 'package:aether_ui/aether_ui.dart';
-import 'package:aether_ui/surface_lab.dart';
 import 'package:exmind/state/mind_map_controller.dart';
 import 'package:exmind/theme/app_theme.dart';
 import 'package:exmind/theme/surface_tuning.dart';
@@ -46,8 +45,7 @@ void main() {
       ctrl.setUiScale(1.25);
       ctrl.setDensity(AetherDensity.compact);
       ctrl.setAccentSeed(AppTheme.accentPresets.last.color);
-      ctrl.setSurfaceLightingEnabled(false);
-      ctrl.setSurfaceFinish(AetherFinish.flat);
+      ctrl.setSurfaceStyle(SurfaceStyle.flat);
       ctrl.setTactileMotionEnabled(false);
       ctrl.setSingleCharTypeToEditEnabled(false);
       ctrl.setAiCanvasEffectsEnabled(false);
@@ -59,14 +57,13 @@ void main() {
       expect(ctrl.density, AetherDensity.standard);
       expect(ctrl.accentSeed, AppTheme.accentPresets.first.color);
       // Unrelated domains remain untouched
-      expect(ctrl.surfaceLightingEnabled, isFalse);
-      expect(ctrl.surfaceFinish, AetherFinish.flat);
+      expect(ctrl.surfaceStyle, SurfaceStyle.flat);
       expect(ctrl.tactileMotionEnabled, isFalse);
       expect(ctrl.singleCharTypeToEditEnabled, isFalse);
       expect(ctrl.aiCanvasEffectsEnabled, isFalse);
     });
 
-    test('resetSurfaceSettings only resets surface lighting, finish, motion, tuning',
+    test('resetSurfaceSettings only resets surface style and tactile motion',
         () {
       final ctrl = MindMapController(
         storage: _InMemoryStorage(),
@@ -76,21 +73,15 @@ void main() {
       addTearDown(ctrl.dispose);
 
       ctrl.setThemeMode(ThemeMode.dark);
-      ctrl.setSurfaceLightingEnabled(false);
-      ctrl.setSurfaceFinish(AetherFinish.relief);
+      ctrl.setSurfaceStyle(SurfaceStyle.expressive);
       ctrl.setTactileMotionEnabled(false);
-      ctrl.setSurfaceTuning(
-        SurfaceTuning.defaults.change(SurfaceSetting.pull, 0.8),
-      );
       ctrl.setSingleCharTypeToEditEnabled(false);
       ctrl.setAiCanvasEffectsEnabled(false);
 
       ctrl.resetSurfaceSettings();
 
-      expect(ctrl.surfaceLightingEnabled, isTrue);
-      expect(ctrl.surfaceFinish, AetherFinish.dynamic);
+      expect(ctrl.surfaceStyle, SurfaceStyle.subtle);
       expect(ctrl.tactileMotionEnabled, isTrue);
-      expect(ctrl.surfaceTuning.value, SurfaceTuning.defaults);
       // Unrelated domains remain untouched
       expect(ctrl.themeMode, ThemeMode.dark);
       expect(ctrl.singleCharTypeToEditEnabled, isFalse);
@@ -111,12 +102,8 @@ void main() {
       ctrl.setUiScale(1.2);
       ctrl.setDensity(AetherDensity.compact);
       ctrl.setAccentSeed(AppTheme.accentPresets.last.color);
-      ctrl.setSurfaceLightingEnabled(false);
-      ctrl.setSurfaceFinish(AetherFinish.shadow);
+      ctrl.setSurfaceStyle(SurfaceStyle.flat);
       ctrl.setTactileMotionEnabled(false);
-      ctrl.setSurfaceTuning(
-        SurfaceTuning.defaults.change(SurfaceSetting.pull, 0.72),
-      );
       ctrl.setSingleCharTypeToEditEnabled(false);
       ctrl.setAiCanvasEffectsEnabled(false);
 
@@ -125,10 +112,8 @@ void main() {
       expect(ctrl.themeMode, ThemeMode.light);
       expect(ctrl.uiScale, 1.0);
       expect(ctrl.density, AetherDensity.standard);
-      expect(ctrl.surfaceLightingEnabled, isTrue);
-      expect(ctrl.surfaceFinish, AetherFinish.dynamic);
+      expect(ctrl.surfaceStyle, SurfaceStyle.subtle);
       expect(ctrl.tactileMotionEnabled, isTrue);
-      expect(ctrl.surfaceTuning.value, SurfaceTuning.defaults);
       expect(ctrl.singleCharTypeToEditEnabled, isFalse);
       expect(ctrl.aiCanvasEffectsEnabled, isFalse);
     });
@@ -142,7 +127,7 @@ void main() {
       addTearDown(ctrl.dispose);
 
       ctrl.setThemeMode(ThemeMode.dark);
-      ctrl.setSurfaceLightingEnabled(false);
+      ctrl.setSurfaceStyle(SurfaceStyle.flat);
       ctrl.setSingleCharTypeToEditEnabled(false);
       ctrl.setAiCanvasEffectsEnabled(false);
 
@@ -150,7 +135,7 @@ void main() {
 
       expect(ctrl.singleCharTypeToEditEnabled, isTrue);
       expect(ctrl.themeMode, ThemeMode.dark);
-      expect(ctrl.surfaceLightingEnabled, isFalse);
+      expect(ctrl.surfaceStyle, SurfaceStyle.flat);
       expect(ctrl.aiCanvasEffectsEnabled, isFalse);
     });
 
@@ -253,7 +238,7 @@ void main() {
       ctrl.setThemeMode(ThemeMode.dark);
       ctrl.setUiScale(1.25);
       ctrl.setDensity(AetherDensity.compact);
-      ctrl.setSurfaceLightingEnabled(false);
+      ctrl.setSurfaceStyle(SurfaceStyle.flat);
       ctrl.setSingleCharTypeToEditEnabled(false);
       ctrl.setAiCanvasEffectsEnabled(false);
 
@@ -280,7 +265,7 @@ void main() {
       await tester.tap(find.text('取消'));
       await tester.pumpAndSettle();
       expect(ctrl.themeMode, ThemeMode.dark);
-      expect(ctrl.surfaceLightingEnabled, isFalse);
+      expect(ctrl.surfaceStyle, SurfaceStyle.flat);
 
       // Open confirmation dialog and confirm -> only appearance/surface resets
       await tester.tap(resetBtn);
@@ -291,7 +276,7 @@ void main() {
       expect(ctrl.themeMode, ThemeMode.light);
       expect(ctrl.uiScale, 1.0);
       expect(ctrl.density, AetherDensity.standard);
-      expect(ctrl.surfaceLightingEnabled, isTrue);
+      expect(ctrl.surfaceStyle, SurfaceStyle.subtle);
       expect(ctrl.singleCharTypeToEditEnabled, isFalse);
       expect(ctrl.aiCanvasEffectsEnabled, isFalse);
 
