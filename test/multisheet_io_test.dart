@@ -1,21 +1,16 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:aether_ui/aether_ui.dart';
 import 'package:archive/archive.dart';
-import 'package:exmind/canvas/tree_layout_engine.dart';
 import 'package:exmind/models/mind_map_project.dart';
 import 'package:exmind/models/mind_node.dart';
 import 'package:exmind/services/mind_map_io_codec.dart';
-import 'package:exmind/services/mind_map_pdf_exporter.dart';
-import 'package:exmind/services/mind_map_svg_exporter.dart';
 import 'package:exmind/theme/app_theme.dart';
 import 'package:exmind/ui/import_export_dialog.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 MindMapProject _buildRichMultiSheetProject() {
-  // Sheet 1: All 8 NodeKind payloads + annotations + ink strokes + XML special chars
   final s1Nodes = <String, MindNode>{
     's1_root': MindNode(
       id: 's1_root',
@@ -35,7 +30,7 @@ MindMapProject _buildRichMultiSheetProject() {
     's1_topic': MindNode(
       id: 's1_topic',
       parentId: 's1_root',
-      title: '常规主题 <script>alert("xss")</script>',
+      title: '常规主题',
       note: '第一行备注 & 符号\n第二行备注',
       isTask: true,
       isDone: true,
@@ -165,21 +160,8 @@ MindMapProject _buildRichMultiSheetProject() {
         title: '工程指标汇总',
       ),
     ],
-    inkStrokes: <MindInkStroke>[
-      MindInkStroke(
-        id: 'ink_1',
-        points: const <InkPoint>[
-          InkPoint(10, 10),
-          InkPoint(60, 45),
-          InkPoint(120, 20),
-        ],
-        colorHex: '#EF4444',
-        strokeWidth: 3.0,
-      ),
-    ],
   );
 
-  // Sheet 2: Product Roadmap
   final sheet2 = MindCanvasSheet(
     id: 'sheet_roadmap',
     title: '研发排期',
@@ -208,7 +190,6 @@ MindMapProject _buildRichMultiSheetProject() {
     },
   );
 
-  // Sheet 3: Risk Matrix
   final sheet3 = MindCanvasSheet(
     id: 'sheet_risk',
     title: '风险清单',
@@ -239,187 +220,23 @@ MindMapProject _buildRichMultiSheetProject() {
     relationships: sheet1.relationships,
     boundaries: sheet1.boundaries,
     summaries: sheet1.summaries,
-    inkStrokes: sheet1.inkStrokes,
     sheets: <MindCanvasSheet>[sheet1, sheet2, sheet3],
     activeSheetId: sheet1.id,
   );
 }
 
-/// 构造宽度超过 6000px 的巨型深层导图，验证矢量无损导出与 PDF 多页平铺。
-MindMapProject _buildHugeWideProject() {
-  final nodes = <String, MindNode>{};
-  const depth = 22;
-  for (var i = 0; i < depth; i++) {
-    final id = 'chain_$i';
-    final parentId = i == 0 ? null : 'chain_${i - 1}';
-    final children = <String>[];
-    if (i + 1 < depth) {
-      children.add('chain_${i + 1}');
-    }
-    if (i > 0 && i % 4 == 0) {
-      final leafId = 'branch_$i';
-      children.add(leafId);
-      nodes[leafId] = MindNode(
-        id: leafId,
-        parentId: id,
-        title: '长分支说明节点 #$i — 支持中文与 English 混合排版',
-      );
-    }
-    nodes[id] = MindNode(
-      id: id,
-      parentId: parentId,
-      title: '超宽链路第 $i 层节点 · Vector Export Pipeline Node #$i',
-      childrenIds: children,
-    );
-  }
-  return MindMapProject(
-    id: 'proj_huge_6000px',
-    name: '超宽巨型导图（>6000px）',
-    rootNodeId: 'chain_0',
-    canvasStyle: const CanvasStyle(structure: MapStructure.logicRight),
-    nodes: nodes,
-  );
-}
-
 void main() {
-  group('1. 纯 Dart 矢量 SVG 1.1 导出测试', () {
-    test('导出包含全部标注、手绘墨迹与特殊字符转义的合法 SVG 1.1', () {
-      final project = _buildRichMultiSheetProject();
-      final svg = MindMapSvgExporter.exportProjectToSvg(
-        project,
-        options: const SvgExportOptions(exportAllSheets: false),
-      );
-
-      expect(svg, startsWith('<?xml version="1.0" encoding="UTF-8"?>'));
-      expect(
-        svg,
-        contains('<svg xmlns="http://www.w3.org/2000/svg" version="1.1"'),
-      );
-      expect(svg, endsWith('</svg>\n'));
-
-      // 严格 XML 转义，禁止原始 <script> 或未转义 &（长标题自动折行时同样逐行转义）
-      expect(svg, isNot(contains('<script>')));
-      expect(
-        svg,
-        contains('&lt;script&gt;alert(&quot;xss&quot;)'),
-      );
-      expect(svg, contains('script&gt;'));
-      expect(svg, contains('&lt;Core &amp; &quot;Design&quot;&gt;'));
-
-      // 标注三件套与墨迹层均应出现在矢量输出中
-      expect(svg, contains('核心模块'));
-      expect(svg, contains('工程指标汇总'));
-      expect(svg, contains('性能约束'));
-      expect(svg, contains('class="ink-strokes"'));
-      expect(svg, contains('#EF4444'));
-    });
-
-    test('支持多画布导出与 >6000px 超宽导图无损世界坐标输出', () {
-      final multi = _buildRichMultiSheetProject();
-      final multiSvg = MindMapSvgExporter.exportProjectToSvg(
-        multi,
-        options: const SvgExportOptions(exportAllSheets: true),
-      );
-      expect(multiSvg, contains('系统架构'));
-      expect(multiSvg, contains('研发排期'));
-      expect(multiSvg, contains('风险清单'));
-
-      final huge = _buildHugeWideProject();
-      final layout = const TreeLayoutEngine().compute(huge);
-      expect(layout.bounds.width, greaterThan(6000.0));
-
-      final hugeSvg = MindMapSvgExporter.exportProjectToSvg(
-        huge,
-        activeSheetLayout: layout,
-      );
-      final viewBoxMatch =
-          RegExp(r'viewBox="0 0 ([0-9.]+) ([0-9.]+)"').firstMatch(hugeSvg);
-      expect(viewBoxMatch, isNotNull);
-      final vbWidth = double.parse(viewBoxMatch!.group(1)!);
-      expect(vbWidth, greaterThan(6000.0));
-      expect(hugeSvg, contains('超宽链路第 21 层节点'));
-    });
-  });
-
-  group('2. 纯 Dart 矢量 PDF 1.4 导出测试（含 CJK 字体嵌入与多页平铺）', () {
-    test('嵌入 MiSans TrueType 字体并支持单页自适应与多画布输出', () {
-      final regularBytes =
-          File('assets/fonts/MiSans-Regular.subset.ttf').readAsBytesSync();
-      final semiboldBytes =
-          File('assets/fonts/MiSans-Semibold.subset.ttf').readAsBytesSync();
-      final project = _buildRichMultiSheetProject();
-
-      final result = MindMapPdfExporter.exportProjectToPdf(
-        project,
-        options: PdfExportOptions(
-          pageFormat: PdfPageFormat.a4,
-          orientation: PdfPageOrientation.landscape,
-          paginationMode: PdfPaginationMode.fitToPage,
-          marginPt: 40.0,
-          exportAllSheets: true,
-          regularFontBytes: regularBytes,
-          semiboldFontBytes: semiboldBytes,
-        ),
-      );
-
-      expect(result.sheetCount, 3);
-      expect(result.pageCount, 3);
-      expect(result.bytes.length, greaterThan(10000));
-
-      final latin1Doc = latin1.decode(result.bytes, allowInvalid: true);
-      expect(latin1Doc, startsWith('%PDF-1.4\n'));
-      expect(latin1Doc, contains('xref\n'));
-      expect(latin1Doc.trimRight(), endsWith('%%EOF'));
-      // TrueType CIDFontType2 + Identity-H + ToUnicode 均已写入
-      expect(latin1Doc, contains('/Subtype /Type0'));
-      expect(latin1Doc, contains('/Subtype /CIDFontType2'));
-      expect(latin1Doc, contains('/Encoding /Identity-H'));
-      expect(latin1Doc, contains('/ToUnicode '));
-      expect(latin1Doc, contains('/FontFile2 '));
-      // A4 横向 MediaBox (841.89 x 595.28)
-      expect(latin1Doc, contains('/MediaBox [0 0 841.89 595.28]'));
-    });
-
-    test('支持 >6000px 超宽导图多页平铺打印（tiled）与纵向页面方向', () {
-      final huge = _buildHugeWideProject();
-      final layout = const TreeLayoutEngine().compute(huge);
-      expect(layout.bounds.width, greaterThan(6000.0));
-
-      final tiled = MindMapPdfExporter.exportProjectToPdf(
-        huge,
-        activeSheetLayout: layout,
-        options: const PdfExportOptions(
-          pageFormat: PdfPageFormat.a4,
-          orientation: PdfPageOrientation.portrait,
-          paginationMode: PdfPaginationMode.tiled,
-          marginPt: 36.0,
-          tileScale: 0.5,
-          exportAllSheets: false,
-        ),
-      );
-
-      expect(tiled.sheetCount, 1);
-      expect(tiled.pageCount, greaterThan(3));
-      final latin1Doc = latin1.decode(tiled.bytes, allowInvalid: true);
-      expect(latin1Doc, startsWith('%PDF-1.4\n'));
-      // A4 纵向 MediaBox (595.28 x 841.89)
-      expect(latin1Doc, contains('/MediaBox [0 0 595.28 841.89]'));
-    });
-  });
-
-  group('3. 多画布 Markdown 与全部 8 种 NodeKind 往返测试', () {
+  group('多画布 Markdown 与全部 8 种 NodeKind 往返测试', () {
     test('3 张画布 + 8 种 NodeKind 导出导入无损还原且不打包远程二进制', () {
       final project = _buildRichMultiSheetProject();
       final md = MindMapIoCodec.exportProjectToMarkdown(project);
 
-      // 3 张画布分隔标记
       expect(md, contains('<!-- exmind:sheet '));
       expect(md, contains('title="系统架构"'));
       expect(md, contains('title="研发排期"'));
       expect(md, contains('title="风险清单"'));
       expect(md, contains('\n---\n'));
 
-      // 8 种节点载荷均可读序列化，且绝不包含 thumbnailBase64 二进制
       expect(md, contains('https://example.com/docs?a=1&b=2'));
       expect(md, contains('[清单]'));
       expect(md, contains('```dart'));
@@ -429,7 +246,6 @@ void main() {
       expect(md, contains('architecture-spec.pdf'));
       expect(md, isNot(contains('SHOULD_NOT_BE_EMBEDDED_IN_MARKDOWN')));
 
-      // 往返导入还原全部 3 张画布与 8 种节点类型
       final restored = MindMapIoCodec.importProjectFromMarkdown(md);
       final sheets = restored.resolvedSheets;
       expect(sheets.length, 3);
@@ -485,7 +301,7 @@ void main() {
     });
   });
 
-  group('4. 多画布 .xmind 导出与导入往返测试', () {
+  group('多画布 .xmind 导出与导入往返测试', () {
     test('exportProjectToXmind 生成标准多画布 ZIP 并完整往返解析全部画布与标注', () {
       final base = _buildRichMultiSheetProject();
       final sheet2 = base.sheets[1];
@@ -496,11 +312,9 @@ void main() {
         relationships: sheet2.relationships,
         boundaries: sheet2.boundaries,
         summaries: sheet2.summaries,
-        inkStrokes: sheet2.inkStrokes,
       );
       final xmindBytes = MindMapIoCodec.exportProjectToXmind(project);
 
-      // 校验 ZIP 结构包含 content.json / manifest.json / metadata.json
       final archive = ZipDecoder().decodeBytes(xmindBytes);
       final names = archive.files.map((f) => f.name).toSet();
       expect(
@@ -520,7 +334,6 @@ void main() {
       ) as List<dynamic>;
       expect(contentJson.length, 3);
 
-      // 往返导入：应加载全部 3 张画布并保持 activeSheetId 指向第二张画布
       final restored = MindMapIoCodec.importProjectFromXmindBytes(
         xmindBytes,
         fallbackName: 'fallback',
@@ -537,7 +350,6 @@ void main() {
       );
       expect(activeSheet.title, '研发排期');
 
-      // 校验首张画布保留自由主题、外框、概要、联系线、任务与备注
       final s1 = sheets[0];
       expect(
         s1.nodes.values.any(
@@ -559,8 +371,8 @@ void main() {
     });
   });
 
-  group('5. ImportExportDialog 入口集成测试', () {
-    testWidgets('展示 SVG / PDF / XMind 导出选项且关闭按钮完整可见无越界警告', (
+  group('ImportExportDialog 入口集成测试', () {
+    testWidgets('展示 .xmind 导出选项且关闭按钮完整可见无越界警告', (
       WidgetTester tester,
     ) async {
       await tester.binding.setSurfaceSize(const Size(1280, 900));
@@ -595,15 +407,12 @@ void main() {
       await tester.tap(find.text('打开导出中心'));
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const Key('action_export_svg')), findsOneWidget);
-      expect(find.byKey(const Key('action_export_pdf')), findsOneWidget);
       expect(find.byKey(const Key('action_export_xmind')), findsOneWidget);
 
-      await tester.tap(find.byKey(const Key('action_export_pdf')));
+      await tester.tap(find.byKey(const Key('action_export_xmind')));
       await tester.pumpAndSettle();
-      expect(picked, ImportExportAction.exportPdf);
+      expect(picked, ImportExportAction.exportXmind);
 
-      // 再次打开并测试关闭按钮无越界
       await tester.tap(find.text('打开导出中心'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('关闭'));

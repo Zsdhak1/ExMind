@@ -6,8 +6,6 @@ import 'package:material_ui/material_ui.dart';
 enum ImportExportAction {
   exportPng,
   copyPng,
-  exportSvg,
-  exportPdf,
   exportMarkdown,
   exportXmind,
   exportJson,
@@ -136,22 +134,6 @@ Future<ImportExportAction?> showImportExportDialog(
                     title: '复制高清图片到剪贴板',
                     subtitle: '生成高清导图并直接粘贴至微信、飞书或文档',
                     action: ImportExportAction.copyPng,
-                  ),
-                  const AetherDivider(insetStart: 12, insetEnd: 12),
-                  actionItem(
-                    key: const ValueKey('action_export_svg'),
-                    icon: AetherIcons.description,
-                    title: '导出矢量 SVG 图片 (.svg)',
-                    subtitle: '无限缩放不失真，保留连线、外框、概要与手绘标注',
-                    action: ImportExportAction.exportSvg,
-                  ),
-                  const AetherDivider(insetStart: 12, insetEnd: 12),
-                  actionItem(
-                    key: const ValueKey('action_export_pdf'),
-                    icon: AetherIcons.article,
-                    title: '导出矢量 PDF 文档 (.pdf)',
-                    subtitle: '支持单页自适应与多页平铺打印，内嵌高清中文字体',
-                    action: ImportExportAction.exportPdf,
                   ),
                   const AetherDivider(insetStart: 12, insetEnd: 12),
                   actionItem(
