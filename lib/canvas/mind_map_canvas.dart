@@ -2210,9 +2210,13 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         final parent =
             current.parentId == null ? null : project.nodes[current.parentId!];
         final siblings = parent == null
-            ? const <String>[]
-            : parent.childrenIds.where(rects.containsKey).toList()
-          ..sort((a, b) => rects[a]!.center.dx.compareTo(rects[b]!.center.dx));
+            ? <String>[]
+            : parent.childrenIds.where(rects.containsKey).toList();
+        if (siblings.length > 1) {
+          siblings.sort(
+            (a, b) => rects[a]!.center.dx.compareTo(rects[b]!.center.dx),
+          );
+        }
         final idx = siblings.indexOf(currentId);
         if (idx >= 0) {
           final nextIdx =
@@ -2281,7 +2285,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
               ? null
               : project.nodes[current.parentId!];
           var siblings = parent == null
-              ? const <String>[]
+              ? <String>[]
               : parent.childrenIds
                   .where((cid) =>
                       rects.containsKey(cid) &&
@@ -2299,9 +2303,11 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                     (rects[cid]!.center.dx < rootRect.center.dx) == curLeft)
                 .toList();
           }
-          siblings.sort(
-            (a, b) => rects[a]!.center.dy.compareTo(rects[b]!.center.dy),
-          );
+          if (siblings.length > 1) {
+            siblings.sort(
+              (a, b) => rects[a]!.center.dy.compareTo(rects[b]!.center.dy),
+            );
+          }
           final idx = siblings.indexOf(currentId);
           if (idx >= 0) {
             final nextIdx =
