@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/mind_node.dart';
+import '../theme/contrast_colors.dart';
 import '../ui/exmind_tooltip.dart';
 import 'markdown_node_content.dart';
 import 'rich_node_body.dart';
@@ -44,6 +45,7 @@ class ChecklistNodeBody extends StatelessWidget {
     required this.accentColor,
     required this.textColor,
     required this.isInverted,
+    this.surfaceColor,
     required this.onToggleContentCollapsed,
     required this.onToggleItem,
     required this.onEditContent,
@@ -53,6 +55,7 @@ class ChecklistNodeBody extends StatelessWidget {
   final Color accentColor;
   final Color textColor;
   final bool isInverted;
+  final Color? surfaceColor;
   final VoidCallback onToggleContentCollapsed;
   final ValueChanged<String> onToggleItem;
   final VoidCallback onEditContent;
@@ -63,9 +66,29 @@ class ChecklistNodeBody extends StatelessWidget {
     final items = node.payload?.checklistItems ?? const <NodeChecklistItem>[];
     final doneCount = items.where((e) => e.isDone).length;
     final fg = isInverted ? textColor : scheme.onSurface;
-    final mutedFg =
-        isInverted ? textColor.withValues(alpha: 0.78) : scheme.onSurfaceVariant;
-    final checkAccent = isInverted ? textColor : accentColor;
+    final mutedFg = isInverted
+        ? (surfaceColor != null
+            ? ExMindContrast.resolveMutedInk(
+                textColor,
+                surfaceColor!,
+                alpha: 0.78,
+              )
+            : textColor.withValues(alpha: 0.78))
+        : (surfaceColor != null
+            ? ExMindContrast.onBackdrop(
+                scheme.onSurfaceVariant,
+                surfaceColor!,
+              )
+            : scheme.onSurfaceVariant);
+    final checkAccent = isInverted
+        ? textColor
+        : (surfaceColor != null
+            ? ExMindContrast.ensureGraphicalContrast(accentColor, surfaceColor!)
+            : accentColor);
+    final checkMarkColor = ExMindContrast.onNodeFill(checkAccent);
+    final doneItemFg = surfaceColor != null
+        ? ExMindContrast.resolveMutedInk(fg, surfaceColor!, alpha: 0.72)
+        : mutedFg.withValues(alpha: 0.72);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -161,9 +184,7 @@ class ChecklistNodeBody extends StatelessWidget {
                               ? AetherIcon(
                                   AetherIcons.check,
                                   size: 10,
-                                  color: isInverted
-                                      ? scheme.surface
-                                      : Colors.white,
+                                  color: checkMarkColor,
                                 )
                               : null,
                         ),
@@ -175,9 +196,7 @@ class ChecklistNodeBody extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontSize: 12,
-                              color: item.isDone
-                                  ? mutedFg.withValues(alpha: 0.72)
-                                  : fg,
+                              color: item.isDone ? doneItemFg : fg,
                               decoration: item.isDone
                                   ? TextDecoration.lineThrough
                                   : null,
@@ -580,6 +599,8 @@ class CalloutNodeBody extends StatelessWidget {
     required this.node,
     required this.textColor,
     required this.isInverted,
+    this.surfaceColor,
+    this.isDarkFill,
     required this.onToggleContentCollapsed,
     required this.onEditContent,
   });
@@ -587,6 +608,8 @@ class CalloutNodeBody extends StatelessWidget {
   final MindNode node;
   final Color textColor;
   final bool isInverted;
+  final Color? surfaceColor;
+  final bool? isDarkFill;
   final VoidCallback onToggleContentCollapsed;
   final VoidCallback onEditContent;
 
@@ -597,8 +620,20 @@ class CalloutNodeBody extends StatelessWidget {
     final isDark = theme.brightness == Brightness.dark;
     final toneInfo = describeCalloutTone(node.payload?.calloutTone, isDark);
     final fg = isInverted ? textColor : scheme.onSurface;
-    final mutedFg =
-        isInverted ? textColor.withValues(alpha: 0.78) : scheme.onSurfaceVariant;
+    final mutedFg = isInverted
+        ? (surfaceColor != null
+            ? ExMindContrast.resolveMutedInk(
+                textColor,
+                surfaceColor!,
+                alpha: 0.78,
+              )
+            : textColor.withValues(alpha: 0.78))
+        : (surfaceColor != null
+            ? ExMindContrast.onBackdrop(
+                scheme.onSurfaceVariant,
+                surfaceColor!,
+              )
+            : scheme.onSurfaceVariant);
     final badgeFg = isInverted ? textColor : toneInfo.color;
 
     return Column(
@@ -674,6 +709,8 @@ class CalloutNodeBody extends StatelessWidget {
                   ),
                   accentColor: badgeFg,
                   isInverted: isInverted,
+                  surfaceColor: surfaceColor,
+                  isDarkFill: isDarkFill,
                 ),
               ),
             ),

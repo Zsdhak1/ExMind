@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/mind_map_project.dart';
 import '../models/mind_node.dart';
 import 'stylus_state.dart';
+import '../theme/contrast_colors.dart';
 import '../theme/node_palette.dart';
 import '../ui/exmind_tooltip.dart';
 import '../ui/word_paste_helper.dart';
@@ -551,17 +552,21 @@ class _NodeCardState extends State<NodeCard> {
             : Color.alphaBlend(fillColor, canvasBg))
         : (fillColor.a == 1 ? fillColor : surfaceBase);
     final autoTextColor = isSolid
-        ? (fillColor.computeLuminance() > 0.62
-            ? const Color(0xFF0F172A)
-            : Colors.white)
-        : (widget.node.isDone
-            ? AetherColorMath.ensureContrast(
-                scheme.onSurfaceVariant,
-                effectiveTextBg,
-                4.5,
-              )
-            : scheme.onSurface);
-    final textColor = NodePalette.parseHex(style.textColorHex) ?? autoTextColor;
+        ? ExMindContrast.onNodeFill(effectiveTextBg)
+        : ExMindContrast.onBackdrop(
+            widget.node.isDone ? scheme.onSurfaceVariant : scheme.onSurface,
+            effectiveTextBg,
+          );
+    final customTextColor = NodePalette.parseHex(style.textColorHex);
+    final textColor = customTextColor ?? autoTextColor;
+    final isDarkFill = isSolid &&
+        ExMindContrast.isDarkFill(
+          resolvedInk: textColor,
+          background: effectiveTextBg,
+        );
+    final taskCheckboxAccent = isSolid
+        ? textColor
+        : ExMindContrast.ensureGraphicalContrast(accent, effectiveTextBg);
 
     final hasFooterMeta = widget.progress.hasTasks ||
         widget.node.hasNote ||
@@ -588,7 +593,7 @@ class _NodeCardState extends State<NodeCard> {
             padding: const EdgeInsets.only(top: 1.5),
             child: _TaskCheckbox(
               checked: widget.node.isDone,
-              accentColor: isSolid ? textColor : accent,
+              accentColor: taskCheckboxAccent,
               onTap: widget.onToggleDone,
             ),
           ),
@@ -686,6 +691,8 @@ class _NodeCardState extends State<NodeCard> {
                   baseStyle: baseTextStyle,
                   accentColor: isSolid ? textColor : accent,
                   isInverted: isSolid,
+                  surfaceColor: effectiveTextBg,
+                  isDarkFill: isDarkFill,
                   textAlign: textAlign,
                 ),
         ),
@@ -742,6 +749,7 @@ class _NodeCardState extends State<NodeCard> {
         accentColor: accent,
         textColor: textColor,
         isInverted: isSolid,
+        surfaceColor: effectiveTextBg,
         onToggleContentCollapsed: widget.onToggleContentCollapsed ?? () {},
         onToggleItem: widget.onToggleChecklistItem ?? (_) {},
         onEditContent: widget.onEditRichContent ?? () {},
@@ -780,6 +788,8 @@ class _NodeCardState extends State<NodeCard> {
         node: widget.node,
         textColor: textColor,
         isInverted: isSolid,
+        surfaceColor: effectiveTextBg,
+        isDarkFill: isDarkFill,
         onToggleContentCollapsed: widget.onToggleContentCollapsed ?? () {},
         onEditContent: widget.onEditRichContent ?? () {},
       );
@@ -805,6 +815,38 @@ class _NodeCardState extends State<NodeCard> {
         !widget.isEditing &&
         showInlineNote;
 
+    final Color? inlineNoteOverlay = showInlineNote
+        ? (isSolid
+            ? (isDarkFill
+                ? Colors.black.withValues(alpha: 0.14)
+                : Colors.black.withValues(alpha: 0.06))
+            : (isDark
+                ? scheme.surfaceContainerHighest.withValues(alpha: 0.45)
+                : scheme.surfaceContainerLowest.withValues(alpha: 0.86)))
+        : null;
+    final Color? inlineNoteBg = showInlineNote
+        ? AetherColorMath.composite(inlineNoteOverlay!, effectiveTextBg)
+        : null;
+    final Color? inlineNoteTextColor = showInlineNote
+        ? (isSolid
+            ? ExMindContrast.resolveMutedInk(
+                textColor,
+                inlineNoteBg!,
+                alpha: 0.92,
+              )
+            : ExMindContrast.resolveMutedInk(
+                scheme.onSurface,
+                inlineNoteBg!,
+                alpha: 0.88,
+              ))
+        : null;
+    final bool inlineNoteIsDarkFill = showInlineNote &&
+        isSolid &&
+        ExMindContrast.isDarkFill(
+          resolvedInk: inlineNoteTextColor!,
+          background: inlineNoteBg!,
+        );
+
     final Widget innerBody;
     if (useEllipseBandedLayout) {
       final hasTitlePrefix = widget.node.isTask ||
@@ -823,7 +865,7 @@ class _NodeCardState extends State<NodeCard> {
               padding: const EdgeInsets.only(top: 1.5),
               child: _TaskCheckbox(
                 checked: widget.node.isDone,
-                accentColor: isSolid ? textColor : accent,
+                accentColor: taskCheckboxAccent,
                 onTap: widget.onToggleDone,
               ),
             ),
@@ -865,6 +907,8 @@ class _NodeCardState extends State<NodeCard> {
               baseStyle: baseTextStyle,
               accentColor: isSolid ? textColor : accent,
               isInverted: isSolid,
+              surfaceColor: effectiveTextBg,
+              isDarkFill: isDarkFill,
               textAlign: resolvedTitleAlign,
             ),
           ),
@@ -896,14 +940,14 @@ class _NodeCardState extends State<NodeCard> {
               baseStyle: TextStyle(
                 fontSize: kNodeInlineNoteFontSize,
                 fontWeight: FontWeight.w400,
-                color: isSolid
-                    ? textColor.withValues(alpha: 0.92)
-                    : scheme.onSurface.withValues(alpha: 0.88),
+                color: inlineNoteTextColor!,
                 fontFamily: fontFamily,
                 fontFamilyFallback: fontFallback,
               ),
-              accentColor: isSolid ? textColor : accent,
+              accentColor: isSolid ? inlineNoteTextColor : accent,
               isInverted: isSolid,
+              surfaceColor: inlineNoteBg,
+              isDarkFill: inlineNoteIsDarkFill,
               textAlign: TextAlign.left,
             ),
           ),
@@ -934,13 +978,9 @@ class _NodeCardState extends State<NodeCard> {
       );
 
       innerBody = _EllipseBandedCard(
-        noteFillColor: isSolid
-            ? Colors.black.withValues(alpha: 0.14)
-            : (isDark
-                ? scheme.surfaceContainerHighest.withValues(alpha: 0.45)
-                : scheme.surfaceContainerLowest.withValues(alpha: 0.86)),
+        noteFillColor: inlineNoteOverlay!,
         noteBorderColor: isSolid
-            ? textColor.withValues(alpha: 0.24)
+            ? inlineNoteTextColor.withValues(alpha: 0.24)
             : scheme.outlineVariant.withValues(alpha: 0.46),
         topGap: kNodeInlineNoteTopGap,
         bottomGap: 5.0,
@@ -998,17 +1038,11 @@ class _NodeCardState extends State<NodeCard> {
                           kNodeInlineNoteBorderChrome,
                     ),
                     decoration: BoxDecoration(
-                      color: isSolid
-                          ? Colors.black.withValues(alpha: 0.14)
-                          : (isDark
-                              ? scheme.surfaceContainerHighest
-                                  .withValues(alpha: 0.45)
-                              : scheme.surfaceContainerLowest
-                                  .withValues(alpha: 0.86)),
+                      color: inlineNoteOverlay!,
                       borderRadius: BorderRadius.circular(8),
                       border: Border.all(
                         color: isSolid
-                            ? textColor.withValues(alpha: 0.22)
+                            ? inlineNoteTextColor!.withValues(alpha: 0.22)
                             : scheme.outlineVariant.withValues(alpha: 0.42),
                         width: 1,
                       ),
@@ -1038,14 +1072,15 @@ class _NodeCardState extends State<NodeCard> {
                             baseStyle: TextStyle(
                               fontSize: kNodeInlineNoteFontSize,
                               fontWeight: FontWeight.w400,
-                              color: isSolid
-                                  ? textColor.withValues(alpha: 0.92)
-                                  : scheme.onSurface.withValues(alpha: 0.88),
+                              color: inlineNoteTextColor!,
                               fontFamily: fontFamily,
                               fontFamilyFallback: fontFallback,
                             ),
-                            accentColor: isSolid ? textColor : accent,
+                            accentColor:
+                                isSolid ? inlineNoteTextColor : accent,
                             isInverted: isSolid,
+                            surfaceColor: inlineNoteBg,
+                            isDarkFill: inlineNoteIsDarkFill,
                             textAlign: TextAlign.left,
                           ),
                         ),
@@ -1585,9 +1620,7 @@ class _TaskCheckbox extends StatelessWidget {
             ? AetherIcon(
                 AetherIcons.check,
                 size: 13,
-                color: accentColor.computeLuminance() > 0.65
-                    ? Colors.black87
-                    : Colors.white,
+                color: ExMindContrast.onNodeFill(accentColor),
               )
             : null,
       ),
