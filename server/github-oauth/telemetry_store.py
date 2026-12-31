@@ -47,6 +47,11 @@ ERROR_EVENTS_MAX_AGE_SECONDS = 30 * 86400.0
 ERROR_EVENTS_MAX_ROWS = 10000
 DAILY_ACTIVE_MAX_AGE_DAYS = 90
 SERVER_METRICS_MAX_AGE_DAYS = 180
+DEVICES_MAX_AGE_SECONDS = 180 * 86400.0  # >= DAILY_ACTIVE_MAX_AGE_DAYS (90d)
+DEVICES_MAX_ROWS = 50000
+ERROR_GROUPS_MAX_AGE_SECONDS = 90 * 86400.0
+ERROR_GROUPS_MAX_ROWS = 2000
+ERROR_GROUP_DEVICES_MAX_PER_GROUP = 1000
 PRUNE_INTERVAL_SECONDS = 3600.0
 
 # Defense-in-depth scrubbers (order matters: specific tokens/headers before URLs).
@@ -336,6 +341,12 @@ class TelemetryStore:
             )
             cur.execute(
                 """
+                CREATE INDEX IF NOT EXISTS idx_devices_last_seen
+                ON devices(last_seen_at DESC)
+                """
+            )
+            cur.execute(
+                """
                 CREATE TABLE IF NOT EXISTS daily_active (
                     day TEXT,
                     install_id TEXT,
@@ -365,6 +376,12 @@ class TelemetryStore:
                     platforms_json TEXT,
                     status TEXT DEFAULT 'open'
                 )
+                """
+            )
+            cur.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_error_groups_last_seen
+                ON error_groups(last_seen_at DESC)
                 """
             )
             cur.execute(
@@ -429,35 +446,126 @@ class TelemetryStore:
         error_cutoff = now - ERROR_EVENTS_MAX_AGE_SECONDS
         daily_cutoff = _day_offset(now, -DAILY_ACTIVE_MAX_AGE_DAYS)
         metrics_cutoff = _day_offset(now, -SERVER_METRICS_MAX_AGE_DAYS)
+        devices_cutoff = now - DEVICES_MAX_AGE_SECONDS
+        groups_cutoff = now - ERROR_GROUPS_MAX_AGE_SECONDS
 
-        cur = self._conn.cursor()
-        cur.execute("DELETE FROM error_events WHERE created_at < ?", (error_cutoff,))
-        deleted_old_errors = cur.rowcount if cur.rowcount >= 0 else 0
+        managed_tx = not self._conn.in_transaction
+        if managed_tx:
+            self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            cur = self._conn.cursor()
+            cur.execute("DELETE FROM error_events WHERE created_at < ?", (error_cutoff,))
+            deleted_old_errors = cur.rowcount if cur.rowcount >= 0 else 0
 
-        cur.execute(
-            """
-            DELETE FROM error_events
-            WHERE id NOT IN (
-                SELECT id FROM error_events
-                ORDER BY created_at DESC, id DESC
-                LIMIT ?
+            cur.execute(
+                """
+                DELETE FROM error_events
+                WHERE id NOT IN (
+                    SELECT id FROM error_events
+                    ORDER BY created_at DESC, id DESC
+                    LIMIT ?
+                )
+                """,
+                (ERROR_EVENTS_MAX_ROWS,),
             )
-            """,
-            (ERROR_EVENTS_MAX_ROWS,),
-        )
-        deleted_capped_errors = cur.rowcount if cur.rowcount >= 0 else 0
+            deleted_capped_errors = cur.rowcount if cur.rowcount >= 0 else 0
 
-        cur.execute("DELETE FROM daily_active WHERE day < ?", (daily_cutoff,))
-        deleted_daily = cur.rowcount if cur.rowcount >= 0 else 0
+            cur.execute("DELETE FROM daily_active WHERE day < ?", (daily_cutoff,))
+            deleted_daily = cur.rowcount if cur.rowcount >= 0 else 0
 
-        cur.execute("DELETE FROM server_metrics_daily WHERE day < ?", (metrics_cutoff,))
-        deleted_metrics = cur.rowcount if cur.rowcount >= 0 else 0
+            cur.execute("DELETE FROM server_metrics_daily WHERE day < ?", (metrics_cutoff,))
+            deleted_metrics = cur.rowcount if cur.rowcount >= 0 else 0
+
+            cur.execute("DELETE FROM devices WHERE last_seen_at < ?", (devices_cutoff,))
+            deleted_old_devices = cur.rowcount if cur.rowcount >= 0 else 0
+
+            cur.execute(
+                """
+                DELETE FROM devices
+                WHERE install_id NOT IN (
+                    SELECT install_id FROM devices
+                    ORDER BY last_seen_at DESC, install_id DESC
+                    LIMIT ?
+                )
+                """,
+                (DEVICES_MAX_ROWS,),
+            )
+            deleted_capped_devices = cur.rowcount if cur.rowcount >= 0 else 0
+
+            cur.execute("DELETE FROM error_groups WHERE last_seen_at < ?", (groups_cutoff,))
+            deleted_old_error_groups = cur.rowcount if cur.rowcount >= 0 else 0
+
+            cur.execute(
+                """
+                DELETE FROM error_groups
+                WHERE fingerprint NOT IN (
+                    SELECT fingerprint FROM error_groups
+                    ORDER BY CASE WHEN status = 'open' THEN 0 ELSE 1 END ASC,
+                             last_seen_at DESC,
+                             fingerprint DESC
+                    LIMIT ?
+                )
+                """,
+                (ERROR_GROUPS_MAX_ROWS,),
+            )
+            deleted_capped_error_groups = cur.rowcount if cur.rowcount >= 0 else 0
+
+            cur.execute(
+                """
+                DELETE FROM error_group_devices
+                WHERE fingerprint NOT IN (
+                    SELECT fingerprint FROM error_groups
+                )
+                """
+            )
+            deleted_orphaned_group_devices = cur.rowcount if cur.rowcount >= 0 else 0
+
+            deleted_capped_group_devices = 0
+            overflow_fps = cur.execute(
+                """
+                SELECT fingerprint
+                FROM error_group_devices
+                GROUP BY fingerprint
+                HAVING COUNT(*) > ?
+                """,
+                (ERROR_GROUP_DEVICES_MAX_PER_GROUP,),
+            ).fetchall()
+            for row in overflow_fps:
+                fp = row[0]
+                cur.execute(
+                    """
+                    DELETE FROM error_group_devices
+                    WHERE fingerprint = ?
+                      AND rowid NOT IN (
+                          SELECT rowid FROM error_group_devices
+                          WHERE fingerprint = ?
+                          ORDER BY rowid DESC
+                          LIMIT ?
+                      )
+                    """,
+                    (fp, fp, ERROR_GROUP_DEVICES_MAX_PER_GROUP),
+                )
+                if cur.rowcount >= 0:
+                    deleted_capped_group_devices += cur.rowcount
+
+            if managed_tx:
+                self._conn.execute("COMMIT")
+        except Exception:
+            if managed_tx:
+                self._conn.execute("ROLLBACK")
+            raise
 
         return {
             "deletedOldErrors": deleted_old_errors,
             "deletedCappedErrors": deleted_capped_errors,
             "deletedDailyActive": deleted_daily,
             "deletedServerMetrics": deleted_metrics,
+            "deletedOldDevices": deleted_old_devices,
+            "deletedCappedDevices": deleted_capped_devices,
+            "deletedOldErrorGroups": deleted_old_error_groups,
+            "deletedCappedErrorGroups": deleted_capped_error_groups,
+            "deletedOrphanedErrorGroupDevices": deleted_orphaned_group_devices,
+            "deletedCappedErrorGroupDevices": deleted_capped_group_devices,
         }
 
     def prune(self, *, now: float | None = None) -> dict[str, int]:

@@ -7,6 +7,7 @@ import threading
 import time
 import unittest
 from http.cookies import SimpleCookie
+from unittest import mock
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlparse
 from urllib.request import HTTPRedirectHandler, Request, urlopen
@@ -17,6 +18,7 @@ from oauth_server import (
     _VerifyFailureTracker,
     create_server,
 )
+import telemetry_store
 from telemetry_store import TelemetryStore, sanitize_text
 
 
@@ -309,6 +311,154 @@ class TelemetryStoreTest(unittest.TestCase):
                 "SELECT COUNT(*) FROM error_events"
             ).fetchone()[0]
         self.assertEqual(remaining, 10000)
+
+        # Age pruning for devices (> 180d), error_groups (> 90d), and orphaned error_group_devices
+        self.store.record_heartbeat(
+            {"installId": "aged_dev_001", "version": "1.0.0", "platform": "windows"},
+            now=now - 181 * 86400.0,
+        )
+        aged_fp = self.store.record_error(
+            {
+                "installId": "aged_err_dev1",
+                "version": "1.0.0",
+                "platform": "windows",
+                "source": "app",
+                "errorType": "AgedGroupError",
+                "message": "aged out group",
+            },
+            now=now - 91 * 86400.0,
+        )
+        pruned_aged = self.store.prune(now=now)
+        self.assertEqual(pruned_aged["deletedOldDevices"], 1)
+        self.assertEqual(pruned_aged["deletedOldErrorGroups"], 1)
+        self.assertEqual(pruned_aged["deletedOrphanedErrorGroupDevices"], 1)
+        self.assertIsNone(self.store.get_error_group_detail(aged_fp))
+
+        # Reappearing fingerprint after prune starts with accurate affectedDevices == 1
+        reappeared_fp = self.store.record_error(
+            {
+                "installId": "fresh_err_dev1",
+                "version": "1.0.1",
+                "platform": "windows",
+                "source": "app",
+                "errorType": "AgedGroupError",
+                "message": "aged out group",
+            },
+            now=now,
+        )
+        self.assertEqual(reappeared_fp, aged_fp)
+        reappeared_detail = self.store.get_error_group_detail(reappeared_fp)
+        self.assertIsNotNone(reappeared_detail)
+        assert reappeared_detail is not None
+        self.assertEqual(reappeared_detail["affectedDevices"], 1)
+
+        # Row-cap pruning for devices (evicts oldest last_seen_at first)
+        for i in range(4):
+            self.store.record_heartbeat(
+                {"installId": f"cap_dev_{i:04d}", "version": "1.0.1", "platform": "web"},
+                now=now - (10 - i) * 60.0,
+            )
+        with mock.patch.object(telemetry_store, "DEVICES_MAX_ROWS", 2):
+            pruned_dev_cap = self.store.prune(now=now)
+        self.assertGreaterEqual(pruned_dev_cap["deletedCappedDevices"], 2)
+        with self.store._lock:
+            kept_devices = [
+                r[0]
+                for r in self.store._conn.execute(
+                    "SELECT install_id FROM devices ORDER BY last_seen_at DESC"
+                ).fetchall()
+            ]
+        self.assertEqual(kept_devices, ["cap_dev_0003", "cap_dev_0002"])
+
+        # Row-cap pruning for error_groups prioritizes evicting resolved/ignored before open
+        fp_open_old = self.store.record_error(
+            {
+                "installId": "grp_dev_0001",
+                "version": "1.0.1",
+                "platform": "windows",
+                "source": "app",
+                "errorType": "CapOpenOld",
+                "message": "open old",
+            },
+            now=now - 500.0,
+        )
+        fp_resolved_new = self.store.record_error(
+            {
+                "installId": "grp_dev_0002",
+                "version": "1.0.1",
+                "platform": "windows",
+                "source": "app",
+                "errorType": "CapResolvedNew",
+                "message": "resolved new",
+            },
+            now=now + 10.0,
+        )
+        fp_ignored_new = self.store.record_error(
+            {
+                "installId": "grp_dev_0003",
+                "version": "1.0.1",
+                "platform": "windows",
+                "source": "app",
+                "errorType": "CapIgnoredNew",
+                "message": "ignored new",
+            },
+            now=now + 20.0,
+        )
+        self.assertTrue(self.store.update_error_group_status(fp_resolved_new, "resolved"))
+        self.assertTrue(self.store.update_error_group_status(fp_ignored_new, "ignored"))
+        # Mark existing groups resolved so only fp1 and fp_open_old are open
+        self.assertTrue(self.store.update_error_group_status(reappeared_fp, "resolved"))
+        with self.store._lock:
+            open_fps = {
+                r[0]
+                for r in self.store._conn.execute(
+                    "SELECT fingerprint FROM error_groups WHERE status = 'open'"
+                ).fetchall()
+            }
+        # Ensure fp_open_old is open and newer resolved/ignored groups are evicted before open groups
+        self.assertIn(fp_open_old, open_fps)
+        with mock.patch.object(telemetry_store, "ERROR_GROUPS_MAX_ROWS", len(open_fps)):
+            pruned_grp_cap = self.store.prune(now=now + 30.0)
+        self.assertGreaterEqual(pruned_grp_cap["deletedCappedErrorGroups"], 3)
+        self.assertGreaterEqual(pruned_grp_cap["deletedOrphanedErrorGroupDevices"], 3)
+        with self.store._lock:
+            remaining_fps = {
+                r[0]
+                for r in self.store._conn.execute(
+                    "SELECT fingerprint FROM error_groups"
+                ).fetchall()
+            }
+            orphan_count = self.store._conn.execute(
+                """
+                SELECT COUNT(*) FROM error_group_devices
+                WHERE fingerprint NOT IN (SELECT fingerprint FROM error_groups)
+                """
+            ).fetchone()[0]
+        self.assertEqual(remaining_fps, open_fps)
+        self.assertEqual(orphan_count, 0)
+
+        # Per-fingerprint cap pruning for error_group_devices
+        for i in range(6):
+            self.store.record_error(
+                {
+                    "installId": f"egd_dev_{i:04d}",
+                    "version": "1.0.1",
+                    "platform": "windows",
+                    "source": "app",
+                    "errorType": "CapOpenOld",
+                    "message": "open old",
+                },
+                now=now + 40.0 + i,
+            )
+        with mock.patch.object(telemetry_store, "ERROR_GROUP_DEVICES_MAX_PER_GROUP", 3):
+            pruned_egd = self.store.prune(now=now + 50.0)
+        self.assertGreaterEqual(pruned_egd["deletedCappedErrorGroupDevices"], 4)
+        with self.store._lock:
+            egd_remaining = self.store._conn.execute(
+                "SELECT COUNT(*) FROM error_group_devices WHERE fingerprint = ?",
+                (fp_open_old,),
+            ).fetchone()[0]
+        self.assertEqual(egd_remaining, 3)
 
 
 class TelemetryAndAdminHttpTest(unittest.TestCase):
@@ -919,6 +1069,69 @@ class TelemetryAndAdminHttpTest(unittest.TestCase):
         self.assertNotIn("<b>sub</b>", dash_html)
         self.assertNotIn("<i>m</i>", dash_html)
         self.assertNotIn('"><script>x</script>', dash_html)
+
+    def test_http_telemetry_prune_clears_all_tables_after_365_days(self):
+        server, base, _ = self._start(telemetry_rate_limit_per_min=60)
+        try:
+            for i in range(5):
+                with urlopen(
+                    Request(
+                        f"{base}/api/telemetry/heartbeat",
+                        data=json.dumps(
+                            {
+                                "installId": f"http_prune_dev_{i:02d}",
+                                "version": "1.0.1-beta.12",
+                                "platform": "windows",
+                                "channel": "beta",
+                            }
+                        ).encode("utf-8"),
+                        method="POST",
+                        headers={"Content-Type": "application/json"},
+                    )
+                ) as resp:
+                    self.assertEqual(resp.status, 200)
+
+                with urlopen(
+                    Request(
+                        f"{base}/api/telemetry/error",
+                        data=json.dumps(
+                            {
+                                "installId": f"http_prune_dev_{i:02d}",
+                                "version": "1.0.1-beta.12",
+                                "platform": "windows",
+                                "source": "sync",
+                                "errorType": f"PruneErr{i}",
+                                "message": f"failure {i}",
+                            }
+                        ).encode("utf-8"),
+                        method="POST",
+                        headers={"Content-Type": "application/json"},
+                    )
+                ) as resp:
+                    self.assertEqual(resp.status, 200)
+
+            future_ts = time.time() + 365 * 86400.0
+            pruned = self.telemetry.prune(now=future_ts)
+            self.assertEqual(pruned["deletedOldDevices"], 5)
+            self.assertEqual(pruned["deletedOldErrorGroups"], 5)
+            self.assertEqual(pruned["deletedOrphanedErrorGroupDevices"], 5)
+            self.assertEqual(pruned["deletedOldErrors"], 5)
+            self.assertEqual(pruned["deletedDailyActive"], 5)
+
+            for table in (
+                "devices",
+                "daily_active",
+                "error_groups",
+                "error_events",
+                "error_group_devices",
+            ):
+                count = self.telemetry._conn.execute(
+                    f"SELECT COUNT(*) FROM {table}"
+                ).fetchone()[0]
+                self.assertEqual(count, 0, f"expected 0 rows in {table}, got {count}")
+        finally:
+            server.shutdown()
+            server.server_close()
 
 
 if __name__ == "__main__":
