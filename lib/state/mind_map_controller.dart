@@ -17,6 +17,7 @@ import '../models/mind_map_project.dart';
 import '../models/mind_node.dart';
 import '../models/node_chat.dart';
 import '../models/node_template.dart';
+import '../models/presentation_session.dart';
 import '../models/project_index.dart';
 import '../models/project_snapshot.dart';
 import '../services/project_snapshot_service.dart';
@@ -44,6 +45,7 @@ part 'mind_map_controller_ai.dart';
 part 'mind_map_controller_harness.dart';
 part 'mind_map_controller_harness_edits.dart';
 part 'mind_map_controller_nodes.dart';
+part 'mind_map_controller_presentation.dart';
 part 'mind_map_controller_sync.dart';
 
 /// 应用启动时默认进入的视图。
@@ -373,6 +375,9 @@ class MindMapController extends ChangeNotifier {
       final next = restored.copyWith(updatedAt: DateTime.now().toUtc());
       if (_activeProject?.id == id) {
         if (!identical(current, _activeProject)) return false;
+        if (_presentationSession.isActive) {
+          exitPresentation(notify: false);
+        }
         editingNodeId = null;
         editingReplaceInitialText = null;
         _drillDownRootId = null;
@@ -468,6 +473,13 @@ class MindMapController extends ChangeNotifier {
   String? editingReplaceInitialText;
   bool isFocusBranchMode = false;
   String? _drillDownRootId;
+  PresentationSessionState _presentationSession =
+      PresentationSessionState.inactive;
+  final Map<String, PresentationDeckConfig> _presentationDeckConfigs =
+      <String, PresentationDeckConfig>{};
+  final Set<String> _presentationExpandedNodeIds = <String>{};
+  MindMapProject? _presentationViewProject;
+  MindMapProject? _presentationViewSource;
   Set<String> _searchHighlightedNodeIds = const <String>{};
   String? _searchActiveMatchId;
 
@@ -850,7 +862,30 @@ class MindMapController extends ChangeNotifier {
     return list;
   }
 
-  MindMapProject? get activeProject => _activeProject;
+  MindMapProject? get activeProject {
+    final base = _activeProject;
+    if (base == null ||
+        !_presentationSession.isActive ||
+        _presentationExpandedNodeIds.isEmpty) {
+      return base;
+    }
+    if (identical(_presentationViewSource, base) &&
+        _presentationViewProject != null) {
+      return _presentationViewProject;
+    }
+    Map<String, MindNode>? updatedNodes;
+    for (final id in _presentationExpandedNodeIds) {
+      final node = base.nodes[id];
+      if (node != null && node.isCollapsed) {
+        updatedNodes ??= Map<String, MindNode>.from(base.nodes);
+        updatedNodes[id] = node.copyWith(isCollapsed: false);
+      }
+    }
+    _presentationViewSource = base;
+    _presentationViewProject =
+        updatedNodes == null ? base : base.copyWith(nodes: updatedNodes);
+    return _presentationViewProject;
+  }
   bool get isActiveProjectTutorial =>
       _activeProject?.id == TutorialProjectFactory.tutorialProjectId;
   bool get isEditing => editingNodeId != null;
@@ -991,6 +1026,9 @@ class MindMapController extends ChangeNotifier {
     required String shareId,
     DateTime? expiresAt,
   }) {
+    if (_presentationSession.isActive) {
+      exitPresentation(notify: false);
+    }
     if (!isViewingSharedProject) {
       _sharedPreviewBackupProject = _activeProject;
       _sharedPreviewBackupSelectedNodeId = selectedNodeId;
@@ -1024,6 +1062,9 @@ class MindMapController extends ChangeNotifier {
   /// 将当前正在预览的分享项目深拷贝为自己的全新本地项目并切换打开。
   Future<MindMapProject?> saveSharedPreviewToMyExMind() async {
     if (!isViewingSharedProject || _activeProject == null) return null;
+    if (_presentationSession.isActive) {
+      exitPresentation(notify: false);
+    }
     final now = DateTime.now().toUtc();
     final newId = 'proj_${_uuid.v4().substring(0, 8)}';
     final cloned = MindMapProject.fromJson(_activeProject!.toJson()).copyWith(
@@ -1047,6 +1088,9 @@ class MindMapController extends ChangeNotifier {
   /// 退出分享预览模式，无损恢复进入前的本地项目、选区与撤销重做栈。
   void exitSharedPreviewMode() {
     if (!isViewingSharedProject) return;
+    if (_presentationSession.isActive) {
+      exitPresentation(notify: false);
+    }
     final backupProject = _sharedPreviewBackupProject;
     final backupSelected = _sharedPreviewBackupSelectedNodeId;
     final backupUndo = _sharedPreviewBackupUndo;
@@ -1227,6 +1271,9 @@ class MindMapController extends ChangeNotifier {
 
   Future<void> switchProject(String projectId) async {
     if (_activeProject?.id == projectId) return;
+    if (_presentationSession.isActive) {
+      exitPresentation(notify: false);
+    }
     // Cover the entire load, not just writes queued before it began.
     await _withProjectWriteLock(projectId, () => _openStoredProject(projectId));
   }
@@ -1285,6 +1332,9 @@ class MindMapController extends ChangeNotifier {
   /// 打开内置「ExMind 交互式上手指南」教学项目；若 [reset] 为 true 或本地尚无有效副本，
   /// 则重新生成一份干净的示例导图并切换过去（已在回收站中的教学项目会自动恢复）。
   Future<void> openOrResetTutorialProject({bool reset = false}) async {
+    if (_presentationSession.isActive) {
+      exitPresentation(notify: false);
+    }
     await _leaveSharedPreviewIfNeeded();
     await flushSave();
     const tutorialId = TutorialProjectFactory.tutorialProjectId;
@@ -1324,6 +1374,9 @@ class MindMapController extends ChangeNotifier {
   }
 
   Future<void> createProject(String rawName) async {
+    if (_presentationSession.isActive) {
+      exitPresentation(notify: false);
+    }
     final name = rawName.trim().isEmpty ? '未命名项目' : rawName.trim();
     await _leaveSharedPreviewIfNeeded();
     await flushSave();
@@ -1337,6 +1390,9 @@ class MindMapController extends ChangeNotifier {
 
   /// 导入外部解析完成的思维导图项目（如 .xmind / Markdown / JSON）并立即切换打开。
   Future<void> importProject(MindMapProject project) async {
+    if (_presentationSession.isActive) {
+      exitPresentation(notify: false);
+    }
     await _leaveSharedPreviewIfNeeded();
     await flushSave();
     await _persistNewProject(project, switchToIt: true);
@@ -1517,6 +1573,9 @@ class MindMapController extends ChangeNotifier {
   }
 
   Future<void> deleteProject(String projectId) async {
+    if (_presentationSession.isActive && _activeProject?.id == projectId) {
+      exitPresentation(notify: false);
+    }
     await _withProjectWriteLock(projectId, () async {
       await _leaveSharedPreviewIfNeeded();
       await flushSave();
@@ -1906,6 +1965,9 @@ class MindMapController extends ChangeNotifier {
 
   void undo() {
     if (_undoStack.isEmpty || _activeProject == null) return;
+    if (_presentationSession.isActive) {
+      exitPresentation(notify: false);
+    }
     _applyHistorySnapshot(
       _activeProject!,
       _undoStack.removeLast(),
@@ -1915,6 +1977,9 @@ class MindMapController extends ChangeNotifier {
 
   void redo() {
     if (_redoStack.isEmpty || _activeProject == null) return;
+    if (_presentationSession.isActive) {
+      exitPresentation(notify: false);
+    }
     _applyHistorySnapshot(
       _activeProject!,
       _redoStack.removeLast(),
@@ -1955,11 +2020,13 @@ class MindMapController extends ChangeNotifier {
     return count;
   }
 
-  /// 计算“分支专注模式”下应保持高亮的节点集合（祖先链路 + 自身 + 子孙分支）。
+  /// 计算“分支专注模式”或“演示步进模式”下应保持高亮的节点集合（祖先链路 + 自身 + 子孙分支）。
   Set<String> computeFocusedNodeIds() {
     final project = _activeProject;
-    final selId = selectedNodeId;
-    if (project == null || !isFocusBranchMode || selId == null) {
+    final presenting = _presentationSession.isActive;
+    final selId =
+        presenting ? _presentationSession.activeNodeId : selectedNodeId;
+    if (project == null || (!isFocusBranchMode && !presenting) || selId == null) {
       return const <String>{};
     }
     if (!project.nodes.containsKey(selId)) return const <String>{};
