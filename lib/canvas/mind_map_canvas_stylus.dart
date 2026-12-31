@@ -217,7 +217,9 @@ extension _MindMapCanvasStylusExt on _MindMapCanvasState {
             : _inkSmoother.sampleFromEvent(e, p);
         final point = _inkWorld(sample.toOffset()) - g.origin;
         if (g.points.lastOrNull?.toOffset() == point) return;
-        g.points.add(InkPoint(point.dx, point.dy, p: sample.p));
+        final inkPoint = InkPoint(point.dx, point.dy, p: sample.p);
+        g.points.add(inkPoint);
+        g.tessellator?.addPoint(inkPoint);
         notifier.value = ActiveStylusOverlay(
           activeStroke: ActiveStylusStroke(
             scope: g.scope,
@@ -227,6 +229,7 @@ extension _MindMapCanvasStylusExt on _MindMapCanvasState {
             strokeWidth: g.width,
             opacity: g.opacity,
             points: g.points,
+            tessellator: g.tessellator,
           ),
         );
       case _PenAction.erase:
@@ -507,6 +510,9 @@ class _PenGesture {
        width = controller?.activeStrokeWidth ?? 3,
        opacity = controller?.activeStrokeOpacity ?? 1 {
     color = StylusController.resolveDisplayColor(hex, isDark: dark, tool: tool);
+    tessellator = action == _PenAction.write
+        ? IncrementalInkStrokeTessellator(tool: tool, baseWidth: width)
+        : null;
   }
   final int pointer;
   final _PenAction action;
@@ -519,6 +525,7 @@ class _PenGesture {
   final String hex;
   final double width, opacity;
   late final Color color;
+  late final IncrementalInkStrokeTessellator? tessellator;
   InkStrokeScope get scope =>
       source == null ? InkStrokeScope.canvas : InkStrokeScope.node;
   final path = <Offset>[];
