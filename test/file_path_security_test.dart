@@ -287,6 +287,162 @@ void main() {
       }
     });
 
+    test('blocks expanded launcher, script, macro-enabled Office, and disk image extensions in validateLocalPathForOpen and sanitizeProjectJsonForLocalBackup', () {
+      const dangerousExtensions = <String>[
+        'url',
+        'chm',
+        'msc',
+        'scf',
+        'sct',
+        'diagcab',
+        'msix',
+        'appx',
+        'docm',
+        'xlsm',
+        'pptm',
+        'py',
+        'pyw',
+        'iso',
+        'dmg',
+      ];
+
+      expect(
+        FilePathSecurity.blockedExecutableExtensions,
+        containsAll(dangerousExtensions),
+      );
+      expect(
+        FilePathSecurity.blockedExecutableExtensions
+            .intersection(FilePathSecurity.allowedOnlineOpenExtensions),
+        isEmpty,
+      );
+      expect(
+        FilePathSecurity.blockedExecutableExtensions
+            .intersection(FilePathSecurity.allowedOfficeConversionExtensions),
+        isEmpty,
+      );
+
+      String toMixedCase(String ext) {
+        final buf = StringBuffer();
+        for (var i = 0; i < ext.length; i++) {
+          final ch = ext[i];
+          buf.write(i.isEven ? ch.toUpperCase() : ch.toLowerCase());
+        }
+        return buf.toString();
+      }
+
+      final now = DateTime.utc(2026, 12, 30, 12, 0);
+      for (final ext in dangerousExtensions) {
+        final mixed = toMixedCase(ext);
+        final variants = <String>[
+          ext == 'dmg'
+              ? '/Users/test/inert_marker.$ext'
+              : 'C:\\Temp\\inert_marker.$ext',
+          'C:\\Temp\\inert_marker.$mixed',
+          'C:\\Temp\\inert_marker.$ext.',
+          'C:\\Temp\\inert_marker.$mixed...  ',
+          '/Users/test/inert_marker.$mixed. ',
+        ];
+
+        for (final testPath in variants) {
+          expect(
+            FilePathSecurity.isBlockedExecutablePath(testPath),
+            isTrue,
+            reason: 'Expected isBlockedExecutablePath=true for $testPath',
+          );
+          expect(
+            FilePathSecurity.isDangerousLocalPath(testPath),
+            isTrue,
+            reason: 'Expected isDangerousLocalPath=true for $testPath',
+          );
+          expect(
+            FilePathSecurity.validateLocalPathForOpen(testPath).isAllowed,
+            isFalse,
+            reason: 'Expected validateLocalPathForOpen blocked for $testPath',
+          );
+
+          final rawProject = MindMapProject(
+            id: 'proj_danger_$ext',
+            name: 'Danger $ext',
+            rootNodeId: 'root',
+            nodes: <String, MindNode>{
+              'root': MindNode(
+                id: 'root',
+                title: 'Node $ext',
+                kind: NodeKind.file,
+                payload: NodePayload(
+                  fileRef: AttachmentRef(
+                    id: 'f_$ext',
+                    name: 'inert_marker.$ext',
+                    localPath: testPath,
+                  ),
+                ),
+                attachments: <AttachmentRef>[
+                  AttachmentRef(
+                    id: 'att_$ext',
+                    name: 'inert_marker.$ext',
+                    localPath: testPath,
+                  ),
+                  const AttachmentRef(
+                    id: 'att_safe',
+                    name: 'report.pdf',
+                    localPath: r'C:\Temp\report.pdf',
+                  ),
+                ],
+                createdAt: now,
+                updatedAt: now,
+              ),
+            },
+            createdAt: now,
+            updatedAt: now,
+          ).toJson();
+
+          final sanitized =
+              FilePathSecurity.sanitizeProjectJsonForLocalBackup(rawProject);
+          final rootNode = (sanitized['nodes'] as Map<String, dynamic>)['root']
+              as Map<String, dynamic>;
+          final fileRef = (rootNode['payload']
+              as Map<String, dynamic>)['fileRef'] as Map<String, dynamic>;
+          final attachments = rootNode['attachments'] as List<dynamic>;
+          final dangerousAtt = attachments[0] as Map<String, dynamic>;
+          final safeAtt = attachments[1] as Map<String, dynamic>;
+
+          expect(
+            fileRef['localPath'],
+            isNull,
+            reason:
+                'Expected sanitizeProjectJsonForLocalBackup to strip fileRef.localPath for $testPath',
+          );
+          expect(
+            dangerousAtt['localPath'],
+            isNull,
+            reason:
+                'Expected sanitizeProjectJsonForLocalBackup to strip attachment.localPath for $testPath',
+          );
+          expect(
+            safeAtt['localPath'],
+            r'C:\Temp\report.pdf',
+            reason:
+                'Expected sanitizeProjectJsonForLocalBackup to preserve safe pdf path alongside $testPath',
+          );
+        }
+      }
+
+      // Standard document and media formats in allowedOnlineOpenExtensions remain allowed.
+      for (final safeExt in FilePathSecurity.allowedOnlineOpenExtensions) {
+        final safePath = 'C:\\Temp\\sample.$safeExt';
+        expect(
+          FilePathSecurity.isDangerousLocalPath(safePath),
+          isFalse,
+          reason: 'Expected safe extension .$safeExt not to be dangerous',
+        );
+        expect(
+          FilePathSecurity.validateLocalPathForOpen(safePath).isAllowed,
+          isTrue,
+          reason: 'Expected safe extension .$safeExt to be allowed for open',
+        );
+      }
+    });
+
     test('permits legitimate non-executable local files and directories', () {
       const allowed = <String>[
         '/tmp/report.pdf',

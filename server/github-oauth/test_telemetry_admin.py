@@ -7,6 +7,7 @@ import threading
 import time
 import unittest
 from http.cookies import SimpleCookie
+from unittest import mock
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlparse
 from urllib.request import HTTPRedirectHandler, Request, urlopen
@@ -17,6 +18,7 @@ from oauth_server import (
     _VerifyFailureTracker,
     create_server,
 )
+import telemetry_store
 from telemetry_store import TelemetryStore, sanitize_text
 
 
@@ -309,6 +311,206 @@ class TelemetryStoreTest(unittest.TestCase):
                 "SELECT COUNT(*) FROM error_events"
             ).fetchone()[0]
         self.assertEqual(remaining, 10000)
+
+        # Age pruning for devices (> 180d), error_groups (> 90d), and orphaned error_group_devices
+        self.store.record_heartbeat(
+            {"installId": "aged_dev_001", "version": "1.0.0", "platform": "windows"},
+            now=now - 181 * 86400.0,
+        )
+        aged_fp = self.store.record_error(
+            {
+                "installId": "aged_err_dev1",
+                "version": "1.0.0",
+                "platform": "windows",
+                "source": "app",
+                "errorType": "AgedGroupError",
+                "message": "aged out group",
+            },
+            now=now - 91 * 86400.0,
+        )
+        pruned_aged = self.store.prune(now=now)
+        self.assertEqual(pruned_aged["deletedOldDevices"], 1)
+        self.assertEqual(pruned_aged["deletedOldErrorGroups"], 1)
+        self.assertEqual(pruned_aged["deletedOrphanedErrorGroupDevices"], 1)
+        self.assertIsNone(self.store.get_error_group_detail(aged_fp))
+
+        # Reappearing fingerprint after prune starts with accurate affectedDevices == 1
+        reappeared_fp = self.store.record_error(
+            {
+                "installId": "fresh_err_dev1",
+                "version": "1.0.1",
+                "platform": "windows",
+                "source": "app",
+                "errorType": "AgedGroupError",
+                "message": "aged out group",
+            },
+            now=now,
+        )
+        self.assertEqual(reappeared_fp, aged_fp)
+        reappeared_detail = self.store.get_error_group_detail(reappeared_fp)
+        self.assertIsNotNone(reappeared_detail)
+        assert reappeared_detail is not None
+        self.assertEqual(reappeared_detail["affectedDevices"], 1)
+
+        # Row-cap pruning for devices (evicts oldest last_seen_at first)
+        for i in range(4):
+            self.store.record_heartbeat(
+                {"installId": f"cap_dev_{i:04d}", "version": "1.0.1", "platform": "web"},
+                now=now - (10 - i) * 60.0,
+            )
+        with mock.patch.object(telemetry_store, "DEVICES_MAX_ROWS", 2):
+            pruned_dev_cap = self.store.prune(now=now)
+        self.assertGreaterEqual(pruned_dev_cap["deletedCappedDevices"], 2)
+        with self.store._lock:
+            kept_devices = [
+                r[0]
+                for r in self.store._conn.execute(
+                    "SELECT install_id FROM devices ORDER BY last_seen_at DESC"
+                ).fetchall()
+            ]
+        self.assertEqual(kept_devices, ["cap_dev_0003", "cap_dev_0002"])
+
+        # Row-cap pruning for error_groups prioritizes evicting resolved/ignored before open
+        fp_open_old = self.store.record_error(
+            {
+                "installId": "grp_dev_0001",
+                "version": "1.0.1",
+                "platform": "windows",
+                "source": "app",
+                "errorType": "CapOpenOld",
+                "message": "open old",
+            },
+            now=now - 500.0,
+        )
+        fp_resolved_new = self.store.record_error(
+            {
+                "installId": "grp_dev_0002",
+                "version": "1.0.1",
+                "platform": "windows",
+                "source": "app",
+                "errorType": "CapResolvedNew",
+                "message": "resolved new",
+            },
+            now=now + 10.0,
+        )
+        fp_ignored_new = self.store.record_error(
+            {
+                "installId": "grp_dev_0003",
+                "version": "1.0.1",
+                "platform": "windows",
+                "source": "app",
+                "errorType": "CapIgnoredNew",
+                "message": "ignored new",
+            },
+            now=now + 20.0,
+        )
+        self.assertTrue(self.store.update_error_group_status(fp_resolved_new, "resolved"))
+        self.assertTrue(self.store.update_error_group_status(fp_ignored_new, "ignored"))
+        # Mark existing groups resolved so only fp1 and fp_open_old are open
+        self.assertTrue(self.store.update_error_group_status(reappeared_fp, "resolved"))
+        with self.store._lock:
+            open_fps = {
+                r[0]
+                for r in self.store._conn.execute(
+                    "SELECT fingerprint FROM error_groups WHERE status = 'open'"
+                ).fetchall()
+            }
+        # Ensure fp_open_old is open and newer resolved/ignored groups are evicted before open groups
+        self.assertIn(fp_open_old, open_fps)
+        with mock.patch.object(telemetry_store, "ERROR_GROUPS_MAX_ROWS", len(open_fps)):
+            pruned_grp_cap = self.store.prune(now=now + 30.0)
+        self.assertGreaterEqual(pruned_grp_cap["deletedCappedErrorGroups"], 3)
+        self.assertGreaterEqual(pruned_grp_cap["deletedOrphanedErrorGroupDevices"], 3)
+        with self.store._lock:
+            remaining_fps = {
+                r[0]
+                for r in self.store._conn.execute(
+                    "SELECT fingerprint FROM error_groups"
+                ).fetchall()
+            }
+            orphan_count = self.store._conn.execute(
+                """
+                SELECT COUNT(*) FROM error_group_devices
+                WHERE fingerprint NOT IN (SELECT fingerprint FROM error_groups)
+                """
+            ).fetchone()[0]
+        self.assertEqual(remaining_fps, open_fps)
+        self.assertEqual(orphan_count, 0)
+
+        # Per-fingerprint cap pruning for error_group_devices
+        for i in range(6):
+            self.store.record_error(
+                {
+                    "installId": f"egd_dev_{i:04d}",
+                    "version": "1.0.1",
+                    "platform": "windows",
+                    "source": "app",
+                    "errorType": "CapOpenOld",
+                    "message": "open old",
+                },
+                now=now + 40.0 + i,
+            )
+        with mock.patch.object(telemetry_store, "ERROR_GROUP_DEVICES_MAX_PER_GROUP", 3):
+            pruned_egd = self.store.prune(now=now + 50.0)
+        self.assertGreaterEqual(pruned_egd["deletedCappedErrorGroupDevices"], 4)
+        with self.store._lock:
+            egd_remaining = self.store._conn.execute(
+                "SELECT COUNT(*) FROM error_group_devices WHERE fingerprint = ?",
+                (fp_open_old,),
+            ).fetchone()[0]
+        self.assertEqual(egd_remaining, 3)
+
+    def test_error_group_detail_omits_event_bodies_by_default_and_supports_opt_in(self):
+        fp = self.store.record_error(
+            {
+                "installId": "dev_detail_0001",
+                "version": "1.2.3",
+                "buildId": "build-42",
+                "platform": "windows",
+                "osVersion": "Windows 11",
+                "channel": "beta",
+                "source": "flutter",
+                "errorType": "RangeError",
+                "message": "Index out of range",
+                "stack": "#0 main (package:exmind/app.dart:10:5)",
+                "context": {"route": "/editor", "nodeCount": 12},
+            },
+            now=1_700_000_123.0,
+        )
+
+        default_detail = self.store.get_error_group_detail(fp)
+        self.assertIsNotNone(default_detail)
+        assert default_detail is not None
+        self.assertEqual(default_detail["fingerprint"], fp)
+        self.assertIn("package:exmind/app.dart", default_detail["sampleStack"])
+        self.assertEqual(default_detail["sampleContext"]["route"], "/editor")
+        self.assertEqual(len(default_detail["events"]), 1)
+        ev_default = default_detail["events"][0]
+        self.assertNotIn("stack", ev_default)
+        self.assertNotIn("context", ev_default)
+        for key in (
+            "id",
+            "installIdShort",
+            "version",
+            "buildId",
+            "platform",
+            "osVersion",
+            "channel",
+            "source",
+            "errorType",
+            "message",
+            "createdAt",
+        ):
+            self.assertIn(key, ev_default)
+        self.assertEqual(ev_default["installIdShort"], "dev_deta")
+        self.assertEqual(ev_default["osVersion"], "Windows 11")
+
+        full_detail = self.store.get_error_group_detail(fp, include_event_details=True)
+        self.assertIsNotNone(full_detail)
+        assert full_detail is not None
+        ev_full = full_detail["events"][0]
+        self.assertIn("package:exmind/app.dart", ev_full["stack"])
+        self.assertEqual(ev_full["context"], {"route": "/editor", "nodeCount": 12})
 
     def test_get_overview_query_count_budget(self):
         now = 1_760_000_000.0
@@ -612,6 +814,7 @@ class TelemetryAndAdminHttpTest(unittest.TestCase):
         admin_token="",
         telemetry_rate_limit_per_min=60,
         admin_failure_tracker=None,
+        allow_legacy_native_oauth=False,
     ):
         cfg = OAuthConfig(
             client_id="cid_admin_test",
@@ -627,6 +830,7 @@ class TelemetryAndAdminHttpTest(unittest.TestCase):
             admin_password_hash=admin_password_hash,
             admin_token=admin_token,
             telemetry_rate_limit_per_min=telemetry_rate_limit_per_min,
+            allow_legacy_native_oauth=allow_legacy_native_oauth,
         )
         kw = {"telemetry_store": self.telemetry}
         if github_user_fetcher is not None:
@@ -888,6 +1092,7 @@ class TelemetryAndAdminHttpTest(unittest.TestCase):
         server, base, cfg = self._start(
             admin_password_hash=pw_hash,
             admin_failure_tracker=tracker,
+            allow_legacy_native_oauth=True,
         )
         opener = _build_opener()
         try:
@@ -1198,6 +1403,190 @@ class TelemetryAndAdminHttpTest(unittest.TestCase):
         self.assertNotIn("<b>sub</b>", dash_html)
         self.assertNotIn("<i>m</i>", dash_html)
         self.assertNotIn('"><script>x</script>', dash_html)
+
+    def test_http_telemetry_prune_clears_all_tables_after_365_days(self):
+        server, base, _ = self._start(telemetry_rate_limit_per_min=60)
+        try:
+            for i in range(5):
+                with urlopen(
+                    Request(
+                        f"{base}/api/telemetry/heartbeat",
+                        data=json.dumps(
+                            {
+                                "installId": f"http_prune_dev_{i:02d}",
+                                "version": "1.0.1-beta.12",
+                                "platform": "windows",
+                                "channel": "beta",
+                            }
+                        ).encode("utf-8"),
+                        method="POST",
+                        headers={"Content-Type": "application/json"},
+                    )
+                ) as resp:
+                    self.assertEqual(resp.status, 200)
+
+                with urlopen(
+                    Request(
+                        f"{base}/api/telemetry/error",
+                        data=json.dumps(
+                            {
+                                "installId": f"http_prune_dev_{i:02d}",
+                                "version": "1.0.1-beta.12",
+                                "platform": "windows",
+                                "source": "sync",
+                                "errorType": f"PruneErr{i}",
+                                "message": f"failure {i}",
+                            }
+                        ).encode("utf-8"),
+                        method="POST",
+                        headers={"Content-Type": "application/json"},
+                    )
+                ) as resp:
+                    self.assertEqual(resp.status, 200)
+
+            future_ts = time.time() + 365 * 86400.0
+            pruned = self.telemetry.prune(now=future_ts)
+            self.assertEqual(pruned["deletedOldDevices"], 5)
+            self.assertEqual(pruned["deletedOldErrorGroups"], 5)
+            self.assertEqual(pruned["deletedOrphanedErrorGroupDevices"], 5)
+            self.assertEqual(pruned["deletedOldErrors"], 5)
+            self.assertEqual(pruned["deletedDailyActive"], 5)
+
+            for table in (
+                "devices",
+                "daily_active",
+                "error_groups",
+                "error_events",
+                "error_group_devices",
+            ):
+                count = self.telemetry._conn.execute(
+                    f"SELECT COUNT(*) FROM {table}"
+                ).fetchone()[0]
+                self.assertEqual(count, 0, f"expected 0 rows in {table}, got {count}")
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_admin_error_detail_default_and_include_event_details_query(self):
+        pw_hash = _pbkdf2_hash("detail-test-pass")
+        server, base, _ = self._start(admin_password_hash=pw_hash)
+        opener = _build_opener()
+        try:
+            with urlopen(f"{base}/admin/login") as resp:
+                login_html = resp.read().decode("utf-8")
+                jar = self._extract_cookies(resp.headers)
+            login_cookie = (
+                f"exmind_admin_login_csrf={jar['exmind_admin_login_csrf'].value}"
+            )
+            csrf_match = re.search(r'name="csrf_token"\s+value="([^"]+)"', login_html)
+            self.assertIsNotNone(csrf_match)
+            assert csrf_match is not None
+            login_csrf = csrf_match.group(1)
+
+            form = urlencode(
+                {"password": "detail-test-pass", "csrf_token": login_csrf}
+            ).encode("utf-8")
+            with self.assertRaises(HTTPError) as ok_ctx:
+                opener.open(
+                    Request(
+                        f"{base}/admin/login",
+                        data=form,
+                        method="POST",
+                        headers={
+                            "Content-Type": "application/x-www-form-urlencoded",
+                            "Cookie": login_cookie,
+                        },
+                    )
+                )
+            self.assertEqual(ok_ctx.exception.code, 302)
+            sess_jar = self._extract_cookies(ok_ctx.exception.headers)
+            sess_cookie = (
+                f"exmind_admin_session={sess_jar['exmind_admin_session'].value}"
+            )
+
+            fp = self.telemetry.record_error(
+                {
+                    "installId": "admin_det_001",
+                    "version": "1.0.2",
+                    "platform": "macos",
+                    "osVersion": "macOS 15",
+                    "source": "sync",
+                    "errorType": "SyncError",
+                    "message": "sync failed",
+                    "stack": "#0 syncNow (package:exmind/sync.dart:88:2)",
+                    "context": {"phase": "upload", "attempt": 2},
+                }
+            )
+
+            with urlopen(
+                Request(
+                    f"{base}/admin/api/errors/{fp}",
+                    headers={"Cookie": sess_cookie},
+                )
+            ) as resp:
+                default_detail = json.loads(resp.read().decode("utf-8"))
+            self.assertTrue(default_detail["ok"])
+            self.assertIn("syncNow", default_detail["sampleStack"])
+            self.assertEqual(default_detail["sampleContext"]["phase"], "upload")
+            self.assertEqual(len(default_detail["events"]), 1)
+            ev0 = default_detail["events"][0]
+            self.assertNotIn("stack", ev0)
+            self.assertNotIn("context", ev0)
+            for key in (
+                "createdAt",
+                "version",
+                "platform",
+                "osVersion",
+                "installIdShort",
+                "message",
+            ):
+                self.assertIn(key, ev0)
+
+            with urlopen(
+                Request(
+                    f"{base}/admin/api/errors/{fp}?includeEventDetails=0",
+                    headers={"Cookie": sess_cookie},
+                )
+            ) as resp:
+                disabled_detail = json.loads(resp.read().decode("utf-8"))
+            self.assertNotIn("stack", disabled_detail["events"][0])
+            self.assertNotIn("context", disabled_detail["events"][0])
+
+            for query_val in ("1", "true"):
+                with urlopen(
+                    Request(
+                        f"{base}/admin/api/errors/{fp}?includeEventDetails={query_val}",
+                        headers={"Cookie": sess_cookie},
+                    )
+                ) as resp:
+                    full_detail = json.loads(resp.read().decode("utf-8"))
+                self.assertIn("syncNow", full_detail["events"][0]["stack"])
+                self.assertEqual(
+                    full_detail["events"][0]["context"],
+                    {"phase": "upload", "attempt": 2},
+                )
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_admin_ui_row_click_toggles_detail_in_place(self):
+        dash_html = render_admin_dashboard_html(
+            admin_sub="tester",
+            auth_method="password",
+            csrf_token="csrf-tok",
+        ).decode("utf-8")
+        click_match = re.search(
+            r"className:\s*'clickable',\s*onClick:\s*function\(\)\s*\{(.*?)\}\s*\},",
+            dash_html,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(click_match)
+        assert click_match is not None
+        click_body = click_match.group(1)
+        self.assertNotIn("loadErrors(", click_body)
+        self.assertIn("removeDetailRows(tbody)", click_body)
+        self.assertIn("openDetailRow(tbody, tr, it.fingerprint)", click_body)
+        self.assertIn("if (expandedFp !== fp || !detailTr.parentNode) return;", dash_html)
 
 
 if __name__ == "__main__":
