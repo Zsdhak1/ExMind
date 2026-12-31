@@ -1640,6 +1640,8 @@ class _SettingsPageState extends State<SettingsPage> {
     final themeSegWidth = compact ? 184.0 : 216.0;
     final scaleWidth = compact ? 200.0 : 240.0;
     final densityWidth = compact ? 176.0 : 204.0;
+    final wheelModeSegWidth = compact ? 164.0 : 188.0;
+    final blankDoubleClickSegWidth = compact ? 228.0 : 264.0;
 
     final themeControl = AetherSegmentedControl<ThemeMode>(
       size: AetherControlSize.small,
@@ -1699,6 +1701,37 @@ class _SettingsPageState extends State<SettingsPage> {
               AetherSegment(value: AetherDensity.touch, label: '舒展'),
             ],
     );
+    final wheelModeControl = AetherSegmentedControl<CanvasWheelMode>(
+      key: const ValueKey('canvas_wheel_mode_segmented'),
+      size: AetherControlSize.small,
+      value: ctrl.canvasWheelMode,
+      onChanged: ctrl.setCanvasWheelMode,
+      segments: const [
+        AetherSegment(value: CanvasWheelMode.zoom, label: '缩放画布'),
+        AetherSegment(value: CanvasWheelMode.pan, label: '平移画布'),
+      ],
+    );
+    final blankDoubleClickControl =
+        AetherSegmentedControl<CanvasBlankDoubleClickAction>(
+          key: const ValueKey('canvas_blank_double_click_segmented'),
+          size: AetherControlSize.small,
+          value: ctrl.canvasBlankDoubleClickAction,
+          onChanged: ctrl.setCanvasBlankDoubleClickAction,
+          segments: const [
+            AetherSegment(
+              value: CanvasBlankDoubleClickAction.createFloatingNode,
+              label: '自由主题',
+            ),
+            AetherSegment(
+              value: CanvasBlankDoubleClickAction.fitToScreen,
+              label: '适应屏幕',
+            ),
+            AetherSegment(
+              value: CanvasBlankDoubleClickAction.none,
+              label: '无动作',
+            ),
+          ],
+        );
     final isTouch =
         AetherTheme.metricsOf(context).density == AetherDensity.touch;
     final swatchDim = isTouch ? 32.0 : 24.0;
@@ -1802,6 +1835,28 @@ class _SettingsPageState extends State<SettingsPage> {
                 value: ctrl.singleCharTypeToEditEnabled,
                 onChanged: ctrl.setSingleCharTypeToEditEnabled,
               ),
+            ),
+            _ResponsiveSettingItem(
+              rowKey: const ValueKey('settings_canvas_wheel_mode_row'),
+              title: '滚轮默认行为',
+              subtitle: '平移模式下按住 Ctrl / Command + 滚轮缩放，Shift + 滚轮横向平移',
+              icon: AetherIcons.mouse,
+              trailing: SizedBox(
+                width: wheelModeSegWidth,
+                child: wheelModeControl,
+              ),
+              mobileControl: wheelModeControl,
+            ),
+            _ResponsiveSettingItem(
+              rowKey: const ValueKey('settings_canvas_blank_double_click_row'),
+              title: '双击空白画布',
+              subtitle: '自定义双击空白画布时的默认动作',
+              icon: AetherIcons.touchApp,
+              trailing: SizedBox(
+                width: blankDoubleClickSegWidth,
+                child: blankDoubleClickControl,
+              ),
+              mobileControl: blankDoubleClickControl,
             ),
           ],
         ),
