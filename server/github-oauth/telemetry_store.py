@@ -13,6 +13,7 @@ import contextlib
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -57,7 +58,8 @@ ERROR_GROUPS_MAX_AGE_SECONDS = 90 * 86400.0
 ERROR_GROUPS_MAX_ROWS = 2000
 ERROR_GROUP_DEVICES_MAX_PER_GROUP = 1000
 PRUNE_INTERVAL_SECONDS = 3600.0
-METRICS_FLUSH_INTERVAL_SECONDS = 2.0
+
+logger = logging.getLogger(__name__)
 
 # Defense-in-depth scrubbers (order matters: specific tokens/headers before URLs).
 _RE_BEARER = re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._\-~+/]+=*")
@@ -308,7 +310,7 @@ class TelemetryStore:
         self,
         db_path: str,
         *,
-        flush_interval_seconds: float = METRICS_FLUSH_INTERVAL_SECONDS,
+        prune_interval_seconds: float = PRUNE_INTERVAL_SECONDS,
     ) -> None:
         self._db_path = db_path
         self._is_memory = db_path == ":memory:"
@@ -318,12 +320,9 @@ class TelemetryStore:
             else f"{Path(os.path.abspath(db_path)).as_uri()}?mode=ro"
         )
         self._lock = threading.Lock()
-        self._metrics_lock = threading.Lock()
-        self._pending_metrics: dict[tuple[str, str], int] = {}
-        self._flushing_metrics: dict[tuple[str, str], int] = {}
         self._last_prune_at = 0.0
         self._closed = False
-        self._flush_interval_seconds = max(0.01, float(flush_interval_seconds))
+        self._prune_interval_seconds = max(0.01, float(prune_interval_seconds))
         self._stop_event = threading.Event()
         if not self._is_memory:
             parent = os.path.dirname(db_path)
@@ -338,7 +337,7 @@ class TelemetryStore:
         self._init_schema()
         self._maintenance_thread = threading.Thread(
             target=self._maintenance_loop,
-            args=(weakref.ref(self), self._stop_event, self._flush_interval_seconds),
+            args=(weakref.ref(self), self._stop_event, self._prune_interval_seconds),
             name="telemetry-maintenance",
             daemon=True,
         )
@@ -369,7 +368,15 @@ class TelemetryStore:
             return
         conn = self._open_read_conn()
         try:
-            yield conn
+            conn.execute("BEGIN")
+            try:
+                yield conn
+            finally:
+                if conn.in_transaction:
+                    try:
+                        conn.execute("ROLLBACK")
+                    except sqlite3.Error:
+                        pass
         finally:
             conn.close()
 
@@ -386,82 +393,12 @@ class TelemetryStore:
             try:
                 store._run_maintenance_tick()
             except Exception:
-                pass
+                logger.exception("TelemetryStore background maintenance failed")
             finally:
                 del store
 
     def _run_maintenance_tick(self) -> None:
-        self._flush_pending_metrics()
         self._maybe_prune_background()
-
-    def _flush_pending_metrics(self) -> int:
-        with self._lock:
-            if self._closed:
-                return 0
-            return self._flush_pending_metrics_locked()
-
-    def _flush_pending_metrics_locked(self) -> int:
-        """Flush buffered server metric deltas. Caller must hold self._lock."""
-        with self._metrics_lock:
-            if not self._pending_metrics:
-                return 0
-            batch = self._pending_metrics
-            self._pending_metrics = {}
-            self._flushing_metrics = batch
-
-        items = [
-            (day, metric, delta)
-            for (day, metric), delta in batch.items()
-            if delta != 0
-        ]
-        if not items:
-            with self._metrics_lock:
-                self._flushing_metrics = {}
-            return 0
-
-        self._conn.execute("BEGIN IMMEDIATE")
-        try:
-            self._conn.executemany(
-                """
-                INSERT INTO server_metrics_daily (day, metric, count)
-                VALUES (?, ?, ?)
-                ON CONFLICT(day, metric) DO UPDATE SET
-                    count = count + excluded.count
-                """,
-                items,
-            )
-            self._conn.execute("COMMIT")
-        except Exception:
-            try:
-                self._conn.execute("ROLLBACK")
-            except sqlite3.Error:
-                pass
-            with self._metrics_lock:
-                for key, delta in batch.items():
-                    new_val = self._pending_metrics.get(key, 0) + delta
-                    if new_val == 0:
-                        self._pending_metrics.pop(key, None)
-                    else:
-                        self._pending_metrics[key] = new_val
-                self._flushing_metrics = {}
-            raise
-
-        with self._metrics_lock:
-            self._flushing_metrics = {}
-        return len(items)
-
-    def _snapshot_pending_metrics(self) -> dict[tuple[str, str], int]:
-        with self._metrics_lock:
-            if not self._pending_metrics and not self._flushing_metrics:
-                return {}
-            snapshot = dict(self._flushing_metrics)
-            for key, delta in self._pending_metrics.items():
-                new_val = snapshot.get(key, 0) + delta
-                if new_val == 0:
-                    snapshot.pop(key, None)
-                else:
-                    snapshot[key] = new_val
-            return snapshot
 
     def _init_schema(self) -> None:
         with self._lock:
@@ -591,23 +528,16 @@ class TelemetryStore:
 
     def _maybe_prune_background(self) -> None:
         now = time.time()
-        if now - self._last_prune_at < PRUNE_INTERVAL_SECONDS:
+        if now - self._last_prune_at < self._prune_interval_seconds:
             return
         with self._lock:
             if self._closed:
                 return
-            if now - self._last_prune_at < PRUNE_INTERVAL_SECONDS:
+            if now - self._last_prune_at < self._prune_interval_seconds:
                 return
-            self._conn.execute("BEGIN IMMEDIATE")
-            try:
-                self._prune_locked(now)
-                self._conn.execute("COMMIT")
-            except Exception:
-                self._conn.execute("ROLLBACK")
-                raise
+            self._prune_locked(now)
 
     def _prune_locked(self, now: float) -> dict[str, int]:
-        self._last_prune_at = now
         error_cutoff = now - ERROR_EVENTS_MAX_AGE_SECONDS
         daily_cutoff = _day_offset(now, -DAILY_ACTIVE_MAX_AGE_DAYS)
         metrics_cutoff = _day_offset(now, -SERVER_METRICS_MAX_AGE_DAYS)
@@ -716,9 +646,15 @@ class TelemetryStore:
             if managed_tx:
                 self._conn.execute("COMMIT")
         except Exception:
-            if managed_tx:
-                self._conn.execute("ROLLBACK")
+            if managed_tx and self._conn.in_transaction:
+                try:
+                    self._conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
             raise
+
+        if managed_tx:
+            self._last_prune_at = now
 
         return {
             "deletedOldErrors": deleted_old_errors,
@@ -736,15 +672,7 @@ class TelemetryStore:
     def prune(self, *, now: float | None = None) -> dict[str, int]:
         ts = time.time() if now is None else float(now)
         with self._lock:
-            self._flush_pending_metrics_locked()
-            self._conn.execute("BEGIN IMMEDIATE")
-            try:
-                result = self._prune_locked(ts)
-                self._conn.execute("COMMIT")
-                return result
-            except Exception:
-                self._conn.execute("ROLLBACK")
-                raise
+            return self._prune_locked(ts)
 
     def record_heartbeat(
         self, payload: dict[str, Any], *, now: float | None = None
@@ -966,13 +894,16 @@ class TelemetryStore:
             return
         ts = time.time() if now is None else float(now)
         day = _utc_day(ts)
-        pending_key = (day, key)
-        with self._metrics_lock:
-            new_val = self._pending_metrics.get(pending_key, 0) + inc
-            if new_val == 0:
-                self._pending_metrics.pop(pending_key, None)
-            else:
-                self._pending_metrics[pending_key] = new_val
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO server_metrics_daily (day, metric, count)
+                VALUES (?, ?, ?)
+                ON CONFLICT(day, metric) DO UPDATE SET
+                    count = count + excluded.count
+                """,
+                (day, key, inc),
+            )
 
     def get_overview(
         self, days: int = 7, *, now: float | None = None
@@ -1158,8 +1089,6 @@ class TelemetryStore:
                 ).fetchone()[0]
             )
 
-            pending_metrics = self._snapshot_pending_metrics()
-
             oauth_stats = {
                 "v1_7d": 0,
                 "v2_7d": 0,
@@ -1236,37 +1165,6 @@ class TelemetryStore:
             chan_counts.items(),
             key=lambda item: (-item[1], item[0] is not None, item[0] or ""),
         )
-
-        if pending_metrics:
-            for (day, metric), delta in pending_metrics.items():
-                if day > today or delta == 0:
-                    continue
-                entry = trend_map.get(day)
-                if entry is not None:
-                    if metric == "oauth_v1_start":
-                        entry["oauthV1"] += delta
-                    elif metric == "oauth_v2_start":
-                        entry["oauthV2"] += delta
-                if metric == "oauth_v1_start":
-                    if day >= day_7_cutoff:
-                        oauth_stats["v1_7d"] += delta
-                    if day >= day_30_cutoff:
-                        oauth_stats["v1_30d"] += delta
-                    if day == today:
-                        oauth_stats["today_v1"] += delta
-                elif metric == "oauth_v2_start":
-                    if day >= day_7_cutoff:
-                        oauth_stats["v2_7d"] += delta
-                    if day >= day_30_cutoff:
-                        oauth_stats["v2_30d"] += delta
-                    if day == today:
-                        oauth_stats["today_v2"] += delta
-                elif metric == "oauth_web_login":
-                    if day >= day_7_cutoff:
-                        oauth_stats["web_7d"] += delta
-                if day >= day_7_cutoff:
-                    server_metrics_7d[metric] = server_metrics_7d.get(metric, 0) + delta
-            server_metrics_7d = dict(sorted(server_metrics_7d.items()))
 
         version_counts: dict[str, int] = {}
         version_breakdown: list[dict[str, Any]] = []
@@ -1544,8 +1442,5 @@ class TelemetryStore:
         with self._lock:
             if self._closed:
                 return
-            try:
-                self._flush_pending_metrics_locked()
-            finally:
-                self._closed = True
-                self._conn.close()
+            self._closed = True
+            self._conn.close()
