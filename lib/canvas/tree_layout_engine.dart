@@ -1,7 +1,8 @@
 import 'dart:collection';
 import 'dart:math' as math;
 import 'dart:typed_data';
-import 'dart:ui';
+
+import 'package:flutter/painting.dart';
 
 import '../models/mind_map_project.dart';
 import '../models/mind_node.dart';
@@ -70,6 +71,7 @@ class LayoutResult {
     required this.taskProgressMap,
     required this.numberLabels,
     this.branchSides = const <String, int>{},
+    this.wrappedFooterNodeIds = const <String>{},
   });
 
   final Map<String, Rect> nodeRects;
@@ -80,6 +82,7 @@ class LayoutResult {
   final Map<String, TaskProgress> taskProgressMap;
   final Map<String, String> numberLabels;
   final Map<String, int> branchSides;
+  final Set<String> wrappedFooterNodeIds;
 
   static const LayoutResult empty = LayoutResult(
     nodeRects: <String, Rect>{},
@@ -90,6 +93,7 @@ class LayoutResult {
     taskProgressMap: <String, TaskProgress>{},
     numberLabels: <String, String>{},
     branchSides: <String, int>{},
+    wrappedFooterNodeIds: <String>{},
   );
 }
 
@@ -281,8 +285,13 @@ class TreeLayoutEngine {
   static const int _maxSolverIterations = 28;
   static const int _escapeIterationThreshold = 14;
   static const int _maxNodeSizeCacheEntries = 2048;
-  static final LinkedHashMap<_NodeSizeCacheKey, Size> _nodeSizeCache =
-      LinkedHashMap<_NodeSizeCacheKey, Size>();
+  static const int _maxFooterMetaCacheEntries = 512;
+  static final LinkedHashMap<_NodeSizeCacheKey, ({Size size, bool wrapFooterMeta})>
+      _nodeSizeCache =
+      LinkedHashMap<_NodeSizeCacheKey, ({Size size, bool wrapFooterMeta})>();
+  static final LinkedHashMap<_FooterMetaCacheKey, NodeFooterMetaMetrics>
+      _footerMetaCache =
+      LinkedHashMap<_FooterMetaCacheKey, NodeFooterMetaMetrics>();
 
   /// 节点下方独立悬浮 Harness 胶囊预留的垂直空间（6px 间距 + 22px 胶囊高度）。
   static const double harnessCapsuleReserve = 28.0;
@@ -291,6 +300,7 @@ class TreeLayoutEngine {
     MindMapProject project, {
     Color rootPrimary = const Color(0xFF2563EB),
     String? overrideRootId,
+    TextScaler textScaler = TextScaler.noScaling,
   }) {
     final effectiveRootId =
         (overrideRootId != null && project.nodes.containsKey(overrideRootId))
@@ -311,6 +321,7 @@ class TreeLayoutEngine {
 
     final progressMap = project.computeAllTaskProgress();
     final sizes = <String, Size>{};
+    final wrappedFooterNodeIds = <String>{};
     final depths = <String, int>{};
     final visibleChildrenMap = <String, List<String>>{};
     final numberLabels = <String, String>{};
@@ -343,13 +354,18 @@ class TreeLayoutEngine {
       }
 
       final progress = progressMap[nodeId] ?? TaskProgress.empty;
-      sizes[nodeId] = computeNodeSize(
+      final metrics = _computeNodeMetrics(
         node,
         progress,
         isRoot: depth == 0,
         canvasStyle: cs,
         numberLabel: numberLabels[nodeId],
+        textScaler: textScaler,
       );
+      sizes[nodeId] = metrics.size;
+      if (metrics.wrapFooterMeta) {
+        wrappedFooterNodeIds.add(nodeId);
+      }
 
       for (final cid in visibleChildren) {
         measureSizes(cid, depth + 1);
@@ -834,6 +850,7 @@ class TreeLayoutEngine {
       taskProgressMap: progressMap,
       numberLabels: numberLabels,
       branchSides: branchSide,
+      wrappedFooterNodeIds: wrappedFooterNodeIds,
     );
   }
 
@@ -1233,12 +1250,191 @@ class TreeLayoutEngine {
     }
   }
 
+  static Size _measureText(
+    String text, {
+    required double fontSize,
+    FontWeight fontWeight = FontWeight.w400,
+    double height = 1.43,
+    String? fontFamily,
+    List<String>? fontFamilyFallback,
+    List<FontFeature>? fontFeatures,
+    double maxWidth = double.infinity,
+    int? maxLines,
+    TextScaler textScaler = TextScaler.noScaling,
+  }) {
+    final tp = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: TextStyle(
+          fontSize: fontSize,
+          fontWeight: fontWeight,
+          height: height,
+          fontFamily: fontFamily,
+          fontFamilyFallback: fontFamilyFallback,
+          fontFeatures: fontFeatures,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: maxLines,
+      textScaler: textScaler,
+    )..layout(maxWidth: maxWidth);
+    final size = Size(tp.width.ceilToDouble(), tp.height.ceilToDouble());
+    tp.dispose();
+    return size;
+  }
+
+  /// 测量节点底部元信息行（任务进度、备注按钮、附件、自定义属性、截止日期）的单行最小宽度与换行高度。
+  static NodeFooterMetaMetrics measureFooterMeta({
+    required TaskProgress progress,
+    required bool hasNote,
+    required int attachmentCount,
+    required int customPropCount,
+    required String? dueDate,
+    TextScaler textScaler = TextScaler.noScaling,
+    String? fontFamily,
+    List<String>? fontFamilyFallback,
+  }) {
+    if (!progress.hasTasks &&
+        !hasNote &&
+        attachmentCount <= 0 &&
+        customPropCount <= 0 &&
+        dueDate == null) {
+      return NodeFooterMetaMetrics.empty;
+    }
+
+    final taskLabel =
+        progress.hasTasks ? '${progress.done}/${progress.total}' : '';
+    final dueLabel = dueDate != null
+        ? (dueDate.length >= 10 ? dueDate.substring(5, 10) : dueDate)
+        : '';
+    final cacheKey = _FooterMetaCacheKey(
+      taskLabel: taskLabel,
+      hasNote: hasNote,
+      attachmentCount: attachmentCount,
+      customPropCount: customPropCount,
+      dueLabel: dueLabel,
+      textScaler: textScaler,
+      fontFamily: fontFamily,
+    );
+    final cached = _footerMetaCache.remove(cacheKey);
+    if (cached != null) {
+      _footerMetaCache[cacheKey] = cached;
+      return cached;
+    }
+
+    final itemWidths = <double>[];
+    var singleRowW = 0.0;
+    var rowHeight = 0.0;
+
+    if (progress.hasTasks) {
+      final s = _measureText(
+        taskLabel,
+        fontSize: 10.5,
+        fontWeight: FontWeight.w600,
+        fontFamily: fontFamily,
+        fontFamilyFallback: fontFamilyFallback,
+        fontFeatures: const [FontFeature.tabularFigures()],
+        textScaler: textScaler,
+      );
+      singleRowW += s.width + 6.0 + 28.0;
+      itemWidths.add(s.width + 5.0 + 28.0);
+      rowHeight = math.max(rowHeight, math.max(14.0, s.height));
+    }
+
+    if (hasNote) {
+      const noteBtnW = 32.0;
+      singleRowW += 6.0 + noteBtnW;
+      itemWidths.add(noteBtnW);
+      rowHeight = math.max(rowHeight, 15.0);
+    }
+
+    if (attachmentCount > 0) {
+      final s = _measureText(
+        '$attachmentCount',
+        fontSize: 10.0,
+        fontWeight: FontWeight.w600,
+        fontFamily: fontFamily,
+        fontFamilyFallback: fontFamilyFallback,
+        fontFeatures: const [FontFeature.tabularFigures()],
+        textScaler: textScaler,
+      );
+      final badgeW = 11.5 + 1.5 + s.width;
+      singleRowW += 5.0 + badgeW;
+      itemWidths.add(badgeW);
+      rowHeight = math.max(rowHeight, math.max(11.5, s.height));
+    }
+
+    if (customPropCount > 0) {
+      final s = _measureText(
+        '$customPropCount',
+        fontSize: 10.0,
+        fontWeight: FontWeight.w600,
+        fontFamily: fontFamily,
+        fontFamilyFallback: fontFamilyFallback,
+        fontFeatures: const [FontFeature.tabularFigures()],
+        textScaler: textScaler,
+      );
+      final badgeW = 11.0 + 1.5 + s.width;
+      singleRowW += 5.0 + badgeW;
+      itemWidths.add(badgeW);
+      rowHeight = math.max(rowHeight, math.max(11.0, s.height));
+    }
+
+    if (dueDate != null) {
+      final s = _measureText(
+        dueLabel,
+        fontSize: 10.0,
+        fontFamily: fontFamily,
+        fontFamilyFallback: fontFamilyFallback,
+        fontFeatures: const [FontFeature.tabularFigures()],
+        textScaler: textScaler,
+      );
+      final badgeW = 11.5 + 2.0 + s.width;
+      singleRowW += 5.0 + badgeW;
+      itemWidths.add(badgeW);
+      rowHeight = math.max(rowHeight, math.max(11.5, s.height));
+    }
+
+    if (itemWidths.isEmpty) {
+      return NodeFooterMetaMetrics.empty;
+    }
+
+    final result = NodeFooterMetaMetrics(
+      itemWidths: itemWidths,
+      singleRowWidth: singleRowW + 6.0,
+      rowHeight: rowHeight,
+    );
+    if (_footerMetaCache.length >= _maxFooterMetaCacheEntries) {
+      _footerMetaCache.remove(_footerMetaCache.keys.first);
+    }
+    _footerMetaCache[cacheKey] = result;
+    return result;
+  }
+
   Size computeNodeSize(
     MindNode node,
     TaskProgress progress, {
     required bool isRoot,
     CanvasStyle canvasStyle = const CanvasStyle(),
     String? numberLabel,
+    TextScaler textScaler = TextScaler.noScaling,
+  }) =>
+      _computeNodeMetrics(
+        node,
+        progress,
+        isRoot: isRoot,
+        canvasStyle: canvasStyle,
+        numberLabel: numberLabel,
+        textScaler: textScaler,
+      ).size;
+
+  ({Size size, bool wrapFooterMeta}) _computeNodeMetrics(
+    MindNode node,
+    TaskProgress progress, {
+    required bool isRoot,
+    CanvasStyle canvasStyle = const CanvasStyle(),
+    String? numberLabel,
+    TextScaler textScaler = TextScaler.noScaling,
   }) {
     final hasHarness = node.harness != null;
     final hasNote = node.hasNote;
@@ -1247,8 +1443,11 @@ class TreeLayoutEngine {
         node.dueDate != null ||
         node.attachments.isNotEmpty ||
         node.customProps.isNotEmpty;
-    final showInlineNote =
-        hasNote && (node.isNoteExpanded || canvasStyle.showAllNotes);
+    final isExpandedCallout =
+        node.kind == NodeKind.callout && !node.isContentCollapsed;
+    final showInlineNote = hasNote &&
+        !isExpandedCallout &&
+        (node.isNoteExpanded || canvasStyle.showAllNotes);
     final payload = node.payload;
     final isFileInlinePreview = node.kind == NodeKind.file &&
         !node.isContentCollapsed &&
@@ -1262,17 +1461,29 @@ class TreeLayoutEngine {
                 : code.replaceAll('\r\n', '\n').split('\n').length.clamp(2, 8);
           })()
         : 0;
+    final taskProgressLabel =
+        progress.hasTasks ? '${progress.done}/${progress.total}' : '';
+    final dueDateLabel = node.dueDate != null
+        ? (node.dueDate!.length >= 10
+            ? node.dueDate!.substring(5, 10)
+            : node.dueDate!)
+        : '';
     final cacheKey = _NodeSizeCacheKey(
       title: node.title,
-      note: showInlineNote ? node.note : '',
+      note: (showInlineNote || isExpandedCallout) ? node.note : '',
       hasNote: hasNote,
       showInlineNote: showInlineNote,
       hasHarness: hasHarness,
       hasFooterMeta: hasFooterMeta,
+      taskProgressLabel: taskProgressLabel,
+      attachmentCount: node.attachments.length,
+      customPropCount: node.customProps.length,
+      dueDateLabel: dueDateLabel,
       isRoot: isRoot,
       globalFontFamily: canvasStyle.globalFontFamily,
       showAllNotes: canvasStyle.showAllNotes,
       numberLabel: numberLabel,
+      textScaler: textScaler,
       kind: node.kind,
       isContentCollapsed: node.isContentCollapsed,
       isTask: node.isTask,
@@ -1311,8 +1522,9 @@ class TreeLayoutEngine {
       return cached;
     }
 
-    final result = _computeNodeSizeUncached(
+    final result = _computeNodeMetricsUncached(
       node,
+      progress: progress,
       hasHarness: hasHarness,
       hasFooterMeta: hasFooterMeta,
       showInlineNote: showInlineNote,
@@ -1320,6 +1532,7 @@ class TreeLayoutEngine {
       canvasStyle: canvasStyle,
       numberLabel: numberLabel,
       codeLineCount: codeLineCount,
+      textScaler: textScaler,
     );
     if (_nodeSizeCache.length >= _maxNodeSizeCacheEntries) {
       _nodeSizeCache.remove(_nodeSizeCache.keys.first);
@@ -1328,8 +1541,9 @@ class TreeLayoutEngine {
     return result;
   }
 
-  Size _computeNodeSizeUncached(
+  ({Size size, bool wrapFooterMeta}) _computeNodeMetricsUncached(
     MindNode node, {
+    required TaskProgress progress,
     required bool hasHarness,
     required bool hasFooterMeta,
     required bool showInlineNote,
@@ -1337,6 +1551,7 @@ class TreeLayoutEngine {
     required CanvasStyle canvasStyle,
     required String? numberLabel,
     required int codeLineCount,
+    required TextScaler textScaler,
   }) {
     final harnessReserve = hasHarness ? harnessCapsuleReserve : 0.0;
     final shape = NodePalette.resolveShape(node, isRoot ? 0 : 1);
@@ -1344,6 +1559,18 @@ class TreeLayoutEngine {
         NodePalette.resolveFontFamily(canvasStyle.globalFontFamily);
     final noteFontFallback =
         NodePalette.resolveFontFallback(canvasStyle.globalFontFamily);
+    final footerMeta = hasFooterMeta
+        ? measureFooterMeta(
+            progress: progress,
+            hasNote: node.hasNote,
+            attachmentCount: node.attachments.length,
+            customPropCount: node.customProps.length,
+            dueDate: node.dueDate,
+            textScaler: textScaler,
+            fontFamily: noteFontFamily,
+            fontFamilyFallback: noteFontFallback,
+          )
+        : NodeFooterMetaMetrics.empty;
 
     double measureRichNoteExtraHeight(double innerCardWidth) {
       if (!showInlineNote) return 0.0;
@@ -1352,10 +1579,29 @@ class TreeLayoutEngine {
         maxContainerWidth: math.max(88.0, innerCardWidth - 20.0),
         fontFamily: noteFontFamily,
         fontFamilyFallback: noteFontFallback,
+        textScaler: textScaler,
       ).height;
     }
 
-    Size finishRichCard(
+    var richFooterWrapped = false;
+    double richFooterHeight(double innerContentW) {
+      if (!hasFooterMeta) return 0.0;
+      final footerInnerW = math.max(48.0, innerContentW - 24.0);
+      richFooterWrapped = !footerMeta.fitsSingleRow(footerInnerW);
+      return math.max(24.0, footerMeta.heightForWidth(footerInnerW));
+    }
+
+    double applyAutoRichFooterWidth(
+      double baseWidth, {
+      required bool isExplicitWidth,
+      required double maxWidth,
+    }) {
+      if (isExplicitWidth || !hasFooterMeta) return baseWidth;
+      final needed = footerMeta.singleRowWidth + 24.0;
+      return math.max(baseWidth, needed).clamp(baseWidth, maxWidth).toDouble();
+    }
+
+    ({Size size, bool wrapFooterMeta}) finishRichCard(
       double innerW,
       double innerH, {
       double? fixedOuterW,
@@ -1363,7 +1609,10 @@ class TreeLayoutEngine {
       if (fixedOuterW != null) {
         final outerW = hasHarness ? math.max(fixedOuterW, 212.0) : fixedOuterW;
         final outerH = NodeShapeGeometry.expandHeight(shape, innerH);
-        return Size(outerW, outerH + harnessReserve);
+        return (
+          size: Size(outerW, outerH + harnessReserve),
+          wrapFooterMeta: richFooterWrapped,
+        );
       }
       final expanded = NodeShapeGeometry.expandSize(
         shape,
@@ -1372,7 +1621,10 @@ class TreeLayoutEngine {
       );
       final outerW =
           hasHarness ? math.max(expanded.width, 212.0) : expanded.width;
-      return Size(outerW, expanded.height + harnessReserve);
+      return (
+        size: Size(outerW, expanded.height + harnessReserve),
+        wrapFooterMeta: richFooterWrapped,
+      );
     }
 
     double richNoteContainerWidth(double baseW, {double? fixedOuterW}) {
@@ -1388,15 +1640,36 @@ class TreeLayoutEngine {
     // 1) 收起收纳态：统一为极简紧凑单行胶囊，释放画布空间且跳过重媒体渲染；
     // 2) 展开态：基于已缓存尺寸/宽高比同步算出确定高度，异步加载完成绝不跳位。
     if (node.kind != NodeKind.topic) {
+      const richCardPadV = 16.0 + 4.0; // NodeCard vertical padding (8*2) + border
       final fixedOuterW = node.style.fixedWidth;
+      final hasExplicitRichWidth =
+          node.payload?.displayWidth != null || fixedOuterW != null;
+
       if (node.isContentCollapsed) {
-        final collapsedW = (fixedOuterW ?? 232.0).clamp(176.0, 320.0);
+        final baseW = (fixedOuterW ?? 232.0).clamp(176.0, 320.0);
+        final collapsedW = applyAutoRichFooterWidth(
+          baseW,
+          isExplicitWidth: fixedOuterW != null,
+          maxWidth: 320.0,
+        );
         final noteW = richNoteContainerWidth(
           collapsedW,
           fixedOuterW: fixedOuterW != null ? collapsedW : null,
         );
-        final collapsedH =
-            (hasFooterMeta ? 64.0 : 44.0) + measureRichNoteExtraHeight(noteW);
+        final rowH = math.max(
+          24.0,
+          _measureText(
+            'Ag',
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            fontFamily: noteFontFamily,
+            fontFamilyFallback: noteFontFallback,
+            textScaler: textScaler,
+          ).height,
+        );
+        final collapsedH = math.max(44.0, richCardPadV + rowH) +
+            richFooterHeight(noteW) +
+            measureRichNoteExtraHeight(noteW);
         return finishRichCard(
           collapsedW,
           collapsedH,
@@ -1408,8 +1681,11 @@ class TreeLayoutEngine {
       if (node.kind == NodeKind.image) {
         final hasExplicitOuterW =
             payload?.displayWidth == null && fixedOuterW != null;
-        final targetW = (payload?.displayWidth ?? fixedOuterW ?? 248.0)
-            .clamp(140.0, 880.0);
+        final targetW = applyAutoRichFooterWidth(
+          (payload?.displayWidth ?? fixedOuterW ?? 248.0).clamp(140.0, 880.0),
+          isExplicitWidth: hasExplicitRichWidth,
+          maxWidth: 880.0,
+        );
         final innerContentW = hasExplicitOuterW
             ? NodeShapeGeometry.availableInnerWidth(
                 shape,
@@ -1426,7 +1702,7 @@ class TreeLayoutEngine {
         final cardH = 36.0 +
             imgH +
             14.0 +
-            (hasFooterMeta ? 24.0 : 0.0) +
+            richFooterHeight(noteW) +
             measureRichNoteExtraHeight(noteW);
         return finishRichCard(
           targetW,
@@ -1438,13 +1714,18 @@ class TreeLayoutEngine {
       if (node.kind == NodeKind.file) {
         final mode = payload?.fileDisplayMode ?? FileNodeDisplayMode.badgeCard;
         if (mode == FileNodeDisplayMode.badgeCard) {
-          final cardW = (fixedOuterW ?? 258.0).clamp(180.0, 640.0);
+          final cardW = applyAutoRichFooterWidth(
+            (fixedOuterW ?? 258.0).clamp(180.0, 640.0),
+            isExplicitWidth: fixedOuterW != null,
+            maxWidth: 640.0,
+          );
           final noteW = richNoteContainerWidth(
             cardW,
             fixedOuterW: fixedOuterW != null ? cardW : null,
           );
-          final cardH =
-              (hasFooterMeta ? 92.0 : 72.0) + measureRichNoteExtraHeight(noteW);
+          final cardH = 72.0 +
+              richFooterHeight(noteW) +
+              measureRichNoteExtraHeight(noteW);
           return finishRichCard(
             cardW,
             cardH,
@@ -1453,8 +1734,11 @@ class TreeLayoutEngine {
         }
         final hasExplicitOuterW =
             payload?.displayWidth == null && fixedOuterW != null;
-        final targetW = (payload?.displayWidth ?? fixedOuterW ?? 280.0)
-            .clamp(200.0, 720.0);
+        final targetW = applyAutoRichFooterWidth(
+          (payload?.displayWidth ?? fixedOuterW ?? 280.0).clamp(200.0, 720.0),
+          isExplicitWidth: hasExplicitRichWidth,
+          maxWidth: 720.0,
+        );
         final innerContentW = hasExplicitOuterW
             ? NodeShapeGeometry.availableInnerWidth(
                 shape,
@@ -1475,7 +1759,7 @@ class TreeLayoutEngine {
             previewH +
             32.0 +
             14.0 +
-            (hasFooterMeta ? 24.0 : 0.0) +
+            richFooterHeight(noteW) +
             measureRichNoteExtraHeight(noteW);
         return finishRichCard(
           targetW,
@@ -1486,21 +1770,70 @@ class TreeLayoutEngine {
 
       if (node.kind == NodeKind.checklist) {
         final items = payload?.checklistItems ?? const <NodeChecklistItem>[];
-        final visibleCount = items.isEmpty ? 1 : math.min(items.length, 6);
-        final extraMoreH = items.length > 6 ? 18.0 : 0.0;
+        final visibleCount = items.isEmpty ? 0 : math.min(items.length, 6);
         final hasExplicitOuterW =
             payload?.displayWidth == null && fixedOuterW != null;
-        final w = (payload?.displayWidth ?? fixedOuterW ?? 248.0)
-            .clamp(196.0, 640.0);
+        final w = applyAutoRichFooterWidth(
+          (payload?.displayWidth ?? fixedOuterW ?? 248.0).clamp(196.0, 640.0),
+          isExplicitWidth: hasExplicitRichWidth,
+          maxWidth: 640.0,
+        );
         final noteW = richNoteContainerWidth(
           w,
           fixedOuterW: hasExplicitOuterW ? w : null,
         );
-        final h = 38.0 +
-            visibleCount * 22.0 +
+        final innerW = math.max(64.0, noteW - 24.0);
+        final headerH = math.max(
+          24.0,
+          _measureText(
+            'Ag',
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            fontFamily: noteFontFamily,
+            fontFamilyFallback: noteFontFallback,
+            textScaler: textScaler,
+          ).height,
+        );
+        final double listH;
+        if (visibleCount == 0) {
+          listH = _measureText(
+            '点击右上角编辑添加清单项',
+            fontSize: 11.5,
+            fontFamily: noteFontFamily,
+            fontFamilyFallback: noteFontFallback,
+            maxWidth: innerW,
+            textScaler: textScaler,
+          ).height;
+        } else {
+          final itemTextH = _measureText(
+            'Ag',
+            fontSize: 12.0,
+            fontFamily: noteFontFamily,
+            fontFamilyFallback: noteFontFallback,
+            textScaler: textScaler,
+          ).height;
+          final itemH = math.max(14.0, itemTextH) + 3.0;
+          listH = visibleCount * itemH + (visibleCount - 1) * 4.0;
+        }
+        final extraMoreH = items.length > 6
+            ? 2.0 +
+                _measureText(
+                  '还有 ${items.length - 6} 项（点击编辑查看全部）',
+                  fontSize: 10.5,
+                  fontFamily: noteFontFamily,
+                  fontFamilyFallback: noteFontFallback,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                  maxWidth: innerW,
+                  textScaler: textScaler,
+                ).height
+            : 0.0;
+        final h = richCardPadV +
+            headerH +
+            6.0 +
+            listH +
             extraMoreH +
-            14.0 +
-            (hasFooterMeta ? 24.0 : 0.0) +
+            2.0 +
+            richFooterHeight(noteW) +
             measureRichNoteExtraHeight(noteW);
         return finishRichCard(
           w,
@@ -1512,16 +1845,44 @@ class TreeLayoutEngine {
       if (node.kind == NodeKind.code) {
         final hasExplicitOuterW =
             payload?.displayWidth == null && fixedOuterW != null;
-        final w = (payload?.displayWidth ?? fixedOuterW ?? 276.0)
-            .clamp(208.0, 680.0);
+        final w = applyAutoRichFooterWidth(
+          (payload?.displayWidth ?? fixedOuterW ?? 276.0).clamp(208.0, 680.0),
+          isExplicitWidth: hasExplicitRichWidth,
+          maxWidth: 680.0,
+        );
         final noteW = richNoteContainerWidth(
           w,
           fixedOuterW: hasExplicitOuterW ? w : null,
         );
-        final h = 38.0 +
-            codeLineCount * 16.0 +
-            26.0 +
-            (hasFooterMeta ? 24.0 : 0.0) +
+        final headerH = math.max(
+          24.0,
+          _measureText(
+            'Ag',
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            fontFamily: noteFontFamily,
+            fontFamilyFallback: noteFontFallback,
+            textScaler: textScaler,
+          ).height,
+        );
+        final monoLineH = math.max(
+          textScaler.scale(11.0) * 1.42,
+          _measureText(
+            'Ag',
+            fontSize: 11.0,
+            height: 1.42,
+            fontFamily: 'Consolas',
+            fontFamilyFallback: const ['JetBrains Mono', 'monospace'],
+            textScaler: textScaler,
+          ).height,
+        );
+        final h = richCardPadV +
+            headerH +
+            6.0 +
+            16.0 + // Container(padding: EdgeInsets.all(8))
+            (codeLineCount * monoLineH).ceilToDouble() +
+            2.0 +
+            richFooterHeight(noteW) +
             measureRichNoteExtraHeight(noteW);
         return finishRichCard(
           w,
@@ -1533,14 +1894,48 @@ class TreeLayoutEngine {
       if (node.kind == NodeKind.link) {
         final hasExplicitOuterW =
             payload?.displayWidth == null && fixedOuterW != null;
-        final w = (payload?.displayWidth ?? fixedOuterW ?? 258.0)
-            .clamp(200.0, 640.0);
+        final w = applyAutoRichFooterWidth(
+          (payload?.displayWidth ?? fixedOuterW ?? 258.0).clamp(200.0, 640.0),
+          isExplicitWidth: hasExplicitRichWidth,
+          maxWidth: 640.0,
+        );
         final noteW = richNoteContainerWidth(
           w,
           fixedOuterW: hasExplicitOuterW ? w : null,
         );
-        final h =
-            (hasFooterMeta ? 116.0 : 94.0) + measureRichNoteExtraHeight(noteW);
+        final headerH = math.max(
+          22.0,
+          _measureText(
+            'Ag',
+            fontSize: 11.0,
+            fontWeight: FontWeight.w500,
+            fontFamily: noteFontFamily,
+            fontFamilyFallback: noteFontFallback,
+            textScaler: textScaler,
+          ).height,
+        );
+        final titleH = _measureText(
+          'Ag',
+          fontSize: 13.0,
+          fontWeight: FontWeight.w600,
+          fontFamily: noteFontFamily,
+          fontFamilyFallback: noteFontFallback,
+          textScaler: textScaler,
+        ).height;
+        final descH = _measureText(
+          'Ag\nAg',
+          fontSize: 11.0,
+          height: 1.35,
+          fontFamily: noteFontFamily,
+          fontFamilyFallback: noteFontFallback,
+          textScaler: textScaler,
+        ).height;
+        final h = math.max(
+              94.0,
+              richCardPadV + headerH + 4.0 + titleH + 3.0 + descH + 2.0,
+            ) +
+            richFooterHeight(noteW) +
+            measureRichNoteExtraHeight(noteW);
         return finishRichCard(
           w,
           h,
@@ -1552,14 +1947,41 @@ class TreeLayoutEngine {
         final hasBar = payload?.metricProgress != null;
         final hasExplicitOuterW =
             payload?.displayWidth == null && fixedOuterW != null;
-        final w = (payload?.displayWidth ?? fixedOuterW ?? 232.0)
-            .clamp(184.0, 560.0);
+        final w = applyAutoRichFooterWidth(
+          (payload?.displayWidth ?? fixedOuterW ?? 232.0).clamp(184.0, 560.0),
+          isExplicitWidth: hasExplicitRichWidth,
+          maxWidth: 560.0,
+        );
         final noteW = richNoteContainerWidth(
           w,
           fixedOuterW: hasExplicitOuterW ? w : null,
         );
-        final h = (hasBar ? 92.0 : 78.0) +
-            (hasFooterMeta ? 22.0 : 0.0) +
+        final headerH = math.max(
+          22.0,
+          _measureText(
+            'Ag',
+            fontSize: 12.0,
+            fontWeight: FontWeight.w500,
+            fontFamily: noteFontFamily,
+            fontFamilyFallback: noteFontFallback,
+            textScaler: textScaler,
+          ).height,
+        );
+        final valueH = _measureText(
+          '0123456789',
+          fontSize: 22.0,
+          fontWeight: FontWeight.w700,
+          fontFamily: noteFontFamily,
+          fontFamilyFallback: noteFontFallback,
+          fontFeatures: const [FontFeature.tabularFigures()],
+          textScaler: textScaler,
+        ).height;
+        final barH = hasBar ? 12.0 : 0.0;
+        final h = math.max(
+              hasBar ? 92.0 : 78.0,
+              richCardPadV + headerH + 6.0 + valueH + barH + 2.0,
+            ) +
+            richFooterHeight(noteW) +
             measureRichNoteExtraHeight(noteW);
         return finishRichCard(
           w,
@@ -1571,16 +1993,59 @@ class TreeLayoutEngine {
       if (node.kind == NodeKind.callout) {
         final hasExplicitOuterW =
             payload?.displayWidth == null && fixedOuterW != null;
-        final w = (payload?.displayWidth ?? fixedOuterW ?? 264.0)
-            .clamp(200.0, 640.0);
+        final w = applyAutoRichFooterWidth(
+          (payload?.displayWidth ?? fixedOuterW ?? 264.0).clamp(200.0, 640.0),
+          isExplicitWidth: hasExplicitRichWidth,
+          maxWidth: 640.0,
+        );
         final noteW = richNoteContainerWidth(
           w,
           fixedOuterW: hasExplicitOuterW ? w : null,
         );
-        final hasBody = node.note.trim().isNotEmpty;
-        final h = (hasBody ? 104.0 : 76.0) +
-            (hasFooterMeta ? 20.0 : 0.0) +
-            measureRichNoteExtraHeight(noteW);
+        final innerW = math.max(64.0, noteW - 24.0);
+        final headerH = math.max(
+          24.0,
+          _measureText(
+            'Ag',
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            fontFamily: noteFontFamily,
+            fontFamilyFallback: noteFontFallback,
+            textScaler: textScaler,
+          ).height,
+        );
+        final trimmedNote = node.note.trim();
+        final double bodyH;
+        if (trimmedNote.isNotEmpty) {
+          final measuredNote = measureNodeMarkdown(
+            trimmedNote,
+            maxTextWidth: innerW,
+            baseFontSize: 11.5,
+            baseWeight: FontWeight.w400,
+            lineHeight: 1.4,
+            fontFamily: noteFontFamily,
+            fontFamilyFallback: noteFontFallback,
+            textAlign: TextAlign.left,
+            textScaler: textScaler,
+          );
+          bodyH = math.min(measuredNote.height, kNodeInlineNoteMaxHeight);
+        } else {
+          bodyH = _measureText(
+            '点击右上角编辑填写决策依据或风险说明',
+            fontSize: 11.5,
+            height: 1.4,
+            fontFamily: noteFontFamily,
+            fontFamilyFallback: noteFontFallback,
+            maxWidth: innerW,
+            maxLines: 3,
+            textScaler: textScaler,
+          ).height;
+        }
+        final h = math.max(
+              76.0,
+              richCardPadV + headerH + 5.0 + bodyH + 2.0,
+            ) +
+            richFooterHeight(noteW);
         return finishRichCard(
           w,
           h,
@@ -1608,10 +2073,11 @@ class TreeLayoutEngine {
     if (node.isTask) baseHorizontalChrome += 25.0;
     if (node.isDeliverable) baseHorizontalChrome += 19.0;
     if (node.style.emoji != null && node.style.emoji!.isNotEmpty) {
-      baseHorizontalChrome += fontSize + 9.0;
+      baseHorizontalChrome += textScaler.scale(fontSize) + 9.0;
     }
     if (numberLabel != null && numberLabel.isNotEmpty) {
-      baseHorizontalChrome += numberLabel.length * (fontSize * 0.62) + 8.0;
+      baseHorizontalChrome +=
+          numberLabel.length * (textScaler.scale(fontSize) * 0.62) + 8.0;
     }
 
     const widthSafety = 10.0;
@@ -1624,12 +2090,12 @@ class TreeLayoutEngine {
       if (node.isTask) titleIconChrome += 25.0;
       if (node.isDeliverable) titleIconChrome += 19.0;
       if (node.style.emoji != null && node.style.emoji!.isNotEmpty) {
-        titleIconChrome += fontSize + 9.0;
+        titleIconChrome += textScaler.scale(fontSize) + 9.0;
       }
       if (numberLabel != null && numberLabel.isNotEmpty) {
-        titleIconChrome += numberLabel.length * (fontSize * 0.62) + 8.0;
+        titleIconChrome +=
+            numberLabel.length * (textScaler.scale(fontSize) * 0.62) + 8.0;
       }
-      const footerH = 24.0;
       const bottomGap = 5.0;
       final capChordRatio = NodeShapeGeometry.ellipseChordRatio(
         NodeShapeGeometry.ellipseBandedCapRatio,
@@ -1642,6 +2108,10 @@ class TreeLayoutEngine {
         );
         final aIn = math.max(16.0, fixedOuterWidth / 2 - effRim);
         final titleCapW = math.max(48.0, 2.0 * aIn * capChordRatio);
+        final footerH = hasFooterMeta
+            ? math.max(24.0, footerMeta.heightForWidth(titleCapW))
+            : 24.0;
+        final wrapFooter = hasFooterMeta && !footerMeta.fitsSingleRow(titleCapW);
         final measuredTitle = measureNodeMarkdown(
           node.title,
           maxTextWidth: math.max(40.0, titleCapW - titleIconChrome - widthSafety),
@@ -1650,6 +2120,7 @@ class TreeLayoutEngine {
           fontFamily: fontFamily,
           fontFamilyFallback: fontFallback,
           textAlign: node.style.textAlign == null ? TextAlign.center : textAlign,
+          textScaler: textScaler,
         );
         final titleH = math.max(22.0, measuredTitle.height);
         var noteChordRatio = 0.70;
@@ -1665,6 +2136,7 @@ class TreeLayoutEngine {
             maxContainerWidth: safeNoteW,
             fontFamily: fontFamily,
             fontFamilyFallback: fontFallback,
+            textScaler: textScaler,
           ).height;
           final stackH = titleH + noteTotalH + bottomGap + footerH;
           outerH = NodeShapeGeometry.ellipseBandedOuterHeight(stackH);
@@ -1682,9 +2154,18 @@ class TreeLayoutEngine {
               ) /
               (2.0 * m.aIn);
         }
-        return Size(fixedOuterWidth, outerH + harnessReserve);
+        return (
+          size: Size(fixedOuterWidth, outerH + harnessReserve),
+          wrapFooterMeta: wrapFooter,
+        );
       }
 
+      final footerH = hasFooterMeta
+          ? math.max(
+              24.0,
+              footerMeta.rowHeight + NodeFooterMetaMetrics.topGap + 2.0,
+            )
+          : 24.0;
       final widthTier = node.style.widthTier ?? NodeWidthTier.standard;
       final minWidth = switch (widthTier) {
         NodeWidthTier.compact => isRoot ? 156.0 : 128.0,
@@ -1703,6 +2184,7 @@ class TreeLayoutEngine {
         maxContainerWidth: probeNoteW,
         fontFamily: fontFamily,
         fontFamilyFallback: fontFallback,
+        textScaler: textScaler,
       );
       final desiredNoteW = (noteProbe.width + 4.0)
           .clamp(
@@ -1720,6 +2202,7 @@ class TreeLayoutEngine {
               maxContainerWidth: desiredNoteW,
               fontFamily: fontFamily,
               fontFamilyFallback: fontFallback,
+              textScaler: textScaler,
             ).height;
       final measuredTitle = measureNodeMarkdown(
         node.title,
@@ -1730,6 +2213,7 @@ class TreeLayoutEngine {
         fontFamily: fontFamily,
         fontFamilyFallback: fontFallback,
         textAlign: node.style.textAlign == null ? TextAlign.center : textAlign,
+        textScaler: textScaler,
       );
       final titleH = math.max(22.0, measuredTitle.height);
       final stackH = titleH + noteTotalH + bottomGap + footerH;
@@ -1754,11 +2238,18 @@ class TreeLayoutEngine {
           (measuredTitle.width + titleIconChrome + widthSafety) /
                   capChordRatio +
               NodeShapeGeometry.ellipseBandedRim * 2;
+      final outerWForFooter = hasFooterMeta
+          ? (footerMeta.singleRowWidth + 4.0) / capChordRatio +
+              NodeShapeGeometry.ellipseBandedRim * 2
+          : 0.0;
       final outerW = math.max(
-        math.max(outerWForNote, outerWForTitle),
+        math.max(math.max(outerWForNote, outerWForTitle), outerWForFooter),
         hasHarness ? 212.0 : 180.0,
       );
-      return Size(outerW, outerH + harnessReserve);
+      return (
+        size: Size(outerW, outerH + harnessReserve),
+        wrapFooterMeta: false,
+      );
     }
 
     if (fixedOuterWidth != null) {
@@ -1774,6 +2265,7 @@ class TreeLayoutEngine {
         fontFamily: fontFamily,
         fontFamilyFallback: fontFallback,
         textAlign: textAlign,
+        textScaler: textScaler,
       );
       final noteExtraHeight = showInlineNote
           ? measureNodeInlineNoteBox(
@@ -1782,17 +2274,25 @@ class TreeLayoutEngine {
                   math.max(64.0, innerWidth - baseCardPadChrome),
               fontFamily: fontFamily,
               fontFamilyFallback: fontFallback,
+              textScaler: textScaler,
             ).height
           : 0.0;
+      final footerInnerW = math.max(48.0, innerWidth - baseCardPadChrome - 4.0);
+      final footerMetaH = hasFooterMeta
+          ? math.max(24.0, footerMeta.heightForWidth(footerInnerW))
+          : 0.0;
       final baseVerticalChrome =
-          (hasFooterMeta ? 12.0 + 4.4 + 26.0 : 16.0 + 4.4) + noteExtraHeight;
-      final minInnerCardHeight = (isRoot ? 52.0 : 44.0) +
-          (hasFooterMeta ? 24.0 : 0.0) +
-          noteExtraHeight;
+          (hasFooterMeta ? 12.0 + 4.4 + footerMetaH : 16.0 + 4.4) +
+              noteExtraHeight;
+      final minInnerCardHeight =
+          (isRoot ? 52.0 : 44.0) + footerMetaH + noteExtraHeight;
       final innerHeight =
           math.max(minInnerCardHeight, measured.height + baseVerticalChrome);
       final outerHeight = NodeShapeGeometry.expandHeight(shape, innerHeight);
-      return Size(fixedOuterWidth, outerHeight + harnessReserve);
+      return (
+        size: Size(fixedOuterWidth, outerHeight + harnessReserve),
+        wrapFooterMeta: hasFooterMeta && !footerMeta.fitsSingleRow(footerInnerW),
+      );
     }
 
     final widthTier = node.style.widthTier ?? NodeWidthTier.standard;
@@ -1819,11 +2319,18 @@ class TreeLayoutEngine {
       fontFamily: fontFamily,
       fontFamilyFallback: fontFallback,
       textAlign: textAlign,
+      textScaler: textScaler,
     );
 
     final effectiveMinWidth = hasHarness ? math.max(minWidth, 212.0) : minWidth;
     var innerWidth = (measured.width + baseHorizontalChrome + widthSafety)
         .clamp(effectiveMinWidth, maxWidth);
+
+    if (hasFooterMeta) {
+      final footerDesiredCardW =
+          footerMeta.singleRowWidth + baseCardPadChrome + 4.0;
+      innerWidth = math.max(innerWidth, math.min(footerDesiredCardW, 480.0));
+    }
 
     var noteExtraHeight = 0.0;
     if (showInlineNote) {
@@ -1833,6 +2340,7 @@ class TreeLayoutEngine {
         maxContainerWidth: probeNoteW,
         fontFamily: fontFamily,
         fontFamilyFallback: fontFallback,
+        textScaler: textScaler,
       );
       final desiredNoteCardW = (noteProbe.width + baseCardPadChrome + 4.0)
           .clamp(
@@ -1852,14 +2360,20 @@ class TreeLayoutEngine {
               maxContainerWidth: finalNoteW,
               fontFamily: fontFamily,
               fontFamilyFallback: fontFallback,
+              textScaler: textScaler,
             ).height;
     }
 
+    final footerInnerW = math.max(48.0, innerWidth - baseCardPadChrome - 4.0);
+    final footerMetaH = hasFooterMeta
+        ? math.max(24.0, footerMeta.heightForWidth(footerInnerW))
+        : 0.0;
+
     final baseVerticalChrome =
-        (hasFooterMeta ? 12.0 + 4.4 + 26.0 : 16.0 + 4.4) + noteExtraHeight;
-    final minInnerCardHeight = (isRoot ? 52.0 : 44.0) +
-        (hasFooterMeta ? 24.0 : 0.0) +
-        noteExtraHeight;
+        (hasFooterMeta ? 12.0 + 4.4 + footerMetaH : 16.0 + 4.4) +
+            noteExtraHeight;
+    final minInnerCardHeight =
+        (isRoot ? 52.0 : 44.0) + footerMetaH + noteExtraHeight;
     final innerHeight =
         math.max(minInnerCardHeight, measured.height + baseVerticalChrome);
     final expanded = NodeShapeGeometry.expandSize(
@@ -1871,7 +2385,101 @@ class TreeLayoutEngine {
         hasHarness ? math.max(expanded.width, 212.0) : expanded.width;
     final totalHeight = expanded.height + harnessReserve;
 
-    return Size(outerWidth, totalHeight);
+    return (
+      size: Size(outerWidth, totalHeight),
+      wrapFooterMeta: hasFooterMeta && !footerMeta.fitsSingleRow(footerInnerW),
+    );
+  }
+}
+
+class _FooterMetaCacheKey {
+  const _FooterMetaCacheKey({
+    required this.taskLabel,
+    required this.hasNote,
+    required this.attachmentCount,
+    required this.customPropCount,
+    required this.dueLabel,
+    required this.textScaler,
+    required this.fontFamily,
+  });
+
+  final String taskLabel;
+  final bool hasNote;
+  final int attachmentCount;
+  final int customPropCount;
+  final String dueLabel;
+  final TextScaler textScaler;
+  final String? fontFamily;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is _FooterMetaCacheKey &&
+          taskLabel == other.taskLabel &&
+          hasNote == other.hasNote &&
+          attachmentCount == other.attachmentCount &&
+          customPropCount == other.customPropCount &&
+          dueLabel == other.dueLabel &&
+          textScaler == other.textScaler &&
+          fontFamily == other.fontFamily;
+
+  @override
+  int get hashCode => Object.hash(
+        taskLabel,
+        hasNote,
+        attachmentCount,
+        customPropCount,
+        dueLabel,
+        textScaler,
+        fontFamily,
+      );
+}
+
+/// 节点底部元信息行（任务进度、备注按钮、附件、自定义属性、截止日期）的精确测量结果。
+class NodeFooterMetaMetrics {
+  const NodeFooterMetaMetrics({
+    required this.itemWidths,
+    required this.singleRowWidth,
+    required this.rowHeight,
+  });
+
+  static const NodeFooterMetaMetrics empty = NodeFooterMetaMetrics(
+    itemWidths: <double>[],
+    singleRowWidth: 0.0,
+    rowHeight: 0.0,
+  );
+
+  static const double wrapSpacing = 6.0;
+  static const double wrapRunSpacing = 4.0;
+  static const double topGap = 5.0;
+
+  final List<double> itemWidths;
+  final double singleRowWidth;
+  final double rowHeight;
+
+  bool get isEmpty => itemWidths.isEmpty;
+
+  bool fitsSingleRow(double innerWidth) =>
+      isEmpty || singleRowWidth <= innerWidth + 0.01;
+
+  /// 计算给定内容宽度下底部元信息区所需的总垂直高度（含顶部 5px 间距）。
+  double heightForWidth(double innerWidth) {
+    if (isEmpty) return 0.0;
+    if (fitsSingleRow(innerWidth)) {
+      return topGap + rowHeight + 2.0;
+    }
+    final safeW = math.max(1.0, innerWidth);
+    var lines = 1;
+    var cursorX = 0.0;
+    for (final w in itemWidths) {
+      if (cursorX > 0.0 && cursorX + wrapSpacing + w > safeW) {
+        lines++;
+        cursorX = w;
+      } else {
+        cursorX = cursorX == 0.0 ? w : cursorX + wrapSpacing + w;
+      }
+    }
+    return topGap + lines * rowHeight + (lines - 1) * wrapRunSpacing + 2.0;
   }
 }
 
@@ -1883,10 +2491,15 @@ class _NodeSizeCacheKey {
     required this.showInlineNote,
     required this.hasHarness,
     required this.hasFooterMeta,
+    required this.taskProgressLabel,
+    required this.attachmentCount,
+    required this.customPropCount,
+    required this.dueDateLabel,
     required this.isRoot,
     required this.globalFontFamily,
     required this.showAllNotes,
     required this.numberLabel,
+    required this.textScaler,
     required this.kind,
     required this.isContentCollapsed,
     required this.isTask,
@@ -1916,10 +2529,15 @@ class _NodeSizeCacheKey {
   final bool showInlineNote;
   final bool hasHarness;
   final bool hasFooterMeta;
+  final String taskProgressLabel;
+  final int attachmentCount;
+  final int customPropCount;
+  final String dueDateLabel;
   final bool isRoot;
   final String globalFontFamily;
   final bool showAllNotes;
   final String? numberLabel;
+  final TextScaler textScaler;
   final NodeKind kind;
   final bool isContentCollapsed;
   final bool isTask;
@@ -1952,10 +2570,15 @@ class _NodeSizeCacheKey {
           showInlineNote == other.showInlineNote &&
           hasHarness == other.hasHarness &&
           hasFooterMeta == other.hasFooterMeta &&
+          taskProgressLabel == other.taskProgressLabel &&
+          attachmentCount == other.attachmentCount &&
+          customPropCount == other.customPropCount &&
+          dueDateLabel == other.dueDateLabel &&
           isRoot == other.isRoot &&
           globalFontFamily == other.globalFontFamily &&
           showAllNotes == other.showAllNotes &&
           numberLabel == other.numberLabel &&
+          textScaler == other.textScaler &&
           kind == other.kind &&
           isContentCollapsed == other.isContentCollapsed &&
           isTask == other.isTask &&
@@ -1986,10 +2609,15 @@ class _NodeSizeCacheKey {
         showInlineNote,
         hasHarness,
         hasFooterMeta,
+        taskProgressLabel,
+        attachmentCount,
+        customPropCount,
+        dueDateLabel,
         isRoot,
         globalFontFamily,
         showAllNotes,
         numberLabel,
+        textScaler,
         kind,
         isContentCollapsed,
         isTask,

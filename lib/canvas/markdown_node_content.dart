@@ -1540,14 +1540,19 @@ TextSpan _buildInlineSpan(
         if (seg.math)
           WidgetSpan(
             alignment: PlaceholderAlignment.middle,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 1.5),
-              child: MathFormulaWidget(
-                source: seg.text,
-                baseStyle: baseStyle.copyWith(
-                  color: seg.linkUrl != null ? linkColor : baseStyle.color,
+            child: MediaQuery.withNoTextScaling(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 1.5),
+                  child: MathFormulaWidget(
+                    source: seg.text,
+                    baseStyle: baseStyle.copyWith(
+                      color: seg.linkUrl != null ? linkColor : baseStyle.color,
+                    ),
+                    displayMode: false,
+                  ),
                 ),
-                displayMode: false,
               ),
             ),
           )
@@ -1588,9 +1593,14 @@ TextSpan _buildInlineSpan(
 
 List<PlaceholderDimensions> _buildPlaceholderDimensions(
   List<MdInlineSegment> segments,
-  TextStyle baseStyle,
-) {
+  TextStyle baseStyle, {
+  TextScaler textScaler = TextScaler.noScaling,
+}) {
   final dims = <PlaceholderDimensions>[];
+  final baseFs = baseStyle.fontSize ?? 14.0;
+  final scale = (textScaler == TextScaler.noScaling || baseFs <= 0)
+      ? 1.0
+      : textScaler.scale(baseFs) / baseFs;
   for (final seg in segments) {
     if (!seg.math) continue;
     final sz = measureMathFormula(
@@ -1600,7 +1610,7 @@ List<PlaceholderDimensions> _buildPlaceholderDimensions(
     );
     dims.add(
       PlaceholderDimensions(
-        size: Size(sz.width + 3.0, sz.height),
+        size: Size((sz.width + 3.0) * scale, sz.height * scale),
         alignment: PlaceholderAlignment.middle,
       ),
     );
@@ -1658,6 +1668,7 @@ Size _measureBlocks(
   required TextStyle baseStyle,
   required TextStyle codeStyle,
   required TextAlign textAlign,
+  TextScaler textScaler = TextScaler.noScaling,
 }) {
   var maxWidth = 0.0;
   var totalHeight = 0.0;
@@ -1683,6 +1694,7 @@ Size _measureBlocks(
         expr,
         baseStyle: baseStyle,
         displayMode: true,
+        textScaler: textScaler,
       );
       maxWidth = math.max(maxWidth, math.min(safeMaxW, sz.width + 16.0));
       totalHeight += sz.height + 14.0;
@@ -1690,14 +1702,17 @@ Size _measureBlocks(
     }
 
     if (block.type == MdBlockType.codeBlock) {
-      final availW = math.max(20.0, safeMaxW - _kCodePadH * 2);
       final tp = TextPainter(
         text: TextSpan(text: block.codeLines.join('\n'), style: codeStyle),
         textDirection: TextDirection.ltr,
         textAlign: textAlign,
-      )..layout(maxWidth: availW);
+        textScaler: textScaler,
+      )..layout();
       final langBarH = block.language != null ? _kCodeLangHeaderHeight : 0.0;
-      maxWidth = math.max(maxWidth, tp.width + _kCodePadH * 2);
+      maxWidth = math.max(
+        maxWidth,
+        math.min(safeMaxW, tp.width + _kCodePadH * 2),
+      );
       totalHeight += tp.height + _kCodePadV * 2 + langBarH;
       tp.dispose();
       continue;
@@ -1712,18 +1727,29 @@ Size _measureBlocks(
               baseStyle: baseStyle.copyWith(fontStyle: FontStyle.italic),
               codeStyle: codeStyle,
               textAlign: textAlign,
+              textScaler: textScaler,
             )
           : () {
+              final quoteStyle = baseStyle.copyWith(fontStyle: FontStyle.italic);
               final tp = TextPainter(
                 text: _buildInlineSpan(
                   block.segments,
-                  baseStyle: baseStyle.copyWith(fontStyle: FontStyle.italic),
+                  baseStyle: quoteStyle,
                   accentColor: Colors.blue,
                   isInverted: false,
                 ),
                 textDirection: TextDirection.ltr,
                 textAlign: textAlign,
-              )..layout(maxWidth: innerMaxW);
+                textScaler: textScaler,
+              )
+                ..setPlaceholderDimensions(
+                  _buildPlaceholderDimensions(
+                    block.segments,
+                    quoteStyle,
+                    textScaler: textScaler,
+                  ),
+                )
+                ..layout(maxWidth: innerMaxW);
               final s = Size(tp.width, tp.height);
               tp.dispose();
               return s;
@@ -1753,9 +1779,14 @@ Size _measureBlocks(
             isInverted: false,
           ),
           textDirection: TextDirection.ltr,
+          textScaler: textScaler,
         )
           ..setPlaceholderDimensions(
-            _buildPlaceholderDimensions(segs, effectiveCellStyle),
+            _buildPlaceholderDimensions(
+              segs,
+              effectiveCellStyle,
+              textScaler: textScaler,
+            ),
           )
           ..layout(maxWidth: math.max(20.0, maxCellW));
         final h = tp.height;
@@ -1773,9 +1804,14 @@ Size _measureBlocks(
             isInverted: false,
           ),
           textDirection: TextDirection.ltr,
+          textScaler: textScaler,
         )
           ..setPlaceholderDimensions(
-            _buildPlaceholderDimensions(block.tableHeaders[c], headerStyle),
+            _buildPlaceholderDimensions(
+              block.tableHeaders[c],
+              headerStyle,
+              textScaler: textScaler,
+            ),
           )
           ..layout(maxWidth: _kTableMaxCellWidth - _kTableCellPadH * 2);
         colWidths[c] = math.max(
@@ -1796,9 +1832,14 @@ Size _measureBlocks(
               isInverted: false,
             ),
             textDirection: TextDirection.ltr,
+            textScaler: textScaler,
           )
             ..setPlaceholderDimensions(
-              _buildPlaceholderDimensions(cellSegs, baseStyle),
+              _buildPlaceholderDimensions(
+                cellSegs,
+                baseStyle,
+                textScaler: textScaler,
+              ),
             )
             ..layout(maxWidth: _kTableMaxCellWidth - _kTableCellPadH * 2);
           colWidths[c] = math.max(
@@ -1870,9 +1911,14 @@ Size _measureBlocks(
       text: span,
       textDirection: TextDirection.ltr,
       textAlign: textAlign,
+      textScaler: textScaler,
     )
       ..setPlaceholderDimensions(
-        _buildPlaceholderDimensions(block.segments, style),
+        _buildPlaceholderDimensions(
+          block.segments,
+          style,
+          textScaler: textScaler,
+        ),
       )
       ..layout(maxWidth: availW);
 
@@ -1893,22 +1939,24 @@ Size measureNodeMarkdown(
   required double maxTextWidth,
   required double baseFontSize,
   required FontWeight baseWeight,
+  double lineHeight = 1.35,
   String? fontFamily,
   List<String>? fontFamilyFallback,
   TextAlign textAlign = TextAlign.left,
+  TextScaler textScaler = TextScaler.noScaling,
 }) {
   final blocks = parseNodeMarkdown(source);
   final baseStyle = TextStyle(
     fontSize: baseFontSize,
     fontWeight: baseWeight,
-    height: 1.35,
+    height: lineHeight,
     fontFamily: fontFamily,
     fontFamilyFallback: fontFamilyFallback,
   );
   final codeStyle = TextStyle(
     fontSize: math.max(10.5, baseFontSize - 1.5),
     fontWeight: FontWeight.w400,
-    height: 1.35,
+    height: lineHeight,
     fontFamily: _kMonoFallback.first,
     fontFamilyFallback: _kMonoFallback,
   );
@@ -1920,6 +1968,7 @@ Size measureNodeMarkdown(
     baseStyle: baseStyle,
     codeStyle: codeStyle,
     textAlign: textAlign,
+    textScaler: textScaler,
   );
 
   return Size(
@@ -1934,6 +1983,7 @@ Size measureNodeInlineNoteBox(
   required double maxContainerWidth,
   String? fontFamily,
   List<String>? fontFamilyFallback,
+  TextScaler textScaler = TextScaler.noScaling,
 }) {
   final trimmed = noteSource.trim();
   if (trimmed.isEmpty) return Size.zero;
@@ -1950,6 +2000,7 @@ Size measureNodeInlineNoteBox(
     fontFamily: fontFamily,
     fontFamilyFallback: fontFamilyFallback,
     textAlign: TextAlign.left,
+    textScaler: textScaler,
   );
   final contentHeight = math.min(measured.height, kNodeInlineNoteMaxHeight);
   final boxWidth = math.min(

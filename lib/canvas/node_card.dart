@@ -16,6 +16,7 @@ import '../ui/word_paste_helper.dart';
 import 'functional_node_bodies.dart';
 import 'markdown_node_content.dart';
 import 'rich_node_body.dart';
+import 'tree_layout_engine.dart';
 
 enum NodeContextAction {
   addChild,
@@ -134,6 +135,7 @@ class NodeCard extends StatefulWidget {
     required this.onDragEnd,
     required this.onDragCancel,
     this.minEditHeight,
+    this.wrapFooterMeta,
   });
 
   final VoidCallback? onOpenPdfPip;
@@ -160,6 +162,7 @@ class NodeCard extends StatefulWidget {
   final bool expandLeft;
   final bool allowOfficeAutomation;
   final double? minEditHeight;
+  final bool? wrapFooterMeta;
 
   final VoidCallback onTap;
   final VoidCallback onDoubleTap;
@@ -568,7 +571,10 @@ class _NodeCardState extends State<NodeCard> {
         widget.node.dueDate != null ||
         widget.node.attachments.isNotEmpty ||
         widget.node.customProps.isNotEmpty;
+    final isExpandedCallout =
+        widget.node.kind == NodeKind.callout && !widget.node.isContentCollapsed;
     final showInlineNote = widget.node.hasNote &&
+        !isExpandedCallout &&
         (widget.node.isNoteExpanded || widget.canvasStyle.showAllNotes);
 
     final baseTextStyle = TextStyle(
@@ -929,6 +935,12 @@ class _NodeCardState extends State<NodeCard> {
         isInverted: isSolid,
         invertedFg: textColor,
         accentColor: accent,
+        useWrap: widget.wrapFooterMeta ??
+            _shouldWrapEllipseFooterMeta(
+              context,
+              fontFamily: fontFamily,
+              fontFallback: fontFallback,
+            ),
         noteToggleFallbackBackdrop:
             isSolid ? fillColor.withValues(alpha: 0.92) : null,
       );
@@ -1074,6 +1086,19 @@ class _NodeCardState extends State<NodeCard> {
                     isInverted: isSolid,
                     invertedFg: textColor,
                     accentColor: accent,
+                    useWrap: widget.wrapFooterMeta ??
+                        _shouldWrapFooterMeta(
+                          context,
+                          availableInnerWidth: math.max(
+                            48.0,
+                            effectiveCardW -
+                                (basePadH + shapeInsets.horizontal) * 2 -
+                                4.0,
+                          ),
+                          isRichNonEditing: isRichNonEditing,
+                          fontFamily: fontFamily,
+                          fontFallback: fontFallback,
+                        ),
                     noteToggleFallbackBackdrop: (isSolid &&
                             (shape == NodeShape.ellipse ||
                                 shape == NodeShape.diamond))
@@ -1389,6 +1414,68 @@ class _NodeCardState extends State<NodeCard> {
       ),
     );
   }
+
+  bool _shouldWrapFooterMeta(
+    BuildContext context, {
+    required double availableInnerWidth,
+    required bool isRichNonEditing,
+    required String? fontFamily,
+    required List<String>? fontFallback,
+  }) {
+    final explicitWidth = isRichNonEditing
+        ? (widget.node.payload?.displayWidth ?? widget.node.style.fixedWidth)
+        : widget.node.style.fixedWidth;
+    final textScaler = MediaQuery.textScalerOf(context);
+    if (explicitWidth == null && textScaler == TextScaler.noScaling) {
+      // Auto-sized nodes at 1.0x scale widen in TreeLayoutEngine to fit single-row
+      // metadata without wrapping.
+      return false;
+    }
+    final metrics = TreeLayoutEngine.measureFooterMeta(
+      progress: widget.progress,
+      hasNote: widget.node.hasNote,
+      attachmentCount: widget.node.attachments.length,
+      customPropCount: widget.node.customProps.length,
+      dueDate: widget.node.dueDate,
+      textScaler: textScaler,
+      fontFamily: fontFamily,
+      fontFamilyFallback: fontFallback,
+    );
+    return !metrics.fitsSingleRow(availableInnerWidth);
+  }
+
+  bool _shouldWrapEllipseFooterMeta(
+    BuildContext context, {
+    required String? fontFamily,
+    required List<String>? fontFallback,
+  }) {
+    final fixedW = widget.node.style.fixedWidth;
+    if (fixedW == null) return false;
+    final effRim = math.min(
+      NodeShapeGeometry.ellipseBandedRim,
+      fixedW * 0.08,
+    );
+    final aIn = math.max(16.0, fixedW / 2 - effRim);
+    final capChordW = math.max(
+      48.0,
+      2.0 *
+          aIn *
+          NodeShapeGeometry.ellipseChordRatio(
+            NodeShapeGeometry.ellipseBandedCapRatio,
+          ),
+    );
+    final metrics = TreeLayoutEngine.measureFooterMeta(
+      progress: widget.progress,
+      hasNote: widget.node.hasNote,
+      attachmentCount: widget.node.attachments.length,
+      customPropCount: widget.node.customProps.length,
+      dueDate: widget.node.dueDate,
+      textScaler: MediaQuery.textScalerOf(context),
+      fontFamily: fontFamily,
+      fontFamilyFallback: fontFallback,
+    );
+    return !metrics.fitsSingleRow(capChordW);
+  }
 }
 
 /// 统一绘制全部 9 种节点形状及实线/虚线边框。
@@ -1609,6 +1696,7 @@ class _NodeMetaRow extends StatelessWidget {
     required this.isInverted,
     required this.invertedFg,
     required this.accentColor,
+    this.useWrap = false,
     this.noteToggleFallbackBackdrop,
   });
 
@@ -1624,6 +1712,7 @@ class _NodeMetaRow extends StatelessWidget {
   final bool isInverted;
   final Color invertedFg;
   final Color accentColor;
+  final bool useWrap;
   final Color? noteToggleFallbackBackdrop;
 
   @override
@@ -1638,6 +1727,109 @@ class _NodeMetaRow extends StatelessWidget {
     final fillColor = isInverted
         ? invertedFg
         : (progress.isComplete ? const Color(0xFF10B981) : accentColor);
+
+    if (useWrap) {
+      return Wrap(
+        spacing: NodeFooterMetaMetrics.wrapSpacing,
+        runSpacing: NodeFooterMetaMetrics.wrapRunSpacing,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          if (progress.hasTasks)
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '${progress.done}/${progress.total}',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    color: fg,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                const SizedBox(width: 5),
+                SizedBox(
+                  width: 28,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(99),
+                    child: Container(
+                      height: 4,
+                      color: trackColor,
+                      alignment: Alignment.centerLeft,
+                      child: FractionallySizedBox(
+                        widthFactor: progress.ratio.clamp(0.0, 1.0),
+                        child: Container(color: fillColor),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          if (hasNote)
+            _NoteToggleButton(
+              key: ValueKey('node_note_toggle_$nodeId'),
+              expanded: isNoteExpanded,
+              globalShowAllNotes: isGlobalShowAllNotes,
+              fg: fg,
+              accentColor: accentColor,
+              isInverted: isInverted,
+              invertedFg: invertedFg,
+              fallbackBackdropColor: noteToggleFallbackBackdrop,
+              onTap: onToggleNoteExpanded,
+            ),
+          if (attachmentCount > 0)
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AetherIcon(AetherIcons.attachFile, size: 11.5, color: fg),
+                const SizedBox(width: 1.5),
+                Text(
+                  '$attachmentCount',
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w600,
+                    color: fg,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+          if (customPropCount > 0)
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AetherIcon(AetherIcons.tag, size: 11, color: fg),
+                const SizedBox(width: 1.5),
+                Text(
+                  '$customPropCount',
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w600,
+                    color: fg,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+          if (dueDate != null)
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AetherIcon(AetherIcons.calendarToday, size: 11.5, color: fg),
+                const SizedBox(width: 2),
+                Text(
+                  dueDate!.length >= 10 ? dueDate!.substring(5, 10) : dueDate!,
+                  style: TextStyle(
+                    fontSize: 10,
+                    color: fg,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+        ],
+      );
+    }
 
     return Row(
       children: [
@@ -2156,15 +2348,19 @@ class _RenderEllipseBandedCard extends RenderBox
       ),
       parentUsesSize: true,
     );
+    final titleSize = titleChild.size;
+    final maxFooterH = math.max(
+      32.0,
+      size.height - m.capPad * 2 - titleSize.height - _topGap - _bottomGap - 24.0,
+    );
     footerChild.layout(
       BoxConstraints(
         maxWidth: m.capChordWidth,
-        maxHeight: 32.0,
+        maxHeight: maxFooterH,
       ),
       parentUsesSize: true,
     );
 
-    final titleSize = titleChild.size;
     final footerSize = footerChild.size;
     final availNoteTop = m.capPad + titleSize.height + _topGap;
     final availNoteBot = size.height - m.capPad - footerSize.height - _bottomGap;

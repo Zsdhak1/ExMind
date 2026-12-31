@@ -70,8 +70,8 @@ class ChecklistNodeBody extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SizedBox(
-          height: 24,
+        ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 24),
           child: Row(
             children: [
               AetherIcon(
@@ -250,8 +250,8 @@ class CodeNodeBody extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SizedBox(
-          height: 24,
+        ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 24),
           child: Row(
             children: [
               Container(
@@ -317,17 +317,20 @@ class CodeNodeBody extends StatelessWidget {
               color: codeBg,
               borderRadius: BorderRadius.circular(7),
             ),
-            child: Text(
-              code.trim().isEmpty ? '// 点击右上角编辑输入代码或命令' : code,
-              maxLines: 8,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 11,
-                height: 1.42,
-                fontFamily: 'Consolas',
-                fontFamilyFallback: const ['JetBrains Mono', 'monospace'],
-                color: code.trim().isEmpty ? mutedFg : fg,
-                fontFeatures: const [FontFeature.tabularFigures()],
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Text(
+                code.trim().isEmpty ? '// 点击右上角编辑输入代码或命令' : code,
+                maxLines: 8,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11,
+                  height: 1.42,
+                  fontFamily: 'Consolas',
+                  fontFamilyFallback: const ['JetBrains Mono', 'monospace'],
+                  color: code.trim().isEmpty ? mutedFg : fg,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
               ),
             ),
           ),
@@ -376,8 +379,8 @@ class LinkNodeBody extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SizedBox(
-          height: 22,
+        ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 22),
           child: Row(
             children: [
               AetherIcon(AetherIcons.link, size: 13.5, color: linkColor),
@@ -480,8 +483,8 @@ class MetricNodeBody extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        SizedBox(
-          height: 22,
+        ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 22),
           child: Row(
             children: [
               AetherIcon(AetherIcons.monitoring, size: 13.5, color: barAccent),
@@ -520,6 +523,7 @@ class MetricNodeBody extends StatelessWidget {
           textBaseline: TextBaseline.alphabetic,
           children: [
             Flexible(
+              flex: 2,
               child: Text(
                 val,
                 maxLines: 1,
@@ -535,23 +539,31 @@ class MetricNodeBody extends StatelessWidget {
             ),
             if (unit.isNotEmpty) ...[
               const SizedBox(width: 4),
-              Text(
-                unit,
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w500,
-                  color: mutedFg,
+              Flexible(
+                child: Text(
+                  unit,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w500,
+                    color: mutedFg,
+                  ),
                 ),
               ),
             ],
             if (target.isNotEmpty) ...[
               const SizedBox(width: 8),
-              Text(
-                '/ 目标 $target',
-                style: TextStyle(
-                  fontSize: 11,
-                  color: mutedFg,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+              Flexible(
+                child: Text(
+                  '/ 目标 $target',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: mutedFg,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
                 ),
               ),
             ],
@@ -604,8 +616,8 @@ class CalloutNodeBody extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SizedBox(
-          height: 24,
+        ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 24),
           child: Row(
             children: [
               Container(
@@ -664,7 +676,6 @@ class CalloutNodeBody extends StatelessWidget {
           Expanded(
             child: ClipRect(
               child: SingleChildScrollView(
-                physics: const NeverScrollableScrollPhysics(),
                 child: MarkdownNodeContent(
                   source: node.note.trim(),
                   baseStyle: TextStyle(

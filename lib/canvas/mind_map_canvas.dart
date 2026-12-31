@@ -258,6 +258,7 @@ class _LayoutCacheEntry {
     required this.canvasStyle,
     required this.rootPrimary,
     required this.drillRootId,
+    required this.textScaler,
     required this.result,
   });
 
@@ -268,6 +269,7 @@ class _LayoutCacheEntry {
   final CanvasStyle canvasStyle;
   final Color rootPrimary;
   final String? drillRootId;
+  final TextScaler textScaler;
   final LayoutResult result;
 }
 
@@ -393,6 +395,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
   MindMapProject? _cachedLayoutProject;
   Color? _cachedRootPrimary;
   String? _cachedDrillRootId;
+  TextScaler? _cachedTextScaler;
   LayoutResult _latestLayout = LayoutResult.empty;
 
   /// 多画布 / 多项目 LRU 布局缓存（最多保留 8 份）：
@@ -403,11 +406,16 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
   Offset get _panOffset => _camera.pan;
   double get _scale => _camera.scale;
 
-  LayoutResult _layoutFor(MindMapProject project, Color rootPrimary) {
+  LayoutResult _layoutFor(
+    MindMapProject project,
+    Color rootPrimary, {
+    TextScaler textScaler = TextScaler.noScaling,
+  }) {
     final drillId = widget.controller.drillDownRootId;
     if (identical(_cachedLayoutProject, project) &&
         _cachedRootPrimary == rootPrimary &&
-        _cachedDrillRootId == drillId) {
+        _cachedDrillRootId == drillId &&
+        _cachedTextScaler == textScaler) {
       return _latestLayout;
     }
     for (var i = _layoutLruCache.length - 1; i >= 0; i--) {
@@ -418,7 +426,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
           entry.layoutMode == project.layoutMode &&
           entry.canvasStyle == project.canvasStyle &&
           entry.rootPrimary == rootPrimary &&
-          entry.drillRootId == drillId) {
+          entry.drillRootId == drillId &&
+          entry.textScaler == textScaler) {
         if (i != _layoutLruCache.length - 1) {
           _layoutLruCache.removeAt(i);
           _layoutLruCache.add(entry);
@@ -426,6 +435,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         _cachedLayoutProject = project;
         _cachedRootPrimary = rootPrimary;
         _cachedDrillRootId = drillId;
+        _cachedTextScaler = textScaler;
         _latestLayout = entry.result;
         return entry.result;
       }
@@ -434,6 +444,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       project,
       rootPrimary: rootPrimary,
       overrideRootId: drillId,
+      textScaler: textScaler,
     );
     _layoutLruCache.add(
       _LayoutCacheEntry(
@@ -444,6 +455,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         canvasStyle: project.canvasStyle,
         rootPrimary: rootPrimary,
         drillRootId: drillId,
+        textScaler: textScaler,
         result: computed,
       ),
     );
@@ -453,6 +465,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     _cachedLayoutProject = project;
     _cachedRootPrimary = rootPrimary;
     _cachedDrillRootId = drillId;
+    _cachedTextScaler = textScaler;
     _latestLayout = computed;
     return computed;
   }
@@ -2048,7 +2061,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
     if (project == null || _viewportSize.isEmpty) return;
 
     final rootPrimary = _cachedRootPrimary ?? const Color(0xFF2563EB);
-    final layout = _layoutFor(project, rootPrimary);
+    final textScaler = _cachedTextScaler ??
+        (mounted ? MediaQuery.textScalerOf(context) : TextScaler.noScaling);
+    final layout = _layoutFor(project, rootPrimary, textScaler: textScaler);
     final rect = layout.nodeRects[nodeId];
     if (rect == null) return;
 
@@ -3276,7 +3291,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       return const Center(child: AetherBusyIndicator(size: 26));
     }
 
-    final layout = _layoutFor(project, scheme.primary);
+    final textScaler = MediaQuery.textScalerOf(context);
+    final layout = _layoutFor(project, scheme.primary, textScaler: textScaler);
     final topBranchIndexMap = NodePalette.buildTopBranchIndexMap(project);
     if (_contextMenuNodeId != null &&
         !project.nodes.containsKey(_contextMenuNodeId!)) {
@@ -3540,6 +3556,8 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                   numberLabel: layout.numberLabels[entry.key],
                   progress:
                       layout.taskProgressMap[entry.key] ?? TaskProgress.empty,
+                  wrapFooterMeta:
+                      layout.wrappedFooterNodeIds.contains(entry.key),
                   hiddenDescendantCount: project.nodes[entry.key]!.isCollapsed
                       ? widget.controller.countDescendants(entry.key)
                       : 0,
@@ -3742,6 +3760,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                   numberLabel: layout.numberLabels[editId],
                   progress:
                       layout.taskProgressMap[editId] ?? TaskProgress.empty,
+                  wrapFooterMeta: layout.wrappedFooterNodeIds.contains(editId),
                   hiddenDescendantCount: project.nodes[editId]!.isCollapsed
                       ? widget.controller.countDescendants(editId)
                       : 0,
@@ -4735,6 +4754,9 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                                           numberLabel: layout.numberLabels[id],
                                           progress: layout.taskProgressMap[id] ??
                                               TaskProgress.empty,
+                                          wrapFooterMeta: layout
+                                              .wrappedFooterNodeIds
+                                              .contains(id),
                                           hiddenDescendantCount: project
                                                   .nodes[id]!.isCollapsed
                                               ? widget.controller

@@ -735,6 +735,7 @@ Size measureMathFormula(
   String source, {
   required TextStyle baseStyle,
   bool displayMode = false,
+  TextScaler textScaler = TextScaler.noScaling,
 }) {
   final ast = _LatexParser(source.trim()).parseExpression();
   final fontSize = baseStyle.fontSize ?? 13.5;
@@ -746,6 +747,7 @@ Size measureMathFormula(
     ast,
     style: effectiveStyle,
     displayMode: displayMode,
+    textScaler: textScaler,
   );
 }
 
@@ -753,6 +755,7 @@ Size _measureMathNode(
   _MathNode node, {
   required TextStyle style,
   required bool displayMode,
+  TextScaler textScaler = TextScaler.noScaling,
 }) {
   final fs = style.fontSize ?? 13.5;
 
@@ -767,6 +770,7 @@ Size _measureMathNode(
           style: _tokenTextStyle(node, style),
         ),
         textDirection: TextDirection.ltr,
+        textScaler: textScaler,
       )..layout();
       final pad = node.isOperator ? fs * 0.24 : 0.0;
       final size = Size(tp.width + pad * 2, tp.height);
@@ -775,9 +779,14 @@ Size _measureMathNode(
 
     case _MathRow():
       var w = 0.0;
-      var h = fs * 1.1;
+      var h = textScaler.scale(fs) * 1.1;
       for (final item in node.items) {
-        final s = _measureMathNode(item, style: style, displayMode: displayMode);
+        final s = _measureMathNode(
+          item,
+          style: style,
+          displayMode: displayMode,
+          textScaler: textScaler,
+        );
         w += s.width;
         h = math.max(h, s.height);
       }
@@ -785,8 +794,18 @@ Size _measureMathNode(
 
     case _MathFrac():
       final subStyle = style.copyWith(fontSize: math.max(8.5, fs * (displayMode ? 0.86 : 0.74)));
-      final numS = _measureMathNode(node.numerator, style: subStyle, displayMode: false);
-      final denS = _measureMathNode(node.denominator, style: subStyle, displayMode: false);
+      final numS = _measureMathNode(
+        node.numerator,
+        style: subStyle,
+        displayMode: false,
+        textScaler: textScaler,
+      );
+      final denS = _measureMathNode(
+        node.denominator,
+        style: subStyle,
+        displayMode: false,
+        textScaler: textScaler,
+      );
       final gap = node.showBar ? 3.2 : 2.5;
       return Size(
         math.max(numS.width, denS.width) + 6.0,
@@ -794,18 +813,27 @@ Size _measureMathNode(
       );
 
     case _MathRoot():
-      final bodyS = _measureMathNode(node.radicand, style: style, displayMode: displayMode);
+      final bodyS = _measureMathNode(
+        node.radicand,
+        style: style,
+        displayMode: displayMode,
+        textScaler: textScaler,
+      );
       final degS = node.degree == null
           ? Size.zero
           : _measureMathNode(
               node.degree!,
               style: style.copyWith(fontSize: math.max(7.5, fs * 0.56)),
               displayMode: false,
+              textScaler: textScaler,
             );
       final signW = math.max(10.0, fs * 0.72) + math.max(0.0, degS.width - 4.0);
       return Size(
         signW + bodyS.width + 4.0,
-        math.max(bodyS.height + 4.5, fs * 1.35 + (degS.height > 0 ? 3.0 : 0.0)),
+        math.max(
+          bodyS.height + 4.5,
+          textScaler.scale(fs) * 1.35 + (degS.height > 0 ? 3.0 : 0.0),
+        ),
       );
 
     case _MathScript():
@@ -814,13 +842,28 @@ Size _measureMathNode(
           ? style.copyWith(fontSize: fs * (displayMode ? 1.48 : 1.18))
           : style;
       final scriptStyle = style.copyWith(fontSize: math.max(8.0, fs * 0.68));
-      final baseS = _measureMathNode(node.base, style: baseStyle, displayMode: displayMode);
+      final baseS = _measureMathNode(
+        node.base,
+        style: baseStyle,
+        displayMode: displayMode,
+        textScaler: textScaler,
+      );
       final subS = node.sub == null
           ? Size.zero
-          : _measureMathNode(node.sub!, style: scriptStyle, displayMode: false);
+          : _measureMathNode(
+              node.sub!,
+              style: scriptStyle,
+              displayMode: false,
+              textScaler: textScaler,
+            );
       final supS = node.sup == null
           ? Size.zero
-          : _measureMathNode(node.sup!, style: scriptStyle, displayMode: false);
+          : _measureMathNode(
+              node.sup!,
+              style: scriptStyle,
+              displayMode: false,
+              textScaler: textScaler,
+            );
 
       if (isStacked) {
         final w = math.max(baseS.width, math.max(subS.width, supS.width)) + 2.0;
@@ -835,14 +878,33 @@ Size _measureMathNode(
       return Size(baseS.width + sideW + 1.0, baseS.height + extraH);
 
     case _MathDelim():
-      final innerS = _measureMathNode(node.inner, style: style, displayMode: displayMode);
+      final innerS = _measureMathNode(
+        node.inner,
+        style: style,
+        displayMode: displayMode,
+        textScaler: textScaler,
+      );
       final dw = (node.left.isNotEmpty ? _delimWidth(node.left, innerS.height) + 3.0 : 0.0) +
           (node.right.isNotEmpty ? _delimWidth(node.right, innerS.height) + 3.0 : 0.0);
-      return Size(innerS.width + dw + 2.0, math.max(innerS.height, fs * 1.2));
+      return Size(
+        innerS.width + dw + 2.0,
+        math.max(innerS.height, textScaler.scale(fs) * 1.2),
+      );
 
     case _MathAccent():
-      final bodyS = _measureMathNode(node.body, style: style, displayMode: displayMode);
-      final extra = (node.kind == 'overbrace' || node.kind == 'underbrace') ? 8.0 : 5.5;
+      final bodyS = _measureMathNode(
+        node.body,
+        style: style,
+        displayMode: displayMode,
+        textScaler: textScaler,
+      );
+      final extra = (node.kind == 'overbrace' || node.kind == 'underbrace')
+          ? textScaler.scale(8.0)
+          : (node.kind == 'overline' ||
+                  node.kind == 'bar' ||
+                  node.kind == 'underline')
+              ? 5.5
+              : textScaler.scale(5.5);
       return Size(bodyS.width + 2.0, bodyS.height + extra);
 
     case _MathMatrix():
@@ -850,9 +912,14 @@ Size _measureMathNode(
       var totalH = 0.0;
       final isCases = node.env == 'cases';
       for (var r = 0; r < node.rows.length; r++) {
-        var rowH = fs * 1.1;
+        var rowH = textScaler.scale(fs) * 1.1;
         for (var c = 0; c < node.rows[r].length; c++) {
-          final cs = _measureMathNode(node.rows[r][c], style: style, displayMode: false);
+          final cs = _measureMathNode(
+            node.rows[r][c],
+            style: style,
+            displayMode: false,
+            textScaler: textScaler,
+          );
           if (c >= colWidths.length) {
             colWidths.add(cs.width);
           } else {
@@ -870,10 +937,18 @@ Size _measureMathNode(
         'cases' => 10.0,
         _ => 0.0,
       };
-      return Size(innerW + delimW + 4.0, math.max(fs * 1.2, totalH + 4.0));
+      return Size(
+        innerW + delimW + 4.0,
+        math.max(textScaler.scale(fs) * 1.2, totalH + 4.0),
+      );
 
     case _MathBoxed():
-      final bodyS = _measureMathNode(node.body, style: style, displayMode: displayMode);
+      final bodyS = _measureMathNode(
+        node.body,
+        style: style,
+        displayMode: displayMode,
+        textScaler: textScaler,
+      );
       return Size(bodyS.width + 10.0, bodyS.height + 8.0);
   }
 }
@@ -921,13 +996,19 @@ class MathFormulaWidget extends StatelessWidget {
   Widget build(BuildContext context) {
     final ast = _LatexParser(source.trim()).parseExpression();
     final fontSize = baseStyle.fontSize ?? 13.5;
+    final textScaler = MediaQuery.textScalerOf(context);
     final effectiveStyle = baseStyle.copyWith(
       fontSize: displayMode ? fontSize * 1.08 : fontSize,
       height: 1.15,
     );
     return Semantics(
       label: source.trim(),
-      child: _buildMathNode(ast, style: effectiveStyle, displayMode: displayMode),
+      child: _buildMathNode(
+        ast,
+        style: effectiveStyle,
+        displayMode: displayMode,
+        textScaler: textScaler,
+      ),
     );
   }
 
@@ -935,6 +1016,7 @@ class MathFormulaWidget extends StatelessWidget {
     _MathNode node, {
     required TextStyle style,
     required bool displayMode,
+    required TextScaler textScaler,
   }) {
     final fs = style.fontSize ?? 13.5;
     final color = style.color ?? Colors.black;
@@ -960,7 +1042,12 @@ class MathFormulaWidget extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             for (final item in node.items)
-              _buildMathNode(item, style: style, displayMode: displayMode),
+              _buildMathNode(
+                item,
+                style: style,
+                displayMode: displayMode,
+                textScaler: textScaler,
+              ),
           ],
         );
 
@@ -968,8 +1055,18 @@ class MathFormulaWidget extends StatelessWidget {
         final subStyle = style.copyWith(
           fontSize: math.max(8.5, fs * (displayMode ? 0.86 : 0.74)),
         );
-        final numS = _measureMathNode(node.numerator, style: subStyle, displayMode: false);
-        final denS = _measureMathNode(node.denominator, style: subStyle, displayMode: false);
+        final numS = _measureMathNode(
+          node.numerator,
+          style: subStyle,
+          displayMode: false,
+          textScaler: textScaler,
+        );
+        final denS = _measureMathNode(
+          node.denominator,
+          style: subStyle,
+          displayMode: false,
+          textScaler: textScaler,
+        );
         final barW = math.max(numS.width, denS.width) + 4.0;
         return Padding(
           padding: const EdgeInsets.symmetric(horizontal: 1.0),
@@ -977,7 +1074,12 @@ class MathFormulaWidget extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              _buildMathNode(node.numerator, style: subStyle, displayMode: false),
+              _buildMathNode(
+                node.numerator,
+                style: subStyle,
+                displayMode: false,
+                textScaler: textScaler,
+              ),
               SizedBox(height: node.showBar ? 2.5 : 3.0),
               if (node.showBar)
                 Container(
@@ -986,17 +1088,32 @@ class MathFormulaWidget extends StatelessWidget {
                   color: color,
                 ),
               SizedBox(height: node.showBar ? 2.5 : 2.0),
-              _buildMathNode(node.denominator, style: subStyle, displayMode: false),
+              _buildMathNode(
+                node.denominator,
+                style: subStyle,
+                displayMode: false,
+                textScaler: textScaler,
+              ),
             ],
           ),
         );
 
       case _MathRoot():
-        final bodyS = _measureMathNode(node.radicand, style: style, displayMode: displayMode);
+        final bodyS = _measureMathNode(
+          node.radicand,
+          style: style,
+          displayMode: displayMode,
+          textScaler: textScaler,
+        );
         final degStyle = style.copyWith(fontSize: math.max(7.5, fs * 0.56));
         final degS = node.degree == null
             ? Size.zero
-            : _measureMathNode(node.degree!, style: degStyle, displayMode: false);
+            : _measureMathNode(
+                node.degree!,
+                style: degStyle,
+                displayMode: false,
+                textScaler: textScaler,
+              );
         final radicalLead = math.max(10.0, fs * 0.72);
         final degShift = math.max(0.0, degS.width - 4.0);
         return Stack(
@@ -1019,6 +1136,7 @@ class MathFormulaWidget extends StatelessWidget {
                   node.radicand,
                   style: style,
                   displayMode: displayMode,
+                  textScaler: textScaler,
                 ),
               ),
             ),
@@ -1030,6 +1148,7 @@ class MathFormulaWidget extends StatelessWidget {
                   node.degree!,
                   style: degStyle,
                   displayMode: false,
+                  textScaler: textScaler,
                 ),
               ),
           ],
@@ -1052,25 +1171,50 @@ class MathFormulaWidget extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 if (node.sup != null) ...[
-                  _buildMathNode(node.sup!, style: scriptStyle, displayMode: false),
+                  _buildMathNode(
+                    node.sup!,
+                    style: scriptStyle,
+                    displayMode: false,
+                    textScaler: textScaler,
+                  ),
                   const SizedBox(height: 1.0),
                 ],
-                _buildMathNode(node.base, style: baseStyle, displayMode: displayMode),
+                _buildMathNode(
+                  node.base,
+                  style: baseStyle,
+                  displayMode: displayMode,
+                  textScaler: textScaler,
+                ),
                 if (node.sub != null) ...[
                   const SizedBox(height: 1.0),
-                  _buildMathNode(node.sub!, style: scriptStyle, displayMode: false),
+                  _buildMathNode(
+                    node.sub!,
+                    style: scriptStyle,
+                    displayMode: false,
+                    textScaler: textScaler,
+                  ),
                 ],
               ],
             ),
           );
         }
 
-        final baseS = _measureMathNode(node.base, style: baseStyle, displayMode: displayMode);
+        final baseS = _measureMathNode(
+          node.base,
+          style: baseStyle,
+          displayMode: displayMode,
+          textScaler: textScaler,
+        );
         return Row(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            _buildMathNode(node.base, style: baseStyle, displayMode: displayMode),
+            _buildMathNode(
+              node.base,
+              style: baseStyle,
+              displayMode: displayMode,
+              textScaler: textScaler,
+            ),
             Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1082,6 +1226,7 @@ class MathFormulaWidget extends StatelessWidget {
                       node.sup!,
                       style: scriptStyle,
                       displayMode: false,
+                      textScaler: textScaler,
                     ),
                   ),
                 if (node.sup != null && node.sub != null)
@@ -1093,6 +1238,7 @@ class MathFormulaWidget extends StatelessWidget {
                       node.sub!,
                       style: scriptStyle,
                       displayMode: false,
+                      textScaler: textScaler,
                     ),
                   ),
               ],
@@ -1101,8 +1247,13 @@ class MathFormulaWidget extends StatelessWidget {
         );
 
       case _MathDelim():
-        final innerS = _measureMathNode(node.inner, style: style, displayMode: displayMode);
-        final h = math.max(innerS.height, fs * 1.2);
+        final innerS = _measureMathNode(
+          node.inner,
+          style: style,
+          displayMode: displayMode,
+          textScaler: textScaler,
+        );
+        final h = math.max(innerS.height, textScaler.scale(fs) * 1.2);
         return Row(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.center,
@@ -1111,7 +1262,12 @@ class MathFormulaWidget extends StatelessWidget {
               _buildScaledDelim(node.left, h, color, math.max(0.9, fs * 0.075)),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 1.0),
-              child: _buildMathNode(node.inner, style: style, displayMode: displayMode),
+              child: _buildMathNode(
+                node.inner,
+                style: style,
+                displayMode: displayMode,
+                textScaler: textScaler,
+              ),
             ),
             if (node.right.isNotEmpty)
               _buildScaledDelim(node.right, h, color, math.max(0.9, fs * 0.075)),
@@ -1139,7 +1295,12 @@ class MathFormulaWidget extends StatelessWidget {
                 height: math.max(0.9, fs * 0.075),
                 width: math.max(
                   8.0,
-                  _measureMathNode(node.body, style: style, displayMode: displayMode).width,
+                  _measureMathNode(
+                    node.body,
+                    style: style,
+                    displayMode: displayMode,
+                    textScaler: textScaler,
+                  ).width,
                 ),
                 color: color,
               )
@@ -1156,14 +1317,24 @@ class MathFormulaWidget extends StatelessWidget {
                 '⏞',
                 style: style.copyWith(fontSize: math.max(9.0, fs * 0.8), height: 0.7),
               ),
-            _buildMathNode(node.body, style: style, displayMode: displayMode),
+            _buildMathNode(
+              node.body,
+              style: style,
+              displayMode: displayMode,
+              textScaler: textScaler,
+            ),
             if (node.kind == 'underline')
               Container(
                 margin: const EdgeInsets.only(top: 1.0),
                 height: math.max(0.9, fs * 0.075),
                 width: math.max(
                   8.0,
-                  _measureMathNode(node.body, style: style, displayMode: displayMode).width,
+                  _measureMathNode(
+                    node.body,
+                    style: style,
+                    displayMode: displayMode,
+                    textScaler: textScaler,
+                  ).width,
                 ),
                 color: color,
               )
@@ -1193,7 +1364,12 @@ class MathFormulaWidget extends StatelessWidget {
                   for (var c = 0; c < colCount; c++) ...[
                     if (c > 0) SizedBox(width: colGap),
                     if (c < node.rows[r].length)
-                      _buildMathNode(node.rows[r][c], style: style, displayMode: false),
+                      _buildMathNode(
+                        node.rows[r][c],
+                        style: style,
+                        displayMode: false,
+                        textScaler: textScaler,
+                      ),
                   ],
                 ],
               ),
@@ -1214,8 +1390,9 @@ class MathFormulaWidget extends StatelessWidget {
           _MathMatrix(node.rows, 'matrix'),
           style: style,
           displayMode: false,
+          textScaler: textScaler,
         );
-        final h = math.max(fs * 1.4, gridSize.height);
+        final h = math.max(textScaler.scale(fs) * 1.4, gridSize.height);
         return Row(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.center,
@@ -1238,7 +1415,12 @@ class MathFormulaWidget extends StatelessWidget {
             border: Border.all(color: color, width: 1.0),
             borderRadius: BorderRadius.circular(2),
           ),
-          child: _buildMathNode(node.body, style: style, displayMode: displayMode),
+          child: _buildMathNode(
+            node.body,
+            style: style,
+            displayMode: displayMode,
+            textScaler: textScaler,
+          ),
         );
     }
   }
