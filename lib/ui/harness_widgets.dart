@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../models/mind_node.dart';
 import '../services/harness_bridge_service.dart';
 import '../state/mind_map_controller.dart';
+import '../theme/contrast_colors.dart';
 import 'exmind_tooltip.dart';
 import 'inspector_shared.dart';
 
@@ -191,27 +192,20 @@ class NodeHarnessSection extends StatelessWidget {
     AetherColorPalette colors,
     bool isDark,
   ) {
-    return switch (status) {
-      'running' || 'done' => (
-          fg: isDark ? const Color(0xFF34D399) : const Color(0xFF047857),
-          bg: (isDark ? const Color(0xFF10B981) : const Color(0xFF059669))
-              .withValues(alpha: isDark ? 0.12 : 0.08),
-        ),
-      'waiting' => (
-          fg: isDark ? const Color(0xFFFBBF24) : const Color(0xFFB45309),
-          bg: (isDark ? const Color(0xFFF59E0B) : const Color(0xFFD97706))
-              .withValues(alpha: isDark ? 0.12 : 0.08),
-        ),
-      'error' => (
-          fg: isDark ? const Color(0xFFFB7185) : const Color(0xFFBE123C),
-          bg: (isDark ? const Color(0xFFF43F5E) : const Color(0xFFE11D48))
-              .withValues(alpha: isDark ? 0.12 : 0.08),
-        ),
-      _ => (
-          fg: colors.onSurfaceVariant,
-          bg: colors.onSurface.withValues(alpha: 0.06),
-        ),
-    };
+    final surface = isDark ? colors.surfaceContainer : colors.surface;
+    final badge = ExMindContrast.harnessStatusBadge(
+      status,
+      colors: colors,
+      brightness: isDark ? Brightness.dark : Brightness.light,
+      surface: surface,
+      fillAlpha: status == 'running' ||
+              status == 'done' ||
+              status == 'waiting' ||
+              status == 'error'
+          ? (isDark ? 0.12 : 0.08)
+          : 0.06,
+    );
+    return (fg: badge.fg, bg: badge.bg);
   }
 
   String _statusText(String status) {

@@ -342,7 +342,14 @@ void main() {
             'content': base64Encode(utf8.encode(jsonEncode(remoteSame.toJson()))),
           }, 200);
         }
-        return _jsonResp({'message': 'should not put'}, 500);
+        if (req.method == 'PUT') {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          if (body['sha'] != 'sha_remote_reconciled') {
+            return _jsonResp({'message': 'Conflict'}, 409);
+          }
+          return _jsonResp({'message': 'should not overwrite on matched sha'}, 500);
+        }
+        return _jsonResp({'message': 'unexpected'}, 500);
       });
 
       final ctrl = MindMapController(
@@ -518,6 +525,12 @@ void main() {
       );
 
       final mock = MockClient((req) async {
+        if (req.method == 'PUT') {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          if (body['sha'] != 'sha_remote_conflict') {
+            return _jsonResp({'message': 'Conflict'}, 409);
+          }
+        }
         return _jsonResp({
           'sha': 'sha_remote_conflict',
           'content': base64Encode(utf8.encode(jsonEncode(remote.toJson()))),
@@ -799,6 +812,12 @@ void main() {
           return _jsonResp({'message': 'Not Found'}, 404);
         }
         if (req.method == 'PUT') {
+          if (path.endsWith('/${base.id}.json')) {
+            final body = jsonDecode(req.body) as Map<String, dynamic>;
+            if (body['sha'] != 'sha_conflict_a') {
+              return _jsonResp({'message': 'Conflict'}, 409);
+            }
+          }
           if (failNextPut) {
             return _jsonResp({'message': 'Server Error'}, 500);
           }
@@ -871,6 +890,12 @@ void main() {
         ),
       );
       final mock = MockClient((req) async {
+        if (req.method == 'PUT') {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          if (body['sha'] != 'sha_remote_ui') {
+            return _jsonResp({'message': 'Conflict'}, 409);
+          }
+        }
         return _jsonResp({
           'sha': 'sha_remote_ui',
           'content': base64Encode(utf8.encode(jsonEncode(remote.toJson()))),
@@ -949,10 +974,13 @@ void main() {
         ],
       ),
     );
-    var reqIdx = 0;
+    var getIdx = 0;
     final mock = MockClient((req) async {
-      reqIdx++;
-      if (reqIdx == 1) {
+      if (req.method == 'PUT') {
+        return _jsonResp({'message': 'Conflict'}, 409);
+      }
+      getIdx++;
+      if (getIdx == 1) {
         return _jsonResp({
           'sha': 'sha_9a8b7c6',
           'content': base64Encode(utf8.encode(jsonEncode(local.toJson()))),
