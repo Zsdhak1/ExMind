@@ -2203,9 +2203,13 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
         final parent =
             current.parentId == null ? null : project.nodes[current.parentId!];
         final siblings = parent == null
-            ? const <String>[]
-            : parent.childrenIds.where(rects.containsKey).toList()
-          ..sort((a, b) => rects[a]!.center.dx.compareTo(rects[b]!.center.dx));
+            ? <String>[]
+            : parent.childrenIds.where(rects.containsKey).toList();
+        if (siblings.length > 1) {
+          siblings.sort(
+            (a, b) => rects[a]!.center.dx.compareTo(rects[b]!.center.dx),
+          );
+        }
         final idx = siblings.indexOf(currentId);
         if (idx >= 0) {
           final nextIdx =
@@ -2274,7 +2278,7 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
               ? null
               : project.nodes[current.parentId!];
           var siblings = parent == null
-              ? const <String>[]
+              ? <String>[]
               : parent.childrenIds
                   .where((cid) =>
                       rects.containsKey(cid) &&
@@ -2292,9 +2296,11 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
                     (rects[cid]!.center.dx < rootRect.center.dx) == curLeft)
                 .toList();
           }
-          siblings.sort(
-            (a, b) => rects[a]!.center.dy.compareTo(rects[b]!.center.dy),
-          );
+          if (siblings.length > 1) {
+            siblings.sort(
+              (a, b) => rects[a]!.center.dy.compareTo(rects[b]!.center.dy),
+            );
+          }
           final idx = siblings.indexOf(currentId);
           if (idx >= 0) {
             final nextIdx =
@@ -3426,13 +3432,13 @@ class _MindMapCanvasState extends State<MindMapCanvas> {
       if (origin == null) continue;
 
       // 导出和复制共用场景边界，细笔画也要留出抗锯齿余量。
-      final radius = math.max(2.0, stroke.strokeWidth);
-      for (final point in stroke.points) {
-        final worldPt = origin + point.toOffset();
-        expandedBounds = expandedBounds.expandToInclude(
-          Rect.fromCircle(center: worldPt, radius: radius),
-        );
-      }
+      if (stroke.points.isEmpty) continue;
+      final localBounds = _localInkBounds(stroke);
+      final extraMargin = math.max(0.0, 2.0 - stroke.strokeWidth);
+      expandedBounds = expandedBounds.expandToInclude(
+        (extraMargin > 0 ? localBounds.inflate(extraMargin) : localBounds)
+            .shift(origin),
+      );
     }
     for (final b in resolvedBoundaries) {
       expandedBounds = expandedBounds.expandToInclude(b.rect);
