@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'android_platform_bridge.dart';
+import 'rich_clipboard_platform_web.dart'
+    if (dart.library.io) 'rich_clipboard_platform_io.dart' as platform_clip;
 
 /// 从系统剪贴板读取的富文本载荷（支持纯文本、`CF_HTML` 与 `MathML`）。
 class RichClipboardPayload {
@@ -47,7 +49,9 @@ class RichClipboardService {
       return override();
     }
 
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows) {
+    if (!kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.windows &&
+        platform_clip.isNativeWindowsClipboardSupported) {
       try {
         final raw = await _winChannel.invokeMethod<Map<Object?, Object?>>(
           'readRichClipboard',
@@ -68,7 +72,8 @@ class RichClipboardService {
       }
     }
 
-    if (AndroidPlatformBridge.isAndroid) {
+    if (AndroidPlatformBridge.isAndroid &&
+        platform_clip.isNativeAndroidClipboardSupported) {
       final raw = await AndroidPlatformBridge.readRichClipboard();
       if (raw.isNotEmpty) {
         return RichClipboardPayload(
