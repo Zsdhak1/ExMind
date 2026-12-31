@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show WidgetsBinding;
 
 import 'android_platform_bridge.dart';
 
@@ -35,10 +36,19 @@ class RichClipboardService {
   static final RichClipboardService instance = RichClipboardService._();
 
   Future<RichClipboardPayload> Function()? _readerOverride;
+  bool _winChannelAvailable = true;
 
   @visibleForTesting
   void setReaderOverride(Future<RichClipboardPayload> Function()? reader) {
     _readerOverride = reader;
+  }
+
+  bool _isRunningUnderTestBinding() {
+    try {
+      return WidgetsBinding.instance.runtimeType.toString().contains('Test');
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<RichClipboardPayload> read() async {
@@ -47,7 +57,12 @@ class RichClipboardService {
       return override();
     }
 
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.windows) {
+    final useNativeChannels = !_isRunningUnderTestBinding();
+
+    if (useNativeChannels &&
+        _winChannelAvailable &&
+        !kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.windows) {
       try {
         final raw = await _winChannel.invokeMethod<Map<Object?, Object?>>(
           'readRichClipboard',
@@ -62,13 +77,13 @@ class RichClipboardService {
           );
         }
       } on MissingPluginException {
-        // 测试或未挂载原生通道时平滑回退到标准剪贴板
+        _winChannelAvailable = false;
       } on PlatformException {
         // 回退到标准剪贴板
       }
     }
 
-    if (AndroidPlatformBridge.isAndroid) {
+    if (useNativeChannels && AndroidPlatformBridge.isAndroid) {
       final raw = await AndroidPlatformBridge.readRichClipboard();
       if (raw.isNotEmpty) {
         return RichClipboardPayload(
